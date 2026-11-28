@@ -182,6 +182,16 @@
   justify-self: start;
 }
 
+.mint-why {
+  display: inline;
+
+  > summary {
+    display: inline;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+}
+
 .mint-reason {
   margin-top: 16px;
   font-size: 0.95rem;

@@ -5,6 +5,7 @@ import { BehaviorSubject, combineLatest, debounceTime, filter, firstValueFrom, i
 
 import { detectMimeType } from 'ordpool-parser';
 import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, ORD_TAGS, OrdEnvelopeField, SMALL_UTXO_WARNING_THRESHOLD_SAT, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContent, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, encodeInscriptionId, encodeInscriptionProperties, esploraInscribeTransport, findRareSatsInOutputs, getDummyKeypair, getMinimumUtxoSize, addressVerificationChunks, CandidateFeeRow, CandidateFeeState, classifyCandidateFee, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, prepareInscribeFundingInput, runeNamesFromContent, SatPickerRow, simulateInscribeFees, singleAddressCaveat, toScureNetwork, usesSingleAddress, validateInscribeOperation } from 'ordpool-sdk';
+import { shownFeeRate } from '../shown-fee-rate';
 import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 
@@ -662,10 +663,13 @@ export class InscribeMintComponent implements OnInit {
     this.seoService.setTitle('Inscribe a file');
     this.seoService.setDescription('Inscribe any file onto Bitcoin directly from your own wallet. No service fee, non-custodial, and every inscription mints two free CAT-21 cats.');
 
+    // Seeded with the High segment's rate as the fee bar shows it, so the field
+    // and the bar name the same number.
     this.recommendedFees$.pipe(take(1)).subscribe(({ fastestFee }) => {
-      this.cfeeRate.setValue(fastestFee);
-      this.feeRateDisplay = String(fastestFee);
-      this.orchestrator.setFeeRate(fastestFee);
+      const rate = shownFeeRate(fastestFee);
+      this.cfeeRate.setValue(rate);
+      this.feeRateDisplay = String(rate);
+      this.orchestrator.setFeeRate(rate);
       this.recomputePreConnectCost();
       this.cd.detectChanges();
     });

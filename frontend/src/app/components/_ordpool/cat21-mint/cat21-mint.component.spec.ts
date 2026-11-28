@@ -1333,8 +1333,13 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     pickRow(viable({ paymentOutput: utxo({ value: 50_000 }), bucket: 'clean' }));
     const note = q('[data-testid="single-address-note"]');
     expect(note).toBeTruthy();
-    expect(note!.textContent).toContain(singleAddressCaveat('cats', 'UniSat'));
-    expect(note!.textContent).toContain('Your UniSat wallet keeps');
+    // One muted line: the caveat's first sentence; the rest behind "Why?",
+    // and the two together are the SDK text unchanged.
+    const first = (note!.querySelector('[data-testid="caveat-first"]')?.textContent ?? '').trim();
+    const rest = (note!.querySelector('details [data-testid="caveat-rest"]')?.textContent ?? '').trim();
+    expect(first).toBe('Your UniSat wallet keeps your coins and your cats at one address.');
+    expect(`${first} ${rest}`).toBe(singleAddressCaveat('cats', 'UniSat'));
+    expect(note!.querySelector('details summary')?.textContent).toBe('Why?');
     expect(q('[data-testid="per-utxo-unverified"]')).toBeNull();
   });
 

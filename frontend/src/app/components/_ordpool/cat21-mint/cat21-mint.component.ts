@@ -6,6 +6,7 @@ import { BehaviorSubject, catchError, combineLatest, filter, firstValueFrom, int
 import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, CandidateFeeState, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, SMALL_UTXO_WARNING_THRESHOLD_SAT, TxnOutput, UtxoAssetDetail, UtxoContent, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, addressVerificationChunks, bucketOf, calculateRecommendedFundingSats, classifyCandidateFee, expertRequiredCause, isFundingSelectionChangedError, outpointKey, runeNamesFromContent, singleAddressCaveat, usesSingleAddress } from 'ordpool-sdk';
 import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
 import { FiatRate, fiatRate$, satsToFiat } from '../fiat-available';
+import { shownFeeRate } from '../shown-fee-rate';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 import { StateService } from '../../../services/state.service';
 import { SeoService } from '../../../services/seo.service';
@@ -469,6 +470,17 @@ export class Cat21MintComponent implements OnInit {
   }
 
   /**
+   * The custody caveat split for the form: its first sentence is the one muted
+   * line a person sees, the rest opens behind "Why?" (HQ FORM-CONCEPT.md, one
+   * line in the notice box). The SDK text is shown unchanged, only split.
+   */
+  custodyCaveatParts(wallet: WalletInfo | null | undefined): { first: string; rest: string } {
+    const full = this.custodyCaveat(wallet);
+    const end = full.indexOf('. ');
+    return end === -1 ? { first: full, rest: '' } : { first: full.slice(0, end + 1), rest: full.slice(end + 2) };
+  }
+
+  /**
    * Four-character chunks of an address for verification (SDK helper). Used on
    * the "Fund this address" instruction so a careful person can compare it
    * against what their wallet shows before funding it. The chunks render as
@@ -511,10 +523,13 @@ export class Cat21MintComponent implements OnInit {
   feeRateDisplay = '1';
 
   ngOnInit(): void {
+    // Seeded with the High segment's rate as the fee bar shows it, so the field
+    // and the bar name the same number.
     this.recommendedFees$.pipe(take(1)).subscribe(({ fastestFee }) => {
-      this.cfeeRate.setValue(fastestFee);
-      this.feeRateDisplay = String(fastestFee);
-      this.orchestrator.setFeeRate(fastestFee);
+      const rate = shownFeeRate(fastestFee);
+      this.cfeeRate.setValue(rate);
+      this.feeRateDisplay = String(rate);
+      this.orchestrator.setFeeRate(rate);
       this.cd.markForCheck();
     });
 

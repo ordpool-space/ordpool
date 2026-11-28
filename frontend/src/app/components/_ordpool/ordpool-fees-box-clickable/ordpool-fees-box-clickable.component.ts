@@ -5,6 +5,7 @@ import { Recommendedfees } from '../../../interfaces/websocket.interface';
 import { feeLevels } from '../../../app.constants';
 import { map, startWith, tap } from 'rxjs/operators';
 import { ThemeService } from '../../../services/theme.service';
+import { shownFeeRate } from '../shown-fee-rate';
 
 @Component({
   selector: 'app-ordpool-fees-box-clickable',
@@ -21,8 +22,13 @@ export class OrdpoolFeesBoxClickableComponent implements OnInit, OnDestroy {
   noPriority = 'var(--skeleton-bg)';
   fees: Recommendedfees;
 
+  /** The clicked segment's rate, as the segment shows it ({@link shownFeeRate}). */
   @Output()
   feeClicked = new EventEmitter<number>();
+
+  emitFee(fee: number): void {
+    this.feeClicked.emit(shownFeeRate(fee));
+  }
 
   constructor(
     private stateService: StateService,

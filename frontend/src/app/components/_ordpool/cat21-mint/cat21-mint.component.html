@@ -152,9 +152,9 @@
             <div class="mint-notice" role="alert" *ngIf="fundingCta().kind === 'notice' && !droppedSelection()" data-testid="funding-asset-notice">
               <strong class="mint-notice-title">This payment uses a coin that carries assets</strong>&ngsp;
               <ng-container *ngIf="assetNotice() as a"><app-funding-asset-list [assets]="a"></app-funding-asset-list></ng-container>
-              <span *ngIf="isSingleAddressWallet(x.connectedWallet); else noticeSeparateAddress" data-testid="funding-notice-one-address">{{ custodyCaveat(x.connectedWallet) }}</span>
-              <ng-template #noticeSeparateAddress><span class="mint-muted" data-testid="funding-notice-separate-address">Your wallet pays from a separate payment address.</span></ng-template>
               &ngsp;<p class="mb-1">{{ assetLeaveSentence }}</p>&ngsp;
+              <ng-container *ngIf="isSingleAddressWallet(x.connectedWallet); else noticeSeparateAddress"><div class="mint-muted" data-testid="funding-notice-one-address"><ng-container *ngIf="custodyCaveatParts(x.connectedWallet) as c"><span data-testid="caveat-first">{{ c.first }}</span>&ngsp;<details class="mint-why" *ngIf="c.rest"><summary>Why?</summary>&ngsp;<span data-testid="caveat-rest">{{ c.rest }}</span></details></ng-container></div></ng-container>
+              <ng-template #noticeSeparateAddress><span class="mint-muted" data-testid="funding-notice-separate-address">Your wallet pays from a separate payment address.</span></ng-template>&ngsp;
               <button type="button" class="btn btn-link p-0 mint-notice-action" data-testid="notice-choose-coin" (click)="openCoinList()">Choose another coin</button>
             </div>
 
@@ -179,6 +179,7 @@
                   <button type="button" class="btn btn-link p-0 align-baseline mint-notice-action" data-testid="funding-warning-retry" (click)="retryFundingScan()">Try again</button>
                 </p>&ngsp;
               </ng-container>
+              <ng-container *ngIf="isSingleAddressWallet(x.connectedWallet)"><div class="mint-muted" data-testid="single-address-note"><ng-container *ngIf="custodyCaveatParts(x.connectedWallet) as c"><span data-testid="caveat-first">{{ c.first }}</span>&ngsp;<details class="mint-why" *ngIf="c.rest"><summary>Why?</summary>&ngsp;<span data-testid="caveat-rest">{{ c.rest }}</span></details></ng-container></div>&ngsp;</ng-container>
               <span>Choose a coin above, or send plain bitcoin to your payment address.</span>
             </div>
           </ng-container>
@@ -216,9 +217,9 @@
               <button type="button" class="btn btn-link p-0 align-baseline" data-testid="coin-list-toggle" (click)="toggleCoinList()">{{ coinListOpen() ? 'Hide coins' : 'See your coins' }}</button>
             </p>
 
-            <p class="mint-muted mb-1" *ngIf="isSingleAddressWallet(x.connectedWallet) && fundingCta().kind !== 'notice'" data-testid="single-address-note">
-              {{ custodyCaveat(x.connectedWallet) }}
-            </p>
+            <div class="mb-1" *ngIf="isSingleAddressWallet(x.connectedWallet) && fundingCta().kind !== 'notice' && !(fundingCta().kind === 'warning' && !selectedPaymentOutput && !droppedSelection())">
+              <div class="mint-muted" data-testid="single-address-note"><ng-container *ngIf="custodyCaveatParts(x.connectedWallet) as c"><span data-testid="caveat-first">{{ c.first }}</span>&ngsp;<details class="mint-why" *ngIf="c.rest"><summary>Why?</summary>&ngsp;<span data-testid="caveat-rest">{{ c.rest }}</span></details></ng-container></div>
+            </div>
 
             <p class="mint-attention mb-1" role="alert" *ngIf="fundingReconfirm() as notice" data-testid="cat21-mint-funding-reconfirm">
               {{ notice.before }}<span class="mint-id" *ngIf="notice.outpoint as o" data-testid="funding-reconfirm-outpoint" [title]="o.txid + ':' + o.vout">{{ o.txid | shortenString:16 }}:{{ o.vout }}</span>{{ notice.after }} The coin list now shows the coin the next click spends.

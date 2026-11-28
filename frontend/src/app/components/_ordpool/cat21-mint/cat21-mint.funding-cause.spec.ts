@@ -50,6 +50,17 @@ const UNNAMED_ASSETS_TEXT =
 const UNKNOWN_CONTENT_TEXT =
   'We could not check what your coins carry, because the scan got no answer. Try again ' +
   CHOOSE_LINE;
+/**
+ * The custody line a one-address wallet's warning box carries, as read: the
+ * SDK caveat's first sentence, "Why?", then the rest (closed, still in the DOM).
+ */
+const ONE_ADDRESS_CAVEAT = (() => {
+  const full = singleAddressCaveat('cats', 'UniSat');
+  const end = full.indexOf('. ');
+  return `${full.slice(0, end + 1)} Why? ${full.slice(end + 2)}`;
+})();
+/** A one-address wallet's warning text: the custody line sits before the closing action line. */
+const onOneAddress = (text: string): string => text.replace(CHOOSE_LINE, `${ONE_ADDRESS_CAVEAT} ${CHOOSE_LINE}`);
 
 /**
  * The cost line for a priced coin: the SDK's simulation in sats and vB. The
@@ -131,7 +142,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
     it('renders the named-assets warning, naming the inscription, with the CTA disabled', () => {
       const warning = q('[data-testid="funding-warning"]');
       expect(warning?.getAttribute('data-cause')).toBe('named-assets');
-      expect(textOf(warning)).toBe(NAMED_ASSETS_TEXT);
+      expect(textOf(warning)).toBe(onOneAddress(NAMED_ASSETS_TEXT));
       expect(mintButton().disabled).toBe(true);
     });
 
@@ -150,9 +161,11 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'notice');
 
       const notice = q('[data-testid="funding-asset-notice"]');
-      expect(textOf(q('[data-testid="funding-notice-one-address"]'))).toBe(
-        singleAddressCaveat('cats', 'UniSat'),
-      );
+      const oneAddress = q('[data-testid="funding-notice-one-address"]');
+      const first = textOf(oneAddress?.querySelector('[data-testid="caveat-first"]') ?? null);
+      const rest = textOf(oneAddress?.querySelector('details [data-testid="caveat-rest"]') ?? null);
+      expect(first).toBe('Your UniSat wallet keeps your coins and your cats at one address.');
+      expect(`${first} ${rest}`).toBe(singleAddressCaveat('cats', 'UniSat'));
       expect(textOf(notice)).not.toContain('separate payment address');
       expect(q('[data-testid="funding-notice-separate-address"]')).toBeNull();
       expect(textOf(notice?.querySelector('[data-testid="funding-asset-inscriptions"]') ?? null)).toBe(`Inscription: ${shortId(INSCRIPTION_ID)}`);
@@ -202,7 +215,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
     it('renders the same warning on a one-address wallet', async () => {
       const coin = electrsUtxo('d', COVERING_SCANNED);
       await boot(oneAddressWallet(), coin, 'ord-unavailable');
-      expect(textOf(q('[data-testid="funding-warning"]'))).toBe(UNKNOWN_CONTENT_TEXT);
+      expect(textOf(q('[data-testid="funding-warning"]'))).toBe(onOneAddress(UNKNOWN_CONTENT_TEXT));
       expect(mintButton().disabled).toBe(true);
     });
 
