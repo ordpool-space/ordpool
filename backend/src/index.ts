@@ -19,6 +19,7 @@ import elementsParser from './api/liquid/elements-parser';
 import databaseMigration from './api/database-migration';
 import { createElectrsProxyMiddleware } from './electrs-proxy-middleware';
 import { ordpoolCachePolicy } from './ordpool-cache-policy-middleware';
+import { ordpoolCors } from './ordpool-cors-middleware';
 import { createRecursionProxyMiddleware } from './recursion-proxy-middleware';
 import { createInscriptionAssetsProxyMiddleware } from './inscription-assets-proxy-middleware';
 import syncAssets from './sync-assets';
@@ -175,6 +176,7 @@ class Server {
     }
 
     this.app
+      /* HACK -- Ordpool: CORS is an allowlist, see ordpool-cors-middleware.ts.
       .use((req: Request, res: Response, next: NextFunction) => {
         res.setHeader('Access-Control-Allow-Origin', '*');
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
@@ -182,6 +184,10 @@ class Server {
         res.setHeader('Access-Control-Expose-Headers', 'X-Total-Count,X-Mempool-Auth');
         next();
       })
+      */
+      // HACK --- Ordpool: CORS allowlist, applied at flush time so no proxied
+      // upstream header overrides it (see ordpool-cors-middleware.ts).
+      .use(ordpoolCors)
       // HACK --- Ordpool: edge/browser cache-policy (see ordpool-cache-policy-middleware.ts).
       .use(ordpoolCachePolicy)
       // HACK --- Ordpool: cheap nginx replacement (see electrs-proxy-middleware.ts).

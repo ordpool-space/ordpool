@@ -1,6 +1,7 @@
 import express, { Express } from 'express';
 import * as http from 'http';
 import { AddressInfo } from 'net';
+import { ordpoolCors } from '../ordpool-cors-middleware';
 import { applyImmutableBlockCacheHeader, createElectrsProxyMiddleware, isImmutableEsploraBlockPath, MAX_PROXIED_BODY_BYTES, stripMaxTxs } from '../electrs-proxy-middleware';
 
 jest.mock('../logger', () => ({
@@ -277,14 +278,9 @@ describe('electrs-proxy-middleware', () => {
 // of the proxy; a request method of OPTIONS must stop at the proxy, never reach
 // electrs.
 describe('CORS preflight (OPTIONS) termination', () => {
-  // Mirror the global CORS-header middleware index.ts mounts ahead of the proxy,
-  // so the preflight response under test carries the same headers it does in prod.
-  function corsHeaders(_req: express.Request, res: express.Response, next: express.NextFunction): void {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Accept,Authorization,Cache-Control,Content-Type,DNT,If-Modified-Since,Keep-Alive,Origin,User-Agent,X-Requested-With');
-    next();
-  }
+  // The CORS middleware index.ts mounts ahead of the proxy, so the preflight
+  // response under test carries the headers it does in prod.
+  const corsHeaders = ordpoolCors;
 
   // A fake electrs that records the method+url of everything it receives, so a
   // test can prove the OPTIONS never got forwarded. It answers 200 to every
@@ -309,10 +305,10 @@ describe('CORS preflight (OPTIONS) termination', () => {
     const { server, url } = await startServer(app);
     try {
       for (const path of ['/api/txs/package', '/api/txs/test', '/api/tx']) {
-        const r = await fetchText(`${url}${path}`, { method: 'OPTIONS' });
+        const r = await fetchText(`${url}${path}`, { method: 'OPTIONS', headers: { origin: 'https://ordpool.space' } });
         expect(r.status).toBe(204);
         // The preflight response carries the headers the browser checks.
-        expect(r.headers['access-control-allow-origin']).toBe('*');
+        expect(r.headers['access-control-allow-origin']).toBe('https://ordpool.space');
         expect(r.headers['access-control-allow-methods']).toContain('POST');
         expect(r.headers['access-control-allow-headers']).toContain('Content-Type');
         expect(r.headers['access-control-max-age']).toBe('86400');
