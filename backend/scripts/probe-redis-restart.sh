@@ -111,6 +111,21 @@ stop_backend() {  # $1 = TERM or KILL
   echo "stopped with SIG$1"
 }
 
+bump_live() {  # $1 = how many mempool wallet transactions get a fee bump while the backend sees it
+  local done
+  done=$(docker exec -i "$REGTEST_BITCOIND_CONTAINER" sh -s "$1" <<'EOS'
+cli() { bitcoin-cli -regtest -rpcuser=ordpool -rpcpassword=ordpool -rpcwallet=ordpool-e2e "$@"; }
+n=0
+for t in $(cli listtransactions '*' 1000 | sed -n 's/.*"txid": "\([0-9a-f]*\)".*/\1/p' | sort -u); do
+  [ "$n" -ge "$1" ] && break
+  cli -named bumpfee "$t" fee_rate=10 >/dev/null 2>&1 && n=$((n+1))
+done
+echo "$n"
+EOS
+)
+  echo "live: bumped $done transactions"
+}
+
 while_down() {  # a confirmed block and new transactions while the backend is down
   "${BTC[@]}" "${WALLET[@]}" -generate 1 >/dev/null
   fill 300 30
@@ -128,8 +143,13 @@ counts "after first start" "${RCLI[@]}"
 
 for round in 1 2 3; do
   sig=TERM; [ "$round" = 2 ] && sig=KILL
-  echo "--- 2.$round restart after SIG$sig with a block confirmed while down"
-  sleep 5
+  echo "--- 2.$round replacements and a block while the backend runs, then SIG$sig and a block while down"
+  bump_live 30
+  sleep 10
+  counts "after live bumps" "${RCLI[@]}"
+  "${BTC[@]}" "${WALLET[@]}" -generate 1 >/dev/null
+  sleep 10
+  counts "after a block mined live" "${RCLI[@]}"
   stop_backend "$sig"
   counts "after stop" "${RCLI[@]}"
   while_down
