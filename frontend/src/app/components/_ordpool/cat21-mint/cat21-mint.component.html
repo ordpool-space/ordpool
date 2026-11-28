@@ -61,24 +61,24 @@
             </div>
             <details class="mint-details" data-testid="mint-cost-details">
               <summary>Details</summary>
-              <dl class="mint-breakdown">
-                <dt>Network fee</dt>
-                <dd>{{ toNumber(sim.finalTransactionFee) | number }} sat<ng-container *ngIf="x.fiat as f"> ({{ satsToFiat(f, toNumber(sim.finalTransactionFee)) | fiatCurrency:'1.2-2':f.currency }})</ng-container></dd>
-                <dt>Your cat lives on</dt>
-                <dd>{{ toNumber(sim.amountToRecipient) | number }} sat<ng-container *ngIf="x.fiat as f"> ({{ satsToFiat(f, toNumber(sim.amountToRecipient)) | fiatCurrency:'1.2-2':f.currency }})</ng-container></dd>
-                <dt>Change back to you</dt>
-                <dd>{{ toNumber(sim.changeAmount) | number }} sat<ng-container *ngIf="x.fiat as f"> ({{ satsToFiat(f, toNumber(sim.changeAmount)) | fiatCurrency:'1.2-2':f.currency }})</ng-container></dd>
-                <dt>Size</dt>
-                <dd>{{ sim.vsize | number }} vB</dd>
-                <ng-container *ngIf="resolvedFundingCoin() as coin">
-                  <dt>Paid from</dt>
-                  <dd>
-                    <span class="mint-id" data-testid="paid-from-outpoint" [title]="coin.txid + ':' + coin.vout">{{ coin.txid | shortenString:16 }}:{{ coin.vout }}</span>
-                    ({{ coin.value | number }} sat)
-                    <button type="button" class="btn btn-link p-0 align-baseline ms-1" data-testid="coin-list-toggle" (click)="toggleCoinList()">{{ coinListOpen() ? 'Hide coins' : 'Change' }}</button>
-                  </dd>
-                </ng-container>
-              </dl>
+              <!-- One grid for every row: label, sats, fiat, vB, the numbers right-aligned. -->
+              <div class="mint-ledger">
+                <div class="mint-ledger-row" data-testid="mint-fee-row">
+                  <span>Network fee</span><span class="mint-num">{{ toNumber(sim.finalTransactionFee) | number }} sat</span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, toNumber(sim.finalTransactionFee)) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span class="mint-num mint-muted">{{ sim.vsize | number }} vB</span>
+                </div>
+                <div class="mint-ledger-row">
+                  <span title="the sats your cat lives on">Postage</span><span class="mint-num">{{ toNumber(sim.amountToRecipient) | number }} sat</span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, toNumber(sim.amountToRecipient)) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span></span>
+                </div>
+                <div class="mint-ledger-row">
+                  <span title="comes back to your payment address">Change</span><span class="mint-num">{{ toNumber(sim.changeAmount) | number }} sat</span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, toNumber(sim.changeAmount)) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span></span>
+                </div>
+              </div>
+              <p class="mt-2 mb-0" *ngIf="resolvedFundingCoin() as coin">
+                <span class="mint-muted">Paid from</span>&ngsp;
+                <span class="mint-id" data-testid="paid-from-outpoint" [title]="coin.txid + ':' + coin.vout">{{ coin.txid | shortenString:16 }}:{{ coin.vout }}</span>
+                ({{ coin.value | number }} sat)
+                <button type="button" class="btn btn-link p-0 align-baseline ms-1" data-testid="coin-list-toggle" (click)="toggleCoinList()">{{ coinListOpen() ? 'Hide coins' : 'Change' }}</button>
+              </p>
             </details>
           </ng-container>
 

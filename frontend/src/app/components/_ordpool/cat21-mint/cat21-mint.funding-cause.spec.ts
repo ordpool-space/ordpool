@@ -371,10 +371,10 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       component.onFeeRateInput('1.5');
       await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'ready' && component.verdictFeeRate() === 1.5);
 
-      const details = q('[data-testid="mint-cost-details"]');
-      const rows = Array.from(details?.querySelectorAll('dt') ?? []);
-      const feeRow = rows.find((dt) => textOf(dt) === 'Network fee');
-      const shownFee = Number(textOf(feeRow?.nextElementSibling ?? null).replace(/ sat.*$/, '').replace(/,/g, ''));
+      // The Network fee row of the Details grid: label, sats, fiat, vB.
+      const feeCells = Array.from(q('[data-testid="mint-fee-row"]')?.children ?? []).map((c) => textOf(c));
+      expect(feeCells[0]).toBe('Network fee');
+      const shownFee = Number(feeCells[1].replace(/ sat$/, '').replace(/,/g, ''));
       expect(shownFee).toBeGreaterThan(0);
 
       mintButton().click();
