@@ -179,6 +179,8 @@ export class FakeNetwork {
    * `sendrawtransaction RPC error: {"code":-26,"message":"..."}`).
    */
   broadcastReject: string | null = null;
+  /** When set, electrs answers the UTXO read of every address with this status (a failed coin read). */
+  utxoReadStatus: number | null = null;
 
   install(): void {
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
@@ -204,6 +206,7 @@ export class FakeNetwork {
     }
     const utxoMatch = url.match(/^http:\/\/electrs\.test\/api\/address\/([^/]+)\/utxo$/);
     if (utxoMatch) {
+      if (this.utxoReadStatus !== null) { return fail(this.utxoReadStatus, 'electrs unavailable'); }
       return json(this.utxosByAddress.get(utxoMatch[1]) ?? []);
     }
     const catMatch = url.match(/^http:\/\/cat21-ord\.test\/inscription\/(.+)$/);

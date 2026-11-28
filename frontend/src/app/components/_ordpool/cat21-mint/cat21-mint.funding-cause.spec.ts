@@ -90,9 +90,10 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
    * funding panel past scanning. `scanPort` replaces the orchestrator's
    * funding port for the unnamed-assets cases.
    */
-  async function boot(wallet: WalletInfo, coin: TxnOutput, scan: CoinScan | null, scanPort?: ContentScanPort, catNumbers?: ReadonlyMap<string, number>): Promise<void> {
+  async function boot(wallet: WalletInfo, coin: TxnOutput, scan: CoinScan | null, scanPort?: ContentScanPort, catNumbers?: ReadonlyMap<string, number>, utxoReadStatus?: number): Promise<void> {
     net = new FakeNetwork();
     net.utxosByAddress.set(wallet.paymentAddress, [coin]);
+    if (utxoReadStatus !== undefined) { net.utxoReadStatus = utxoReadStatus; }
     if (scan) { net.scans.set(outpointOf(coin), scan); }
     catNumbers?.forEach((number, id) => net.catNumbers.set(id, number));
     net.install();
@@ -111,7 +112,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
     });
     fixture = TestBed.createComponent(Cat21MintComponent);
     component = fixture.componentInstance;
-    await settle(() => fixture.detectChanges(), () => component.fundingCta().kind !== 'scanning' && !component.utxoLoading());
+    await settle(() => fixture.detectChanges(), () => (component.fundingCta().kind !== 'scanning' && !component.utxoLoading()) || component.utxoError() !== '');
     // The coin cards render once the list is open ("Change" in Details); the
     // row assertions below read them, so a null here is never a closed list.
     component.openCoinList();
@@ -304,6 +305,21 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       expect(textOf(q('[data-testid="mint-success"]'))).toContain('Your CAT-21 transaction has now been submitted to the mempool.');
     });
   });
+  // A coin read that fails is not a transaction that failed: the line says the
+  // coins could not be loaded and never that something "was not sent", which the
+  // SDK's broadcast sentences say (their wording is for a send, not a read).
+  describe('a coin read that fails', () => {
+    it('says the coins could not be loaded, not that a transaction was not sent', async () => {
+      await boot(separateAddressWallet(), electrsUtxo('f', COVERING_SCANNED), cleanOutputFixture(), undefined, undefined, 503);
+
+      const line = textOf(q('[data-testid="utxo-error"]'));
+      expect(line).toContain('Failed to load UTXOs');
+      expect(line).not.toContain('not sent');
+      expect(line).not.toContain('not have been sent');
+      expect(q('[data-testid="mint-error"]')).toBeNull();
+    });
+  });
+
   // A refused broadcast says what to do, never the node's raw text (HQ
   // FORM-CONCEPT.md: an error is one plain line above the button).
   describe('a refused broadcast', () => {

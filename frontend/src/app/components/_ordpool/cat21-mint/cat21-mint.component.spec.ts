@@ -354,7 +354,7 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
     it('C1: error before mint attempt → utxoError populated', async () => {
       await connect();
       emit({ state: 'error', errorMessage: 'utxo fetch failed', ...txFailureFields('utxo fetch failed') });
-      expect(component.utxoError()).toBe(txFailureFields('utxo fetch failed').userMessage);
+      expect(component.utxoError()).toBe('utxo fetch failed');
       expect(component.mintCat21Error()).toBe('');
     });
 

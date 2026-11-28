@@ -416,13 +416,16 @@ export class Cat21MintComponent implements OnInit {
   // shaped to match the template bindings so the HTML stays unchanged.
   private state = computed(() => this.snap().state);
   readonly utxoLoading = computed(() => this.state() === 'loading-utxos');
-  // A failure shows the SDK's `userMessage`, one plain sentence with what to
-  // do; the raw `errorMessage` (a node's reject text) stays for agents and logs.
+  // A coin read that fails shows its own text ("Failed to load UTXOs: …"). The
+  // SDK's `userMessage` is a sentence about a transaction that was not sent,
+  // which a failed read is not.
   readonly utxoError = computed(() =>
     this.state() === 'error' && !this.snap().successTxId && !this.isMintingFlow()
-      ? this.snap().userMessage ?? ''
+      ? this.snap().errorMessage ?? ''
       : '',
   );
+  // A failed mint shows the SDK's `userMessage`, one plain sentence with what
+  // to do; the raw `errorMessage` (a node's reject text) stays for agents and logs.
   readonly mintCat21Loading = computed(() => this.state() === 'minting');
   readonly mintCat21Success = computed(() => {
     const txId = this.snap().successTxId;
