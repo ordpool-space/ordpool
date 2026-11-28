@@ -1221,6 +1221,26 @@ describe('InscribeMintComponent', () => {
       expect(lastBatch().inscriptions.length).toBe(1);
     });
 
+    it('350 KB is the cap for all files together: a file that would push the batch over it is skipped', async () => {
+      component.toggleBatchMode(true);
+      await (component as any).addBatchFiles([pngFile(200_000, 'a.png'), pngFile(150_000, 'b.png'), pngFile(1, 'c.png')]);
+      expect(component.batchFiles.map((f) => f.name)).toEqual(['a.png', 'b.png']);
+      expect(component.batchTotalBytes).toBe(350_000);
+      expect(component.batchError).toContain('Skipped c.png');
+      expect(component.batchError).toContain('350 KB');
+      expect(lastBatch().inscriptions.length).toBe(2);
+    });
+
+    it('inscribeBatch refuses a batch over 350 KB in total and does not mint', async () => {
+      component.toggleBatchMode(true);
+      await (component as any).addBatchFiles([pngFile(200_000, 'a.png')]);
+      // A batch assembled past the add-time check (two entries of 200 KB).
+      component.batchFiles = [...component.batchFiles, { ...component.batchFiles[0], name: 'b.png' }];
+      component.inscribe(wallet());
+      expect(component.mintGateError).toContain('350 KB');
+      expect(mintSpy).not.toHaveBeenCalled();
+    });
+
     it('removeBatchFile and clearBatch shrink / empty the batch', async () => {
       component.toggleBatchMode(true);
       await (component as any).addBatchFiles([pngFile(8, 'a.png'), pngFile(8, 'b.png')]);

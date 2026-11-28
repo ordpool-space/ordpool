@@ -109,7 +109,7 @@
                (drop)="onBatchDrop($event)">
           <input type="file" class="dropzone-input" multiple data-testid="inscribe-batch-input" (change)="onBatchPick($event)">
           <div class="fs-5">Drag files here, or <span class="link-like">click to choose</span></div>
-          <div class="text-muted small mt-2">All files are inscribed together in one transaction, one inscription per file. Together they must fit into one standard Bitcoin transaction; a single file can be at most {{ 350000 / 1000 }} KB.</div>
+          <div class="text-muted small mt-2">All files are inscribed together in one transaction, one inscription per file. All files together may be at most {{ 350000 / 1000 }} KB.</div>
         </label>
 
         <div class="feedback-error p-2 mt-2" role="alert" *ngIf="batchError" data-testid="inscribe-batch-error">{{ batchError }}</div>

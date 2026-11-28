@@ -49,7 +49,8 @@ interface BatchEntry extends PickedFile {
 }
 
 /**
- * On-chain body-size ceiling for a single inscription. Matches the SDK
+ * On-chain body-size ceiling for a single inscription, and for all files of a
+ * batch together (one reveal carries them all). Matches the SDK
  * gate's DEFAULT_MAX_CONTENT_BYTES, which keeps the reveal under standard
  * relay. Enforced client-side here for instant feedback; the gate is
  * still the hard backstop.
@@ -842,8 +843,9 @@ export class InscribeMintComponent implements OnInit {
           this.batchError = `Skipped ${file.name}: JavaScript files can’t be inscribed here.`;
           continue;
         }
-        if (bytes.length > MAX_CONTENT_BYTES) {
-          this.batchError = `Skipped ${file.name}: over the ${MAX_CONTENT_BYTES / 1000} KB per-inscription cap.`;
+        // The cap holds for all files together: a batch is one reveal.
+        if (this.batchTotalBytes + bytes.length > MAX_CONTENT_BYTES) {
+          this.batchError = `Skipped ${file.name}: all files together may be at most ${MAX_CONTENT_BYTES / 1000} KB.`;
           continue;
         }
         this.batchFiles = [...this.batchFiles, { name: file.name, bytes, contentType, sizeBytes: bytes.length, title: '', destination: '' }];
@@ -1914,6 +1916,11 @@ export class InscribeMintComponent implements OnInit {
     this.mintAttempted = true;
     this.fundingReconfirm.set(null);
     if (!this.batchFiles.length) { return; }
+    if (this.batchTotalBytes > MAX_CONTENT_BYTES) {
+      this.mintGateError = `This batch is ${Math.ceil(this.batchTotalBytes / 1000)} KB; all files together may be at most ${MAX_CONTENT_BYTES / 1000} KB. Remove a file.`;
+      this.cd.detectChanges();
+      return;
+    }
     for (const f of this.batchFiles) {
       const gate = validateInscribeOperation({
         config: {
