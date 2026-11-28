@@ -23,9 +23,11 @@ import { StateService } from '../../../services/state.service';
 import {
   CoinScan, electrsUtxo, FakeNetwork, inputOutpoint, installLeatherSigner, oneAddressWallet, outpointOf, sdkProviders,
   separateAddressLeatherWallet, separateAddressWallet, settle, textOf,
+  shortId,
 } from '../funding-panel.spec-harness';
 import { Cat21MintComponent } from './cat21-mint.component';
 import { FundingAssetListComponent } from '../funding-asset-list/funding-asset-list.component';
+import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
 
 /** mempool's router-prefix pipe; identity here, the funding panel only reads the link target. */
 @Pipe({ name: 'relativeUrl' })
@@ -38,19 +40,23 @@ const INSCRIPTION_ID = 'c'.repeat(64) + 'i0';
 /** The three warning texts, as a reader sees them. */
 const NAMED_ASSETS_TEXT =
   'We found funds, but every coin big enough to cover the fee also carries an asset ' +
-  '(an inscription, rune, rare sat, or cat). Minting with one would send that asset to the ' +
-  "miner as fee, so we won't auto-select it. The best fit carries: " +
-  `Inscription: ${INSCRIPTION_ID} ` +
+  '(an inscription, rune, rare sat, or cat). Minting with one takes that asset off the coin: ' +
+  'depending on where it sits in the coin, it goes to whoever this transaction pays, back to you as change, or to the miners. ' +
+  "So we won't auto-select it. The best fit carries: " +
+  `Inscription: ${shortId(INSCRIPTION_ID)} ` +
   "Open Choose a different funding source below and pick a coin yourself if you're sure it is safe to spend. 😼";
 const UNNAMED_ASSETS_TEXT =
   'We found funds, but a coin that covers the fee carries something the scan could not ' +
-  "identify. Minting with it could send that to the miner as fee, so we won't auto-select it. " +
+  "identify. Minting with it takes that off the coin: " +
+  'depending on where it sits in the coin, it goes to whoever this transaction pays, back to you as change, or to the miners. ' +
+  "So we won't auto-select it. " +
   "Open Choose a different funding source below and pick a coin yourself if you're sure it is safe to spend. 😼";
 const UNKNOWN_CONTENT_TEXT =
   "We found funds, but we couldn't check what the coins big enough to cover the fee are " +
   'carrying, because the scan got no answer. An unchecked coin can hold an inscription, rune, ' +
-  'rare sat, or cat, and minting with it would send that to the miner as fee, so we won\'t ' +
-  'auto-select it. Retry scan, or open Choose a different funding source ' +
+  'rare sat, or cat, and minting with it takes that off the coin: ' +
+  'depending on where it sits in the coin, it goes to whoever this transaction pays, back to you as change, or to the miners. ' +
+  "So we won't auto-select it. Retry scan, or open Choose a different funding source " +
   "below and pick a coin yourself if you're sure it is safe to spend. 😼";
 
 /**
@@ -90,7 +96,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
     catNumbers?.forEach((number, id) => net.catNumbers.set(id, number));
     net.install();
     TestBed.configureTestingModule({
-      declarations: [Cat21MintComponent, FundingAssetListComponent],
+      declarations: [Cat21MintComponent, FundingAssetListComponent, ShortenStringPipe],
       imports: [CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
       schemas: [NO_ERRORS_SCHEMA],
       providers: [
@@ -136,7 +142,8 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
     });
 
     it('justifies the block: the warning names what the coin carries', () => {
-      expect(textOf(q('[data-testid="funding-warning-assets"]'))).toBe(`Inscription: ${INSCRIPTION_ID}`);
+      expect(textOf(q('[data-testid="funding-warning-assets"]'))).toBe(`Inscription: ${shortId(INSCRIPTION_ID)}`);
+      expect(q('[data-testid="funding-warning-assets"] a')?.getAttribute('title')).toBe(INSCRIPTION_ID);
     });
 
     // The one-address branch of the notice (audit F3). "Use anyway" resolves the
@@ -154,7 +161,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       );
       expect(textOf(notice)).not.toContain('separate payment address');
       expect(q('[data-testid="funding-notice-separate-address"]')).toBeNull();
-      expect(textOf(notice?.querySelector('[data-testid="funding-asset-inscriptions"]') ?? null)).toBe(`Inscription: ${INSCRIPTION_ID}`);
+      expect(textOf(notice?.querySelector('[data-testid="funding-asset-inscriptions"]') ?? null)).toBe(`Inscription: ${shortId(INSCRIPTION_ID)}`);
     });
 
     it('does not mark the blocked coin as recommended, nor price it as the total', () => {
@@ -262,7 +269,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
         'Your wallet keeps a separate payment address, so this is usually safe, but you should know what the coin holds before you mint:',
       );
       expect(q('[data-testid="funding-notice-one-address"]')).toBeNull();
-      expect(textOf(q('[data-testid="funding-asset-notice"] [data-testid="funding-asset-inscriptions"]'))).toBe(`Inscription: ${INSCRIPTION_ID}`);
+      expect(textOf(q('[data-testid="funding-asset-notice"] [data-testid="funding-asset-inscriptions"]'))).toBe(`Inscription: ${shortId(INSCRIPTION_ID)}`);
     });
   });
 
@@ -275,7 +282,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       const coin = electrsUtxo('f', COVERING_SCANNED);
       await boot(separateAddressLeatherWallet(), coin, inscribedOutputFixture(INSCRIPTION_ID));
       expect(component.fundingCta().kind).toBe('notice');
-      expect(textOf(q('.alert.alert-warning'))).toContain(`Inscription: ${INSCRIPTION_ID}`);
+      expect(textOf(q('.alert.alert-warning'))).toContain(`Inscription: ${shortId(INSCRIPTION_ID)}`);
 
       mintButton().click();
       await settle(() => fixture.detectChanges(), () => net.broadcasts.length > 0 || component.mintCat21Error() !== '');

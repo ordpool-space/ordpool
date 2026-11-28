@@ -486,8 +486,10 @@ test('cat21 mint round-trip on regtest via the Angular /cat21-mint page + Xverse
  * UTXO at or under `AUTO_SCAN_MAX_VALUE_SAT` (50_000 sat). When the
  * response contains inscriptions, runes, or cats, the orchestrator
  * marks the row's bucket as `assets` and the cat21-mint UI renders
- * a red `⚠ asset found` badge plus a "Use anyway" override button —
- * which sends the asset to the miner as fee if the user picks it.
+ * a red `⚠ asset found` badge plus a "Use anyway" override button, which
+ * takes the asset off the coin if the user picks it: depending on where it
+ * sits in the coin, to whoever the transaction pays, back as change, or to
+ * the miners.
  *
  * On regtest the real ord upstreams don't know about our UTXOs, so we
  * can't naturally reproduce a cat-bearing funding source. Instead we

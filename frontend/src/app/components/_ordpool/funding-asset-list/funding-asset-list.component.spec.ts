@@ -6,6 +6,7 @@ import { UtxoAssetDetail } from 'ordpool-sdk';
 
 import { RuneEtchingResolverService } from '../rune-etching-resolver.service';
 import { FundingAssetListComponent, cat21CatUrl, cat21SatUrl, numberedCats } from './funding-asset-list.component';
+import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
 
 /** mempool's router-prefix pipe; identity here, the list only reads the link target. */
 @Pipe({ name: 'relativeUrl', standalone: false })
@@ -41,7 +42,7 @@ describe('FundingAssetListComponent', () => {
 
   beforeEach(() => {
     TestBed.configureTestingModule({
-      declarations: [FundingAssetListComponent, RelativeUrlStubPipe],
+      declarations: [FundingAssetListComponent, RelativeUrlStubPipe, ShortenStringPipe],
       imports: [CommonModule, RouterModule.forRoot([])],
       providers: [{
         provide: RuneEtchingResolverService,
@@ -54,8 +55,10 @@ describe('FundingAssetListComponent', () => {
   it('links an inscription to the transaction that created it', () => {
     const root = render({ inscriptionIds: [INSCRIPTION], runeNames: [], catIds: [], rareSat: null });
     expect(links(item(root, 'funding-asset-inscriptions'))).toEqual([
-      { text: INSCRIPTION, href: '/tx/' + 'a'.repeat(64), target: '_blank', rel: 'noopener' },
+      { text: `${INSCRIPTION.slice(0, 8)}...${INSCRIPTION.slice(-8)}`, href: '/tx/' + 'a'.repeat(64), target: '_blank', rel: 'noopener' },
     ]);
+    // Shortened in the middle, the full id one hover away (FAMILY_UX).
+    expect(item(root, 'funding-asset-inscriptions')?.querySelector('a')?.getAttribute('title')).toBe(INSCRIPTION);
   });
 
   it('links a rune to its etching once resolved, and leaves a reserved or unresolved rune as plain text', () => {

@@ -68,6 +68,7 @@ import { bitcoinNetwork, cat21Config } from '@app/services/ordinals/sdk-tokens';
 import { Cat21MintComponent, ViableSimulation } from './cat21-mint.component';
 import { SeoService } from '../../../services/seo.service';
 import { StateService } from '../../../services/state.service';
+import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
 
 // -------------------------------------------------------------------------
 // Real keys, so the real simulator and funding policy accept the wallet.
@@ -243,7 +244,7 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
     cat21 = new Cat21ServiceStub();
     cat21Api = new Cat21ApiServiceStub();
     await TestBed.configureTestingModule({
-      declarations: [Cat21MintComponent],
+      declarations: [Cat21MintComponent, ShortenStringPipe],
       providers: [
         { provide: Cat21Service, useValue: cat21 },
         { provide: bitcoinNetwork, useValue: 'mainnet' },
@@ -1286,7 +1287,7 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     stateSvc = new StateServiceStub();
     cat21 = new Cat21ServiceStub();
     await TestBed.configureTestingModule({
-      declarations: [Cat21MintComponent],
+      declarations: [Cat21MintComponent, ShortenStringPipe],
       imports: [CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
       schemas: [NO_ERRORS_SCHEMA],
       providers: [

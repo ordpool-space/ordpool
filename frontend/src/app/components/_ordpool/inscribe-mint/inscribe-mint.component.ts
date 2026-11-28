@@ -5,6 +5,7 @@ import { BehaviorSubject, combineLatest, debounceTime, filter, firstValueFrom, i
 
 import { detectMimeType } from 'ordpool-parser';
 import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, ORD_TAGS, OrdEnvelopeField, SMALL_UTXO_WARNING_THRESHOLD_SAT, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContent, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, encodeInscriptionId, encodeInscriptionProperties, esploraInscribeTransport, findRareSatsInOutputs, getDummyKeypair, getMinimumUtxoSize, addressVerificationChunks, CandidateFeeRow, CandidateFeeState, classifyCandidateFee, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, prepareInscribeFundingInput, runeNamesFromContent, SatPickerRow, simulateInscribeFees, singleAddressCaveat, toScureNetwork, usesSingleAddress, validateInscribeOperation } from 'ordpool-sdk';
+import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 
 import { environment } from '../../../../environments/environment';
@@ -522,7 +523,7 @@ export class InscribeMintComponent implements OnInit {
    * is cleared by the UTXO re-read the refusal starts, while the reader still
    * needs to see why the panel changed.
    */
-  readonly fundingReconfirm = signal<string | null>(null);
+  readonly fundingReconfirm = signal<FundingReconfirmNotice | null>(null);
 
   form = new FormGroup({
     // Nullable on purpose: the fee input is a text field (see feeRateDisplay /
@@ -1768,7 +1769,7 @@ export class InscribeMintComponent implements OnInit {
       case 'clean':
         return 'We checked this UTXO against ord and cat21-ord. No inscriptions, runes, or cats. Safe to use as a mint input.';
       case 'assets':
-        return 'This UTXO holds at least one inscription, rune, or CAT-21 cat. Spending it as a mint input would send the asset away to the miner as fee. Use "Use anyway" only if you really mean to.';
+        return 'This UTXO holds at least one inscription, rune, or CAT-21 cat. Spending it for the inscription takes the asset off the coin: depending on where it sits in the coin, it goes to whoever this transaction pays, back to you as change, or to the miners. Use "Use anyway" only if you really mean to.';
       case 'unscanned':
         return `Above the auto-scan threshold (${AUTO_SCAN_MAX_VALUE_SAT.toLocaleString()} sat) and very likely a plain payment. Click "Scan" to verify against ord and cat21-ord.`;
       case 'scanning':
@@ -1965,7 +1966,7 @@ export class InscribeMintComponent implements OnInit {
       this.revealResendError.set(null);
     }
     if (isFundingSelectionChangedError(err)) {
-      this.fundingReconfirm.set(err.message);
+      this.fundingReconfirm.set(fundingReconfirmNotice(err.message, err.droppedSelection));
       this.orchestrator.setSelectedUtxo(null);
       void this.orchestrator.refreshUtxos();
     }

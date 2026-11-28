@@ -19,11 +19,12 @@ import { cleanOutputFixture, inscribedOutputFixture, recommendedFeesFixture, Txn
 import { SeoService } from '../../../services/seo.service';
 import { StateService } from '../../../services/state.service';
 import {
-  electrsUtxo, FakeNetwork, inputOutpoint, installLeatherSigner, outpointOf, sdkProviders,
-  separateAddressLeatherWallet, settle, textOf,
+  electrsUtxo, FakeNetwork, inputOutpoint, installLeatherSigner, namedOutpoint, outpointOf, sdkProviders,
+  separateAddressLeatherWallet, settle, shortOutpointOf, textOf,
 } from '../funding-panel.spec-harness';
 import { Cat21MintComponent } from './cat21-mint.component';
 import { FundingAssetListComponent } from '../funding-asset-list/funding-asset-list.component';
+import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
 
 /** mempool's router-prefix pipe; identity here, the funding panel only reads the link target. */
 @Pipe({ name: 'relativeUrl' })
@@ -63,7 +64,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
     for (const c of coins) { net.scans.set(outpointOf(c), cleanOutputFixture()); }
     net.install();
     TestBed.configureTestingModule({
-      declarations: [Cat21MintComponent, FundingAssetListComponent],
+      declarations: [Cat21MintComponent, FundingAssetListComponent, ShortenStringPipe],
       imports: [CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
       schemas: [NO_ERRORS_SCHEMA],
       providers: [
@@ -92,9 +93,15 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
     return b;
   };
 
-  /** The picker row of `coin`, found by the outpoint it prints. */
+  /** The outpoint a picker row names (shortened, the full value in its title). */
+  const rowOutpoint = (el: HTMLElement): string | null => {
+    const named = el.querySelector('[data-testid="utxo-row-outpoint"]');
+    return named ? namedOutpoint(named) : null;
+  };
+
+  /** The picker row of `coin`, found by the outpoint it names. */
   function row(coin: TxnOutput): HTMLElement {
-    const found = all('.shape-border').find((el) => textOf(el).includes(`UTXO ${outpointOf(coin)}`));
+    const found = all('.shape-border').find((el) => rowOutpoint(el) === outpointOf(coin));
     if (!found) { throw new Error(`no picker row for ${outpointOf(coin)}`); }
     return found;
   }
@@ -117,10 +124,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
 
   /** The rows carrying the "you picked this coin" badge, by outpoint. */
   const pickedRows = (): string[] =>
-    all('.shape-border').filter((el) => el.querySelector('[data-testid="utxo-picked"]')).map((el) => {
-      const m = textOf(el).match(/UTXO ([0-9a-f]{64}:\d+)/);
-      return m ? m[1] : '?';
-    });
+    all('.shape-border').filter((el) => el.querySelector('[data-testid="utxo-picked"]')).map((el) => rowOutpoint(el) ?? '?');
 
   describe('a pick the SDK still spends', () => {
     beforeEach(async () => {
@@ -151,15 +155,15 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       const notice = q('[data-testid="funding-dropped-selection"]');
       expect(notice?.getAttribute('data-reason')).toBe('gone');
       expect(textOf(notice)).toBe(
-        `The coin you picked, ${outpointOf(small)}, is no longer available. Pick another coin under Choose a different funding source. ` +
-        `Until you do, the mint spends ${outpointOf(large)} (40,000 sat).`,
+        `The coin you picked, ${shortOutpointOf(small)}, is no longer available. Pick another coin under Choose a different funding source. ` +
+        `Until you do, the mint spends ${shortOutpointOf(large)} (40,000 sat).`,
       );
     });
 
     it('justifies the notice with the SDK\'s own record of the drop', () => {
       expect(component.droppedSelection()).toEqual({ txid: small.txid, vout: small.vout, reason: 'gone' });
-      expect(textOf(q('[data-testid="funding-dropped-outpoint"]'))).toBe(outpointOf(small));
-      expect(textOf(q('[data-testid="funding-resolved-outpoint"]'))).toBe(outpointOf(large));
+      expect(namedOutpoint(q('[data-testid=\"funding-dropped-outpoint\"]'))).toBe(outpointOf(small));
+      expect(namedOutpoint(q('[data-testid=\"funding-resolved-outpoint\"]'))).toBe(outpointOf(large));
     });
 
     it('marks no row "you picked this coin"', () => {
@@ -178,7 +182,8 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
 
       expect(leather.requests).toEqual([]);
       expect(net.broadcasts).toEqual([]);
-      expect(textOf(q('[data-testid="cat21-mint-funding-reconfirm"]'))).toContain(`The selected funding UTXO ${outpointOf(small)} is no longer available.`);
+      expect(textOf(q('[data-testid="cat21-mint-funding-reconfirm"]'))).toContain(`The selected funding UTXO ${shortOutpointOf(small)} is no longer available.`);
+      expect(namedOutpoint(q('[data-testid="cat21-mint-funding-reconfirm"] [data-testid="funding-reconfirm-outpoint"]'))).toBe(outpointOf(small));
       expect(resolvedOutpoint()).toBe(outpointOf(large));
 
       mintButton().click();
@@ -194,7 +199,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
   // recommendation and allows any override).
   describe('a wallet with more covering coins than a short list holds', () => {
     const many = Array.from({ length: 12 }, (_, i) => electrsUtxo(i.toString(16), 3_000 + i * 1_000));
-    const shownOutpoints = (): string[] => all('.shape-border').map((el) => (textOf(el).match(/UTXO ([0-9a-f]{64}:\d+)/) ?? [])[1]);
+    const shownOutpoints = (): (string | null)[] => all('.shape-border').map(rowOutpoint);
 
     beforeEach(async () => { await boot(many); });
 
@@ -228,9 +233,9 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       const notice = q('[data-testid="funding-dropped-selection"]');
       expect(notice?.getAttribute('data-reason')).toBe('contents-changed');
       expect(textOf(notice)).toBe(
-        `The coin you picked, ${outpointOf(small)}, now carries something that was not shown when you picked it. ` +
+        `The coin you picked, ${shortOutpointOf(small)}, now carries something that was not shown when you picked it. ` +
         'Look at what it carries and pick a coin again under Choose a different funding source. ' +
-        `Until you do, the mint spends ${outpointOf(large)} (40,000 sat).`,
+        `Until you do, the mint spends ${shortOutpointOf(large)} (40,000 sat).`,
       );
     });
 
@@ -240,7 +245,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       expect(leather.requests).toEqual([]);
       expect(net.broadcasts).toEqual([]);
       expect(textOf(q('[data-testid="cat21-mint-funding-reconfirm"]'))).toContain(
-        `The selected funding UTXO ${outpointOf(small)} now carries assets that were not shown when it was selected.`,
+        `The selected funding UTXO ${shortOutpointOf(small)} now carries assets that were not shown when it was selected.`,
       );
       expect(resolvedOutpoint()).toBe(outpointOf(large));
 
@@ -257,7 +262,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
   describe('a pinned coin whose failed scan is retried from its row', () => {
     /** The labelled button on coin's row, or undefined while the row is not rendered (the picker hides during a UTXO re-read). */
     const rowButton = (coin: TxnOutput, label: string): HTMLButtonElement | undefined => {
-      const el = all('.shape-border').find((r) => textOf(r).includes(`UTXO ${outpointOf(coin)}`));
+      const el = all('.shape-border').find((r) => rowOutpoint(r) === outpointOf(coin));
       return el ? Array.from(el.querySelectorAll('button')).find((b) => textOf(b) === label) : undefined;
     };
 
@@ -279,7 +284,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
 
     it('drops the pin as contents-changed and names it', () => {
       expect(q('[data-testid="funding-dropped-selection"]')?.getAttribute('data-reason')).toBe('contents-changed');
-      expect(textOf(q('[data-testid="funding-dropped-outpoint"]'))).toBe(outpointOf(small));
+      expect(namedOutpoint(q('[data-testid=\"funding-dropped-outpoint\"]'))).toBe(outpointOf(small));
       expect(pickedRows()).toEqual([]);
     });
 
@@ -289,7 +294,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       expect(leather.requests).toEqual([]);
       expect(net.broadcasts).toEqual([]);
       expect(textOf(q('[data-testid="cat21-mint-funding-reconfirm"]'))).toContain(
-        `The selected funding UTXO ${outpointOf(small)} now carries assets that were not shown when it was selected.`,
+        `The selected funding UTXO ${shortOutpointOf(small)} now carries assets that were not shown when it was selected.`,
       );
     });
   });
@@ -307,7 +312,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       TestBed.inject(UtxoContentScanner).reset();
       component.retryFundingScan();
       await settle(() => fixture.detectChanges(), () =>
-        all('.shape-border').some((r) => textOf(r).includes(`UTXO ${outpointOf(small)}`) && textOf(r).includes('Retry scan')));
+        all('.shape-border').some((r) => rowOutpoint(r) === outpointOf(small) && textOf(r).includes('Retry scan')));
       await pick(small);
       expect(pickedRows()).toEqual([outpointOf(small)]);
       net.scans.set(outpointOf(small), inscribedOutputFixture());
@@ -321,7 +326,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       expect(leather.requests).toEqual([]);
       expect(net.broadcasts).toEqual([]);
       expect(textOf(q('[data-testid="cat21-mint-funding-reconfirm"]'))).toContain(
-        `The selected funding UTXO ${outpointOf(small)} now carries assets that were not shown when it was selected.`,
+        `The selected funding UTXO ${shortOutpointOf(small)} now carries assets that were not shown when it was selected.`,
       );
       expect(resolvedOutpoint()).not.toBe(outpointOf(small));
     });
@@ -345,9 +350,9 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       const notice = q('[data-testid="funding-dropped-selection"]');
       expect(notice?.getAttribute('data-reason')).toBe('below-requirement');
       expect(textOf(notice)).toBe(
-        `The coin you picked, ${outpointOf(small)}, no longer covers this mint at ${RAISED_RATE} sat/vB. ` +
+        `The coin you picked, ${shortOutpointOf(small)}, no longer covers this mint at ${RAISED_RATE} sat/vB. ` +
         'Lower the fee rate, or pick another coin under Choose a different funding source. ' +
-        `Until you do, the mint spends ${outpointOf(large)} (40,000 sat).`,
+        `Until you do, the mint spends ${shortOutpointOf(large)} (40,000 sat).`,
       );
     });
 
@@ -374,7 +379,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       expect(leather.requests).toEqual([]);
       expect(net.broadcasts).toEqual([]);
       expect(textOf(q('[data-testid="cat21-mint-funding-reconfirm"]'))).toContain(
-        `The selected funding UTXO ${outpointOf(small)} no longer covers this action at the current fee rate.`,
+        `The selected funding UTXO ${shortOutpointOf(small)} no longer covers this action at the current fee rate.`,
       );
       expect(resolvedOutpoint()).toBe(outpointOf(large));
 

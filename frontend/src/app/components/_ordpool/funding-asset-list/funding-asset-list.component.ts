@@ -63,7 +63,7 @@ export function numberedCats(content: { catIds: readonly string[]; cats?: readon
     <ul class="m-0 mt-1" data-testid="funding-asset-list">
       <li *ngIf="assets().inscriptionIds.length" data-testid="funding-asset-inscriptions">
         Inscription{{ assets().inscriptionIds.length === 1 ? '' : 's' }}:
-        <ng-container *ngFor="let id of assets().inscriptionIds; let last = last"><a [routerLink]="['/tx/' | relativeUrl, txidOf(id)]" target="_blank" rel="noopener">{{ id }}</a><ng-container *ngIf="!last">, </ng-container></ng-container>
+        <ng-container *ngFor="let id of assets().inscriptionIds; let last = last"><a [routerLink]="['/tx/' | relativeUrl, txidOf(id)]" target="_blank" rel="noopener" [title]="id">{{ id | shortenString:16 }}</a><ng-container *ngIf="!last">, </ng-container></ng-container>
       </li>
       <li *ngIf="assets().runeNames.length" data-testid="funding-asset-runes">
         Rune{{ assets().runeNames.length === 1 ? '' : 's' }}:

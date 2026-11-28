@@ -64,6 +64,7 @@ import { RelativeUrlPipe } from '@app/shared/pipes/relative-url/relative-url.pip
 import { SafeResourceUrlPipe } from '../safe-url.pipe';
 import { SeoService } from '../../../services/seo.service';
 import { StateService } from '../../../services/state.service';
+import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
 
 // Real keys, so the real gate, simulator and taproot derivation accept them.
 const PAYMENT_PRIV = new Uint8Array(32).fill(1);
@@ -201,7 +202,7 @@ describe('InscribeMintComponent', () => {
     const seo = { setTitle: jest.fn(), setDescription: jest.fn() };
 
     await TestBed.configureTestingModule({
-      declarations: [InscribeMintComponent, RelativeUrlPipe],
+      declarations: [InscribeMintComponent, RelativeUrlPipe, ShortenStringPipe],
       imports: [SafeResourceUrlPipe],
       providers: [
         { provide: Cat21Service, useValue: cat21 },
@@ -1433,8 +1434,11 @@ describe('InscribeMintComponent', () => {
     it('keeps the signed reveal and shows the commit it belongs to, with a resend button', () => {
       expect(component.revealPending()).toBe(pending);
       expect(el('inscribe-reveal-pending')).not.toBeNull();
-      expect(el('inscribe-reveal-pending-commit')?.textContent?.trim()).toBe('c'.repeat(64));
-      expect(el('inscribe-reveal-pending-reveal')?.textContent?.trim()).toBe('e'.repeat(64));
+      // Shortened in the middle, the full txid one hover away (FAMILY_UX).
+      expect(el('inscribe-reveal-pending-commit')?.textContent?.trim()).toBe('cccccccc...cccccccc');
+      expect(el('inscribe-reveal-pending-commit')?.getAttribute('title')).toBe('c'.repeat(64));
+      expect(el('inscribe-reveal-pending-reveal')?.textContent?.trim()).toBe('eeeeeeee...eeeeeeee');
+      expect(el('inscribe-reveal-pending-reveal')?.getAttribute('title')).toBe('e'.repeat(64));
       expect(resendButton().disabled).toBe(false);
       expect(sendSpy).not.toHaveBeenCalled();
     });

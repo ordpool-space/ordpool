@@ -4,6 +4,7 @@ import { FormControl, FormGroup, Validators } from '@angular/forms';
 import { BehaviorSubject, catchError, combineLatest, filter, firstValueFrom, interval, map, of, shareReplay, take, tap } from 'rxjs';
 
 import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, CandidateFeeState, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, SMALL_UTXO_WARNING_THRESHOLD_SAT, TxnOutput, UtxoAssetDetail, UtxoContent, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, addressVerificationChunks, bucketOf, calculateRecommendedFundingSats, classifyCandidateFee, expertRequiredCause, isFundingSelectionChangedError, outpointKey, runeNamesFromContent, singleAddressCaveat, usesSingleAddress } from 'ordpool-sdk';
+import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 import { StateService } from '../../../services/state.service';
 import { SeoService } from '../../../services/seo.service';
@@ -306,7 +307,7 @@ export class Cat21MintComponent implements OnInit {
    * is cleared by the UTXO re-read the refusal starts, while the reader still
    * needs to see why the panel changed.
    */
-  readonly fundingReconfirm = signal<string | null>(null);
+  readonly fundingReconfirm = signal<FundingReconfirmNotice | null>(null);
 
   /**
    * The SINGLE value the CTA button state AND the funding notice both derive
@@ -623,7 +624,7 @@ export class Cat21MintComponent implements OnInit {
    */
   private onMintFailed(err: unknown): void {
     if (isFundingSelectionChangedError(err)) {
-      this.fundingReconfirm.set(err.message);
+      this.fundingReconfirm.set(fundingReconfirmNotice(err.message, err.droppedSelection));
       this.orchestrator.setSelectedUtxo(null);
       void this.orchestrator.refreshUtxos();
     }
@@ -673,7 +674,7 @@ export class Cat21MintComponent implements OnInit {
       case 'clean':
         return 'We checked this UTXO against ord and cat21-ord. No inscriptions, runes, or cats — safe to use as a mint input.';
       case 'assets':
-        return 'This UTXO holds at least one inscription, rune, or CAT-21 cat. Spending it as a mint input would send the asset away to the miner as fee. Use "Use anyway" only if you really mean to.';
+        return 'This UTXO holds at least one inscription, rune, or CAT-21 cat. Spending it for the mint takes the asset off the coin: depending on where it sits in the coin, it goes to whoever this transaction pays, back to you as change, or to the miners. Use "Use anyway" only if you really mean to.';
       case 'unscanned':
         return `Above the auto-scan threshold (${AUTO_SCAN_MAX_VALUE_SAT.toLocaleString()} sat) and very likely a plain payment. Click "Scan" to verify against ord and cat21-ord.`;
       case 'scanning':

@@ -135,6 +135,24 @@ export function electrsUtxo(byte: string, value: number): TxnOutput {
 
 export const outpointOf = (u: { txid: string; vout: number }): string => `${u.txid}:${u.vout}`;
 
+/**
+ * `id` as the `shortenString:16` pipe shows it: the first and last eight
+ * characters around `...` (FAMILY_UX, "A long identifier is shortened in the
+ * middle").
+ */
+export const shortId = (id: string): string => (id.length <= 16 ? id : `${id.slice(0, 8)}...${id.slice(-8)}`);
+
+/** An outpoint as the funding panel shows it: the txid shortened, the vout whole. */
+export const shortOutpointOf = (u: { txid: string; vout: number }): string => `${shortId(u.txid)}:${u.vout}`;
+
+/** The full outpoint an element names in its title, after checking it shows the short form. */
+export function namedOutpoint(el: Element | null): string {
+  const title = el?.getAttribute('title') ?? '';
+  const [txid, vout] = title.split(':');
+  expect(textOf(el)).toBe(shortOutpointOf({ txid, vout: Number(vout) }));
+  return title;
+}
+
 /** What the fake network answers for one coin's two `/output` reads. */
 export type CoinScan = OutputFixture | 'ord-unavailable';
 
