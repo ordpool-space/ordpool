@@ -601,6 +601,27 @@ describe('InscribeMintComponent', () => {
       expect(component.cfeeRate.hasError('max')).toBe(true);
     });
 
+    // Seam with the SDK gate and orchestrator: a fractional rate the node
+    // relays (Core v30.2 floor 0.1 sat/vB) reaches signing, one below the
+    // floor stops at the gate with its reason. Both run the real SDK code.
+    it('a fractional rate (1.5 sat/vB) passes the real gate and reaches signing', async () => {
+      await (component as any).handleFile(pngFile());
+      component.onFeeRateInput('1.5');
+      expect(component.cfeeRate.valid).toBe(true);
+      component.inscribe(wallet());
+      expect(component.mintGateError).toBe('');
+      expect(mintSpy).toHaveBeenCalled();
+      expect(orchestrator.getSnapshot().feeRate).toBe(1.5);
+    });
+
+    it('a rate below the relay floor (0.05 sat/vB) stops at the real gate, mint NOT called', async () => {
+      await (component as any).handleFile(pngFile());
+      component.onFeeRateInput('0.05');
+      component.inscribe(wallet());
+      expect(mintSpy).not.toHaveBeenCalled();
+      expect(component.mintGateError).toContain('fee-rate-below-min-relay');
+    });
+
     it('clicking a fee preset syncs the display to a dot string', () => {
       component.setFeeRate(1.71);
       expect(component.cfeeRate.value).toBe(1.71);
@@ -616,7 +637,7 @@ describe('InscribeMintComponent', () => {
     const INSCRIPTION_ON_COIN = 'e'.repeat(64) + 'i0';
     const carriesInscription: UtxoClassification = {
       verdict: 'has-assets',
-      assets: { inscriptionIds: [INSCRIPTION_ON_COIN], runeNames: [], catIds: [], rareSat: null },
+      assets: { inscriptionIds: [INSCRIPTION_ON_COIN], runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null },
     };
     const outpoint = (u: TxnOutput) => `${u.txid}:${u.vout}`;
 
@@ -725,8 +746,8 @@ describe('InscribeMintComponent', () => {
       const onPicked = 'b'.repeat(64) + 'i0';
       const small = coin('a', 60_000);
       const large = coin('b', 100_000);
-      verdicts.set(outpoint(small), { verdict: 'has-assets', assets: { inscriptionIds: [onRecommended], runeNames: [], catIds: [], rareSat: null } });
-      verdicts.set(outpoint(large), { verdict: 'has-assets', assets: { inscriptionIds: [onPicked], runeNames: [], catIds: [], rareSat: null } });
+      verdicts.set(outpoint(small), { verdict: 'has-assets', assets: { inscriptionIds: [onRecommended], runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null } });
+      verdicts.set(outpoint(large), { verdict: 'has-assets', assets: { inscriptionIds: [onPicked], runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null } });
       await fund(wallet(), [small, large]);
 
       const recommended = orchestrator.getSnapshot().fundingRecommendation.recommended;
