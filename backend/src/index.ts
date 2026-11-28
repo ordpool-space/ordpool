@@ -19,6 +19,7 @@ import elementsParser from './api/liquid/elements-parser';
 import databaseMigration from './api/database-migration';
 import { createElectrsProxyMiddleware } from './electrs-proxy-middleware';
 import { ordpoolCachePolicy } from './ordpool-cache-policy-middleware';
+import { createRecursionProxyMiddleware } from './recursion-proxy-middleware';
 import { createInscriptionAssetsProxyMiddleware } from './inscription-assets-proxy-middleware';
 import syncAssets from './sync-assets';
 import icons from './api/liquid/icons';
@@ -188,6 +189,9 @@ class Server {
       // HACK --- Ordpool: serve inscription-preview helper assets through the
       // backend so that iframes hosted at api.ordpool.space can resolve them.
       .use('/resources/inscription-assets', createInscriptionAssetsProxyMiddleware())
+      // HACK --- Ordpool: the recursion endpoints, answered from our ord
+      // instance without a redirect (see recursion-proxy-middleware.ts).
+      .use(createRecursionProxyMiddleware())
       .use(express.urlencoded({ extended: true, limit: '10mb' }))
       .use(express.text({ type: ['text/plain', 'application/base64'], limit: '10mb' }))
       .use(express.json({ limit: '10mb' }))
