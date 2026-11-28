@@ -14,7 +14,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { of } from 'rxjs';
 
-import { catOutputFixture, cleanOutputFixture, ContentScanPort, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo } from 'ordpool-sdk';
+import { catOutputFixture, cleanOutputFixture, ContentScanPort, describeTxFailure, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo } from 'ordpool-sdk';
 import { cat21CatUrl, cat21SatUrl } from '../funding-asset-list/funding-asset-list.component';
 
 import { fundingContentScan } from '@app/services/ordinals/sdk-tokens';
@@ -304,6 +304,30 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       expect(textOf(q('[data-testid="mint-success"]'))).toContain('Your CAT-21 transaction has now been submitted to the mempool.');
     });
   });
+  // A refused broadcast says what to do, never the node's raw text (HQ
+  // FORM-CONCEPT.md: an error is one plain line above the button).
+  describe('a refused broadcast', () => {
+    let leather: ReturnType<typeof installLeatherSigner>;
+    afterEach(() => leather.uninstall());
+
+    it('shows the SDK\'s userMessage above the button, not the node\'s reject text', async () => {
+      leather = installLeatherSigner();
+      const coin = electrsUtxo('f', COVERING_SCANNED);
+      await boot(separateAddressLeatherWallet(), coin, cleanOutputFixture());
+      const raw = 'sendrawtransaction RPC error: {"code":-26,"message":"min relay fee not met, 100 < 141"}';
+      net.broadcastReject = raw;
+
+      mintButton().click();
+      await settle(() => fixture.detectChanges(), () => component.mintCat21Error() !== '');
+
+      const line = textOf(q('[data-testid="mint-error"]'));
+      expect(line).toBe(describeTxFailure(raw).userMessage);
+      expect(line).not.toContain('{"code"');
+      expect(line).not.toContain('sendrawtransaction');
+      expect(q('[data-testid="mint-success"]')).toBeNull();
+    });
+  });
+
   // The picker row names each flagged asset by the identifier its owner knows
   // and links where it resolves (audit F2, FAMILY_UX): cats by a count plus
   // their cat21.space sat page, a rare sat by its sat number linked the same way.

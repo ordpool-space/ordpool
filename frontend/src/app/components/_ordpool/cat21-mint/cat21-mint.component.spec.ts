@@ -62,6 +62,7 @@ import {
   calculateRecommendedFundingSats, lookupRuneEtching, UtxoContentScanner, WalletService, singleAddressCaveat,
   type MintSnapshot, type RecommendedFees, type SimulateTransactionResult, type TxnOutput, type UtxoAssetDetail,
   type UtxoClassification, type UtxoScanBucket, type UtxoScanState, type WalletInfo,
+  txFailureFields,
 } from 'ordpool-sdk';
 import { bitcoinNetwork, cat21Config } from '@app/services/ordinals/sdk-tokens';
 
@@ -352,16 +353,16 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
   describe('C. error attribution (utxo-load vs mint)', () => {
     it('C1: error before mint attempt → utxoError populated', async () => {
       await connect();
-      emit({ state: 'error', errorMessage: 'utxo fetch failed' });
-      expect(component.utxoError()).toBe('utxo fetch failed');
+      emit({ state: 'error', errorMessage: 'utxo fetch failed', ...txFailureFields('utxo fetch failed') });
+      expect(component.utxoError()).toBe(txFailureFields('utxo fetch failed').userMessage);
       expect(component.mintCat21Error()).toBe('');
     });
 
     it('C2: error after mint attempt → mintCat21Error populated', async () => {
       await fund([{ u: utxo() }]);
       component.mintCat21(wallet());
-      emit({ state: 'error', errorMessage: 'user cancelled' });
-      expect(component.mintCat21Error()).toBe('user cancelled');
+      emit({ state: 'error', errorMessage: 'user cancelled', ...txFailureFields('user cancelled') });
+      expect(component.mintCat21Error()).toBe(txFailureFields('user cancelled').userMessage);
       expect(component.utxoError()).toBe('');
     });
   });
@@ -847,8 +848,8 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
 
     it('K3: error after mintCat21 attributes to mintCat21Error not utxoError', () => {
       component.mintCat21(wallet());
-      emit({ state: 'error', errorMessage: 'cancelled' });
-      expect(component.mintCat21Error()).toBe('cancelled');
+      emit({ state: 'error', errorMessage: 'cancelled', ...txFailureFields('cancelled') });
+      expect(component.mintCat21Error()).toBe(txFailureFields('cancelled').userMessage);
       expect(component.utxoError()).toBe('');
     });
   });

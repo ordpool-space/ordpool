@@ -4,7 +4,7 @@ import { AbstractControl, FormControl, FormGroup, Validators } from '@angular/fo
 import { BehaviorSubject, combineLatest, debounceTime, filter, firstValueFrom, interval, map, shareReplay, Subject, take, tap } from 'rxjs';
 
 import { detectMimeType } from 'ordpool-parser';
-import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, ORD_TAGS, OrdEnvelopeField, SMALL_UTXO_WARNING_THRESHOLD_SAT, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContent, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, encodeInscriptionId, encodeInscriptionProperties, esploraInscribeTransport, findRareSatsInOutputs, getDummyKeypair, getMinimumUtxoSize, addressVerificationChunks, CandidateFeeRow, CandidateFeeState, classifyCandidateFee, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, prepareInscribeFundingInput, runeNamesFromContent, SatPickerRow, simulateInscribeFees, singleAddressCaveat, toScureNetwork, usesSingleAddress, validateInscribeOperation } from 'ordpool-sdk';
+import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, ORD_TAGS, OrdEnvelopeField, SMALL_UTXO_WARNING_THRESHOLD_SAT, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContent, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, encodeInscriptionId, encodeInscriptionProperties, esploraInscribeTransport, findRareSatsInOutputs, getDummyKeypair, getMinimumUtxoSize, addressVerificationChunks, CandidateFeeRow, CandidateFeeState, classifyCandidateFee, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, prepareInscribeFundingInput, runeNamesFromContent, SatPickerRow, simulateInscribeFees, singleAddressCaveat, toScureNetwork, usesSingleAddress, validateInscribeOperation } from 'ordpool-sdk';
 import { shownFeeRate } from '../shown-fee-rate';
 import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
@@ -847,9 +847,10 @@ export class InscribeMintComponent implements OnInit {
           this.batchError = `Skipped ${file.name}: JavaScript files can’t be inscribed here.`;
           continue;
         }
-        // The cap holds for all files together: a batch is one reveal.
-        if (this.batchTotalBytes + bytes.length > MAX_CONTENT_BYTES) {
-          this.batchError = `Skipped ${file.name}: all files together may be at most ${MAX_CONTENT_BYTES / 1000} KB.`;
+        // The SDK's cap for all files together (a batch is one reveal); the
+        // batch gate checks the same cap again before anything is built.
+        if (this.batchTotalBytes + bytes.length > DEFAULT_MAX_BATCH_CONTENT_BYTES) {
+          this.batchError = `Skipped ${file.name}: all files together may be at most ${DEFAULT_MAX_BATCH_CONTENT_BYTES / 1000} KB.`;
           continue;
         }
         this.batchFiles = [...this.batchFiles, { name: file.name, bytes, contentType, sizeBytes: bytes.length, title: '', destination: '' }];
@@ -1920,8 +1921,31 @@ export class InscribeMintComponent implements OnInit {
     this.mintAttempted = true;
     this.fundingReconfirm.set(null);
     if (!this.batchFiles.length) { return; }
-    if (this.batchTotalBytes > MAX_CONTENT_BYTES) {
-      this.mintGateError = `This batch is ${Math.ceil(this.batchTotalBytes / 1000)} KB; all files together may be at most ${MAX_CONTENT_BYTES / 1000} KB. Remove a file.`;
+    // The SDK's batch gate: every body and the sum of all bodies against the
+    // batch cap (DEFAULT_MAX_BATCH_CONTENT_BYTES). The per-entry gate below
+    // still runs, because each entry can name its own destination.
+    const batchGate = validateInscribeOperation({
+      config: {
+        network: this.network,
+        maxFeeRatePerVbyte: 1000,
+        maxContentBytes: MAX_CONTENT_BYTES,
+        blockedContentTypes: BLOCKED_CONTENT_TYPES,
+        ownPaymentAddress: wallet.paymentAddress === wallet.ordinalsAddress ? undefined : wallet.paymentAddress,
+      },
+      operation: {
+        kind: 'inscribe_batch',
+        intent: {
+          recipient: wallet.ordinalsAddress,
+          feeRate: this.cfeeRate.value,
+          inscriptions: this.batchFiles.map((f) => ({ body: f.bytes, contentType: f.contentType })),
+        },
+      },
+    });
+    if (!batchGate.ok) {
+      const failure = batchGate as Extract<InscribeOperationGateResult, { ok: false }>;
+      this.mintGateError = failure.reason === 'batch-content-too-large'
+        ? `This batch is ${Math.ceil(this.batchTotalBytes / 1000)} KB; all files together may be at most ${DEFAULT_MAX_BATCH_CONTENT_BYTES / 1000} KB. Remove a file.`
+        : `Batch refused (${failure.reason}${failure.detail ? ': ' + failure.detail : ''}). This is a safety check.`;
       this.cd.detectChanges();
       return;
     }

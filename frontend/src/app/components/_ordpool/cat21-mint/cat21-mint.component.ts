@@ -416,9 +416,11 @@ export class Cat21MintComponent implements OnInit {
   // shaped to match the template bindings so the HTML stays unchanged.
   private state = computed(() => this.snap().state);
   readonly utxoLoading = computed(() => this.state() === 'loading-utxos');
+  // A failure shows the SDK's `userMessage`, one plain sentence with what to
+  // do; the raw `errorMessage` (a node's reject text) stays for agents and logs.
   readonly utxoError = computed(() =>
     this.state() === 'error' && !this.snap().successTxId && !this.isMintingFlow()
-      ? this.snap().errorMessage ?? ''
+      ? this.snap().userMessage ?? ''
       : '',
   );
   readonly mintCat21Loading = computed(() => this.state() === 'minting');
@@ -428,7 +430,7 @@ export class Cat21MintComponent implements OnInit {
   });
   readonly mintCat21Error = computed(() =>
     this.state() === 'error' && this.isMintingFlow()
-      ? this.snap().errorMessage ?? ''
+      ? this.snap().userMessage ?? ''
       : '',
   );
 

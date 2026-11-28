@@ -173,6 +173,12 @@ export class FakeNetwork {
   readonly requested: string[] = [];
   /** Raw transactions posted to electrs `POST /api/tx`, in order. */
   readonly broadcasts: string[] = [];
+  /**
+   * When set, electrs refuses `POST /api/tx` with this body and status 400,
+   * the shape electrs gives a node's reject reason (captured on ordpool.space:
+   * `sendrawtransaction RPC error: {"code":-26,"message":"..."}`).
+   */
+  broadcastReject: string | null = null;
 
   install(): void {
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
@@ -192,6 +198,7 @@ export class FakeNetwork {
 
     if (url === 'http://electrs.test/api/tx' && init?.method === 'POST' && typeof init.body === 'string') {
       this.broadcasts.push(init.body);
+      if (this.broadcastReject !== null) { return fail(400, this.broadcastReject); }
       const txid = btc.Transaction.fromRaw(hex.decode(init.body)).id;
       return { ok: true, status: 200, text: async () => txid } as unknown as Response;
     }
