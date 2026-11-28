@@ -15,7 +15,7 @@ class OrdpoolDatabaseMigration {
   // counters move on different cadences but every generation bump must
   // come with a matching migration block; see
   // src/api/ordpool-parser-flag-version.ts for the linkage.
-  private static currentVersion = 13;
+  private static currentVersion = 14;
 
   private queryTimeout = 3600_000;
 
@@ -765,6 +765,25 @@ class OrdpoolDatabaseMigration {
       }
 
       queries.push(`DELETE FROM ordpool_stats_skipped;`);
+    }
+
+    // Transactions broadcast through this API (api/_ordpool/ordpool-broadcast-log.ts):
+    // one row per txid electrs accepted on POST /api/tx or /api/txs/package.
+    // origin is the request's Origin header as it arrived; inscription_count and
+    // ordpool_flags are what ordpool-parser reads from the transaction, NULL when
+    // it could not be read. No IP address and no raw transaction are stored.
+    if (version <= 13) {
+      queries.push(`
+        CREATE TABLE IF NOT EXISTS ordpool_broadcast_txs (
+          txid              CHAR(64)             NOT NULL PRIMARY KEY,
+          first_accepted_at DATETIME             NOT NULL,
+          endpoint          ENUM('tx', 'package') NOT NULL,
+          origin            VARCHAR(255)         DEFAULT NULL,
+          inscription_count INT UNSIGNED         DEFAULT NULL,
+          ordpool_flags     BIGINT UNSIGNED      DEFAULT NULL,
+          INDEX idx_first_accepted_at (first_accepted_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+      `);
     }
 
     return queries;

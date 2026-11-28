@@ -2,6 +2,8 @@ import { NextFunction, Request, RequestHandler, Response } from 'express';
 import * as http from 'http';
 import logger from './logger';
 import { attachIsOtsCommit } from './api/ordpool-ots-flag';
+import config from './config';
+import { acceptedTxids, BroadcastEndpoint, broadcastLogDeps, recordBroadcast } from './api/_ordpool/ordpool-broadcast-log';
 
 // HACK --- Ordpool: cheap nginx replacement.
 // Mempool's upstream production runs nginx in front of backend + electrs to path-route
@@ -91,7 +93,44 @@ export function stripMaxTxs(url: string): string {
   return rest ? `${url.slice(0, q)}?${rest}` : url.slice(0, q);
 }
 
-export function createElectrsProxyMiddleware(electrsBaseUrl: string | undefined): RequestHandler {
+// HACK -- Ordpool: the broadcast log (api/_ordpool/ordpool-broadcast-log.ts).
+// `POST /tx` and `POST /txs/package` are the two routes that put a
+// transaction on the network; `/txs/test` is a dry run and is not logged.
+// electrs answers both with a short body (a txid, or bitcoind's
+// submitpackage result for at most 25 transactions); a longer one is not an
+// acceptance this log understands and is not read past this cap.
+const MAX_BROADCAST_ANSWER_BYTES = 1024 * 1024;
+
+/** The broadcast route a request is, or null. `reqPath` is mount-stripped. */
+export function broadcastEndpointOf(method: string, reqPath: string): BroadcastEndpoint | null {
+  if (method !== 'POST') { return null; }
+  if (reqPath === '/tx') { return 'tx'; }
+  if (reqPath === '/txs/package') { return 'package'; }
+  return null;
+}
+
+/**
+ * Called once electrs has answered a broadcast and the answer went to the
+ * client. Never awaited by the proxy.
+ */
+export type BroadcastObserver = (endpoint: BroadcastEndpoint, origin: string | undefined, status: number, body: string) => void;
+
+/** Records what electrs accepted, when the backend has a database. */
+export function broadcastLogObserver(electrsBaseUrl: string): BroadcastObserver {
+  const deps = broadcastLogDeps(electrsBaseUrl);
+  return (endpoint, origin, status, body) => {
+    if (!config.DATABASE.ENABLED) { return; }
+    const txids = acceptedTxids(endpoint, status, body);
+    if (txids.length) {
+      void recordBroadcast(deps, endpoint, origin, txids);
+    }
+  };
+}
+
+export function createElectrsProxyMiddleware(
+  electrsBaseUrl: string | undefined,
+  onBroadcast: BroadcastObserver = broadcastLogObserver(electrsBaseUrl || 'http://127.0.0.1:3000'),
+): RequestHandler {
   const electrsHost = new URL(electrsBaseUrl || 'http://127.0.0.1:3000');
   const port = electrsHost.port || '80';
   const hostHeader = `${electrsHost.hostname}:${port}`;
@@ -126,16 +165,41 @@ export function createElectrsProxyMiddleware(electrsBaseUrl: string | undefined)
       return;
     }
     const injectOtsCommit = req.method === 'GET' && TX_DETAIL_PATH.test(req.path);
+    const broadcastEndpoint = broadcastEndpointOf(req.method, req.path);
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
     const proxyReq = http.request({
       host: electrsHost.hostname,
       port: Number(port),
       path: stripMaxTxs(req.url),
       method: req.method,
-      headers: { ...req.headers, host: hostHeader },
+      // A broadcast answer is read by the broadcast log, so it is asked for
+      // uncompressed.
+      headers: broadcastEndpoint
+        ? { ...req.headers, host: hostHeader, 'accept-encoding': 'identity' }
+        : { ...req.headers, host: hostHeader },
     }, (electrsRes) => {
       applyImmutableBlockCacheHeader(req.path, electrsRes);
       if (!injectOtsCommit) {
         res.writeHead(electrsRes.statusCode || 502, electrsRes.headers);
+        if (broadcastEndpoint) {
+          // Read the answer alongside the pipe, and hand it over only once
+          // the client has it all.
+          const status = electrsRes.statusCode || 502;
+          const chunks: Buffer[] = [];
+          let size = 0;
+          electrsRes.on('data', (c: Buffer) => {
+            size += c.length;
+            if (size <= MAX_BROADCAST_ANSWER_BYTES) { chunks.push(c); }
+          });
+          res.on('finish', () => {
+            if (size > MAX_BROADCAST_ANSWER_BYTES) { return; }
+            try {
+              onBroadcast(broadcastEndpoint, origin, status, Buffer.concat(chunks).toString('utf8'));
+            } catch (e) {
+              logger.err(`broadcast log observer failed for ${req.method} ${req.path}: ${e instanceof Error ? e.message : e}`);
+            }
+          });
+        }
         electrsRes.pipe(res);
         return;
       }
