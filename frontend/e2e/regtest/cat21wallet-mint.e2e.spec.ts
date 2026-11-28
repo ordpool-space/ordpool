@@ -607,7 +607,7 @@ test('asset scanner: warned cat-bearing UTXO can be burned via "Use anyway"', as
   await expect(assetBadge).toBeVisible();
   await shot(page, 'as-asset-badge');
 
-  const assetRow = page.locator('.utxo-row-assets').filter({ hasText: catOutpoint }).first();
+  const assetRow = page.locator('.utxo-row-assets').filter({ has: page.locator(`[data-testid=\"utxo-row-outpoint\"][title=\"${catOutpoint}\"]`) }).first();
   // The cat is named by the number cat21-ord answered, linked to its page.
   const catLink = assetRow.getByTestId('utxo-cat-link');
   await expect(catLink).toHaveText(`Cat #${catFx.catInscription.number}`);

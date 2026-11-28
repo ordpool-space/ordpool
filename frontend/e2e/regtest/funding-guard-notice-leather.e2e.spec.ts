@@ -26,6 +26,13 @@ import {
 import { connectedWalletButton, readPaymentAddress } from './payment-address';
 
 /**
+ * How the funding panel shows a long id: shortened in the middle by the
+ * `shortenString:16` pipe, the full value in the element's title (FAMILY_UX,
+ * "A long identifier is shortened in the middle").
+ */
+const shortId = (id: string): string => `${id.slice(0, 8)}...${id.slice(-8)}`;
+
+/**
  * E2E (regtest) — the SEPARATE-ADDRESS NOTICE cell: asset-notice, CTA ENABLED.
  *
  * The third funding-panel state, and the one that needs a wallet the other two
@@ -215,7 +222,8 @@ test('separate-address wallet, dirty-only pool: asset-notice names the coin and 
     hasText: /we'll fund this mint from a coin that carries an asset/i,
   }).first();
   await expect(noticeAlert).toBeVisible();
-  await expect(noticeAlert).toContainText(inscribed.inscriptionId);
+  const noticeAlertId = noticeAlert.locator(`a[title="${inscribed.inscriptionId}"]`);
+  await expect(noticeAlertId).toHaveText(shortId(inscribed.inscriptionId));
 
   const mintButton = page.getByTestId('mint-cat-button');
   await expect(mintButton).toBeVisible();
@@ -231,12 +239,13 @@ test('separate-address wallet, dirty-only pool: asset-notice names the coin and 
   const pickerSummary = page.locator('details > summary', { hasText: /choose a different funding source/i }).first();
   await expect(pickerSummary).toBeVisible();
   await pickerSummary.click();
-  const assetRow = page.locator('.utxo-row-assets').filter({ hasText: inscribedOutpoint }).first();
+  const assetRow = page.locator('.utxo-row-assets').filter({ has: page.locator(`[data-testid=\"utxo-row-outpoint\"][title=\"${inscribedOutpoint}\"]`) }).first();
   await expect(assetRow).toBeVisible();
   await expect(assetRow.locator('.badge.bg-danger', { hasText: /asset found/i })).toBeVisible();
   const detail = assetRow.locator('.utxo-assets-detail');
   await expect(detail).toContainText('Inscription');
-  await expect(detail).toContainText(inscribed.inscriptionId);
+  const detailId = detail.locator(`a[title="${inscribed.inscriptionId}"]`);
+  await expect(detailId).toHaveText(shortId(inscribed.inscriptionId));
   await shot(page, '03-picker-open-dirty-proof');
 
   // Deliberately NOT minting: asset-notice proceeds only with the user's

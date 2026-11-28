@@ -132,7 +132,7 @@ test('an unconfirmed funding coin blocks with the unknown-content warning, and R
   await expect(warning).toContainText("we couldn't check what the coins big enough to cover the fee are carrying, because the scan got no answer");
   await expect(page.getByTestId('mint-cat-button')).toBeDisabled();
   await page.locator('summary', { hasText: 'Choose a different funding source' }).click();
-  const row = page.locator('.shape-border', { hasText: `${coin.txid}:${coin.vout}` });
+  const row = page.locator('.shape-border', { has: page.locator(`[data-testid="utxo-row-outpoint"][title="${coin.txid}:${coin.vout}"]`) });
   await expect(row.locator('.utxo-bucket-badge')).toHaveText('scan failed');
   await expect(page.getByTestId('utxo-recommended')).toHaveCount(0);
   await shot(page, '01-unknown-content');

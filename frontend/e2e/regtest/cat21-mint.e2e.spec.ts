@@ -628,7 +628,7 @@ test('asset scanner: cat-bearing funding UTXO surfaces the "asset found" warning
   // ─── 5. Assert the row carrying the badge is OUR cat-mocked one
   // and that its action button is the danger-styled override
   // ("Use anyway"), not the regular "Use this UTXO".
-  const assetRow = page.locator('.utxo-row-assets').filter({ hasText: catOutpoint }).first();
+  const assetRow = page.locator('.utxo-row-assets').filter({ has: page.locator(`[data-testid=\"utxo-row-outpoint\"][title=\"${catOutpoint}\"]`) }).first();
   await expect(assetRow).toBeVisible();
   await expect(assetRow.getByRole('button', { name: /use anyway/i })).toBeVisible();
   await expect(assetRow.getByRole('button', { name: /^use this utxo$/i })).toHaveCount(0);

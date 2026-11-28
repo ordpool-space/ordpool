@@ -24,6 +24,13 @@ import {
 import { connectedWalletButton, readPaymentAddress } from './payment-address';
 
 /**
+ * How the funding panel shows a long id: shortened in the middle by the
+ * `shortenString:16` pipe, the full value in the element's title (FAMILY_UX,
+ * "A long identifier is shortened in the middle").
+ */
+const shortId = (id: string): string => `${id.slice(0, 8)}...${id.slice(-8)}`;
+
+/**
  * E2E (regtest) — the funding picker FLAGS and NAMES an inscribed coin.
  *
  * This proves ONE property, and it is careful not to claim more: the funding
@@ -51,7 +58,7 @@ import { connectedWalletButton, readPaymentAddress } from './payment-address';
  * THE MUTATION CHECK (run on a throwaway branch, not in CI): point `ordBaseUrls`
  * at cat21-ord instead of the stock ord. cat21-ord has no `inscriptions` field, so the
  * inscription becomes invisible and the "Inscription: <id>" line never renders,
- * turning the `toContainText(inscriptionId)` assertion RED. The generic "asset
+ * turning the assertion on the inscription id (shortened text, full title) RED. The generic "asset
  * found" badge and "Use anyway" override do NOT flip, because this coin also
  * carries a rare sat and both ords run --index-sats, which is exactly why the
  * inscription-id assertion, not the badge, is the load-bearing proof. A guard
@@ -270,7 +277,7 @@ test('the funding picker flags and names an inscribed coin (real ord, no mock)',
   await expect(assetBadge).toBeVisible();
   await shot(page, '03-asset-found');
 
-  const assetRow = page.locator('.utxo-row-assets').filter({ hasText: inscribedOutpoint }).first();
+  const assetRow = page.locator('.utxo-row-assets').filter({ has: page.locator(`[data-testid=\"utxo-row-outpoint\"][title=\"${inscribedOutpoint}\"]`) }).first();
   await expect(assetRow).toBeVisible();
   await expect(assetRow.getByRole('button', { name: /use anyway/i })).toBeVisible();
   await expect(assetRow.getByRole('button', { name: /^use this utxo$/i })).toHaveCount(0);
@@ -287,7 +294,8 @@ test('the funding picker flags and names an inscribed coin (real ord, no mock)',
   // their own, prove the inscription half of the guard.
   const detail = assetRow.locator('.utxo-assets-detail');
   await expect(detail).toContainText('Inscription');
-  await expect(detail).toContainText(inscribed.inscriptionId);
+  const detailId = detail.locator(`a[title="${inscribed.inscriptionId}"]`);
+  await expect(detailId).toHaveText(shortId(inscribed.inscriptionId));
   await shot(page, '04-inscription-named');
 
   // The proof is the detection + naming of the inscription above. Whether the

@@ -25,6 +25,13 @@ import {
 } from 'ordpool-sdk/e2e';
 import { connectedWalletButton, readPaymentAddress } from './payment-address';
 
+/**
+ * How the funding panel shows a long id: shortened in the middle by the
+ * `shortenString:16` pipe, the full value in the element's title (FAMILY_UX,
+ * "A long identifier is shortened in the middle").
+ */
+const shortId = (id: string): string => `${id.slice(0, 8)}...${id.slice(-8)}`;
+
 // A CLEAN coin sized at exactly the CAT-21 postage: it can cover the 546-sat cat
 // output but leaves ZERO for the miner fee, so the mint requirement (postage +
 // a strictly-positive fee) always exceeds it — it stays below the feasibility
@@ -249,13 +256,14 @@ test('one-address wallet: a dirty-only pool WARNS and BLOCKS the mint (unisat, r
   // disable. (This expands the column, which is why the screenshot was taken
   // first, with the picker collapsed.)
   await pickerSummary.click();
-  const assetRow = page.locator('.utxo-row-assets').filter({ hasText: inscribedOutpoint }).first();
+  const assetRow = page.locator('.utxo-row-assets').filter({ has: page.locator(`[data-testid=\"utxo-row-outpoint\"][title=\"${inscribedOutpoint}\"]`) }).first();
   await expect(assetRow).toBeVisible();
   await expect(assetRow.locator('.badge.bg-danger', { hasText: /asset found/i })).toBeVisible();
   await expect(assetRow.getByRole('button', { name: /use anyway/i })).toBeVisible();
   const detail = assetRow.locator('.utxo-assets-detail');
   await expect(detail).toContainText('Inscription');
-  await expect(detail).toContainText(inscribed.inscriptionId);
+  const detailId = detail.locator(`a[title="${inscribed.inscriptionId}"]`);
+  await expect(detailId).toHaveText(shortId(inscribed.inscriptionId));
 
   // ─── 6b. The show-the-row UNAVAILABLE state, proven + in the frame ────
   // The clean sub-floor coin is too small to cover the fee, so it renders as a
