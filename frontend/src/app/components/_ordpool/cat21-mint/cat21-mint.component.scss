@@ -55,6 +55,15 @@
   white-space: nowrap;
 }
 
+// An address to fund: monospace, wrapping between its chunks (the <wbr> after
+// each, which adds no character to a copy) so it never widens the page on a
+// phone; `anywhere` only applies if a single chunk cannot fit.
+.mint-addr {
+  font-family: SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+
 .mint-cost {
   margin-top: 20px;
   font-size: 1.1rem;

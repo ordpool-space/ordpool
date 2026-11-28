@@ -210,7 +210,7 @@
               <span data-testid="funding-insufficient-rate" *ngIf="verdictFeeRate() as rate; else insufficientCurrentRate">{{ rate }} sat/vB</span><ng-template #insufficientCurrentRate>the current fee rate</ng-template>.
               Add at least {{ recommendedFundingSats | number }} sat
               <app-clipboard [button]="true" [text]="recommendedFundingSats.toString()" [class]="'btn btn-sm p-0'"></app-clipboard>
-              to <span class="mint-id" data-testid="fund-payment-address"><span class="addr-chunk" *ngFor="let chunk of addressChunks(x.connectedWallet.paymentAddress)">{{ chunk }}</span></span>
+              to <span class="mint-addr" data-testid="fund-payment-address"><ng-container *ngFor="let chunk of addressChunks(x.connectedWallet.paymentAddress)"><span class="addr-chunk">{{ chunk }}</span><wbr></ng-container></span>
               <app-clipboard [button]="true" [text]="x.connectedWallet.paymentAddress" [class]="'btn btn-sm p-0'"></app-clipboard>,
               or lower the fee rate.
               <button type="button" class="btn btn-link p-0 align-baseline" data-testid="coin-list-toggle" (click)="toggleCoinList()">{{ coinListOpen() ? 'Hide coins' : 'See your coins' }}</button>
