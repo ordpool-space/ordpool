@@ -358,6 +358,36 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
     });
   });
 
+  // The fee the person reads is the fee the transaction pays: the SDK signs
+  // the fee of the preview row of the chosen coin (one way of measuring).
+  describe('the fee shown is the fee signed', () => {
+    let leather: ReturnType<typeof installLeatherSigner>;
+    afterEach(() => leather.uninstall());
+
+    it('the network fee in Details equals the fee of the broadcast mint', async () => {
+      leather = installLeatherSigner();
+      const coin = electrsUtxo('e', COVERING_SCANNED);
+      await boot(separateAddressLeatherWallet(), coin, cleanOutputFixture());
+      component.onFeeRateInput('1.5');
+      await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'ready' && component.verdictFeeRate() === 1.5);
+
+      const details = q('[data-testid="mint-cost-details"]');
+      const rows = Array.from(details?.querySelectorAll('dt') ?? []);
+      const feeRow = rows.find((dt) => textOf(dt) === 'Network fee');
+      const shownFee = Number(textOf(feeRow?.nextElementSibling ?? null).replace(/ sat.*$/, '').replace(/,/g, ''));
+      expect(shownFee).toBeGreaterThan(0);
+
+      mintButton().click();
+      await settle(() => fixture.detectChanges(), () => net.broadcasts.length > 0 || component.mintCat21Error() !== '');
+      expect(component.mintCat21Error()).toBe('');
+      const minted = btc.Transaction.fromRaw(hex.decode(net.broadcasts[0]));
+      expect(minted.inputsLength).toBe(1);
+      let outputs = 0n;
+      for (let i = 0; i < minted.outputsLength; i++) { outputs += minted.getOutput(i).amount ?? 0n; }
+      expect(Number(BigInt(coin.value) - outputs)).toBe(shownFee);
+    });
+  });
+
   // A refused broadcast says what to do, never the node's raw text (HQ
   // FORM-CONCEPT.md: an error is one plain line above the button).
   describe('a refused broadcast', () => {
