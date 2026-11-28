@@ -2,7 +2,7 @@
  * @test-kind e2e
  * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, Unisat 1.7.15 (.crx, onboarded by onboardUnisat)
  * Faked:  Unisat's wallet API -> installUnisatOfflineRoutes (ordpool-sdk, captured); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs)
- * Proves: on a one-address wallet with a dirty-only pool the warning shows, Mint stays disabled, nothing is broadcast, and the picker names the inscription; a sub-floor coin renders as "can't fund at this rate"
+ * Proves: on a one-address wallet with a dirty-only pool the warning shows, Mint stays disabled, nothing is broadcast, and the open coin list names the inscription on the best-fit card; a sub-floor coin renders as "Too small at N sat/vB"
  */
 /* eslint-disable no-console */
 import { test, expect, BrowserContext, Page } from '@playwright/test';
@@ -24,6 +24,7 @@ import {
   regtestServiceUrls,
 } from 'ordpool-sdk/e2e';
 import { connectedWalletButton, readPaymentAddress } from './payment-address';
+import { coinCard, openCoinList } from './coin-list';
 
 /**
  * How the funding panel shows a long id: shortened in the middle by the
@@ -36,8 +37,8 @@ const shortId = (id: string): string => `${id.slice(0, 8)}...${id.slice(-8)}`;
 // output but leaves ZERO for the miner fee, so the mint requirement (postage +
 // a strictly-positive fee) always exceeds it — it stays below the feasibility
 // floor for ANY fee rate or vsize, never becoming a covering option. This is the
-// show-the-row "Can't fund at this rate" row, seeded so it appears in the
-// picker-open screenshot this spec already captures. 0.00000546 BTC = 546 sats,
+// show-the-row "Too small at N sat/vB" card, seeded so it appears in the
+// coin-list screenshot this spec already captures. 0.00000546 BTC = 546 sats,
 // above the p2wpkh dust floor so it relays as a standalone output.
 const SUB_FLOOR_COIN_BTC = 0.00000546;
 
@@ -58,20 +59,19 @@ const SUB_FLOOR_COIN_BTC = 0.00000546;
  * reports its inscription; cat21-ord its cats; the funding-safety scan
  * reads both and classifies the coin unsafe. On a one-address wallet that
  * produces `expert-required`, so:
- *   - the Mint button is DISABLED (the block — the user must decide in the
- *     picker; nothing can be broadcast until they do),
- *   - the WARNING alert is shown (naming the asset class), and
- *   - the picker is OFFERED ("Choose a different funding source").
+ *   - the Mint button is DISABLED (the block: the user must decide in the
+ *     coin list; nothing can be broadcast until they do),
+ *   - the WARNING box is shown (naming the assets), and
+ *   - the coin list is open by itself, the blocking coin marked "Best fit, not
+ *     picked".
  *
- * THE SCREENSHOT the maintainer's family set is missing: the warning, the
- * disabled CTA and the picker offer in ONE viewport, taken with the picker
- * COLLAPSED (opening it for the dirty-proof below pushes the button out of the
- * viewport). Caveat: this is ordpool's /cat21-mint layout, not cat21.space's.
+ * THE SCREENSHOT: the warning, the disabled CTA and the coin list in one
+ * viewport. Caveat: this is ordpool's /cat21-mint layout, not cat21.space's.
  *
  * THE UNDER-BLOCK PROOF (same run): the CTA is disabled AND no success alert
- * ever appears — nothing is broadcast because the user cannot proceed. Then the
- * picker is opened to prove the blocking coin is genuinely the dirty one (the
- * "asset found" badge + the inscription named by id), so the block is a real
+ * ever appears: nothing is broadcast because the user cannot proceed. The
+ * coin list proves the blocking coin is genuinely the dirty one (its card in
+ * the `assets` bucket, the inscription named by id), so the block is a real
  * asset refusal, not an incidental disable.
  *
  * CI-only (unverified .crx). See `playwright.regtest.config.ts`.
@@ -201,7 +201,7 @@ test('one-address wallet: a dirty-only pool WARNS and BLOCKS the mint (unisat, r
   // ─── 2b. Seed a CLEAN sub-floor coin so the show-the-row unavailable state
   // is exercised + captured. It doesn't cover (below the feasibility floor), so
   // the ONLY covering coin is still the dirty one and the block premise holds;
-  // it renders as the dimmed "Can't fund at this rate" row in the picker frame.
+  // it renders as the dimmed "Too small at N sat/vB" card in the coin list.
   await fundCommonSats(paymentAddress, SUB_FLOOR_COIN_BTC);
   console.log(`[warning-block-unisat] seeded clean sub-floor coin ${Math.round(SUB_FLOOR_COIN_BTC * 1e8)} sat`);
 
@@ -216,24 +216,23 @@ test('one-address wallet: a dirty-only pool WARNS and BLOCKS the mint (unisat, r
   await feeRateInput.fill('1');
   await feeRateInput.press('Tab');
 
-  // ─── 4. THE WARNING + BLOCK (picker still COLLAPSED, for the screenshot) ─
+  // ─── 4. THE WARNING + BLOCK ──────────────────────────────────────────
   // On a one-address wallet the dirty-only pool is `expert-required`: the SDK
   // returns the block, the component's fundingCta maps it to `warning`, so the
-  // warning alert shows and the Mint button is disabled.
-  const warningAlert = page.locator('.alert.alert-warning', {
-    hasText: /every coin big enough to cover the fee also carries an asset/i,
-  }).first();
+  // warning box shows (cause named-assets) and the Mint button is disabled.
+  const warningAlert = page.getByTestId('funding-warning');
   await expect(warningAlert).toBeVisible();
+  await expect(warningAlert).toHaveAttribute('data-cause', 'named-assets');
+  await expect(warningAlert).toContainText('Every coin that covers this payment carries assets');
 
   const mintButton = page.getByTestId('mint-cat-button');
   await expect(mintButton).toBeVisible();
   await expect(mintButton).toBeDisabled();
 
-  // The picker is OFFERED (collapsed): the summary is present without expanding.
-  const pickerSummary = page.locator('details > summary', { hasText: /choose a different funding source/i }).first();
-  await expect(pickerSummary).toBeVisible();
+  // The coin list opens by itself on this verdict, so the person can pick.
+  await expect(page.getByTestId('coin-list')).toBeVisible();
 
-  // THE SCREENSHOT: warning + disabled CTA + picker offer, picker collapsed.
+  // THE SCREENSHOT: warning + disabled CTA + the open coin list.
   // Scroll the disabled button into view so the viewport frames it together with
   // the warning above it, then capture the viewport (not fullPage) to honour the
   // "same viewport" requirement.
@@ -248,39 +247,40 @@ test('one-address wallet: a dirty-only pool WARNS and BLOCKS the mint (unisat, r
   // exists (nothing broadcast). A disabled submit button cannot fire, so this is
   // the block holding, not a race.
   await expect(mintButton).toBeDisabled();
-  await expect(page.locator('.alert.alert-success')).toHaveCount(0);
+  await expect(page.getByTestId('mint-success')).toHaveCount(0);
 
   // ─── 6. Prove the blocking coin is genuinely the dirty one ────────────
-  // Open the picker and assert the "asset found" badge + the inscription named
-  // by id, so the block is a real asset refusal on this coin, not an incidental
-  // disable. (This expands the column, which is why the screenshot was taken
-  // first, with the picker collapsed.)
-  await pickerSummary.click();
-  const assetRow = page.locator('.utxo-row-assets').filter({ has: page.locator(`[data-testid=\"utxo-row-outpoint\"][title=\"${inscribedOutpoint}\"]`) }).first();
+  // Assert the card is in the `assets` bucket, marked best fit and not picked,
+  // with the inscription named by id, so the block is a real asset refusal on
+  // this coin, not an incidental disable.
+  await openCoinList(page);
+  const assetRow = coinCard(page, inscribedOutpoint);
   await expect(assetRow).toBeVisible();
-  await expect(assetRow.locator('.badge.bg-danger', { hasText: /asset found/i })).toBeVisible();
-  await expect(assetRow.getByRole('button', { name: /use anyway/i })).toBeVisible();
-  const detail = assetRow.locator('.utxo-assets-detail');
+  await expect(assetRow).toHaveAttribute('data-bucket', 'assets');
+  await expect(assetRow.getByTestId('utxo-best-fit')).toHaveText('Best fit, not picked');
+  await expect(assetRow.getByTestId('utxo-recommended')).toHaveCount(0);
+  await expect(assetRow.getByTestId('utxo-row-pick')).toBeEnabled();
+  const detail = assetRow.getByTestId('utxo-row-assets');
   await expect(detail).toContainText('Inscription');
   const detailId = detail.locator(`a[title="${inscribed.inscriptionId}"]`);
   await expect(detailId).toHaveText(shortId(inscribed.inscriptionId));
 
   // ─── 6b. The show-the-row UNAVAILABLE state, proven + in the frame ────
   // The clean sub-floor coin is too small to cover the fee, so it renders as a
-  // dimmed, unpickable "Can't fund at this rate" row (naming the rate as the
+  // dimmed, unpickable "Too small at N sat/vB" card (naming the rate as the
   // variable). This is the one thing a picture answers that a DOM assertion
   // can't — whether dimmed reads as deliberate — so it is captured in the
   // screenshot below, and asserted here so the spec fails if the state regresses.
-  const unavailableRow = page.locator('.shape-border.utxo-row-unavailable').first();
+  const unavailableRow = page.locator('[data-testid="utxo-row"].mint-coin-off').first();
   await expect(unavailableRow).toBeVisible();
-  await expect(unavailableRow.locator('[data-testid="utxo-cant-fund"]')).toContainText(/can.?t fund at this rate/i);
-  // Unpickable: no Use button on it (the handler refuses it too).
-  await expect(unavailableRow.getByRole('button')).toHaveCount(0);
+  await expect(unavailableRow.locator('[data-testid="utxo-cant-fund"]')).toContainText(/^Too small at [\d.]+ sat\/vB$/);
+  // Unpickable: its radio is disabled (the handler refuses it too).
+  await expect(unavailableRow.getByTestId('utxo-row-pick')).toBeDisabled();
 
   await shot(page, '03-picker-open-dirty-proof', true);
 
-  // The button stays disabled with the picker open too: the block is not lifted
-  // by merely viewing the coin, only by an explicit "Use anyway" override (not
-  // exercised here — the point of this spec is the block).
+  // The button stays disabled with the list open: the block is not lifted by
+  // merely viewing the coin, only by deliberately picking its card (not
+  // exercised here; the point of this spec is the block).
   await expect(mintButton).toBeDisabled();
 });

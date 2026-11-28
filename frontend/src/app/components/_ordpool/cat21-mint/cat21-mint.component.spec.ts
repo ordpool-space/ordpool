@@ -168,6 +168,8 @@ class WalletServiceStub {
 class StateServiceStub {
   readonly recommendedFeesSubject = new Subject<RecommendedFees>();
   readonly recommendedFees$ = this.recommendedFeesSubject.asObservable();
+  readonly conversions$ = of(null);
+  readonly fiatCurrency$ = of('USD');
 }
 
 class Cat21ApiServiceStub {
@@ -1342,7 +1344,7 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     await connectReal(dualAddr());
     emit({ state: 'ready', resolvedFundingStatus: 'scanning' });
     expect((q('[data-testid="funding-scanning-reason"]')?.textContent ?? '').replace(/\s+/g, ' ').trim())
-      .toBe('Checking your coins for inscriptions, runes, cats and rare sats before we pick one to pay with.');
+      .toBe('Checking your coins…');
     emit({ state: 'ready', resolvedFundingStatus: 'ready' });
     expect(q('[data-testid="funding-scanning-reason"]')).toBeNull();
   });
@@ -1368,6 +1370,7 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     component.paymentOutputs$.subscribe().unsubscribe();
     fixture.detectChanges();
     component.selectPaymentOutput(viable({ paymentOutput: u, bucket: 'unscanned', scan: { kind: 'not-scanned' } as UtxoScanState }));
+    component.openCoinList();
     await settle();
     expect(q('[data-testid="per-utxo-unverified"]')).toBeTruthy();
     expect(q('[data-testid="single-address-note"]')).toBeTruthy();
@@ -1383,6 +1386,7 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
       fundingRecommendation: { status: 'auto', recommended: annotatedCoin(u), candidates: [annotatedCoin(u)] },
     });
     component.paymentOutputs$.subscribe().unsubscribe();
+    component.openCoinList();
     fixture.detectChanges();
     const overpay = q('[data-testid="utxo-overpay-note"]');
     expect(overpay).toBeTruthy();
@@ -1404,18 +1408,20 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     expect(q('[data-testid="utxo-overpay-note"]')).toBeNull();
   });
 
-  it('renders an insufficient coin as a dimmed "can\'t fund at this rate" row with no Use button (real template)', async () => {
+  it('renders an insufficient coin as a dimmed "too small at this rate" card whose radio is disabled (real template)', async () => {
     await connectReal(dualAddr());
     const small = utxo({ txid: 's'.repeat(64), value: 500 });
     scanner.setStates([[outpoint(small), { kind: 'not-scanned' } as UtxoScanState]]);
     emit({ simulations: [{ utxo: small, simulation: null, insufficient: true }] });
     component.paymentOutputs$.subscribe().unsubscribe();
+    component.openCoinList();
     fixture.detectChanges();
     const cantFund = q('[data-testid="utxo-cant-fund"]');
     expect(cantFund).toBeTruthy();
-    expect(q('.shape-border.utxo-row-unavailable')).toBeTruthy();
-    const buttons = (fixture.nativeElement as HTMLElement).querySelectorAll('.shape-border.utxo-row-unavailable button');
-    expect(buttons.length).toBe(0);
+    expect(q('[data-testid="utxo-row"].mint-coin-off')).toBeTruthy();
+    // Not pickable: its radio is disabled, and selectPaymentOutput refuses it too.
+    const radio = q('[data-testid="utxo-row"].mint-coin-off [data-testid="utxo-row-pick"]');
+    expect(radio instanceof HTMLInputElement && radio.disabled).toBe(true);
   });
 });
 
@@ -1436,16 +1442,19 @@ describe('unavailable-row label contrast (WCAG AA, small text)', () => {
   const hexToRgb = (h: string): number[] => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
   const over = (fg: number[], bg: number[], alpha: number): number[] => fg.map((c, i) => Math.round(alpha * c + (1 - alpha) * bg[i]));
 
-  const TEXT_WARNING = '#ffc107';
-  const PANEL_BG = '#26262f';
-  const PAGE_BG = '#1c2031';
+  // The reason line is --transparent-fg (white at 0xbb) on the card's --box-bg;
+  // the whole card is dimmed over the page background (styles.scss).
+  const TEXT_MUTED_ALPHA = 0xbb / 255;
+  const PANEL_BG = '#171c2a';
+  const PAGE_BG = '#1d1f31';
 
-  it('the dimmed amber "Can\'t fund at this rate" label clears 4.5:1', () => {
+  it('the dimmed "Too small at N sat/vB" reason line clears 4.5:1', () => {
     const scss = fs.readFileSync(path.join(__dirname, 'cat21-mint.component.scss'), 'utf8');
-    const m = scss.match(/\.utxo-row-unavailable\s*\{[^}]*opacity:\s*([\d.]+)/);
+    const m = scss.match(/\.mint-coin-off\s*\{[^}]*opacity:\s*([\d.]+)/);
     expect(m).toBeTruthy();
     const opacity = parseFloat(m![1]);
-    const effectiveText = over(hexToRgb(TEXT_WARNING), hexToRgb(PAGE_BG), opacity);
+    const textOnCard = over([255, 255, 255], hexToRgb(PANEL_BG), TEXT_MUTED_ALPHA);
+    const effectiveText = over(textOnCard, hexToRgb(PAGE_BG), opacity);
     const effectiveBg = over(hexToRgb(PANEL_BG), hexToRgb(PAGE_BG), opacity);
     const ratio = contrast(effectiveText, effectiveBg);
     expect(ratio).toBeGreaterThanOrEqual(4.5);

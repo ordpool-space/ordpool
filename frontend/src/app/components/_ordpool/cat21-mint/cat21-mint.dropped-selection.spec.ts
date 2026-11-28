@@ -2,7 +2,7 @@
  * @test-kind unit
  * Real:   Cat21MintComponent with its production template; ordpool-sdk loaded for real and wired the way app.module.ts wires it (Cat21MintOrchestrator, describeFundingPick, UtxoContentScanner, Cat21Service, Cat21ApiService, WalletService)
  * Faked:  fetch: electrs /api/address/:a/utxo (electrsConfirmedUtxoFixture, ordpool-sdk/testing, captured) and POST /api/tx (the txid as text, esplora API.md), ord and cat21-ord /output (the SDK's cleanOutputFixture); WalletService storage (a persisted LAST_CONNECTED_WALLET); Leather's window.LeatherProvider signPsbt (the { result: { hex } } shape the SDK's Leather signer reads, signing with the harness key); StateService.recommendedFees$ (the websocket feed) -> recommendedFeesFixture (ordpool-sdk); mempool's SeoService and relativeUrl pipe (upstream, not read by the funding panel)
- * Proves: "you picked this coin" shows only while the SDK still spends the pick; a pick the SDK drops (gone, or below the requirement at a raised fee rate) is named in a notice beside the coin the mint spends instead; the first Mint click on a dropped pick is refused with nothing signed or broadcast and the refusal shown, the pick is released, and the next click spends the coin the notice names
+ * Proves: "Your pick" shows only while the SDK still spends the pick; a pick the SDK drops (gone, or below the requirement at a raised fee rate) is named in a notice beside the coin the mint spends instead; the first Mint click on a dropped pick is refused with nothing signed or broadcast and the refusal shown, the pick is released, and the next click spends the coin the notice names
  */
 import { CommonModule } from '@angular/common';
 import { NO_ERRORS_SCHEMA, Pipe, PipeTransform } from '@angular/core';
@@ -69,7 +69,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       schemas: [NO_ERRORS_SCHEMA],
       providers: [
         ...sdkProviders(wallet),
-        { provide: StateService, useValue: { recommendedFees$: of(recommendedFeesFixture()) } },
+        { provide: StateService, useValue: { recommendedFees$: of(recommendedFeesFixture()), conversions$: of(null), fiatCurrency$: of('USD') } },
         { provide: SeoService, useValue: { setTitle: () => undefined, setDescription: () => undefined } },
       ],
     }).overrideComponent(Cat21MintComponent, {
@@ -99,18 +99,24 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
     return named ? namedOutpoint(named) : null;
   };
 
+  /** The coin cards, with the coin list opened the way a person opens it ("Change"). */
+  const rows = (): HTMLElement[] => {
+    if (!component.coinListOpen()) { component.openCoinList(); fixture.detectChanges(); }
+    return all('[data-testid="utxo-row"]');
+  };
+
   /** The picker row of `coin`, found by the outpoint it names. */
   function row(coin: TxnOutput): HTMLElement {
-    const found = all('.shape-border').find((el) => rowOutpoint(el) === outpointOf(coin));
+    const found = rows().find((el) => rowOutpoint(el) === outpointOf(coin));
     if (!found) { throw new Error(`no picker row for ${outpointOf(coin)}`); }
     return found;
   }
 
-  /** Click the Use button on `coin`'s row and let the SDK's recompute settle. */
+  /** Pick `coin`'s card (its radio) and let the SDK's recompute settle. */
   async function pick(coin: TxnOutput): Promise<void> {
-    const use = Array.from(row(coin).querySelectorAll('button')).find((b) => textOf(b) === 'Use this UTXO');
-    if (!use) { throw new Error(`no Use button on ${outpointOf(coin)}`); }
-    use.click();
+    const radio = row(coin).querySelector('[data-testid="utxo-row-pick"]');
+    if (!(radio instanceof HTMLInputElement) || radio.disabled) { throw new Error(`no pickable radio on ${outpointOf(coin)}`); }
+    radio.click();
     await settle(() => fixture.detectChanges(), () => resolvedOutpoint() === outpointOf(coin));
   }
 
@@ -122,9 +128,9 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
     input.dispatchEvent(new Event('input'));
   }
 
-  /** The rows carrying the "you picked this coin" badge, by outpoint. */
+  /** The rows carrying the "Your pick" badge, by outpoint. */
   const pickedRows = (): string[] =>
-    all('.shape-border').filter((el) => el.querySelector('[data-testid="utxo-picked"]')).map((el) => rowOutpoint(el) ?? '?');
+    rows().filter((el) => el.querySelector('[data-testid="utxo-picked"]')).map((el) => rowOutpoint(el) ?? '?');
 
   describe('a pick the SDK still spends', () => {
     beforeEach(async () => {
@@ -132,9 +138,9 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       await pick(large);
     });
 
-    it('marks the picked row "you picked this coin", and only that row', () => {
+    it('marks the picked row "Your pick", and only that row', () => {
       expect(pickedRows()).toEqual([outpointOf(large)]);
-      expect(textOf(row(large).querySelector('[data-testid="utxo-picked"]'))).toBe('you picked this coin');
+      expect(textOf(row(large).querySelector('[data-testid="utxo-picked"]'))).toBe('Your pick');
     });
 
     it('shows no dropped-selection notice', () => {
@@ -155,8 +161,8 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       const notice = q('[data-testid="funding-dropped-selection"]');
       expect(notice?.getAttribute('data-reason')).toBe('gone');
       expect(textOf(notice)).toBe(
-        `The coin you picked, ${shortOutpointOf(small)}, is no longer available. Pick another coin under Choose a different funding source. ` +
-        `Until you do, the mint spends ${shortOutpointOf(large)} (40,000 sat).`,
+        `The coin you picked, ${shortOutpointOf(small)}, is no longer available. ` +
+        `The mint now spends ${shortOutpointOf(large)} (40,000 sat). Choose another coin`,
       );
     });
 
@@ -166,7 +172,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       expect(namedOutpoint(q('[data-testid=\"funding-resolved-outpoint\"]'))).toBe(outpointOf(large));
     });
 
-    it('marks no row "you picked this coin"', () => {
+    it('marks no row "Your pick"', () => {
       expect(pickedRows()).toEqual([]);
     });
 
@@ -199,7 +205,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
   // recommendation and allows any override).
   describe('a wallet with more covering coins than a short list holds', () => {
     const many = Array.from({ length: 12 }, (_, i) => electrsUtxo(i.toString(16), 3_000 + i * 1_000));
-    const shownOutpoints = (): (string | null)[] => all('.shape-border').map(rowOutpoint);
+    const shownOutpoints = (): (string | null)[] => rows().map(rowOutpoint);
 
     beforeEach(async () => { await boot(many); });
 
@@ -234,8 +240,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       expect(notice?.getAttribute('data-reason')).toBe('contents-changed');
       expect(textOf(notice)).toBe(
         `The coin you picked, ${shortOutpointOf(small)}, now carries something that was not shown when you picked it. ` +
-        'Look at what it carries and pick a coin again under Choose a different funding source. ' +
-        `Until you do, the mint spends ${shortOutpointOf(large)} (40,000 sat).`,
+                `The mint now spends ${shortOutpointOf(large)} (40,000 sat). Choose another coin`,
       );
     });
 
@@ -262,7 +267,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
   describe('a pinned coin whose failed scan is retried from its row', () => {
     /** The labelled button on coin's row, or undefined while the row is not rendered (the picker hides during a UTXO re-read). */
     const rowButton = (coin: TxnOutput, label: string): HTMLButtonElement | undefined => {
-      const el = all('.shape-border').find((r) => rowOutpoint(r) === outpointOf(coin));
+      const el = rows().find((r) => rowOutpoint(r) === outpointOf(coin));
       return el ? Array.from(el.querySelectorAll('button')).find((b) => textOf(b) === label) : undefined;
     };
 
@@ -271,13 +276,13 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       net.scans.set(outpointOf(small), 'ord-unavailable');
       TestBed.inject(UtxoContentScanner).reset();
       component.retryFundingScan();
-      await settle(() => fixture.detectChanges(), () => rowButton(small, 'Retry scan') !== undefined);
+      await settle(() => fixture.detectChanges(), () => rowButton(small, 'Try again') !== undefined);
       await pick(small);
       expect(pickedRows()).toEqual([outpointOf(small)]);
 
       net.scans.set(outpointOf(small), inscribedOutputFixture());
-      const retry = rowButton(small, 'Retry scan');
-      if (!retry) { throw new Error('no Retry scan on the pinned coin'); }
+      const retry = rowButton(small, 'Try again');
+      if (!retry) { throw new Error('no Try again on the pinned coin'); }
       retry.click();
       await settle(() => fixture.detectChanges(), () => component.droppedSelection()?.reason === 'contents-changed');
     });
@@ -312,7 +317,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       TestBed.inject(UtxoContentScanner).reset();
       component.retryFundingScan();
       await settle(() => fixture.detectChanges(), () =>
-        all('.shape-border').some((r) => rowOutpoint(r) === outpointOf(small) && textOf(r).includes('Retry scan')));
+        rows().some((r) => rowOutpoint(r) === outpointOf(small) && textOf(r).includes('Try again')));
       await pick(small);
       expect(pickedRows()).toEqual([outpointOf(small)]);
       net.scans.set(outpointOf(small), inscribedOutputFixture());
@@ -351,12 +356,11 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       expect(notice?.getAttribute('data-reason')).toBe('below-requirement');
       expect(textOf(notice)).toBe(
         `The coin you picked, ${shortOutpointOf(small)}, no longer covers this mint at ${RAISED_RATE} sat/vB. ` +
-        'Lower the fee rate, or pick another coin under Choose a different funding source. ' +
-        `Until you do, the mint spends ${shortOutpointOf(large)} (40,000 sat).`,
+                `The mint now spends ${shortOutpointOf(large)} (40,000 sat). Choose another coin`,
       );
     });
 
-    it('marks no row "you picked this coin"', () => {
+    it('marks no row "Your pick"', () => {
       expect(pickedRows()).toEqual([]);
     });
 

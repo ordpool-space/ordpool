@@ -2,7 +2,7 @@
  * @test-kind e2e
  * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, Leather 6.102.0 (.crx, onboarded by onboardLeather)
  * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs); Leather's vendor backends (mempool.space reads, leather.io, hiro.so, price feeds, telemetry) -> installLeatherOfflineRoutes (ordpool-sdk, captured)
- * Proves: on a separate-address wallet with a dirty-only pool the notice names the inscription id while Mint stays enabled, and the picker flags the coin
+ * Proves: on a separate-address wallet with a dirty-only pool the notice names the inscription id while Mint stays enabled, and the coin card names it too
  */
 /* eslint-disable no-console */
 import { test, expect, BrowserContext, Page } from '@playwright/test';
@@ -24,6 +24,7 @@ import {
   regtestServiceUrls,
 } from 'ordpool-sdk/e2e';
 import { connectedWalletButton, readPaymentAddress } from './payment-address';
+import { coinCard, openCoinList } from './coin-list';
 
 /**
  * How the funding panel shows a long id: shortened in the middle by the
@@ -218,9 +219,8 @@ test('separate-address wallet, dirty-only pool: asset-notice names the coin and 
   // Dirty-only pool + separate payment address = asset-notice: the notice NAMES
   // what the coin carries and the Mint button stays ENABLED (informed, not
   // blocked). The notice naming the inscription is the load-bearing proof.
-  const noticeAlert = page.locator('.alert.alert-warning', {
-    hasText: /we'll fund this mint from a coin that carries an asset/i,
-  }).first();
+  const noticeAlert = page.getByTestId('funding-asset-notice');
+  await expect(noticeAlert).toContainText('This payment uses a coin that carries assets');
   await expect(noticeAlert).toBeVisible();
   const noticeAlertId = noticeAlert.locator(`a[title="${inscribed.inscriptionId}"]`);
   await expect(noticeAlertId).toHaveText(shortId(inscribed.inscriptionId));
@@ -236,13 +236,11 @@ test('separate-address wallet, dirty-only pool: asset-notice names the coin and 
   await shot(page, '02-notice-enabled-fullpage');
 
   // ─── 6. Prove the coin is genuinely the dirty one (picker) ────────────
-  const pickerSummary = page.locator('details > summary', { hasText: /choose a different funding source/i }).first();
-  await expect(pickerSummary).toBeVisible();
-  await pickerSummary.click();
-  const assetRow = page.locator('.utxo-row-assets').filter({ has: page.locator(`[data-testid=\"utxo-row-outpoint\"][title=\"${inscribedOutpoint}\"]`) }).first();
+  await openCoinList(page);
+  const assetRow = coinCard(page, inscribedOutpoint);
   await expect(assetRow).toBeVisible();
-  await expect(assetRow.locator('.badge.bg-danger', { hasText: /asset found/i })).toBeVisible();
-  const detail = assetRow.locator('.utxo-assets-detail');
+  await expect(assetRow).toHaveAttribute('data-bucket', 'assets');
+  const detail = assetRow.getByTestId('utxo-row-assets');
   await expect(detail).toContainText('Inscription');
   const detailId = detail.locator(`a[title="${inscribed.inscriptionId}"]`);
   await expect(detailId).toHaveText(shortId(inscribed.inscriptionId));

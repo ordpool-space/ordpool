@@ -5,6 +5,7 @@ import { BehaviorSubject, catchError, combineLatest, filter, firstValueFrom, int
 
 import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, CandidateFeeState, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, SMALL_UTXO_WARNING_THRESHOLD_SAT, TxnOutput, UtxoAssetDetail, UtxoContent, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, addressVerificationChunks, bucketOf, calculateRecommendedFundingSats, classifyCandidateFee, expertRequiredCause, isFundingSelectionChangedError, outpointKey, runeNamesFromContent, singleAddressCaveat, usesSingleAddress } from 'ordpool-sdk';
 import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
+import { FiatRate, fiatRate$, satsToFiat } from '../fiat-available';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 import { StateService } from '../../../services/state.service';
 import { SeoService } from '../../../services/seo.service';
@@ -152,6 +153,9 @@ export class Cat21MintComponent implements OnInit {
   // websocket the mempool UI already runs, so the fee seed + tier buttons
   // stay on that live source (matches the rest of ordpool's freshness).
   recommendedFees$ = inject(StateService).recommendedFees$;
+  /** The live fiat rate, or null; without one the form shows sats alone. */
+  readonly fiatRate$ = fiatRate$(inject(StateService));
+  readonly satsToFiat = (fiat: FiatRate, sats: number): number => satsToFiat(fiat, sats);
   connectedWallet$ = this.walletService.connectedWallet$;
 
   // Indexer status + latest cats for the hero panel + thumbnail grid.
@@ -308,6 +312,19 @@ export class Cat21MintComponent implements OnInit {
    * needs to see why the panel changed.
    */
   readonly fundingReconfirm = signal<FundingReconfirmNotice | null>(null);
+
+  /** The one sentence every asset notice carries (HQ FORM-CONCEPT.md, the notice box). */
+  readonly assetLeaveSentence = 'They leave the coin and go to whoever this transaction pays, back to you as change, or to the miners.';
+
+  /** Whether the person opened the coin list ("Change", "See your coins", a notice's action). */
+  readonly coinListOpen = signal(false);
+
+  /** The coin list shows when opened, and by itself when the funding needs a deliberate pick. */
+  readonly showCoinList = computed(() => this.coinListOpen() || this.fundingCta().kind === 'warning');
+
+  toggleCoinList(): void { this.coinListOpen.update((open) => !open); }
+
+  openCoinList(): void { this.coinListOpen.set(true); }
 
   /**
    * The SINGLE value the CTA button state AND the funding notice both derive
@@ -696,6 +713,25 @@ export class Cat21MintComponent implements OnInit {
    * picker, and why it is absent while the funding is blocked: a blocked coin
    * is not what anyone pays.
    */
+  activeSimulationView(): UtxoSimulationView | null {
+    return this.activeSimulation();
+  }
+
+  /** Whether `row` is the coin the mint will spend (the SDK's `resolvedFundingUtxo`): its radio is checked. */
+  isSpentRow(row: ViableSimulation): boolean {
+    const coin = this.snap().resolvedFundingUtxo;
+    return !!coin && outpointKey(coin) === outpointKey(row.paymentOutput);
+  }
+
+  /**
+   * Whether `row` is the best fit on an expert-required verdict: the coin the
+   * policy would pick if it were allowed to, marked "Best fit, not picked" and
+   * never "Recommended" (HQ FORM-CONCEPT.md, the coin list).
+   */
+  isBestFitRow(row: ViableSimulation): boolean {
+    return this.snap().fundingRecommendation.status === 'expert-required' && this.recommendedOutpoint() === outpointKey(row.paymentOutput);
+  }
+
   private activeSimulation(): UtxoSimulationView | null {
     const coin = this.snap().resolvedFundingUtxo;
     if (!coin) { return null; }

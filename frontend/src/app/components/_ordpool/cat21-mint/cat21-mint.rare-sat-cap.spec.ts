@@ -76,7 +76,7 @@ describe('Cat21MintComponent rare-sat cap (real ordpool-sdk)', () => {
       schemas: [NO_ERRORS_SCHEMA],
       providers: [
         ...sdkProviders(wallet),
-        { provide: StateService, useValue: { recommendedFees$: of(recommendedFeesFixture()) } },
+        { provide: StateService, useValue: { recommendedFees$: of(recommendedFeesFixture()), conversions$: of(null), fiatCurrency$: of('USD') } },
         { provide: SeoService, useValue: { setTitle: () => undefined, setDescription: () => undefined } },
       ],
     }).overrideComponent(Cat21MintComponent, {

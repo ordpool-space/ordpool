@@ -2,7 +2,7 @@
  * @test-kind e2e
  * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, cat21-wallet built from source (onboarded by onboardCat21Wallet)
  * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs); ord /output/* (context route) -> cleanOutputFixture (ordpool-sdk) for every outpoint; the asset-scanner test's page routes: /output/* -> catOutputFixture (ordpool-sdk, captured) for the one seeded outpoint and cleanOutputFixture for the rest, cat21-ord /inscription/<that cat's id> -> its catInscription (the captured cat21-ord record under that id); the broadcast-failure test's page route POST /api/tx -> a hand-written 400; Cat21 Wallet's vendor backends -> installLeatherOfflineRoutes (ordpool-sdk, captured); its cat21-ord reads (ord.cat21.space) -> the regtest cat21-ord through installCat21WalletOrdRoutes (ordpool-sdk)
- * Proves: the /cat21-mint page connects cat21-wallet on a bcrt1q payment address and mints a CAT-21 (locktime 21, every input sequence 0xfffffffd, output 0 at 546 sat); a cat-flagged coin shows the asset badge and "Use anyway" spends it; a typed rate is the on-chain rate; a denied sign and a rejected broadcast show an error and no success
+ * Proves: the /cat21-mint page connects cat21-wallet on a bcrt1q payment address and mints a CAT-21 (locktime 21, every input sequence 0xfffffffd, output 0 at 546 sat); a cat-flagged coin names the cat on its card and picking the card spends it; a typed rate is the on-chain rate; a denied sign and a rejected broadcast show an error and no success
  */
 /* eslint-disable no-console */
 import { test, expect, BrowserContext, Page } from '@playwright/test';
@@ -33,6 +33,7 @@ import {
   regtestWallet,
 } from 'ordpool-sdk/e2e';
 import { connectedWalletButton, readPaymentAddress } from './payment-address';
+import { coinCard, openCoinList } from './coin-list';
 
 /**
  * E2E (regtest mint) — ordpool /cat21-mint via CAT-21 wallet
@@ -179,7 +180,7 @@ test.beforeAll(async () => {
   // disabled. Every mint-flow test funds with a plain payment, so classify each
   // outpoint clean at the CONTEXT level. The asset-scanner test registers its own
   // page-level `**/output/*` route, which Playwright evaluates before this one, so
-  // its cat-bearing outpoint still surfaces the "asset found" warning.
+  // its cat-bearing outpoint is still named on its coin card.
   // With /output answered here, no test in this file reads a funding coin's
   // real sats, so they fund with a plain sendtoaddress: fundCommonSats would
   // add nothing, and the asset-scanner test needs the funding txid.
@@ -367,7 +368,7 @@ test('cat21-wallet mint round-trip on regtest via the Angular /cat21-mint page',
   );
 
   // Wait for success alert, extract broadcast txid.
-  const successAlert = page.locator('.alert.alert-success').first();
+  const successAlert = page.getByTestId('mint-success');
   await expect(successAlert).toBeVisible();
   await shot(page, '08-success');
   const successHref = await successAlert.locator('a').first().getAttribute('href');
@@ -480,7 +481,7 @@ async function cat21walletMintAtRate(opts: {
       { label: 'cat21-wallet sign popup' },
     );
 
-    const successAlert = page.locator('.alert.alert-success').first();
+    const successAlert = page.getByTestId('mint-success');
     await expect(successAlert).toBeVisible();
     await shot(page, `mr-${opts.scenarioLabel}-04-success`);
     const successHref = await successAlert.locator('a').first().getAttribute('href');
@@ -520,11 +521,11 @@ async function cat21walletMintAtRate(opts: {
  * Same mechanic as the Xverse burn-confirm: fund a small UTXO,
  * mock `/output/<outpoint>` with the SDK's captured catOutputFixture (and
  * answer that cat's number lookup from the captured cat21-ord inscription)
- * so the auto-scanner marks the row as `assets`, click "Use anyway",
+ * so the auto-scanner marks the row as `assets`, pick that card,
  * complete the mint.
  * Verify the cat-mocked outpoint is spent as input on-chain.
  */
-test('asset scanner: warned cat-bearing UTXO can be burned via "Use anyway"', async () => {
+test('asset scanner: a warned cat-bearing UTXO is spent when its card is picked', async () => {
   if (!sharedPaymentAddress) throw new Error(SHARED_ADDR_UNSET);
 
   const SMALL_FUND_SATS = 15_000;
@@ -587,10 +588,8 @@ test('asset scanner: warned cat-bearing UTXO can be burned via "Use anyway"', as
   await page.goto(`${FRONTEND_URL}${MINT_PATH}`, { waitUntil: 'domcontentloaded' });
   await reconnectCat21Wallet(page, new Set(context.pages()));
 
-  // Open the picker.
-  const pickerSummary = page.locator('details > summary', { hasText: /choose a different funding source/i }).first();
-  await expect(pickerSummary).toBeVisible();
-  await pickerSummary.click();
+  // Open the coin list.
+  await openCoinList(page);
 
   // Nudge the orchestrator to re-emit so the post-scan bucket renders.
   // (The Xverse spec confirmed this is needed because the cat21-mint
@@ -602,18 +601,18 @@ test('asset scanner: warned cat-bearing UTXO can be burned via "Use anyway"', as
   await feeRateInput.fill('1');
   await feeRateInput.press('Tab');
 
-  // Asset-found badge appears.
-  const assetBadge = page.locator('.badge.bg-danger', { hasText: /asset found/i }).first();
-  await expect(assetBadge).toBeVisible();
+  // The cat-bearing coin's card names what it carries.
+  const assetRow = coinCard(page, catOutpoint);
+  await expect(assetRow).toHaveAttribute('data-bucket', 'assets');
+  await expect(assetRow.getByTestId('utxo-row-assets')).toBeVisible();
   await shot(page, 'as-asset-badge');
 
-  const assetRow = page.locator('.utxo-row-assets').filter({ has: page.locator(`[data-testid=\"utxo-row-outpoint\"][title=\"${catOutpoint}\"]`) }).first();
   // The cat is named by the number cat21-ord answered, linked to its page.
   const catLink = assetRow.getByTestId('utxo-cat-link');
   await expect(catLink).toHaveText(`Cat #${catFx.catInscription.number}`);
   await expect(catLink).toHaveAttribute('href', `https://cat21.space/cat/${catFx.catInscription.number}`);
-  const overrideBtn = assetRow.getByRole('button', { name: /use anyway/i });
-  await overrideBtn.click();
+  // Picking the card is the deliberate choice of the cat-bearing coin.
+  await assetRow.getByTestId('utxo-row-pick').click();
   const mintBtn = page.getByTestId('mint-cat-button');
   await expect(mintBtn).toBeEnabled();
 
@@ -632,7 +631,7 @@ test('asset scanner: warned cat-bearing UTXO can be burned via "Use anyway"', as
     { label: 'cat21-wallet sign popup' },
   );
 
-  const successAlert = page.locator('.alert.alert-success').first();
+  const successAlert = page.getByTestId('mint-success');
   await expect(successAlert).toBeVisible();
   const successHref = await successAlert.locator('a').first().getAttribute('href');
   const broadcastTxid = successHref!.match(/\/tx\/([0-9a-f]{64})/)![1];
@@ -698,8 +697,8 @@ test('sign-popup cancel keeps state coherent on CAT-21 wallet', async () => {
   );
 
   // A rejected sign surfaces as the mint error, and no success alert.
-  await expect(page.locator('.alert.alert-danger').first()).toBeVisible();
-  await expect(page.locator('.alert.alert-success')).toHaveCount(0);
+  await expect(page.getByTestId('mint-error')).toBeVisible();
+  await expect(page.getByTestId('mint-success')).toHaveCount(0);
 });
 
 test('broadcast failure surfaces as an error on CAT-21 wallet (not a fake success)', async () => {
@@ -751,7 +750,7 @@ test('broadcast failure surfaces as an error on CAT-21 wallet (not a fake succes
     { label: 'cat21-wallet sign popup' },
   );
 
-  const errorAlert = page.locator('.alert.alert-danger, .alert-danger').first();
+  const errorAlert = page.getByTestId('mint-error');
   await expect(errorAlert).toBeVisible();
-  await expect(page.locator('.alert.alert-success')).toHaveCount(0);
+  await expect(page.getByTestId('mint-success')).toHaveCount(0);
 });

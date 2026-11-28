@@ -2,7 +2,7 @@
  * @test-kind e2e
  * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, Xverse 2.3.2 (.crx, vault seeded by the SDK global-setup)
  * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs); ord /output/* (context route) -> cleanOutputFixture (ordpool-sdk) for every outpoint; Xverse's vendor backend -> installXverseOfflineRoutes (ordpool-sdk, captured); the asset-scanner test's page routes: /output/* -> catOutputFixture (ordpool-sdk, captured) for the one seeded outpoint and cleanOutputFixture for the rest, cat21-ord /inscription/<that cat's id> -> its catInscription (the captured cat21-ord record under that id); the broadcast-failure test's page route POST /api/tx -> a hand-written 400
- * Proves: the /cat21-mint page mints a CAT-21 through Xverse (locktime 21, every input sequence >= 0xfffffffe, output 0 at 546 sat, parses as a cat); fee tiles set the rate and rates below 0.1 keep Mint disabled; a cat-flagged coin shows the asset badge and "Use anyway" spends it; a cancelled sign and a rejected broadcast show an error and no success; a typed rate (100, and 1 against a hot fee preset) is the on-chain rate
+ * Proves: the /cat21-mint page mints a CAT-21 through Xverse (locktime 21, every input sequence >= 0xfffffffe, output 0 at 546 sat, parses as a cat); fee tiles set the rate and rates below 0.1 keep Mint disabled; a cat-flagged coin names the cat on its card and picking the card spends it; a cancelled sign and a rejected broadcast show an error and no success; a typed rate (100, and 1 against a hot fee preset) is the on-chain rate
  */
 /* eslint-disable no-console */
 import { test, expect, BrowserContext, Page } from '@playwright/test';
@@ -34,6 +34,7 @@ import {
   regtestWallet,
 } from 'ordpool-sdk/e2e';
 import { connectedWalletButton, readPaymentAddress } from './payment-address';
+import { coinCard, openCoinList } from './coin-list';
 
 /**
  * E2E (regtest mint) — ordpool /cat21-mint
@@ -55,7 +56,7 @@ import { connectedWalletButton, readPaymentAddress } from './payment-address';
  *      block, wait for electrs to index the funding UTXO.
  *   6. Wait for the UI to surface at least one viable UTXO row, pick
  *      a sensible fee rate from the rate input (we ship 1 sat/vB), and
- *      click "Mint my cat".
+ *      click Mint.
  *   7. Approve the Xverse sign popup; wait for the success alert.
  *   8. Pull the broadcast txid off the success link, mine another
  *      block, fetch via electrs, and assert the on-chain tx is a
@@ -228,7 +229,7 @@ test.beforeAll(async () => {
   // disabled. Every mint-flow test funds with a plain payment, so classify each
   // outpoint clean at the CONTEXT level. The asset-scanner test registers its own
   // page-level `**/output/*` route, which Playwright evaluates before this one, so
-  // its cat-bearing outpoint still surfaces the "asset found" warning.
+  // its cat-bearing outpoint is still named on its coin card.
   // With /output answered here, no test in this file reads a funding coin's
   // real sats, so they fund with a plain sendtoaddress: fundCommonSats would
   // add nothing, and the asset-scanner test needs the funding txid.
@@ -351,7 +352,7 @@ test('cat21 mint round-trip on regtest via the Angular /cat21-mint page + Xverse
   await reconnectXverse(page, knownPagesBeforeReload);
   await shot(page, '04b-reloaded');
 
-  // ─── 5. Drive the fee picker + summary; wait for "Mint my cat" ─
+  // ─── 5. Drive the fee picker + cost line; wait for the Mint button ─
   // The mint form's fee-rate input uses `[formControl]="cfeeRate"`
   // (FormControl reference), which doesn't emit a `formControlName`
   // attribute. Pin it by the surrounding input-group label instead.
@@ -424,7 +425,7 @@ test('cat21 mint round-trip on regtest via the Angular /cat21-mint page + Xverse
   });
 
   // ─── 7. Wait for success card + extract broadcast txid ────────
-  const successAlert = page.locator('.alert.alert-success').first();
+  const successAlert = page.getByTestId('mint-success');
   await expect(successAlert).toBeVisible();
   await shot(page, '08-success');
 
@@ -485,11 +486,10 @@ test('cat21 mint round-trip on regtest via the Angular /cat21-mint page + Xverse
  * `/output/<outpoint>` JSON metadata on every funding-source candidate
  * UTXO at or under `AUTO_SCAN_MAX_VALUE_SAT` (50_000 sat). When the
  * response contains inscriptions, runes, or cats, the orchestrator
- * marks the row's bucket as `assets` and the cat21-mint UI renders
- * a red `⚠ asset found` badge plus a "Use anyway" override button, which
- * takes the asset off the coin if the user picks it: depending on where it
- * sits in the coin, to whoever the transaction pays, back as change, or to
- * the miners.
+ * marks the row's bucket as `assets` and the cat21-mint coin card names
+ * what the coin carries; picking that card takes the asset off the coin:
+ * depending on where it sits in the coin, to whoever the transaction pays,
+ * back as change, or to the miners.
  *
  * On regtest the real ord upstreams don't know about our UTXOs, so we
  * can't naturally reproduce a cat-bearing funding source. Instead we
@@ -501,11 +501,10 @@ test('cat21 mint round-trip on regtest via the Angular /cat21-mint page + Xverse
  * What this proves:
  *   1. The orchestrator actually calls `/output/<outpoint>` against
  *      both ord URLs for funding-source UTXOs ≤ 50_000 sat.
- *   2. When the response carries assets, the row's bucket flips to
- *      `assets` and the UI surfaces the red `asset found` badge.
- *   3. The override button on that row reads "Use anyway" (the
- *      danger-styled outline), not "Use this UTXO" — so the user
- *      can't accidentally pick it without acknowledging the warning.
+ *   2. When the response carries assets, the card's bucket flips to
+ *      `assets` and the card names the cat, linked to its page.
+ *   3. Picking that card is a deliberate choice: the mint then spends
+ *      the cat-bearing outpoint, as the chain shows.
  *
  * What this does NOT prove:
  *   - That a real ord JSON-API response with cat metadata gets parsed
@@ -513,7 +512,7 @@ test('cat21 mint round-trip on regtest via the Angular /cat21-mint page + Xverse
  *     live ord could ship a richer payload (sat ranges, transfer
  *     history) that this test doesn't exercise.
  */
-test('asset scanner: cat-bearing funding UTXO surfaces the "asset found" warning', async () => {
+test('asset scanner: a cat-bearing funding UTXO is named on its coin card', async () => {
   if (!sharedPaymentAddress) throw new Error(SHARED_ADDR_UNSET);
   const paymentAddress = sharedPaymentAddress;
 
@@ -600,62 +599,31 @@ test('asset scanner: cat-bearing funding UTXO surfaces the "asset found" warning
   // test 1, so the wallet comes back without asking Xverse.
   await reconnectXverse(page, new Set(context.pages()));
 
-  // ─── 3. Open the funding source picker ────────────────────────
-  // The picker lives inside a `<details>` that's collapsed by
-  // default. Click the summary to expand so the rows are visible
-  // (and so Playwright's auto-wait can see them).
-  const pickerSummary = page.locator('details > summary', { hasText: /choose a different funding source/i }).first();
-  await expect(pickerSummary).toBeVisible();
-  await pickerSummary.click();
+  // ─── 3. Open the coin list ─────────────────────────────────────
+  await openCoinList(page);
   await shot(page, 'as-02-picker-open');
 
-  // ─── 4. Assert the asset-found badge appears ─────────────────
-  // No fee-rate nudge needed any more. Earlier runs needed one
-  // because `paymentOutputs$` was an RxJS Observable that read
-  // `scanStates()` as a snapshot inside `map(...)` — the map
-  // didn't re-run when the scanner signal updated, so the row's
-  // `bucket` stayed at `not-scanned` indefinitely. Fixed in
-  // cat21-mint.component.ts by switching to
-  // `combineLatest([simulations$, scanner.states$])` so the map
-  // fires whenever EITHER source emits. The scanner's `states$`
-  // is a BehaviorSubject so the initial empty-Map value emits
-  // immediately on subscribe; the cat-mocked outpoint flips its
-  // bucket to `assets` the moment its scan completes.
-  const assetBadge = page.locator('.badge.bg-danger', { hasText: /asset found/i }).first();
-  await expect(assetBadge).toBeVisible();
+  // ─── 4. The cat-bearing coin's card names what it carries ────
+  // `paymentOutputs$` combines the simulations with the scanner's
+  // `states$`, so the card's bucket flips to `assets` the moment the
+  // scan of the cat-mocked outpoint completes.
+  const assetRow = coinCard(page, catOutpoint);
+  await expect(assetRow).toHaveAttribute('data-bucket', 'assets');
+  const detail = assetRow.getByTestId('utxo-row-assets');
+  await expect(detail).toBeVisible();
   await shot(page, 'as-03-asset-found-badge');
 
-  // ─── 5. Assert the row carrying the badge is OUR cat-mocked one
-  // and that its action button is the danger-styled override
-  // ("Use anyway"), not the regular "Use this UTXO".
-  const assetRow = page.locator('.utxo-row-assets').filter({ has: page.locator(`[data-testid=\"utxo-row-outpoint\"][title=\"${catOutpoint}\"]`) }).first();
-  await expect(assetRow).toBeVisible();
-  await expect(assetRow.getByRole('button', { name: /use anyway/i })).toBeVisible();
-  await expect(assetRow.getByRole('button', { name: /^use this utxo$/i })).toHaveCount(0);
-
-  // ─── 6. And the inline asset-detail block names the cat ───────
-  // The template renders the `cats` count when the scan returns
-  // non-empty `cats`. Even just confirming the detail block exists
-  // proves the orchestrator believed the mock and pushed the state
-  // through to the template branch.
-  const detail = assetRow.locator('.utxo-assets-detail');
-  await expect(detail).toBeVisible();
-  // The cat is named by the number cat21-ord answered, linked to its page.
+  // ─── 5. The cat is named by the number cat21-ord answered, linked to its page.
   const catLink = detail.getByTestId('utxo-cat-link');
   await expect(catLink).toHaveText(`Cat #${catFx.catInscription.number}`);
   await expect(catLink).toHaveAttribute('href', `https://cat21.space/cat/${catFx.catInscription.number}`);
 
-  // ─── 7. "Use anyway" → full mint round-trip — the cat is burned
-  // The override button is the only way to proceed past the warning.
-  // Clicking it selects the cat-bearing row (the orchestrator's
-  // selectedPaymentOutput now points at the warned UTXO). The Mint
-  // button stays enabled (the warning is informational, not a
-  // hard-block — the user is in charge of their own funds). We
-  // complete the mint and verify on-chain that the cat-mocked
-  // outpoint was indeed spent as the input — proving that "I know
-  // what I'm doing, mint anyway" actually reaches the chain.
-  const overrideBtn = assetRow.getByRole('button', { name: /use anyway/i });
-  await overrideBtn.click();
+  // ─── 6. Picking the card → full mint round-trip, the cat is burned
+  // Picking the card is a deliberate choice of the warned coin. The
+  // Mint button stays enabled (the person is in charge of their own
+  // funds); the mint completes and the chain shows the cat-mocked
+  // outpoint spent as the input.
+  await assetRow.getByTestId('utxo-row-pick').click();
   const mintBtn = page.getByTestId('mint-cat-button');
   await expect(mintBtn).toBeEnabled();
 
@@ -663,7 +631,7 @@ test('asset scanner: cat-bearing funding UTXO surfaces the "asset found" warning
   await mintBtn.click();
   await approveXverseSignPopup({ context, knownPages: knownBeforeBurnSign, label: 'Xverse burnSign' });
 
-  const burnSuccess = page.locator('.alert.alert-success').first();
+  const burnSuccess = page.getByTestId('mint-success');
   await expect(burnSuccess).toBeVisible();
   const burnHref = await burnSuccess.locator('a').first().getAttribute('href');
   const burnTxidMatch = burnHref!.match(/\/tx\/([0-9a-f]{64})/);
@@ -757,9 +725,9 @@ test('sign-popup cancel keeps state coherent', async () => {
   );
 
   // A rejected sign surfaces as the mint error, and no success alert.
-  await expect(page.locator('.alert.alert-danger').first()).toBeVisible();
+  await expect(page.getByTestId('mint-error')).toBeVisible();
   await shot(page, 'cancel-03-after-close');
-  await expect(page.locator('.alert.alert-success')).toHaveCount(0);
+  await expect(page.getByTestId('mint-success')).toHaveCount(0);
 });
 
 /**
@@ -817,10 +785,10 @@ test('broadcast failure surfaces as an error, not a fake success', async () => {
   await approveXverseSignPopup({ context, knownPages: knownBeforeBcast, label: 'Xverse bcastSign' });
 
   // Error alert must appear; success alert must NOT.
-  const errorAlert = page.locator('.alert.alert-danger, .alert-danger').first();
+  const errorAlert = page.getByTestId('mint-error');
   await expect(errorAlert).toBeVisible();
   await shot(page, 'bcast-fail-01-error-alert');
-  await expect(page.locator('.alert.alert-success')).toHaveCount(0);
+  await expect(page.getByTestId('mint-success')).toHaveCount(0);
 });
 
 // Fee-picker proof now lives inline in test 1, before the Mint click.
@@ -931,7 +899,7 @@ async function ordpoolMintAtRate(opts: {
     });
 
     // ─── Wait for success alert + extract broadcast txid ─────────
-    const successAlert = page.locator('.alert.alert-success').first();
+    const successAlert = page.getByTestId('mint-success');
     await expect(successAlert).toBeVisible();
     await shot(page, `mr-${opts.scenarioLabel}-04-success`);
     const successHref = await successAlert.locator('a').first().getAttribute('href');

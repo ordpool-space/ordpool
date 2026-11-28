@@ -2,7 +2,7 @@
  * @test-kind e2e
  * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, no extension: a watch-only tpub from makeWatchOnlyTestAccount (ordpool-sdk)
  * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs)
- * Proves: a funding coin no ord has indexed yet blocks the mint with the unknown-content warning and no recommended badge, and the warning's Retry scan re-reads both ords once the coin confirms
+ * Proves: a funding coin no ord has indexed yet blocks the mint with the unknown-content warning and no Recommended mark, and the warning's Try again re-reads both ords once the coin confirms
  */
 /* eslint-disable no-console */
 import { test, expect, BrowserContext, Page } from '@playwright/test';
@@ -22,6 +22,7 @@ import {
   regtestServiceUrls,
   regtestWallet,
 } from 'ordpool-sdk/e2e';
+import { coinCard, openCoinList } from './coin-list';
 
 /**
  * E2E (regtest) - the UNKNOWN-CONTENT cell of the funding guard.
@@ -32,7 +33,7 @@ import {
  * service: an UNCONFIRMED coin. electrs lists it at once, while both ords
  * answer its `/output` with `indexed: false` and `sat_ranges: null`, which the
  * SDK's scanner reads as not indexed (scan failed). Mining the block then
- * makes the same coin scannable, which is what the warning's Retry scan is for.
+ * makes the same coin scannable, which is what the warning's Try again is for.
  *
  * The wallet is a watch-only tpub on its OWN account path, so its receive #0
  * is not the address the xpub mint and inscribe specs fund (`m/86'/1'/7'`).
@@ -87,7 +88,7 @@ test.afterAll(async () => {
   await context?.close();
 });
 
-test('an unconfirmed funding coin blocks with the unknown-content warning, and Retry scan re-reads it once confirmed (watch-only xpub)', async () => {
+test('an unconfirmed funding coin blocks with the unknown-content warning, and Try again re-reads it once confirmed (watch-only xpub)', async () => {
   // ─── 1. Fund a fresh watch-only address with an UNCONFIRMED coin ─────
   const account = makeWatchOnlyTestAccount({ accountPath: ACCOUNT_PATH });
   const paymentAddress = account.addressAt(0);
@@ -126,18 +127,20 @@ test('an unconfirmed funding coin blocks with the unknown-content warning, and R
   await feeRateInput.fill('1');
   await feeRateInput.press('Tab');
 
-  // ─── 3. Unknown content: warning says why, CTA disabled, no badge ────
+  // ─── 3. Unknown content: warning says why, CTA disabled, not recommended ─
   const warning = page.getByTestId('funding-warning');
   await expect(warning).toHaveAttribute('data-cause', 'unknown-content');
-  await expect(warning).toContainText("we couldn't check what the coins big enough to cover the fee are carrying, because the scan got no answer");
+  await expect(warning).toContainText('We could not check what your coins carry, because the scan got no answer');
   await expect(page.getByTestId('mint-cat-button')).toBeDisabled();
-  await page.locator('summary', { hasText: 'Choose a different funding source' }).click();
-  const row = page.locator('.shape-border', { has: page.locator(`[data-testid="utxo-row-outpoint"][title="${coin.txid}:${coin.vout}"]`) });
-  await expect(row.locator('.utxo-bucket-badge')).toHaveText('scan failed');
+  // The coin list is open by itself on this verdict.
+  await openCoinList(page);
+  const row = coinCard(page, `${coin.txid}:${coin.vout}`);
+  await expect(row).toHaveAttribute('data-bucket', 'failed');
+  await expect(row).toContainText('Could not check what this coin carries');
   await expect(page.getByTestId('utxo-recommended')).toHaveCount(0);
   await shot(page, '01-unknown-content');
 
-  // ─── 4. Confirm the coin, then Retry scan from the warning ───────────
+  // ─── 4. Confirm the coin, then Try again from the warning ────────────
   const tip = mineBlocks(1);
   await waitForElectrsSync(tip);
   await waitForOrdStockSync(tip);
@@ -146,8 +149,11 @@ test('an unconfirmed funding coin blocks with the unknown-content warning, and R
 
   // The scan now answers. Which verdict depends on the sat bitcoind's send
   // handed this coin (a block's first sat is a rare sat), not on the page,
-  // so the assertion is that the coin left `scan failed` for a scan verdict.
-  await expect(row.locator('.utxo-bucket-badge')).toHaveText(/^(✓ safe|⚠ asset found)$/);
+  // so the assertion is that the coin left `failed` for a scan verdict. The
+  // verdict closes the self-opened list, so it is opened again to read the card.
+  await expect(page.getByTestId('funding-warning').and(page.locator('[data-cause="unknown-content"]'))).toHaveCount(0);
+  await openCoinList(page);
+  await expect(row).toHaveAttribute('data-bucket', /^(clean|assets)$/);
   await expect(page.getByTestId('funding-warning').and(page.locator('[data-cause="unknown-content"]'))).toHaveCount(0);
   await shot(page, '02-after-retry');
 });

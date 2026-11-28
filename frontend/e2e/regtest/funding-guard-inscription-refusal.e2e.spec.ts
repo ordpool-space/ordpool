@@ -22,6 +22,7 @@ import {
   regtestServiceUrls,
 } from 'ordpool-sdk/e2e';
 import { connectedWalletButton, readPaymentAddress } from './payment-address';
+import { coinCard, openCoinList } from './coin-list';
 
 /**
  * How the funding panel shows a long id: shortened in the middle by the
@@ -49,19 +50,18 @@ const shortId = (id: string): string => `${id.slice(0, 8)}...${id.slice(-8)}`;
  * SDK's `seedInscribedCoin` fixture at 2,000,000 sat (large enough to be a
  * covering candidate). The stock ord reports it under `inscriptions`,
  * cat21-ord reports its cats; the scan reads both. The picker then shows
- * the coin flagged: the "asset found" danger badge, a "Use anyway" override in
- * place of "Use this UTXO", and the asset detail naming the real inscription by
- * id. That naming is the load-bearing proof and the only assertion the mutation
- * check turns red; the badge and override fire for any asset and are necessary
- * but not sufficient.
+ * the coin flagged: its card in the `assets` bucket, naming the real
+ * inscription by id. That naming is the load-bearing proof and the only
+ * assertion the mutation check turns red; the bucket flips for any asset and is
+ * necessary but not sufficient.
  *
  * THE MUTATION CHECK (run on a throwaway branch, not in CI): point `ordBaseUrls`
  * at cat21-ord instead of the stock ord. cat21-ord has no `inscriptions` field, so the
- * inscription becomes invisible and the "Inscription: <id>" line never renders,
- * turning the assertion on the inscription id (shortened text, full title) RED. The generic "asset
- * found" badge and "Use anyway" override do NOT flip, because this coin also
+ * inscription becomes invisible and the "Inscription <id>" part never renders,
+ * turning the assertion on the inscription id (shortened text, full title) RED. The generic
+ * `assets` bucket does NOT flip, because this coin also
  * carries a rare sat and both ords run --index-sats, which is exactly why the
- * inscription-id assertion, not the badge, is the load-bearing proof. A guard
+ * inscription-id assertion, not the bucket, is the load-bearing proof. A guard
  * spec that passed under both wirings would not be reading the inscription
  * verdict. Verified: at the stock ord GREEN, at cat21-ord RED on the inscription-id line.
  * No mock: a real inscribed coin, real stock ord reporting it, real detection.
@@ -258,41 +258,34 @@ test('the funding picker flags and names an inscribed coin (real ord, no mock)',
 
   // ─── 5. THE PROOF: the picker flags and names the inscribed coin ─
   // Reading the real stock ord, the scan classifies the inscribed coin unsafe.
-  // Open the funding-source picker so its rows (and the badge) are in the DOM,
-  // then assert the coin is flagged and the inscription is named. The Mint
-  // button state is deliberately NOT asserted: a clean leftover on the shared
-  // vault usually auto-funds it, and the status is non-deterministic here.
-  const pickerSummary = page.locator('details > summary', { hasText: /choose a different funding source/i }).first();
-  await expect(pickerSummary).toBeVisible();
-  await pickerSummary.click();
+  // Open the coin list so its cards are in the DOM, then assert the coin is
+  // flagged and the inscription is named. The Mint button state is
+  // deliberately NOT asserted: a clean leftover on the shared vault usually
+  // auto-funds it, and the status is non-deterministic here.
+  await openCoinList(page);
   await shot(page, '02-picker-open');
 
-  // Necessary but NOT sufficient: the coin is flagged unsafe (the "asset found"
-  // danger badge, the row offers "Use anyway" not "Use this UTXO"). These fire
-  // for ANY asset and persist under that mutation, because this 2M coin also carries a rare
-  // sat and both ords run --index-sats. They show the guard flags the coin; they
-  // do not, alone, prove the inscription half. The inscription-specific proof is
-  // the detail assertion further down.
-  const assetBadge = page.locator('.badge.bg-danger', { hasText: /asset found/i }).first();
-  await expect(assetBadge).toBeVisible();
-  await shot(page, '03-asset-found');
-
-  const assetRow = page.locator('.utxo-row-assets').filter({ has: page.locator(`[data-testid=\"utxo-row-outpoint\"][title=\"${inscribedOutpoint}\"]`) }).first();
+  // Necessary but NOT sufficient: the card is in the `assets` bucket. That
+  // fires for ANY asset and persists under that mutation, because this 2M coin
+  // also carries a rare sat and both ords run --index-sats. It shows the guard
+  // flags the coin; it does not, alone, prove the inscription half. The
+  // inscription-specific proof is the detail assertion further down.
+  const assetRow = coinCard(page, inscribedOutpoint);
   await expect(assetRow).toBeVisible();
-  await expect(assetRow.getByRole('button', { name: /use anyway/i })).toBeVisible();
-  await expect(assetRow.getByRole('button', { name: /^use this utxo$/i })).toHaveCount(0);
+  await expect(assetRow).toHaveAttribute('data-bucket', 'assets');
+  await shot(page, '03-asset-found');
 
   // THE inscription-specific proof, and the only assertion the mutation check
   // turns red. The asset detail names the REAL inscription by id (the template
-  // renders "Inscription: <id>" from scan.content.inscriptionIds, which is
+  // renders "Inscription <id>" from scan.content.inscriptionIds, which is
   // populated ONLY from the stock ord's inscriptions field). Under the
   // mutation (ordBaseUrls -> cat21-ord, which has no inscriptions field)
   // inscriptionIds is empty, the "Inscription" line never renders, and this
   // flips RED. That isolates the inscription guard from the coin's incidental
-  // rare sat: both ords run --index-sats, so the generic "asset found" badge
-  // and the "Use anyway" override above persist even under it and cannot, on
-  // their own, prove the inscription half of the guard.
-  const detail = assetRow.locator('.utxo-assets-detail');
+  // rare sat: both ords run --index-sats, so the generic `assets` bucket above
+  // persists even under it and cannot, on its own, prove the inscription half
+  // of the guard.
+  const detail = assetRow.getByTestId('utxo-row-assets');
   await expect(detail).toContainText('Inscription');
   const detailId = detail.locator(`a[title="${inscribed.inscriptionId}"]`);
   await expect(detailId).toHaveText(shortId(inscribed.inscriptionId));
