@@ -60,7 +60,7 @@ start_backend() {  # $1 = log name; prints seconds until fees/recommended answer
     if [ -z "$up" ] && [ "$code" != "000" ]; then up=$(python3 -c "print(round($(date +%s.%N)-$t0,1))"); fi
     if [ "$code" = "200" ]; then
       echo "$1: http up after ${up}s, fees 200 after $(python3 -c "print(round($(date +%s.%N)-$t0,1))")s"
-      grep -E "Restoring mempool|Loaded mempool from disk cache|now in sync|Missing .* mempool transactions" "$log" | sed 's/^/    /' || true
+      grep -E "Restoring mempool|Loaded mempool from disk cache|Re-saving cache|now in sync|Missing .* mempool transactions|Indexing block|blocks since tip" "$log" | sed 's/^/    /' || true
       return 0
     fi
     sleep 0.5
