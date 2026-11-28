@@ -1,7 +1,12 @@
-name: Probe (backend restart and the disk mempool cache)
+name: Probe (backend restart and the mempool cache)
 
-# A tool run, not a test: how long fees/recommended answers 503 after a
-# backend restart, with the disk mempool cache and without it. The backend
+# A tool run, not a test: how the backend comes back after a restart.
+# probe=disk: how long fees/recommended answers 503 with the disk mempool
+# cache and without it (backend/scripts/probe-mempool-restart.sh).
+# probe=redis: the Redis mempool cache across SIGTERM and kill -9 restarts,
+# stale and orphan keys against bitcoind's mempool, and a socket-only Redis at
+# a small maxmemory under noeviction and allkeys-lru
+# (backend/scripts/probe-redis-restart.sh). The backend
 # built from this checkout runs against a regtest bitcoind + ordpool-electrs +
 # MariaDB (the SDK's consumer-environment); backend/scripts/probe-mempool-restart.sh
 # fills the mempool, stops the backend with SIGTERM as systemd does, and times
@@ -13,6 +18,11 @@ on:
       n_txs:
         description: 'Wallet transactions in the mempool'
         default: '2000'
+      probe:
+        description: 'Which cache to probe'
+        type: choice
+        options: [disk, redis]
+        default: disk
 
 permissions:
   contents: read
@@ -75,12 +85,12 @@ jobs:
       - name: Stabilise the electrs build context for layer caching
         run: printf '.git\ntarget\n' > ordpool-electrs/.dockerignore
 
-      - name: Bring up consumer-environment (bitcoind + electrs + mariadb)
+      - name: Bring up consumer-environment (bitcoind + electrs + mariadb + redis)
         env:
           ELECTRS_SRC: ${{ github.workspace }}/ordpool-electrs
         run: |
           chmod +x frontend/node_modules/ordpool-sdk/e2e/consumer-environment-bootstrap.sh
-          frontend/node_modules/ordpool-sdk/e2e/consumer-environment-bootstrap.sh --buildx-cache > stack.json
+          frontend/node_modules/ordpool-sdk/e2e/consumer-environment-bootstrap.sh --buildx-cache --with-redis > stack.json
           cat stack.json
 
       # The backend's `preinstall` builds the rust GBT module, as in the
@@ -103,7 +113,9 @@ jobs:
         working-directory: backend
         env:
           N_TXS: ${{ inputs.n_txs }}
-        run: scripts/probe-mempool-restart.sh
+          PROBE: ${{ inputs.probe }}
+        run: |
+          if [ "$PROBE" = redis ]; then scripts/probe-redis-restart.sh; else scripts/probe-mempool-restart.sh; fi
 
       - name: Upload the backend logs
         if: always()
@@ -117,7 +129,7 @@ jobs:
       - name: Dump container logs on failure
         if: failure()
         run: |
-          for c in "$E2E_PREFIX-consumer-bitcoind" "$E2E_PREFIX-consumer-electrs" "$E2E_PREFIX-consumer-mariadb"; do
+          for c in "$E2E_PREFIX-consumer-bitcoind" "$E2E_PREFIX-consumer-electrs" "$E2E_PREFIX-consumer-mariadb" "$E2E_PREFIX-consumer-redis"; do
             echo "=== $c ==="
             docker logs "$c" 2>&1 | tail -200 || true
           done
@@ -129,5 +141,6 @@ jobs:
             kill "$(cat backend/probe.pid)" 2>/dev/null || true
           fi
           if [ -n "${E2E_SLOT:-}" ]; then
+            docker rm -f "$E2E_PREFIX-probe-redis-sock" 2>/dev/null || true
             node frontend/node_modules/ordpool-sdk/scripts/e2e-slots.mjs down "$E2E_SLOT" --force
           fi
