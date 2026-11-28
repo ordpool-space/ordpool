@@ -512,6 +512,21 @@ class ElectrsApi implements AbstractBitcoinApi {
   async $getTxsForBlock(hash: string, fallbackToCore = false): Promise<IEsploraApi.Transaction[]> {
     try {
       const txs = await this.failoverRouter.$get<IEsploraApi.Transaction[]>('/internal/block/' + hash + '/txs');
+      // HACK -- Ordpool: electrs in lightmode answers a block outside its best
+      // chain with 200 and silently drops transactions it cannot look up
+      // (observed: stale block 971345, 5749 of 5789 txs). Every transaction of
+      // such a block carries `status.confirmed: false`, so only then is the
+      // header asked for its transaction count; an answer short of it is
+      // replaced by Core's `getblock <hash> 2`, which has them all. Without
+      // this the missing ones are fetched by txid, which Core cannot do for a
+      // transaction outside the active chain, and the stale block never indexes.
+      if (fallbackToCore && txs.length > 0 && txs[0].status?.confirmed === false) {
+        const coreBlock = await bitcoinCoreApi.$getBlock(hash);
+        if (coreBlock?.stale && txs.length < coreBlock.tx_count) {
+          logger.debug(`electrs returned ${txs.length} of ${coreBlock.tx_count} txs for stale block ${hash}, reading the block from Core`);
+          return bitcoinCoreApi.$getTxsForBlock(hash);
+        }
+      }
       return txs;
     } catch (e) {
       if (fallbackToCore && isAxiosError(e) && e.response?.status === 404) {
