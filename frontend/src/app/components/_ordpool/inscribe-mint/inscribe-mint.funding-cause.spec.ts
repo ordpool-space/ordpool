@@ -190,13 +190,17 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       expect(button().disabled).toBe(false);
       const before = component.costView(true)?.totalSats;
 
+      const mint = jest.spyOn((component as unknown as { orchestrator: { mint: () => Promise<unknown> } }).orchestrator, 'mint');
       component.onFeeRateInput('9');
       fixture.detectChanges();
+      // The SDK marks the preview stale the moment the rate changes.
+      expect((component as unknown as { snap: () => { previewUpToDate: boolean } }).snap().previewUpToDate).toBe(false);
       expect(component.repricing()).toBe(true);
       expect(button().disabled).toBe(true);
       expect(textOf(q('[data-testid="inscribe-repricing"]'))).toBe('Updating the price…');
       component.inscribe(separateAddressWallet());
       expect(component.mintLoading()).toBe(false);
+      expect(mint).not.toHaveBeenCalled();
 
       await settle(() => fixture.detectChanges(), () => !component.repricing());
       expect(button().disabled).toBe(false);
@@ -358,12 +362,36 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       expect(component.fundingCta().kind).toBe('notice');
       expect(textOf(q('[data-testid="funding-asset-notice"]'))).toContain(`Inscription: ${shortId(INSCRIPTION_ID)}`);
 
+      await settle(() => fixture.detectChanges(), () => !component.repricing());
+
       inscribeButton().click();
       await settle(() => fixture.detectChanges(), () => net.requested.includes('http://electrs.test/api/txs/test'));
 
       expect(leather.requests.map((r) => inputOutpoint(r.psbt, r.signAtIndex))).toEqual([outpointOf(coin)]);
     });
   });
+  // A click at a fractional rate reaches the wallet's signature: nothing between
+  // the click and mint() touches an input, which would mark the preview stale
+  // and make the SDK refuse every click (preview-stale).
+  describe('a normal inscribe at 1.5 sat/vB', () => {
+    let leather: ReturnType<typeof installLeatherSigner>;
+    afterEach(() => leather.uninstall());
+
+    it('reaches the signature with the coin the preview names', async () => {
+      leather = installLeatherSigner();
+      const coin = electrsUtxo('e', COVERING_SCANNED);
+      await boot(separateAddressLeatherWallet(), coin, cleanOutputFixture());
+      component.onFeeRateInput('1.5');
+      await settle(() => fixture.detectChanges(), () => !component.repricing() && component.verdictFeeRate() === 1.5);
+
+      // The harness serves no package endpoint, so the flow ends after the
+      // signature; a stale-preview refusal would come before it.
+      inscribeButton().click();
+      await settle(() => fixture.detectChanges(), () => leather.requests.length > 0 || component.mintError() !== '');
+      expect(leather.requests.map((r) => inputOutpoint(r.psbt, r.signAtIndex))).toEqual([outpointOf(coin)]);
+    });
+  });
+
   // The picker row names each flagged asset by the identifier its owner knows
   // and links where it resolves (audit F2, FAMILY_UX): cats by a count plus
   // their cat21.space sat page, a rare sat by its sat number linked the same way.

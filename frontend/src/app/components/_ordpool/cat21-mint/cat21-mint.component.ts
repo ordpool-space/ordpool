@@ -369,7 +369,7 @@ export class Cat21MintComponent implements OnInit {
    *  button can't enable while the notice says otherwise. */
   readonly hasFundingSource = computed(() => {
     const kind = this.fundingCta().kind;
-    return kind === 'ready' || kind === 'notice';
+    return this.snap().previewUpToDate && (kind === 'ready' || kind === 'notice');
   });
 
   /** The assets the auto-funding coin carries when the CTA is in the `notice`

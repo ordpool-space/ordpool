@@ -1461,8 +1461,24 @@ describe('InscribeMintComponent', () => {
       validateSpy.mockClear();
       await priced();
       component.inscribe(wallet());
-      const intent = validateSpy.mock.calls[validateSpy.mock.calls.length - 1][0].operation.intent;
-      expect(intent.recipient).toBe(TAPROOT);                    // the entry's destination, gated
+      const operation = validateSpy.mock.calls[validateSpy.mock.calls.length - 1][0].operation;
+      expect(operation.kind).toBe('inscribe_batch');
+      expect(operation.intent.inscriptions[0].recipient).toBe(TAPROOT);  // the entry's destination, gated
+    });
+
+    // The batch gate checks each entry's own recipient: one bad destination
+    // among good ones refuses the whole batch before anything is built.
+    it('a batch with mixed destinations, one on the wrong network, is refused by the batch gate and does not mint', async () => {
+      component.toggleBatchMode(true);
+      await (component as any).addBatchFiles([pngFile(8, 'a.png'), pngFile(8, 'b.png')]);
+      component.setBatchEntryDestination(0, TAPROOT);
+      component.setBatchEntryDestination(1, TESTNET_ADDRESS);
+      await priced();
+      component.inscribe(wallet());
+      const operation = validateSpy.mock.calls[validateSpy.mock.calls.length - 1][0].operation;
+      expect(operation.intent.inscriptions.map((e: { recipient?: string }) => e.recipient)).toEqual([TAPROOT, TESTNET_ADDRESS]);
+      expect(component.mintGateError).toContain('recipient-wrong-network');
+      expect(mintSpy).not.toHaveBeenCalled();
     });
 
     it('inscribeBatch gates the ordinals address when an entry has no destination', async () => {
@@ -1473,6 +1489,7 @@ describe('InscribeMintComponent', () => {
       component.inscribe(wallet({ ordinalsAddress: 'bc1p-ord-default' }));
       const intent = validateSpy.mock.calls[validateSpy.mock.calls.length - 1][0].operation.intent;
       expect(intent.recipient).toBe('bc1p-ord-default');
+      expect(intent.inscriptions[0].recipient).toBeUndefined();   // inherits the intent's recipient
     });
 
     it('batchEntryDestinationInvalid is network-agnostic and rejects bad charset/garbage', () => {

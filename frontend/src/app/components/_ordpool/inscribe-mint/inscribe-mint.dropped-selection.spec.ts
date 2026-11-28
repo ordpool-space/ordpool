@@ -210,6 +210,7 @@ describe('InscribeMintComponent dropped selection (real ordpool-sdk)', () => {
     // The harness serves no package endpoint, so a signing flow ends at the
     // transport's first request; the pin is the coin the wallet signs away.
     it('Inscribe refuses the first click unsigned, releases the pick, and the next click signs the coin the panel names', async () => {
+      await settle(() => fixture.detectChanges(), () => !component.repricing());
       inscribeButton().click();
       await settle(() => fixture.detectChanges(), () => component.fundingReconfirm() !== null && component.droppedSelection() === null);
 
@@ -218,6 +219,8 @@ describe('InscribeMintComponent dropped selection (real ordpool-sdk)', () => {
       expect(namedOutpoint(q('[data-testid="inscribe-funding-reconfirm"] [data-testid="funding-reconfirm-outpoint"]'))).toBe(outpointOf(small));
       expect(q('[data-testid="funding-dropped-selection"]')).toBeNull();
       expect(resolvedOutpoint()).toBe(outpointOf(large));
+
+      await settle(() => fixture.detectChanges(), () => !component.repricing());
 
       inscribeButton().click();
       await settle(() => fixture.detectChanges(), () => net.requested.includes('http://electrs.test/api/txs/test'));
@@ -272,6 +275,7 @@ describe('InscribeMintComponent dropped selection (real ordpool-sdk)', () => {
     });
 
     it('Inscribe refuses the first click unsigned and says why, and the next click signs the coin the panel names', async () => {
+      await settle(() => fixture.detectChanges(), () => !component.repricing());
       inscribeButton().click();
       await settle(() => fixture.detectChanges(), () => component.fundingReconfirm() !== null && component.droppedSelection() === null);
       expect(leather.requests).toEqual([]);
@@ -280,6 +284,8 @@ describe('InscribeMintComponent dropped selection (real ordpool-sdk)', () => {
         `The selected funding UTXO ${shortOutpointOf(small)} now carries assets that were not shown when it was selected.`,
       );
       expect(resolvedOutpoint()).toBe(outpointOf(large));
+
+      await settle(() => fixture.detectChanges(), () => !component.repricing());
 
       inscribeButton().click();
       await settle(() => fixture.detectChanges(), () => net.requested.includes('http://electrs.test/api/txs/test'));
@@ -321,6 +327,7 @@ describe('InscribeMintComponent dropped selection (real ordpool-sdk)', () => {
     });
 
     it('the next click signs nothing and asks again', async () => {
+      await settle(() => fixture.detectChanges(), () => !component.repricing());
       inscribeButton().click();
       await settle(() => fixture.detectChanges(), () => component.fundingReconfirm() !== null);
       expect(leather.requests).toEqual([]);
@@ -352,6 +359,7 @@ describe('InscribeMintComponent dropped selection (real ordpool-sdk)', () => {
 
     it('the click signs and broadcasts nothing, says why, and the panel names the drop', async () => {
       expect(component.droppedSelection()).toBeNull();
+      await settle(() => fixture.detectChanges(), () => !component.repricing());
       inscribeButton().click();
       await settle(() => fixture.detectChanges(), () => component.fundingReconfirm() !== null);
 
@@ -404,6 +412,7 @@ describe('InscribeMintComponent dropped selection (real ordpool-sdk)', () => {
     // funded by the coin the notice names, and never by the dropped pick.
     it('Inscribe refuses the first click unsigned, releases the pick, and the next click signs the coin the notice names', async () => {
       expect(inscribeButton().disabled).toBe(false);
+      await settle(() => fixture.detectChanges(), () => !component.repricing());
       inscribeButton().click();
       await settle(() => fixture.detectChanges(), () => component.fundingReconfirm() !== null && component.droppedSelection() === null);
 
@@ -412,6 +421,8 @@ describe('InscribeMintComponent dropped selection (real ordpool-sdk)', () => {
         `The selected funding UTXO ${shortOutpointOf(small)} no longer covers this action at the current fee rate.`,
       );
       expect(resolvedOutpoint()).toBe(outpointOf(large));
+
+      await settle(() => fixture.detectChanges(), () => !component.repricing());
 
       inscribeButton().click();
       await settle(() => fixture.detectChanges(), () => net.requested.includes('http://electrs.test/api/txs/test'));

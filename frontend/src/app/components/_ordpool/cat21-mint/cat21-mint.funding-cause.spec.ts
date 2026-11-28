@@ -337,6 +337,27 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
     });
   });
 
+  // A click at a fractional rate reaches the wallet's signature: nothing between
+  // the click and mint() touches an input, which would mark the preview stale
+  // and make the SDK refuse every click (preview-stale).
+  describe('a normal mint at 1.5 sat/vB', () => {
+    let leather: ReturnType<typeof installLeatherSigner>;
+    afterEach(() => leather.uninstall());
+
+    it('reaches the signature and broadcasts a mint at that rate', async () => {
+      leather = installLeatherSigner();
+      const coin = electrsUtxo('e', COVERING_SCANNED);
+      await boot(separateAddressLeatherWallet(), coin, cleanOutputFixture());
+      component.onFeeRateInput('1.5');
+      await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'ready' && component.verdictFeeRate() === 1.5);
+
+      mintButton().click();
+      await settle(() => fixture.detectChanges(), () => net.broadcasts.length > 0 || component.mintCat21Error() !== '');
+      expect(component.mintCat21Error()).toBe('');
+      expect(leather.requests.map((r) => inputOutpoint(r.psbt, r.signAtIndex))).toEqual([outpointOf(coin)]);
+    });
+  });
+
   // A refused broadcast says what to do, never the node's raw text (HQ
   // FORM-CONCEPT.md: an error is one plain line above the button).
   describe('a refused broadcast', () => {

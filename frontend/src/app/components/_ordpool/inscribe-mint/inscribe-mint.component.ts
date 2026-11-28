@@ -181,20 +181,15 @@ export class InscribeMintComponent implements OnInit {
   private simulationsSubject = new BehaviorSubject<InscribeUtxoSimulation[]>(this.orchestrator.getSnapshot().simulations);
 
   /**
-   * True from a change of fee rate, content or batch until the orchestrator's
-   * recompute for it lands (a new simulations array, or an error). The
-   * orchestrator keeps `ready` and the previous coin through that window, and
-   * mint() reads the new rate with the old pick, so the button waits for it.
+   * True from a change of fee rate, content, batch or pick until the
+   * orchestrator's recompute for it lands (the SDK's `previewUpToDate`). The
+   * preview and its coin belong to the last finished recompute, so the button
+   * waits, and mint() refuses on its own in that window.
    */
-  readonly repricing = signal(false);
-
-  private markRepricing(): void { this.repricing.set(true); }
+  readonly repricing = computed(() => !this.snap().previewUpToDate);
 
   constructor() {
     const unsubscribe = this.orchestrator.subscribe((s) => {
-      if (s.simulations !== this.snap().simulations || s.state === 'error') {
-        this.repricing.set(false);
-      }
       this.snap.set(s);
       if (s.simulations !== this.simulationsSubject.value) {
         this.simulationsSubject.next(s.simulations);
@@ -734,7 +729,6 @@ export class InscribeMintComponent implements OnInit {
       const rate = shownFeeRate(fastestFee);
       this.cfeeRate.setValue(rate);
       this.feeRateDisplay = String(rate);
-      this.markRepricing();
       this.orchestrator.setFeeRate(rate);
       this.recomputePreConnectCost();
       this.cd.detectChanges();
@@ -742,7 +736,6 @@ export class InscribeMintComponent implements OnInit {
 
     this.cfeeRate.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((rate) => {
       if (rate && rate > 0) {
-        this.markRepricing();
         this.orchestrator.setFeeRate(rate);
         this.recomputePreConnectCost();
       }
@@ -865,7 +858,6 @@ export class InscribeMintComponent implements OnInit {
     // they would reappear on the NEXT file still carrying this file's traits,
     // gallery, postage and rare-sat pick.
     this.resetAdvancedOptions();
-    this.markRepricing();
     this.orchestrator.setContent(null);
     this.cd.markForCheck();
   }
@@ -879,12 +871,10 @@ export class InscribeMintComponent implements OnInit {
     this.mintGateError = '';
     if (on) {
       // Entering batch: drop any pending single content so only the batch mints.
-      this.markRepricing();
       this.orchestrator.setContent(null);
     } else {
       this.batchFiles = [];
       this.batchParentRows = [];
-      this.markRepricing();
       this.orchestrator.setBatch(null);
     }
     this.syncContent();
@@ -975,7 +965,6 @@ export class InscribeMintComponent implements OnInit {
     this.batchFiles = [];
     this.batchParentRows = [];
     this.batchError = '';
-    this.markRepricing();
     this.orchestrator.setBatch(null);
     this.cd.markForCheck();
   }
@@ -989,7 +978,7 @@ export class InscribeMintComponent implements OnInit {
   private syncBatch(): void {
     const postage = this.postageControl.value;
     const commitFee = this.commitFeeRateControl.value;
-    if (!this.batchFiles.length) { this.markRepricing(); this.orchestrator.setBatch(null); return; }
+    if (!this.batchFiles.length) { this.orchestrator.setBatch(null); return; }
     const batch: InscribeBatchContent = {
       mode: 'separate-outputs',
       inscriptions: this.batchFiles.map((f) => ({
@@ -1001,7 +990,6 @@ export class InscribeMintComponent implements OnInit {
       ...(commitFee && commitFee > 0 ? { commitFeeRatePerVbyte: commitFee } : {}),
       ...(this.buildBatchParentIds().length ? { parentIds: this.buildBatchParentIds() } : {}),
     };
-    this.markRepricing();
     this.orchestrator.setBatch(batch);
   }
 
@@ -1074,7 +1062,6 @@ export class InscribeMintComponent implements OnInit {
 
       if (BLOCKED_CONTENT_TYPES.includes(contentType.toLowerCase().split(';')[0].trim())) {
         this.pickedFile = null;
-        this.markRepricing();
         this.orchestrator.setContent(null);
         this.fileError = `JavaScript files (${contentType}) can't be inscribed here.`;
         this.cd.markForCheck();
@@ -1083,7 +1070,6 @@ export class InscribeMintComponent implements OnInit {
 
       if (bytes.length > MAX_CONTENT_BYTES) {
         this.pickedFile = null;
-        this.markRepricing();
         this.orchestrator.setContent(null);
         this.fileError = `This file is ${Math.ceil(bytes.length / 1000)} KB. On-chain inscriptions are capped at ${MAX_CONTENT_BYTES / 1000} KB. Compress it or pick a smaller file.`;
         this.cd.markForCheck();
@@ -1108,7 +1094,6 @@ export class InscribeMintComponent implements OnInit {
       this.cd.markForCheck();
     } catch {
       this.pickedFile = null;
-      this.markRepricing();
       this.orchestrator.setContent(null);
       this.fileError = 'Could not read that file. Please try another.';
       this.cd.markForCheck();
@@ -1391,16 +1376,14 @@ export class InscribeMintComponent implements OnInit {
 
     if (this.inscribeMode === 'delegate') {
       const id = this.delegatePreviewId;
-      if (!id) {this.markRepricing(); this.orchestrator.setContent(null); return;}
+      if (!id) {this.orchestrator.setContent(null); return;}
       // A delegate carries no body of its own; ord serves the target's content.
-      this.markRepricing();
       this.orchestrator.setContent({ source: { kind: 'delegate', delegate: id }, ...common });
       return;
     }
 
     const body = this.finalBody();
-    if (!this.pickedFile || !body) {this.markRepricing(); this.orchestrator.setContent(null); return;}
-    this.markRepricing();
+    if (!this.pickedFile || !body) {this.orchestrator.setContent(null); return;}
     this.orchestrator.setContent({
       source: { kind: 'file', body, contentType: this.pickedFile.contentType },
       contentEncoding: this.activeContentEncoding,
@@ -2078,8 +2061,8 @@ export class InscribeMintComponent implements OnInit {
     });
 
     if (gate.ok) {
-      // Belt-and-braces: re-sync content in case a debounce hadn't fired.
-      this.syncContent();
+      // No re-sync here: every input syncs the content when it changes, and a
+      // re-sync would mark the preview stale and the SDK would refuse the click.
       // Watch-only (xpub) wallets sign via the export/paste bridge; injected
       // wallets ignore the callback, so it is passed unconditionally.
       const prompt = (unsigned: { base64: string; hex: string }) =>
@@ -2110,9 +2093,8 @@ export class InscribeMintComponent implements OnInit {
     this.mintAttempted = true;
     this.fundingReconfirm.set(null);
     if (!this.batchFiles.length) { return; }
-    // The SDK's batch gate: every body and the sum of all bodies against the
-    // batch cap (DEFAULT_MAX_BATCH_CONTENT_BYTES). The per-entry gate below
-    // still runs, because each entry can name its own destination.
+    // The SDK's batch gate: every body, the sum of all bodies against the batch
+    // cap (DEFAULT_MAX_BATCH_CONTENT_BYTES), and each entry's recipient.
     const batchGate = validateInscribeOperation({
       config: {
         network: this.network,
@@ -2126,7 +2108,9 @@ export class InscribeMintComponent implements OnInit {
         intent: {
           recipient: wallet.ordinalsAddress,
           feeRate: this.cfeeRate.value,
-          inscriptions: this.batchFiles.map((f) => ({ body: f.bytes, contentType: f.contentType })),
+          // Each entry's own destination, or the shared recipient: the gate checks
+          // address, network and self-send per entry.
+          inscriptions: this.batchFiles.map((f) => ({ body: f.bytes, contentType: f.contentType, recipient: f.destination.trim() || undefined })),
         },
       },
     });
@@ -2138,32 +2122,6 @@ export class InscribeMintComponent implements OnInit {
       this.cd.detectChanges();
       return;
     }
-    for (const f of this.batchFiles) {
-      const gate = validateInscribeOperation({
-        config: {
-          network: this.network,
-          maxFeeRatePerVbyte: 1000,
-          maxContentBytes: MAX_CONTENT_BYTES,
-          blockedContentTypes: BLOCKED_CONTENT_TYPES,
-          ownPaymentAddress: wallet.paymentAddress === wallet.ordinalsAddress ? undefined : wallet.paymentAddress,
-        },
-        operation: {
-          kind: 'inscribe',
-          // Gate this entry's ACTUAL destination (its own, or the shared
-          // recipient), so the SDK's address + network + self-send validation
-          // covers a per-entry destination too, not just the ordinals address.
-          intent: { recipient: f.destination.trim() || wallet.ordinalsAddress, feeRate: this.cfeeRate.value, body: f.bytes, contentType: f.contentType },
-        },
-      });
-      if (!gate.ok) {
-        const failure = gate as Extract<InscribeOperationGateResult, { ok: false }>;
-        const detail = failure.detail ? ': ' + failure.detail : '';
-        this.mintGateError = `${f.name} refused (${failure.reason}${detail}). This is a safety check.`;
-        this.cd.detectChanges();
-        return;
-      }
-    }
-    this.syncContent(); // belt-and-braces: rebuild the batch in case a debounce hadn't fired
     const prompt = (unsigned: { base64: string; hex: string }) =>
       firstValueFrom(this.psbtExportPrompt.promptForSignedPsbt(unsigned, 'inscription-unsigned.psbt'));
     this.orchestrator.mint(prompt)
@@ -2261,7 +2219,6 @@ export class InscribeMintComponent implements OnInit {
     this.batchFiles = [];
     this.batchParentRows = [];
     this.batchError = '';
-    this.markRepricing();
     this.orchestrator.setBatch(null);
     this.cd.detectChanges();
   }
