@@ -7,6 +7,7 @@ import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, Candidate
 import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
 import { FiatRate, fiatRate$, satsToFiat } from '../fiat-available';
 import { shownFeeRate } from '../shown-fee-rate';
+import { ASSET_LEAVE_SENTENCE, CoinListState, splitCaveat, spends } from '../calm-form';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 import { StateService } from '../../../services/state.service';
 import { SeoService } from '../../../services/seo.service';
@@ -314,18 +315,12 @@ export class Cat21MintComponent implements OnInit {
    */
   readonly fundingReconfirm = signal<FundingReconfirmNotice | null>(null);
 
-  /** The one sentence every asset notice carries (HQ FORM-CONCEPT.md, the notice box). */
-  readonly assetLeaveSentence = 'They leave the coin and go to whoever this transaction pays, back to you as change, or to the miners.';
-
-  /** Whether the person opened the coin list ("Change", "See your coins", a notice's action). */
-  readonly coinListOpen = signal(false);
-
-  /** The coin list shows when opened, and by itself when the funding needs a deliberate pick. */
-  readonly showCoinList = computed(() => this.coinListOpen() || this.fundingCta().kind === 'warning');
-
-  toggleCoinList(): void { this.coinListOpen.update((open) => !open); }
-
-  openCoinList(): void { this.coinListOpen.set(true); }
+  readonly assetLeaveSentence = ASSET_LEAVE_SENTENCE;
+  private readonly coinList = new CoinListState(() => this.fundingCta().kind === 'warning');
+  readonly coinListOpen = this.coinList.open;
+  readonly showCoinList = this.coinList.shown;
+  toggleCoinList(): void { this.coinList.toggle(); }
+  openCoinList(): void { this.coinList.show(); }
 
   /**
    * The SINGLE value the CTA button state AND the funding notice both derive
@@ -416,16 +411,14 @@ export class Cat21MintComponent implements OnInit {
   // shaped to match the template bindings so the HTML stays unchanged.
   private state = computed(() => this.snap().state);
   readonly utxoLoading = computed(() => this.state() === 'loading-utxos');
-  // A coin read that fails shows its own text ("Failed to load UTXOs: …"). The
-  // SDK's `userMessage` is a sentence about a transaction that was not sent,
-  // which a failed read is not.
+  // A failure shows the SDK's `userMessage`, one plain sentence with what to
+  // do, named by its kind (a coin read, a pricing, a send); the raw
+  // `errorMessage` stays for agents and logs.
   readonly utxoError = computed(() =>
     this.state() === 'error' && !this.snap().successTxId && !this.isMintingFlow()
-      ? this.snap().errorMessage ?? ''
+      ? this.snap().userMessage ?? ''
       : '',
   );
-  // A failed mint shows the SDK's `userMessage`, one plain sentence with what
-  // to do; the raw `errorMessage` (a node's reject text) stays for agents and logs.
   readonly mintCat21Loading = computed(() => this.state() === 'minting');
   readonly mintCat21Success = computed(() => {
     const txId = this.snap().successTxId;
@@ -480,9 +473,7 @@ export class Cat21MintComponent implements OnInit {
    * line in the notice box). The SDK text is shown unchanged, only split.
    */
   custodyCaveatParts(wallet: WalletInfo | null | undefined): { first: string; rest: string } {
-    const full = this.custodyCaveat(wallet);
-    const end = full.indexOf('. ');
-    return end === -1 ? { first: full, rest: '' } : { first: full.slice(0, end + 1), rest: full.slice(end + 2) };
+    return splitCaveat(this.custodyCaveat(wallet));
   }
 
   /**
@@ -737,10 +728,8 @@ export class Cat21MintComponent implements OnInit {
     return this.activeSimulation();
   }
 
-  /** Whether `row` is the coin the mint will spend (the SDK's `resolvedFundingUtxo`): its radio is checked. */
   isSpentRow(row: ViableSimulation): boolean {
-    const coin = this.snap().resolvedFundingUtxo;
-    return !!coin && outpointKey(coin) === outpointKey(row.paymentOutput);
+    return spends(this.snap().resolvedFundingUtxo, row);
   }
 
   /**

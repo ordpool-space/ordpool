@@ -14,7 +14,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { of } from 'rxjs';
 
-import { catOutputFixture, cleanOutputFixture, ContentScanPort, describeTxFailure, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo } from 'ordpool-sdk';
+import { catOutputFixture, cleanOutputFixture, ContentScanPort, coinsUnavailableFailure, describeTxFailure, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo } from 'ordpool-sdk';
 import { cat21CatUrl, cat21SatUrl } from '../funding-asset-list/funding-asset-list.component';
 
 import { fundingContentScan } from '@app/services/ordinals/sdk-tokens';
@@ -305,16 +305,33 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       expect(textOf(q('[data-testid="mint-success"]'))).toContain('Your CAT-21 transaction has now been submitted to the mempool.');
     });
   });
-  // A coin read that fails is not a transaction that failed: the line says the
-  // coins could not be loaded and never that something "was not sent", which the
-  // SDK's broadcast sentences say (their wording is for a send, not a read).
+  // mint() reads the rate at the click but the pick from the last finished
+  // recompute; the button waits for the recompute of a new rate.
+  describe('a fee rate change', () => {
+    it('disables Mint until the recompute for the new rate has landed', async () => {
+      await boot(separateAddressWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      expect(mintButton().disabled).toBe(false);
+
+      component.onFeeRateInput('3');
+      fixture.detectChanges();
+      expect(mintButton().disabled).toBe(true);
+      expect(q('[data-testid="funding-scanning-reason"]')).not.toBeNull();
+
+      await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'ready');
+      expect(component.verdictFeeRate()).toBe(3);
+      expect(mintButton().disabled).toBe(false);
+    });
+  });
+
+  // A coin read that fails is not a transaction that failed: the line is the
+  // SDK's coins-unavailable sentence and never says something "was not sent".
   describe('a coin read that fails', () => {
     it('says the coins could not be loaded, not that a transaction was not sent', async () => {
       await boot(separateAddressWallet(), electrsUtxo('f', COVERING_SCANNED), cleanOutputFixture(), undefined, undefined, 503);
 
       const line = textOf(q('[data-testid="utxo-error"]'));
-      expect(line).toContain('Failed to load UTXOs');
-      expect(line).not.toContain('not sent');
+      expect(line).toBe(coinsUnavailableFailure('').userMessage);
+      expect(line).not.toContain('sent');
       expect(line).not.toContain('not have been sent');
       expect(q('[data-testid="mint-error"]')).toBeNull();
     });

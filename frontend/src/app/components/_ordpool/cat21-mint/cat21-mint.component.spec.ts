@@ -354,7 +354,7 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
     it('C1: error before mint attempt → utxoError populated', async () => {
       await connect();
       emit({ state: 'error', errorMessage: 'utxo fetch failed', ...txFailureFields('utxo fetch failed') });
-      expect(component.utxoError()).toBe('utxo fetch failed');
+      expect(component.utxoError()).toBe(txFailureFields('utxo fetch failed').userMessage);
       expect(component.mintCat21Error()).toBe('');
     });
 
@@ -1455,7 +1455,7 @@ describe('unavailable-row label contrast (WCAG AA, small text)', () => {
   const PAGE_BG = '#1d1f31';
 
   it('the dimmed "Too small at N sat/vB" reason line clears 4.5:1', () => {
-    const scss = fs.readFileSync(path.join(__dirname, 'cat21-mint.component.scss'), 'utf8');
+    const scss = fs.readFileSync(path.join(__dirname, '..', 'calm-form.scss'), 'utf8');
     const m = scss.match(/\.mint-coin-off\s*\{[^}]*opacity:\s*([\d.]+)/);
     expect(m).toBeTruthy();
     const opacity = parseFloat(m![1]);

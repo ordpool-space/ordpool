@@ -12,7 +12,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { of } from 'rxjs';
 
-import { catOutputFixture, cleanOutputFixture, ContentScanPort, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, TxnOutput, WalletInfo } from 'ordpool-sdk';
+import { catOutputFixture, cleanOutputFixture, ContentScanPort, InscribePreview, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo } from 'ordpool-sdk';
 import { cat21CatUrl, cat21SatUrl } from '../funding-asset-list/funding-asset-list.component';
 
 import { fundingContentScan } from '@app/services/ordinals/sdk-tokens';
@@ -36,26 +36,29 @@ class RelativeUrlStubPipe implements PipeTransform {
 const INSCRIPTION_ID = 'c'.repeat(64) + 'i0';
 
 /** The three warning texts, as a reader sees them. */
+const LEAVE_SENTENCE = 'They leave the coin and go to whoever this transaction pays, back to you as change, or to the miners.';
+const CHOOSE_LINE = 'Choose a coin above, or send plain bitcoin to your payment address.';
 const NAMED_ASSETS_TEXT =
-  'We found funds, but every coin big enough to cover the fee also carries an asset ' +
-  '(an inscription, rune, rare sat, or cat). Inscribing with one takes that asset off the coin: ' +
-  'depending on where it sits in the coin, it goes to whoever this transaction pays, back to you as change, or to the miners. ' +
-  "So we won't auto-select it. The best fit carries: " +
+  'Every coin that covers this payment carries assets ' +
   `Inscription: ${shortId(INSCRIPTION_ID)} ` +
-  "Open Choose a different funding source below and pick a coin yourself if you're sure it is safe to spend.";
+  `${LEAVE_SENTENCE} ${CHOOSE_LINE}`;
 const UNNAMED_ASSETS_TEXT =
-  'We found funds, but a coin that covers the fee carries something the scan could not ' +
-  "identify. Inscribing with it takes that off the coin: " +
-  'depending on where it sits in the coin, it goes to whoever this transaction pays, back to you as change, or to the miners. ' +
-  "So we won't auto-select it. " +
-  "Open Choose a different funding source below and pick a coin yourself if you're sure it is safe to spend.";
+  'A coin that covers this payment carries something the scan could not identify. ' +
+  `${LEAVE_SENTENCE} ${CHOOSE_LINE}`;
 const UNKNOWN_CONTENT_TEXT =
-  "We found funds, but we couldn't check what the coins big enough to cover the fee are " +
-  'carrying, because the scan got no answer. An unchecked coin can hold an inscription, rune, ' +
-  'rare sat, or cat, and inscribing with it takes that off the coin: ' +
-  'depending on where it sits in the coin, it goes to whoever this transaction pays, back to you as change, or to the miners. ' +
-  "So we won't auto-select it. Retry scan, or open Choose a different funding source " +
-  "below and pick a coin yourself if you're sure it is safe to spend.";
+  'We could not check what your coins carry, because the scan got no answer. Try again ' +
+  CHOOSE_LINE;
+/**
+ * The custody line a one-address wallet's warning box carries, as read: the
+ * SDK caveat's first sentence, "Why?", then the rest (closed, still in the DOM).
+ */
+const ONE_ADDRESS_CAVEAT = (() => {
+  const full = singleAddressCaveat('cats', 'UniSat');
+  const end = full.indexOf('. ');
+  return `${full.slice(0, end + 1)} Why? ${full.slice(end + 2)}`;
+})();
+/** A one-address wallet's warning text: the custody line sits before the closing action line. */
+const onOneAddress = (text: string): string => text.replace(CHOOSE_LINE, `${ONE_ADDRESS_CAVEAT} ${CHOOSE_LINE}`);
 
 /** Covers the inscription at the fixture's fee rate, and is at or below the auto-scan ceiling, so the row is scanned too. */
 const COVERING_SCANNED = 20_000;
@@ -92,7 +95,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       providers: [
         ...sdkProviders(wallet),
         ...(scanPort ? [{ provide: fundingContentScan, useValue: scanPort }] : []),
-        { provide: StateService, useValue: { recommendedFees$: of(recommendedFeesFixture()) } },
+        { provide: StateService, useValue: { recommendedFees$: of(recommendedFeesFixture()), conversions$: of(null), fiatCurrency$: of('USD') } },
         { provide: SeoService, useValue: { setTitle: () => undefined, setDescription: () => undefined } },
       ],
     }).overrideComponent(InscribeMintComponent, {
@@ -102,7 +105,11 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
     component = fixture.componentInstance;
     fixture.detectChanges();
     pickFile();
-    await settle(() => fixture.detectChanges(), () => component.fundingCta().kind !== 'scanning' && !component.utxoLoading());
+    await settle(() => fixture.detectChanges(), () => component.fundingCta().kind !== 'scanning' && !component.utxoLoading() && !component.repricing());
+    // The coin cards render once the list is open ("Change" in Details); the
+    // row assertions below read them, so a null here is never a closed list.
+    component.openCoinList();
+    fixture.detectChanges();
   }
 
   /**
@@ -117,7 +124,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
     Object.defineProperty(file, 'arrayBuffer', { value: async () => bytes.buffer.slice(0) });
     const input = q('[data-testid="inscribe-file-input"]');
     if (!(input instanceof HTMLInputElement)) { throw new Error('file input not rendered'); }
-    Object.defineProperty(input, 'files', { value: [file] });
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
     input.dispatchEvent(new Event('change'));
   }
 
@@ -137,6 +144,62 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
     },
   });
 
+  // The cost line and Details show the SDK's numbers and follow every change
+  // (HQ FORM-CONCEPT.md, the cost line): nothing on the page estimates.
+  describe('the cost line follows the content', () => {
+    const n = (v: number): string => v.toLocaleString('en-US');
+    const line = (): string => textOf(q('[data-testid="inscribe-total-cost"]'));
+    const shownFor = (p: InscribePreview): string => `You pay ${n(p.totalSpentSats)} sat · ${n(p.commitVsize + p.revealVsize)} vB`;
+    const preview = (): InscribePreview => {
+      const p = component.activePreview();
+      if (!p) { throw new Error('no preview for the funding coin'); }
+      return p;
+    };
+
+    it('metadata raises the shown size by the part the SDK prices, and Details names that part', async () => {
+      await boot(separateAddressWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      const before = preview();
+      expect(line()).toBe(shownFor(before));
+      expect(before.revealBreakdown.inscriptions[0].metadata.weight).toBe(0);
+
+      component.addMetadataRow();
+      component.setMetadataRow(0, 'collection', 'ordpool cubes');
+      await settle(() => fixture.detectChanges(), () => !component.repricing() && preview().revealBreakdown.inscriptions[0].metadata.weight > 0);
+
+      const after = preview();
+      const metadata = after.revealBreakdown.inscriptions[0].metadata;
+      expect(after.revealVsize).toBeGreaterThan(before.revealVsize);
+      expect(after.revealVsize - before.revealVsize).toBe(Math.ceil(after.revealWeight / 4) - Math.ceil(before.revealWeight / 4));
+      expect(after.revealWeight - before.revealWeight).toBe(metadata.weight);
+      expect(line()).toBe(shownFor(after));
+      expect(textOf(q('[data-testid="inscribe-cost-parts"]'))).toContain(`Metadata${n(metadata.feeSats)} sat · ${metadata.vbytes} vB`);
+    });
+  });
+
+  // The orchestrator keeps `ready` and the previous coin while it recomputes,
+  // and mint() reads the new rate with the old pick: the button waits.
+  describe('a fee rate change', () => {
+    it('disables Inscribe and refuses a click until the recompute for the new rate has landed', async () => {
+      await boot(separateAddressWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      const button = (): HTMLButtonElement => q('[data-testid="inscribe-btn"]') as HTMLButtonElement;
+      expect(button().disabled).toBe(false);
+      const before = component.costView(true)?.totalSats;
+
+      component.onFeeRateInput('9');
+      fixture.detectChanges();
+      expect(component.repricing()).toBe(true);
+      expect(button().disabled).toBe(true);
+      expect(textOf(q('[data-testid="inscribe-repricing"]'))).toBe('Updating the price…');
+      component.inscribe(separateAddressWallet());
+      expect(component.mintLoading()).toBe(false);
+
+      await settle(() => fixture.detectChanges(), () => !component.repricing());
+      expect(button().disabled).toBe(false);
+      expect(q('[data-testid="inscribe-repricing"]')).toBeNull();
+      expect(component.costView(true)?.totalSats).toBeGreaterThan(before ?? Infinity);
+    });
+  });
+
   describe('named-assets: a one-address wallet whose only covering coin carries a named inscription', () => {
     beforeEach(async () => {
       await boot(oneAddressWallet(), electrsUtxo('a', COVERING_SCANNED), inscribedOutputFixture(INSCRIPTION_ID));
@@ -145,7 +208,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
     it('renders the named-assets warning, naming the inscription, with the CTA disabled', () => {
       const warning = q('[data-testid="funding-warning"]');
       expect(warning?.getAttribute('data-cause')).toBe('named-assets');
-      expect(textOf(warning)).toBe(NAMED_ASSETS_TEXT);
+      expect(textOf(warning)).toBe(onOneAddress(NAMED_ASSETS_TEXT));
       expect(inscribeButton().disabled).toBe(true);
     });
 
@@ -154,19 +217,21 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       expect(q('[data-testid="funding-warning-assets"] a')?.getAttribute('title')).toBe(INSCRIPTION_ID);
     });
 
-    // The one-address branch of the notice (audit F3). "Use anyway" resolves the
+    // The one-address branch of the notice (audit F3). Picking the flagged coin resolves the
     // pick to asset-notice on this wallet too, and there the separate-address
     // reassurance is false: the ordinals share the spending address.
-    it('after "Use anyway" the notice says the ordinals share the spending address, never that they are separate', async () => {
-      const useAnyway = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button')).find((b) => textOf(b) === 'Use anyway');
-      if (!useAnyway) { throw new Error('no "Use anyway" button on the flagged coin'); }
-      useAnyway.click();
+    it('after picking the flagged coin the notice says the ordinals share the spending address, never that they are separate', async () => {
+      const pick = q('[data-testid="utxo-row"][data-bucket="assets"] [data-testid="utxo-row-pick"]');
+      if (!(pick instanceof HTMLInputElement) || pick.disabled) { throw new Error('no pickable radio on the flagged coin'); }
+      pick.click();
       await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'notice');
 
       const notice = q('[data-testid="funding-asset-notice"]');
-      expect(textOf(q('[data-testid="funding-notice-one-address"]'))).toBe(
-        'This wallet keeps your ordinals on the same address as your spending money, so read what the coin holds before you inscribe:',
-      );
+      const oneAddress = q('[data-testid="funding-notice-one-address"]');
+      const first = textOf(oneAddress?.querySelector('[data-testid="caveat-first"]') ?? null);
+      const rest = textOf(oneAddress?.querySelector('details [data-testid="caveat-rest"]') ?? null);
+      expect(first).toBe('Your UniSat wallet keeps your coins and your cats at one address.');
+      expect(`${first} ${rest}`).toBe(singleAddressCaveat('cats', 'UniSat'));
       expect(textOf(notice)).not.toContain('separate payment address');
       expect(q('[data-testid="funding-notice-separate-address"]')).toBeNull();
       expect(textOf(notice?.querySelector('[data-testid="funding-asset-inscriptions"]') ?? null)).toBe(`Inscription: ${shortId(INSCRIPTION_ID)}`);
@@ -174,7 +239,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
 
     it('does not mark the blocked coin as recommended', () => {
       expect(q('[data-testid="utxo-recommended"]')).toBeNull();
-      expect(textOf(q('.utxo-bucket-badge'))).toBe('⚠ asset found');
+      expect(textOf(q('[data-testid="utxo-row"][data-bucket="assets"] [data-testid="utxo-row-assets"]'))).toBe(`Inscription ${shortId(INSCRIPTION_ID)}`);
     });
   });
 
@@ -214,7 +279,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
     it('renders the same warning on a one-address wallet', async () => {
       const coin = electrsUtxo('d', COVERING_SCANNED);
       await boot(oneAddressWallet(), coin, 'ord-unavailable');
-      expect(textOf(q('[data-testid="funding-warning"]'))).toBe(UNKNOWN_CONTENT_TEXT);
+      expect(textOf(q('[data-testid="funding-warning"]'))).toBe(onOneAddress(UNKNOWN_CONTENT_TEXT));
       expect(inscribeButton().disabled).toBe(true);
     });
 
@@ -222,14 +287,14 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       const coin = electrsUtxo('d', COVERING_SCANNED);
       await boot(separateAddressWallet(), coin, 'ord-unavailable');
       expect(textOf(q('[data-testid="funding-warning"]'))).toContain('because the scan got no answer');
-      expect(textOf(q('[data-testid="funding-warning-retry"]'))).toBe('Retry scan');
+      expect(textOf(q('[data-testid="funding-warning-retry"]'))).toBe('Try again');
     });
 
     it('does not mark the blocked coin as recommended', async () => {
       const coin = electrsUtxo('d', COVERING_SCANNED);
       await boot(separateAddressWallet(), coin, 'ord-unavailable');
       expect(q('[data-testid="utxo-recommended"]')).toBeNull();
-      expect(textOf(q('.utxo-bucket-badge'))).toBe('scan failed');
+      expect(textOf(q('[data-testid="utxo-row"][data-bucket="failed"]'))).toContain('Could not check what this coin carries');
     });
 
     it('Retry scan re-decides once ord answers: the coin is clean, recommended, and the CTA enables', async () => {
@@ -241,7 +306,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       retry.click();
       await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'ready');
       expect(inscribeButton().disabled).toBe(false);
-      expect(textOf(q('[data-testid="utxo-recommended"]'))).toBe('recommended');
+      expect(textOf(q('[data-testid="utxo-recommended"]'))).toBe('Recommended');
     });
   });
 
@@ -250,7 +315,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       const coin = electrsUtxo('e', COVERING_SCANNED);
       await boot(oneAddressWallet(), coin, cleanOutputFixture());
       expect(component.fundingCta().kind).toBe('ready');
-      expect(textOf(q('[data-testid="utxo-recommended"]'))).toBe('recommended');
+      expect(textOf(q('[data-testid="utxo-recommended"]'))).toBe('Recommended');
       expect(q('[data-testid="utxo-recommended"]')?.getAttribute('title'))
         .toBe("The safest, best-fit coin we'd pay with automatically. You can still pick another.");
       expect(inscribeButton().disabled).toBe(false);
@@ -260,7 +325,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       const coin = electrsUtxo('f', COVERING_SCANNED);
       await boot(separateAddressWallet(), coin, inscribedOutputFixture(INSCRIPTION_ID));
       expect(component.fundingCta().kind).toBe('notice');
-      expect(textOf(q('[data-testid="utxo-recommended"]'))).toBe('recommended');
+      expect(textOf(q('[data-testid="utxo-recommended"]'))).toBe('Recommended');
       expect(inscribeButton().disabled).toBe(false);
     });
 
@@ -268,7 +333,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
     it('asset-notice on a separate-address wallet keeps the reassurance and names the coin\'s assets', async () => {
       await boot(separateAddressWallet(), electrsUtxo('f', COVERING_SCANNED), inscribedOutputFixture(INSCRIPTION_ID));
       expect(textOf(q('[data-testid="funding-notice-separate-address"]'))).toBe(
-        'Your wallet keeps a separate payment address, so this is usually safe, but you should know what the coin holds before you inscribe:',
+        'Your wallet pays from a separate payment address.',
       );
       expect(q('[data-testid="funding-notice-one-address"]')).toBeNull();
       expect(textOf(q('[data-testid="funding-asset-notice"] [data-testid="funding-asset-inscriptions"]'))).toBe(`Inscription: ${shortId(INSCRIPTION_ID)}`);
@@ -286,7 +351,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       const coin = electrsUtxo('f', COVERING_SCANNED);
       await boot(separateAddressLeatherWallet(), coin, inscribedOutputFixture(INSCRIPTION_ID));
       expect(component.fundingCta().kind).toBe('notice');
-      expect(textOf(q('.alert.alert-warning'))).toContain(`Inscription: ${shortId(INSCRIPTION_ID)}`);
+      expect(textOf(q('[data-testid="funding-asset-notice"]'))).toContain(`Inscription: ${shortId(INSCRIPTION_ID)}`);
 
       inscribeButton().click();
       await settle(() => fixture.detectChanges(), () => net.requested.includes('http://electrs.test/api/txs/test'));

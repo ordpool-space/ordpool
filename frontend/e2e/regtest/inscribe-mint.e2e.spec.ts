@@ -48,7 +48,7 @@ import { connectedWalletButton, readPaymentAddress } from './payment-address';
  *   4. Fund the payment address, mine, wait for electrs, reload so the
  *      orchestrator re-fetches UTXOs.
  *   5. Drop the fixture file on the dropzone (a tiny SVG), pin the fee
- *      rate, wait for the "Inscribe my file" button to enable.
+ *      rate, wait for the Inscribe button to enable.
  *   6. Click it, approve the ONE Xverse sign popup (only the commit
  *      funding input is wallet-signed - the reveal is finalized inside
  *      the orchestrator with an ephemeral key it then zeroes). The page
@@ -345,8 +345,8 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + Xverse', a
   await expect(successPanel).toBeVisible();
   await shot(page, '08-success');
 
-  const commitTxId = (await page.locator('[data-testid="inscribe-commit-txid"]').textContent())!.trim();
-  const revealTxId = (await page.locator('[data-testid="inscribe-reveal-txid"]').textContent())!.trim();
+  const commitTxId = (await page.locator('[data-testid="inscribe-commit-txid"]').getAttribute('title'))!;
+  const revealTxId = (await page.locator('[data-testid="inscribe-reveal-txid"]').getAttribute('title'))!;
   console.log(`[inscribe-page] commit=${commitTxId} reveal=${revealTxId}`);
   expect(commitTxId).toMatch(/^[0-9a-f]{64}$/);
   expect(revealTxId).toMatch(/^[0-9a-f]{64}$/);

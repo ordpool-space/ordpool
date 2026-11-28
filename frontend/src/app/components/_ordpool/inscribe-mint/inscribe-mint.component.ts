@@ -4,8 +4,10 @@ import { AbstractControl, FormControl, FormGroup, Validators } from '@angular/fo
 import { BehaviorSubject, combineLatest, debounceTime, filter, firstValueFrom, interval, map, shareReplay, Subject, take, tap } from 'rxjs';
 
 import { detectMimeType } from 'ordpool-parser';
-import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, ORD_TAGS, OrdEnvelopeField, SMALL_UTXO_WARNING_THRESHOLD_SAT, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContent, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, encodeInscriptionId, encodeInscriptionProperties, esploraInscribeTransport, findRareSatsInOutputs, getDummyKeypair, getMinimumUtxoSize, addressVerificationChunks, CandidateFeeRow, CandidateFeeState, classifyCandidateFee, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, prepareInscribeFundingInput, runeNamesFromContent, SatPickerRow, simulateInscribeFees, singleAddressCaveat, toScureNetwork, usesSingleAddress, validateInscribeOperation } from 'ordpool-sdk';
+import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, revealWeightVerdict, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, ORD_TAGS, OrdEnvelopeField, SMALL_UTXO_WARNING_THRESHOLD_SAT, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContent, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, encodeInscriptionId, encodeInscriptionProperties, esploraInscribeTransport, findRareSatsInOutputs, getDummyKeypair, getMinimumUtxoSize, addressVerificationChunks, CandidateFeeRow, CandidateFeeState, classifyCandidateFee, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, prepareInscribeFundingInput, runeNamesFromContent, SatPickerRow, simulateInscribeFees, singleAddressCaveat, toScureNetwork, usesSingleAddress, validateInscribeOperation } from 'ordpool-sdk';
 import { shownFeeRate } from '../shown-fee-rate';
+import { ASSET_LEAVE_SENTENCE, CoinListState, splitCaveat, spends } from '../calm-form';
+import { FiatRate, fiatRate$, satsToFiat } from '../fiat-available';
 import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 
@@ -19,6 +21,44 @@ import { runeLabel } from '../rune-label.helper';
 import { RuneEtchingResolverService } from '../rune-etching-resolver.service';
 
 /** One funding UTXO joined with its content-scan bucket. */
+/**
+ * What the cost line and Details show, from the SDK: the funding coin's
+ * `preview` once a wallet is connected, the simulator's result before.
+ */
+export interface InscribeCostView {
+  totalSats: number;
+  vsize: number;
+  commitVsize: number;
+  commitFeeSats: number;
+  revealVsize: number;
+  revealFeeSats: number;
+  postageSats: number;
+  /** Change back to the payment address; null before a wallet is connected or when it is below dust. */
+  changeSats: number | null;
+  /** Leftover below the dust floor that goes to the miners instead of coming back. */
+  absorbedSubDustSats: number;
+  breakdown: RevealBreakdown;
+}
+
+/** One row of the reveal's cost by part, as Details lists it. */
+export interface InscribeCostRow {
+  label: string;
+  feeSats: number;
+  vbytes: number;
+}
+
+/** How Details names each part of an inscription (the SDK's REVEAL_PART_NAMES). */
+const REVEAL_PART_LABELS: Record<RevealPartName, string> = {
+  body: 'File',
+  contentType: 'Content type',
+  metadata: 'Metadata',
+  properties: 'Title, traits, gallery',
+  note: 'Note',
+  parent: 'Parent',
+  delegate: 'Delegate',
+  otherFields: 'Other fields',
+};
+
 export interface ViableInscribeSimulation {
   /** The inscribe simulation for this coin; null when the coin can't fund the
    *  inscription at the current fee rate (`available === false`). */
@@ -140,8 +180,21 @@ export class InscribeMintComponent implements OnInit {
   // setSelectedUtxo re-emit would feed back and loop.
   private simulationsSubject = new BehaviorSubject<InscribeUtxoSimulation[]>(this.orchestrator.getSnapshot().simulations);
 
+  /**
+   * True from a change of fee rate, content or batch until the orchestrator's
+   * recompute for it lands (a new simulations array, or an error). The
+   * orchestrator keeps `ready` and the previous coin through that window, and
+   * mint() reads the new rate with the old pick, so the button waits for it.
+   */
+  readonly repricing = signal(false);
+
+  private markRepricing(): void { this.repricing.set(true); }
+
   constructor() {
     const unsubscribe = this.orchestrator.subscribe((s) => {
+      if (s.simulations !== this.snap().simulations || s.state === 'error') {
+        this.repricing.set(false);
+      }
       this.snap.set(s);
       if (s.simulations !== this.simulationsSubject.value) {
         this.simulationsSubject.next(s.simulations);
@@ -251,6 +304,16 @@ export class InscribeMintComponent implements OnInit {
   }
 
   recommendedFees$ = inject(StateService).recommendedFees$;
+  /** The live fiat rate, or null; without one the form shows sats alone. */
+  readonly fiatRate$ = fiatRate$(inject(StateService));
+  readonly satsToFiat = (fiat: FiatRate, sats: number): number => satsToFiat(fiat, sats);
+
+  readonly assetLeaveSentence = ASSET_LEAVE_SENTENCE;
+  private readonly coinList = new CoinListState(() => this.fundingCta().kind === 'warning');
+  readonly coinListOpen = this.coinList.open;
+  readonly showCoinList = this.coinList.shown;
+  toggleCoinList(): void { this.coinList.toggle(); }
+  openCoinList(): void { this.coinList.show(); }
   connectedWallet$ = this.walletService.connectedWallet$;
 
   // ---- File state ---------------------------------------------------------
@@ -266,6 +329,8 @@ export class InscribeMintComponent implements OnInit {
    * or the sim can't run. Recomputed on file / fee-rate change.
    */
   preConnectMintSats: number | null = null;
+  /** The simulator's full result behind {@link preConnectMintSats}: sizes, fees and the reveal's parts. */
+  preConnectSim: SimulateInscribeFeesResult | null = null;
 
   // ---- UTXO picker (cloned from cat21-mint) -------------------------------
 
@@ -669,6 +734,7 @@ export class InscribeMintComponent implements OnInit {
       const rate = shownFeeRate(fastestFee);
       this.cfeeRate.setValue(rate);
       this.feeRateDisplay = String(rate);
+      this.markRepricing();
       this.orchestrator.setFeeRate(rate);
       this.recomputePreConnectCost();
       this.cd.detectChanges();
@@ -676,6 +742,7 @@ export class InscribeMintComponent implements OnInit {
 
     this.cfeeRate.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((rate) => {
       if (rate && rate > 0) {
+        this.markRepricing();
         this.orchestrator.setFeeRate(rate);
         this.recomputePreConnectCost();
       }
@@ -798,6 +865,7 @@ export class InscribeMintComponent implements OnInit {
     // they would reappear on the NEXT file still carrying this file's traits,
     // gallery, postage and rare-sat pick.
     this.resetAdvancedOptions();
+    this.markRepricing();
     this.orchestrator.setContent(null);
     this.cd.markForCheck();
   }
@@ -811,10 +879,12 @@ export class InscribeMintComponent implements OnInit {
     this.mintGateError = '';
     if (on) {
       // Entering batch: drop any pending single content so only the batch mints.
+      this.markRepricing();
       this.orchestrator.setContent(null);
     } else {
       this.batchFiles = [];
       this.batchParentRows = [];
+      this.markRepricing();
       this.orchestrator.setBatch(null);
     }
     this.syncContent();
@@ -905,6 +975,7 @@ export class InscribeMintComponent implements OnInit {
     this.batchFiles = [];
     this.batchParentRows = [];
     this.batchError = '';
+    this.markRepricing();
     this.orchestrator.setBatch(null);
     this.cd.markForCheck();
   }
@@ -918,7 +989,7 @@ export class InscribeMintComponent implements OnInit {
   private syncBatch(): void {
     const postage = this.postageControl.value;
     const commitFee = this.commitFeeRateControl.value;
-    if (!this.batchFiles.length) { this.orchestrator.setBatch(null); return; }
+    if (!this.batchFiles.length) { this.markRepricing(); this.orchestrator.setBatch(null); return; }
     const batch: InscribeBatchContent = {
       mode: 'separate-outputs',
       inscriptions: this.batchFiles.map((f) => ({
@@ -930,6 +1001,7 @@ export class InscribeMintComponent implements OnInit {
       ...(commitFee && commitFee > 0 ? { commitFeeRatePerVbyte: commitFee } : {}),
       ...(this.buildBatchParentIds().length ? { parentIds: this.buildBatchParentIds() } : {}),
     };
+    this.markRepricing();
     this.orchestrator.setBatch(batch);
   }
 
@@ -1002,6 +1074,7 @@ export class InscribeMintComponent implements OnInit {
 
       if (BLOCKED_CONTENT_TYPES.includes(contentType.toLowerCase().split(';')[0].trim())) {
         this.pickedFile = null;
+        this.markRepricing();
         this.orchestrator.setContent(null);
         this.fileError = `JavaScript files (${contentType}) can't be inscribed here.`;
         this.cd.markForCheck();
@@ -1010,6 +1083,7 @@ export class InscribeMintComponent implements OnInit {
 
       if (bytes.length > MAX_CONTENT_BYTES) {
         this.pickedFile = null;
+        this.markRepricing();
         this.orchestrator.setContent(null);
         this.fileError = `This file is ${Math.ceil(bytes.length / 1000)} KB. On-chain inscriptions are capped at ${MAX_CONTENT_BYTES / 1000} KB. Compress it or pick a smaller file.`;
         this.cd.markForCheck();
@@ -1034,6 +1108,7 @@ export class InscribeMintComponent implements OnInit {
       this.cd.markForCheck();
     } catch {
       this.pickedFile = null;
+      this.markRepricing();
       this.orchestrator.setContent(null);
       this.fileError = 'Could not read that file. Please try another.';
       this.cd.markForCheck();
@@ -1246,6 +1321,7 @@ export class InscribeMintComponent implements OnInit {
    */
   get mintDisabled(): boolean {
     return this.form.invalid
+      || this.repricing()
       || !this.hasFundingSource()
       || !this.hasContent
       || this.metadataInvalid
@@ -1315,14 +1391,16 @@ export class InscribeMintComponent implements OnInit {
 
     if (this.inscribeMode === 'delegate') {
       const id = this.delegatePreviewId;
-      if (!id) {this.orchestrator.setContent(null); return;}
+      if (!id) {this.markRepricing(); this.orchestrator.setContent(null); return;}
       // A delegate carries no body of its own; ord serves the target's content.
+      this.markRepricing();
       this.orchestrator.setContent({ source: { kind: 'delegate', delegate: id }, ...common });
       return;
     }
 
     const body = this.finalBody();
-    if (!this.pickedFile || !body) {this.orchestrator.setContent(null); return;}
+    if (!this.pickedFile || !body) {this.markRepricing(); this.orchestrator.setContent(null); return;}
+    this.markRepricing();
     this.orchestrator.setContent({
       source: { kind: 'file', body, contentType: this.pickedFile.contentType },
       contentEncoding: this.activeContentEncoding,
@@ -1615,6 +1693,7 @@ export class InscribeMintComponent implements OnInit {
 
   private recomputePreConnectCost(): void {
     this.preConnectMintSats = null;
+    this.preConnectSim = null;
     // Batch pre-connect cost isn't estimated here; the funding simulation
     // prices the batch once a wallet connects.
     if (this.batchMode) { return; }
@@ -1661,6 +1740,7 @@ export class InscribeMintComponent implements OnInit {
         network: this.network,
       });
       this.preConnectMintSats = sim.fundingRequirementSats;
+      this.preConnectSim = sim;
     } catch (err) {
       console.warn('[inscribe] pre-connect cost simulation failed', err);
       this.preConnectMintSats = null;
@@ -1686,6 +1766,112 @@ export class InscribeMintComponent implements OnInit {
     const changeMin = getMinimumUtxoSize(wallet.paymentAddress);
     const change = coin.value - funding;
     return change < changeMin ? coin.value : funding;
+  }
+
+  /** The SDK's preview of the coin the inscription WILL spend, or null while nothing funds it. */
+  activePreview(): InscribePreview | null {
+    const coin = this.snap().resolvedFundingUtxo;
+    if (!coin) { return null; }
+    const key = outpointKey(coin);
+    return this.snap().simulations.find((s) => outpointKey(s.utxo) === key)?.preview ?? null;
+  }
+
+  /**
+   * The cost line and Details: the funding coin's preview once a wallet is
+   * connected, the pre-connect simulation before. Every number is the SDK's.
+   */
+  costView(connected: boolean): InscribeCostView | null {
+    if (connected) {
+      const p = this.activePreview();
+      return p ? {
+        totalSats: p.totalSpentSats,
+        vsize: p.commitVsize + p.revealVsize,
+        commitVsize: p.commitVsize,
+        commitFeeSats: p.commitFeeSats,
+        revealVsize: p.revealVsize,
+        revealFeeSats: p.revealFeeSats,
+        postageSats: p.postageSats,
+        changeSats: p.changeSats,
+        absorbedSubDustSats: p.absorbedSubDustSats,
+        breakdown: p.revealBreakdown,
+      } : null;
+    }
+    const sim = this.preConnectSim;
+    return sim ? {
+      totalSats: sim.fundingRequirementSats,
+      vsize: sim.combinedVsize,
+      commitVsize: sim.commitVsize,
+      commitFeeSats: sim.commitFeeSats,
+      revealVsize: sim.revealVsize,
+      revealFeeSats: sim.revealFeeSats,
+      postageSats: sim.commitOutputValueSats - sim.revealFeeSats,
+      changeSats: null,
+      absorbedSubDustSats: sim.commitAbsorbedSubDustSats,
+      breakdown: sim.revealBreakdown,
+    } : null;
+  }
+
+  /**
+   * The reveal's weight against the relay limit, for the bar in Details: the
+   * snapshot's verdict once a wallet is connected, the SDK's verdict on the
+   * pre-connect simulation before.
+   */
+  weightVerdict(connected: boolean): RevealWeightVerdict | null {
+    if (connected) { return this.snap().revealWeight; }
+    return this.preConnectSim ? revealWeightVerdict(this.preConnectSim.revealWeight) : null;
+  }
+
+  /** The bar's fill, in percent of the limit, capped at 100. */
+  weightPercent(verdict: RevealWeightVerdict): number {
+    return Math.min(100, (verdict.revealWeight / verdict.limit) * 100);
+  }
+
+  /**
+   * The reveal's cost by part, as Details lists it. A single inscription lists
+   * its parts that take any weight; a batch lists each file's total. The rest
+   * (envelope frame, key, signature, inputs, outputs) closes the list. The rows
+   * add up to the reveal fee exactly (the SDK's breakdown does).
+   */
+  costRows(view: InscribeCostView): InscribeCostRow[] {
+    const total = (p: RevealCostPart[]): RevealCostPart => p.reduce(
+      (a, b) => ({ envelopeBytes: a.envelopeBytes + b.envelopeBytes, weight: a.weight + b.weight, vbytes: a.vbytes + b.vbytes, feeSats: a.feeSats + b.feeSats }),
+      { envelopeBytes: 0, weight: 0, vbytes: 0, feeSats: 0 },
+    );
+    const parts = view.breakdown.inscriptions;
+    const rows: InscribeCostRow[] = [];
+    if (parts.length === 1) {
+      for (const name of Object.keys(REVEAL_PART_LABELS) as RevealPartName[]) {
+        const part = parts[0][name];
+        if (part.weight > 0) { rows.push({ label: REVEAL_PART_LABELS[name], feeSats: part.feeSats, vbytes: part.vbytes }); }
+      }
+    } else {
+      parts.forEach((inscription, i) => {
+        const sum = total(Object.values(inscription));
+        rows.push({ label: this.batchFiles[i]?.name ?? `Inscription ${i + 1}`, feeSats: sum.feeSats, vbytes: sum.vbytes });
+      });
+    }
+    rows.push({ label: 'Transaction frame', feeSats: view.breakdown.rest.feeSats, vbytes: view.breakdown.rest.vbytes });
+    return rows;
+  }
+
+  /** The SDK's sentence when the reveal is too heavy to relay, shown before the click. */
+  readonly weightMessage = computed(() => (this.snap().revealWeight?.tooHeavy ? this.snap().userMessage : null));
+
+  isSpentRow(row: ViableInscribeSimulation): boolean {
+    return spends(this.snap().resolvedFundingUtxo, row);
+  }
+
+  /** Whether `row` is the best fit on an expert-required verdict, marked "Best fit, not picked". */
+  isBestFitRow(row: ViableInscribeSimulation): boolean {
+    return this.snap().fundingRecommendation.status === 'expert-required' && this.recommendedOutpoint() === outpointKey(row.paymentOutput);
+  }
+
+  /**
+   * The custody caveat split for the form: its first sentence is the one muted
+   * line, the rest opens behind "Why?". The SDK text is shown unchanged.
+   */
+  custodyCaveatParts(wallet: WalletInfo | null | undefined): { first: string; rest: string } {
+    return splitCaveat(this.custodyCaveat(wallet));
   }
 
   // ---- Commands -----------------------------------------------------------
@@ -1835,6 +2021,9 @@ export class InscribeMintComponent implements OnInit {
   }
 
   inscribe(wallet: WalletInfo): void {
+    // The preview and its coin belong to the last finished recompute; a click
+    // inside the window would sign the new rate against the old pick.
+    if (this.repricing()) { return; }
     if (this.batchMode) { this.inscribeBatch(wallet); return; }
     // The gate + orchestrator see the exact bytes that land on-chain
     // (compressed when the box is ticked, or empty for a delegate), so the
@@ -2072,6 +2261,7 @@ export class InscribeMintComponent implements OnInit {
     this.batchFiles = [];
     this.batchParentRows = [];
     this.batchError = '';
+    this.markRepricing();
     this.orchestrator.setBatch(null);
     this.cd.detectChanges();
   }
