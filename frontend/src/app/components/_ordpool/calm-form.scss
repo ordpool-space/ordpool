@@ -95,6 +95,40 @@
   }
 }
 
+// A cost breakdown as one grid: label, sats, fiat, vB. The numbers are
+// right-aligned in tabular figures so they read down a column; the parts of a
+// transaction sit indented, smaller and muted, under the line they make up.
+.mint-ledger {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  column-gap: 12px;
+  row-gap: 2px;
+  margin: 8px 0 0;
+}
+
+.mint-ledger-row {
+  display: contents;
+
+  > span:first-child {
+    color: var(--transparent-fg);
+  }
+}
+
+.mint-ledger-part > span {
+  font-size: 0.85rem;
+  color: var(--transparent-fg);
+
+  &:first-child {
+    padding-left: 16px;
+  }
+}
+
+.mint-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 // Coin cards in the shape of the cat21-wallet picker.
 .mint-coins {
   display: grid;

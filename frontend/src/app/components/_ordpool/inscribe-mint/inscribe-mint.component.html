@@ -511,29 +511,32 @@
           </div>
           <details class="mint-details" data-testid="inscribe-cost-details">
             <summary>Details</summary>
-            <dl class="mint-breakdown">
-              <dt>Commit</dt>
-              <dd>{{ cost.commitFeeSats | number }} sat · {{ cost.commitVsize | number }} vB</dd>
-              <dt>Reveal</dt>
-              <dd>{{ cost.revealFeeSats | number }} sat · {{ cost.revealVsize | number }} vB</dd>
-              <dt>Inscription lives on</dt>
-              <dd>{{ cost.postageSats | number }} sat</dd>
+            <!-- One grid for every row: label, sats, fiat, vB, the numbers right-aligned.
+                 The reveal's parts sit indented under the reveal they make up. -->
+            <div class="mint-ledger">
+              <div class="mint-ledger-row">
+                <span>Commit</span><span class="mint-num">{{ cost.commitFeeSats | number }} sat</span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, cost.commitFeeSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span class="mint-num mint-muted">{{ cost.commitVsize | number }} vB</span>
+              </div>
+              <div class="mint-ledger-row">
+                <span>Reveal</span><span class="mint-num">{{ cost.revealFeeSats | number }} sat</span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, cost.revealFeeSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span class="mint-num mint-muted">{{ cost.revealVsize | number }} vB</span>
+              </div>
+              <div class="mint-ledger-row mint-ledger-part" *ngFor="let row of costRows(cost)" data-testid="inscribe-cost-part" [attr.data-part]="row.label">
+                <span>{{ row.label }}</span><span class="mint-num">{{ row.feeSats | number }} sat</span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, row.feeSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span class="mint-num">{{ row.vbytes | number:'1.0-2' }} vB</span>
+              </div>
+              <div class="mint-ledger-row">
+                <span>Inscription lives on</span><span class="mint-num">{{ cost.postageSats | number }} sat</span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, cost.postageSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span></span>
+              </div>
               <ng-container *ngIf="x.connectedWallet">
-                <dt>Change back to you</dt>
-                <dd data-testid="inscribe-change">
-                  <ng-container *ngIf="cost.changeSats !== null; else noChange">{{ cost.changeSats | number }} sat</ng-container>
-                  <ng-template #noChange>none; {{ cost.absorbedSubDustSats | number }} sat below the dust limit go to the miners</ng-template>
-                </dd>
+                <div class="mint-ledger-row" data-testid="inscribe-change" *ngIf="cost.changeSats !== null; else noChange">
+                  <span>Change back to you</span><span class="mint-num">{{ cost.changeSats | number }} sat</span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, cost.changeSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span></span>
+                </div>
+                <ng-template #noChange>
+                  <div class="mint-ledger-row" data-testid="inscribe-change">
+                    <span>Below dust, to the miners</span><span class="mint-num">{{ cost.absorbedSubDustSats | number }} sat</span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, cost.absorbedSubDustSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span></span>
+                  </div>
+                </ng-template>
               </ng-container>
-            </dl>
-
-            <!-- What each part costs in the reveal, so a person can decide what to put in. -->
-            <dl class="mint-breakdown mt-2" data-testid="inscribe-cost-parts">
-              <ng-container *ngFor="let row of costRows(cost)">
-                <dt>{{ row.label }}</dt>
-                <dd>{{ row.feeSats | number }} sat<ng-container *ngIf="x.fiat as f"> ({{ satsToFiat(f, row.feeSats) | fiatCurrency:'1.2-2':f.currency }})</ng-container> · {{ row.vbytes | number:'1.0-2' }} vB</dd>
-              </ng-container>
-            </dl>
+            </div>
 
             <!-- The reveal against the relay limit; coloured only when too heavy. -->
             <ng-container *ngIf="weightVerdict(!!x.connectedWallet) as w">
@@ -544,14 +547,12 @@
             </ng-container>
 
             <ng-container *ngIf="x.connectedWallet && resolvedFundingCoin() as coin">
-              <dl class="mint-breakdown mt-2">
-                <dt>Paid from</dt>
-                <dd>
-                  <span class="mint-id" data-testid="paid-from-outpoint" [title]="coin.txid + ':' + coin.vout">{{ coin.txid | shortenString:16 }}:{{ coin.vout }}</span>
-                  ({{ coin.value | number }} sat)
-                  <button type="button" class="btn btn-link p-0 align-baseline ms-1" data-testid="coin-list-toggle" (click)="toggleCoinList()">{{ coinListOpen() ? 'Hide coins' : 'Change' }}</button>
-                </dd>
-              </dl>
+              <p class="mt-2 mb-0">
+                <span class="mint-muted">Paid from</span>&ngsp;
+                <span class="mint-id" data-testid="paid-from-outpoint" [title]="coin.txid + ':' + coin.vout">{{ coin.txid | shortenString:16 }}:{{ coin.vout }}</span>
+                ({{ coin.value | number }} sat)
+                <button type="button" class="btn btn-link p-0 align-baseline ms-1" data-testid="coin-list-toggle" (click)="toggleCoinList()">{{ coinListOpen() ? 'Hide coins' : 'Change' }}</button>
+              </p>
             </ng-container>
           </details>
         </ng-container>

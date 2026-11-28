@@ -172,7 +172,12 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       expect(after.revealVsize - before.revealVsize).toBe(Math.ceil(after.revealWeight / 4) - Math.ceil(before.revealWeight / 4));
       expect(after.revealWeight - before.revealWeight).toBe(metadata.weight);
       expect(line()).toBe(shownFor(after));
-      expect(textOf(q('[data-testid="inscribe-cost-parts"]'))).toContain(`Metadata${n(metadata.feeSats)} sat · ${metadata.vbytes} vB`);
+      // Details lists it indented under the reveal, in the one grid: label, sats, (fiat), vB.
+      const part = q('[data-testid="inscribe-cost-part"][data-part="Metadata"]');
+      const cells = Array.from(part?.children ?? []).map((c) => textOf(c));
+      expect(cells[0]).toBe('Metadata');
+      expect(cells[1]).toBe(`${n(metadata.feeSats)} sat`);
+      expect(cells[3]).toBe(`${metadata.vbytes} vB`);
     });
   });
 
