@@ -524,11 +524,11 @@
                 <span>{{ row.label }}</span><span class="mint-num">{{ row.feeSats | number }} sat</span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, row.feeSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span class="mint-num">{{ row.vbytes | number:'1.0-2' }} vB</span>
               </div>
               <div class="mint-ledger-row">
-                <span>Inscription lives on</span><span class="mint-num">{{ cost.postageSats | number }} sat</span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, cost.postageSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span></span>
+                <span title="the sats your inscription lives on">Postage</span><span class="mint-num">{{ cost.postageSats | number }} sat</span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, cost.postageSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span></span>
               </div>
               <ng-container *ngIf="x.connectedWallet">
                 <div class="mint-ledger-row" data-testid="inscribe-change" *ngIf="cost.changeSats !== null; else noChange">
-                  <span>Change back to you</span><span class="mint-num">{{ cost.changeSats | number }} sat</span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, cost.changeSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span></span>
+                  <span title="comes back to your payment address">Change</span><span class="mint-num">{{ cost.changeSats | number }} sat</span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, cost.changeSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span></span>
                 </div>
                 <ng-template #noChange>
                   <div class="mint-ledger-row" data-testid="inscribe-change">
