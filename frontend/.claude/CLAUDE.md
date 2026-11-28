@@ -25,7 +25,7 @@ npm start                          # = generate-config && sync-assets-dev && ng 
 | `/api/v1/**` | `http://127.0.0.1:8999` | ordpool backend (WebSocket + REST) |
 | `/api/**` | `http://127.0.0.1:3000` | electrs (Esplora API), `/api` stripped |
 | `/content/**`, `/preview/**` | `http://127.0.0.1:8999` | ordpool backend (inscription content/previews) |
-| `/r/**` | `https://ordinals.com` | recursive inscription endpoints |
+| `/r/**`, `/blockheight`, `/blockhash[/**]`, `/blocktime` | `https://ord.ordpool.space` | recursive inscription endpoints |
 
 ```bash
 npm run build           # generate-config -> ng build --configuration production --localize -> sync-assets-dev -> sync-assets -> build-mempool.js

@@ -78,7 +78,8 @@ jobs:
         test -s dist/mempool/browser/_redirects
         grep -q 'api.ordpool.space/content' dist/mempool/browser/_redirects
         grep -q 'api.ordpool.space/preview' dist/mempool/browser/_redirects
-        grep -q 'ordinals.com/r' dist/mempool/browser/_redirects
+        grep -q '^/r/\* https://ord.ordpool.space/r/' dist/mempool/browser/_redirects
+        if grep -n 'https://ordinals\.com' dist/mempool/browser/_redirects; then echo 'recursion must go to ord.ordpool.space'; exit 1; fi
 
     - name: Deploy to ordpool-space/ordpool-frontend-build
       env:
