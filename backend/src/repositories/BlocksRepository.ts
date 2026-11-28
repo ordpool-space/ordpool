@@ -123,8 +123,13 @@ class BlocksRepository {
     const truncatedCoinbaseSignatureAscii = block?.extras?.coinbaseSignatureAscii?.substring(0, 500);
 
     // HACK -- Ordpool Stats
-    // storing ordpool stats before storing to the `blocks` table, ER_DUP_ENTRY could occur, but that would also skip our code
-    await OrdpoolBlocksRepository.saveBlockOrdpoolStatsInDatabase(block);
+    // storing ordpool stats before storing to the `blocks` table, ER_DUP_ENTRY could occur, but that would also skip our code.
+    // A stale block (outside the best chain, `stale = 1` below) writes no ordpool
+    // stats: they describe what the chain carries, and the canonical block at the
+    // same height already has its own row.
+    if (!block.stale) {
+      await OrdpoolBlocksRepository.saveBlockOrdpoolStatsInDatabase(block);
+    }
 
     try {
       const query = `INSERT INTO blocks(

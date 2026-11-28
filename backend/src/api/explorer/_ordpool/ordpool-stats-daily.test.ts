@@ -1,5 +1,7 @@
 import {
+  buildSatelliteUpsert,
   CHART_METRICS,
+  SATELLITE_ROLLUPS,
   getLiveSelectClause,
   getRollupSelectClause,
   getSatelliteRollupRead,
@@ -78,6 +80,15 @@ describe('ordpool-stats-daily rollup SQL generation', () => {
 });
 
 describe('ordpool-stats-daily satellite rollups', () => {
+
+  // A stale block keeps its blocks row (upstream, stale = 1); its satellite
+  // rows must not count as a second block of that day.
+  it('every satellite rollup reads best-chain blocks only', () => {
+    expect(SATELLITE_ROLLUPS.length).toBeGreaterThan(0);
+    for (const cfg of SATELLITE_ROLLUPS) {
+      expect(buildSatelliteUpsert(cfg, 767430, '')).toContain('WHERE b.stale = 0 AND b.height >= 767430');
+    }
+  });
 
   it('creates one rollup table per satellite chart (discriminator PK for breakdowns, day PK for totals)', () => {
     const ddls = satelliteRollupDdls();

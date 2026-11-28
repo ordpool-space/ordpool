@@ -101,6 +101,8 @@ describe('OrdpoolStatisticsApi', () => {
       // ordpool_stats_ots is the satellite, joined on sat.blockhash = b.hash
       // so pending rows (NULL blockhash) get filtered automatically.
       expect(DB.query).toHaveBeenCalledWith(expect.stringContaining('JOIN ordpool_stats_ots sat ON sat.blockhash = b.hash'));
+      // Best-chain blocks only: a stale block's rows are not a second block of that day.
+      expect(DB.query).toHaveBeenCalledWith(expect.stringContaining('WHERE b.stale = 0 AND b.height >='));
       // No discriminator -- single COUNT(*) per period, not per-calendar
       expect(DB.query).toHaveBeenCalledWith(expect.stringContaining('COUNT(*) AS count'));
       // The same interval filter applies as on the main path
@@ -151,7 +153,13 @@ describe('OrdpoolStatisticsApi', () => {
       );
 
       expect(DB.query).toHaveBeenCalledWith(
-        expect.stringContaining('WHERE b.height >=')
+        expect.stringContaining('AND b.height >=')
+      );
+
+      // Only best-chain blocks count: a stale block at the same height is not
+      // a second block of that day.
+      expect(DB.query).toHaveBeenCalledWith(
+        expect.stringContaining('WHERE b.stale = 0 AND')
       );
 
       expect(DB.query).toHaveBeenCalledWith(
