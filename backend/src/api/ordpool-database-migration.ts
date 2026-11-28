@@ -780,7 +780,7 @@ class OrdpoolDatabaseMigration {
           endpoint          ENUM('tx', 'package') NOT NULL,
           origin            VARCHAR(255)         DEFAULT NULL,
           inscription_count INT UNSIGNED         DEFAULT NULL,
-          ordpool_flags     BIGINT UNSIGNED      DEFAULT NULL,
+          ordpool_flags     DECIMAL(39, 0)       DEFAULT NULL, -- the flag bits reach past bit 63 (CAT-21 mint is bit 65)
           INDEX idx_first_accepted_at (first_accepted_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
       `);

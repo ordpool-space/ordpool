@@ -14,10 +14,14 @@ const REVEAL_TXID = '430901147831e41111aced3895ee4b9742cf72ac3cffa132624bd38c551
 const revealTx = () => JSON.parse(fs.readFileSync(
   path.resolve(__dirname, '../api/explorer/_ordpool/__fixtures__', `tx_${REVEAL_TXID}.json`), 'utf8'));
 const UNREADABLE = 'd'.repeat(64);
+// The same reveal with nLockTime 21: a CAT-21 mint, whose flag bit lies above
+// bit 63, so the column must hold more than 64 bits.
+const CAT21_TXID = 'e'.repeat(64);
 
 const deps: BroadcastLogDeps = {
   fetchTx: async (txid) => {
     if (txid === REVEAL_TXID) { return revealTx(); }
+    if (txid === CAT21_TXID) { return { ...revealTx(), txid: CAT21_TXID, locktime: 21 }; }
     throw new Error(`electrs /tx/${txid} answered 404`);
   },
   query: (sql, params) => DB.query(sql, params),
@@ -50,7 +54,7 @@ describe('ordpool_broadcast_txs (integration, live MariaDB)', () => {
       ['endpoint', "enum('tx','package')", 'NO'],
       ['origin', 'varchar(255)', 'YES'],
       ['inscription_count', 'int(10) unsigned', 'YES'],
-      ['ordpool_flags', 'bigint(20) unsigned', 'YES'],
+      ['ordpool_flags', 'decimal(39,0)', 'YES'],
     ]);
   });
 
@@ -60,6 +64,22 @@ describe('ordpool_broadcast_txs (integration, live MariaDB)', () => {
     expect([row.txid, row.endpoint, row.origin, row.inscription_count]).toEqual([REVEAL_TXID, 'package', 'https://ordpool.space', 1]);
     expect(BigInt(row.ordpool_flags as string) & OrdpoolTransactionFlags.ordpool_inscription_mint).toBe(OrdpoolTransactionFlags.ordpool_inscription_mint);
     expect(row.first_accepted_at).toBeInstanceOf(Date);
+  });
+
+  test('flag bits above bit 63 (the CAT-21 mint bit) are stored whole', async () => {
+    expect(OrdpoolTransactionFlags.ordpool_cat21_mint > (1n << 63n)).toBe(true);
+    const err = jest.spyOn(logger, 'err');
+    try {
+      await recordBroadcast(deps, 'tx', 'https://ordpool.space', [CAT21_TXID]);
+      expect(err).not.toHaveBeenCalled();
+    } finally {
+      err.mockRestore();
+    }
+    const [row] = await rows();
+    expect(row.txid).toBe(CAT21_TXID);
+    const flags = BigInt(row.ordpool_flags as string);
+    expect(flags & OrdpoolTransactionFlags.ordpool_cat21_mint).toBe(OrdpoolTransactionFlags.ordpool_cat21_mint);
+    expect(flags & OrdpoolTransactionFlags.ordpool_inscription_mint).toBe(OrdpoolTransactionFlags.ordpool_inscription_mint);
   });
 
   test('sending the same transaction again keeps one row, as first recorded', async () => {
