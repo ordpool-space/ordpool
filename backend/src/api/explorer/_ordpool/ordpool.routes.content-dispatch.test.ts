@@ -309,10 +309,11 @@ describe('served content carries the ord-compatible Content-Security-Policy', ()
   // Attacker-inscribed HTML is served on the cookieless api.ordpool.space
   // origin; the CSP mirrors ord's content CSP so the content may inline-script
   // / eval / use data: + blob: (as on ord) but cannot reach an arbitrary
-  // external host. https://ordinals.com is allowed for cross-origin /r/*
-  // recursion (api.ordpool.space 301-redirects /r/* there).
+  // external host. https://ord.ordpool.space is allowed for cross-origin /r/*
+  // recursion (api.ordpool.space 301-redirects /r/* there); https://ordinals.com
+  // for content that references it by absolute URL.
   const CSP =
-    "default-src 'self' https://ordinals.com 'unsafe-eval' 'unsafe-inline' data: blob:";
+    "default-src 'self' https://ord.ordpool.space https://ordinals.com 'unsafe-eval' 'unsafe-inline' data: blob:";
 
   beforeEach(() => jest.resetAllMocks());
 

@@ -54,7 +54,7 @@ import bitcoinApi from '../../bitcoin/bitcoin-api-factory';
 const TESTDATA = path.resolve(__dirname, '__fixtures__');
 const TXID = '430901147831e41111aced3895ee4b9742cf72ac3cffa132624bd38c551ef379';
 const INSCRIPTION_ID = `${TXID}i0`;
-const CSP = "default-src 'self' https://ordinals.com 'unsafe-eval' 'unsafe-inline' data: blob:";
+const CSP = "default-src 'self' https://ord.ordpool.space https://ordinals.com 'unsafe-eval' 'unsafe-inline' data: blob:";
 
 const realTx = () => JSON.parse(fs.readFileSync(path.join(TESTDATA, `tx_${TXID}.json`), 'utf8'));
 

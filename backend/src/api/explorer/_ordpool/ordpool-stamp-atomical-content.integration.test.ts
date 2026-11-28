@@ -48,7 +48,7 @@ import generalOrdpoolRoutes from './ordpool.routes';
 import bitcoinApi from '../../bitcoin/bitcoin-api-factory';
 
 const FIX = path.resolve(__dirname, '__fixtures__');
-const CSP = "default-src 'self' https://ordinals.com 'unsafe-eval' 'unsafe-inline' data: blob:";
+const CSP = "default-src 'self' https://ord.ordpool.space https://ordinals.com 'unsafe-eval' 'unsafe-inline' data: blob:";
 
 // Stamp #1383565 — PNG pixel art, OLGA P2WSH encoding, 1393 bytes decoded.
 const STAMP_PNG_TXID = '516e62beeffb26fb37f8e95e809274e5bbde76eb75a28357f6bbcd4eedbfe8ca';

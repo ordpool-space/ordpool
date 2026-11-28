@@ -591,12 +591,14 @@ class GeneralOrdpoolRoutes {
 // on /content and /preview). This isolates attacker-inscribed HTML served on
 // the cookieless api.ordpool.space origin: it may use inline script / eval /
 // data: / blob:, exactly as on ord, but can no longer fetch or connect to an
-// arbitrary external host. `https://ordinals.com` is included because recursive
-// `/r/*` references resolve there (api.ordpool.space 301-redirects `/r/*` to
-// ordinals.com), so recursion keeps working. This is strictly more permissive
+// arbitrary external host. `https://ord.ordpool.space` is included because
+// recursive `/r/*` references resolve there (api.ordpool.space 301-redirects
+// `/r/*` and the plain-text recursion endpoints to our ord instance), so
+// recursion keeps working. `https://ordinals.com` stays for content that
+// references it by absolute URL. This is strictly more permissive
 // than ord's default, so anything that renders on ord renders here unchanged.
 const INSCRIPTION_CONTENT_SECURITY_POLICY =
-  "default-src 'self' https://ordinals.com 'unsafe-eval' 'unsafe-inline' data: blob:";
+  "default-src 'self' https://ord.ordpool.space https://ordinals.com 'unsafe-eval' 'unsafe-inline' data: blob:";
 
 function sendInscription(res: Response, inscription: ParsedInscription): void {
 
