@@ -36,6 +36,16 @@ class DiskCache {
       void this.$saveCacheToDisk(true);
       process.exit(0);
     });
+    // HACK -- Ordpool: systemd stops the service with SIGTERM (every deploy
+    // restart), which index.ts answers with an immediate exit. Saving here
+    // first, synchronously, leaves a cache as fresh as the moment of the stop,
+    // so the next start restores the mempool instead of fetching it whole
+    // (minutes of "Service Unavailable" on fees/recommended). Registered at
+    // module load, before index.ts's handler, so it runs first.
+    process.on('SIGTERM', () => {
+      void this.$saveCacheToDisk(true);
+      process.exit(0);
+    });
   }
 
   /** @asyncSafe */

@@ -1,0 +1,133 @@
+name: Probe (backend restart and the disk mempool cache)
+
+# A tool run, not a test: how long fees/recommended answers 503 after a
+# backend restart, with the disk mempool cache and without it. The backend
+# built from this checkout runs against a regtest bitcoind + ordpool-electrs +
+# MariaDB (the SDK's consumer-environment); backend/scripts/probe-mempool-restart.sh
+# fills the mempool, stops the backend with SIGTERM as systemd does, and times
+# each start. The timings are in the log of the probe step.
+
+on:
+  workflow_dispatch:
+    inputs:
+      n_txs:
+        description: 'Wallet transactions in the mempool'
+        default: '2000'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ordpool-probe-mempool-restart-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  npm_config_fetch_retries: "5"
+  npm_config_fetch_retry_mintimeout: "20000"
+  npm_config_fetch_retry_maxtimeout: "120000"
+  npm_config_fetch_timeout: "600000"
+
+jobs:
+  probe:
+    name: Restart with and without the disk mempool cache
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout ordpool
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 26
+          cache: 'npm'
+          cache-dependency-path: |
+            frontend/package-lock.json
+            backend/package-lock.json
+
+      - name: Install frontend npm deps (ordpool-sdk, the spec's harness)
+        run: npm ci
+        working-directory: frontend
+
+      # Every host port, the compose prefix and the container names come from
+      # the slot (ordpool-sdk e2e/README.md, "Slots"); the teardown releases it.
+      - name: Acquire a regtest stack slot
+        working-directory: frontend
+        run: node node_modules/ordpool-sdk/scripts/e2e-slots.mjs acquire --kind consumer --owner-pid "$PPID" --format github >> "$GITHUB_ENV"
+
+      - name: Read the SDK's build pins
+        working-directory: frontend
+        run: grep -E '^[A-Z0-9_]+=' node_modules/ordpool-sdk/e2e/build-pins.env >> "$GITHUB_ENV"
+
+      - name: Checkout ordpool-electrs (for the electrs container)
+        uses: actions/checkout@v4
+        with:
+          repository: ordpool-space/ordpool-electrs
+          ref: ${{ env.ORDPOOL_ELECTRS_SHA }}
+          path: ordpool-electrs
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Export GitHub Actions runtime for the gha cache backend
+        uses: crazy-max/ghaction-github-runtime@v3
+
+      - name: Stabilise the electrs build context for layer caching
+        run: printf '.git\ntarget\n' > ordpool-electrs/.dockerignore
+
+      - name: Bring up consumer-environment (bitcoind + electrs + mariadb)
+        env:
+          ELECTRS_SRC: ${{ github.workspace }}/ordpool-electrs
+        run: |
+          chmod +x frontend/node_modules/ordpool-sdk/e2e/consumer-environment-bootstrap.sh
+          frontend/node_modules/ordpool-sdk/e2e/consumer-environment-bootstrap.sh --buildx-cache > stack.json
+          cat stack.json
+
+      # The backend's `preinstall` builds the rust GBT module, as in the
+      # backend integration workflow.
+      - name: Install the Rust toolchain the backend's GBT module pins
+        id: gettoolchain
+        run: echo "toolchain=$(cat ./rust/gbt/rust-toolchain)" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@f7ccc83f9ed1e5b9c81d8a67d7ad1a747e22a561
+        with:
+          toolchain: ${{ steps.gettoolchain.outputs.toolchain }}
+
+      - name: Install + build the backend
+        working-directory: backend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Probe the restarts
+        working-directory: backend
+        env:
+          N_TXS: ${{ inputs.n_txs }}
+        run: scripts/probe-mempool-restart.sh
+
+      - name: Upload the backend logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: probe-mempool-restart-${{ github.run_id }}
+          path: backend/probe-logs
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Dump container logs on failure
+        if: failure()
+        run: |
+          for c in "$E2E_PREFIX-consumer-bitcoind" "$E2E_PREFIX-consumer-electrs" "$E2E_PREFIX-consumer-mariadb"; do
+            echo "=== $c ==="
+            docker logs "$c" 2>&1 | tail -200 || true
+          done
+
+      - name: Tear down stack
+        if: always()
+        run: |
+          if [ -f backend/probe.pid ]; then
+            kill "$(cat backend/probe.pid)" 2>/dev/null || true
+          fi
+          if [ -n "${E2E_SLOT:-}" ]; then
+            node frontend/node_modules/ordpool-sdk/scripts/e2e-slots.mjs down "$E2E_SLOT" --force
+          fi
