@@ -117,16 +117,73 @@ async function expectNumbersWhole(page: Page): Promise<void> {
   expect(split, 'numbers broken away from their unit').toEqual([]);
 }
 
-/** Every ledger cell is one line and fits its column: no label wraps or runs into the numbers. */
-async function expectLedgerOneLine(page: Page): Promise<void> {
-  const bad = await page.locator('.mint-ledger-row > span, .mint-ledger-full > span').evaluateAll((els) => els
-    .filter((e) => e.getBoundingClientRect().width > 0)
-    .filter((e) => {
-      const lines = new Set(Array.from(e.getClientRects()).filter((r) => r.width > 0).map((r) => Math.round(r.top))).size;
-      return lines > 1 || e.scrollWidth > Math.ceil(e.getBoundingClientRect().width) + 1;
-    })
-    .map((e) => (e.textContent ?? '').trim()));
-  expect(bad, 'ledger cells that wrap or overflow').toEqual([]);
+/**
+ * The ledger's rows (HQ FORM-CONCEPT.md): one line where the column holds
+ * them, which it does at 390 and up. Below, a label may break between words,
+ * while every amount stays one line and stands on its label's first line.
+ * Lines are counted on the TEXT with a Range: a grid cell is one box however
+ * many lines its text takes. No cell's text runs past its own box.
+ */
+async function expectLedgerOneLine(page: Page, width: number): Promise<void> {
+  const rows = await page.locator('.mint-ledger-row, .mint-ledger-full').evaluateAll((els) => els.map((row) => {
+    const range = document.createRange();
+    const cells = Array.from(row.children).filter((c) => c.getBoundingClientRect().width > 0 && (c.textContent ?? '').trim());
+    return cells.map((c) => {
+      range.selectNodeContents(c);
+      const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0);
+      // One line = rects whose vertical middles fall inside each other's band
+      // (a button and monospace text on one line have different tops).
+      const bands: { top: number; bottom: number }[] = [];
+      for (const r of [...rects].sort((a, b) => a.top - b.top)) {
+        const mid = (r.top + r.bottom) / 2;
+        const band = bands.find((b) => mid >= b.top && mid <= b.bottom);
+        if (band) { band.top = Math.min(band.top, r.top); band.bottom = Math.max(band.bottom, r.bottom); } else { bands.push({ top: r.top, bottom: r.bottom }); }
+      }
+      const box = c.getBoundingClientRect();
+      return { full: row.classList.contains('mint-ledger-full'), text: (c.textContent ?? '').trim(), lines: bands.length, firstTop: bands.length ? (bands[0].top + bands[0].bottom) / 2 : 0, overflow: Math.max(...rects.map((r) => r.right)) > box.right + 0.5 || Math.min(...rects.map((r) => r.left)) < box.left - 0.5 };
+    });
+  }));
+  const bad: string[] = [];
+  for (const cells of rows) {
+    const [label, ...values] = cells;
+    if (!label) { continue; }
+    for (const c of cells) { if (c.overflow) { bad.push(`${c.text}: runs past its cell`); } }
+    if (width >= 390 && label.lines > 1) { bad.push(`${label.text}: ${label.lines} lines`); }
+    for (const v of values) {
+      if (v.lines > 1) { bad.push(`${v.text}: ${v.lines} lines`); }
+      if (!label.full && Math.abs(v.firstTop - label.firstTop) > 3) { bad.push(`${v.text}: not on the first line of ${label.text}`); }
+    }
+  }
+  expect(bad, 'ledger cells that wrap, overflow or leave their label\'s first line').toEqual([]);
+}
+
+/**
+ * The fee bar holds at every width: no strip label is cut ("No priority" in
+ * full) and no rate runs past its segment into the next one.
+ */
+async function expectFeeBarFits(page: Page): Promise<void> {
+  await expect(page.getByTestId('fee-tile'), 'the fee bar shows its four segments').toHaveCount(4);
+  const bad = await page.locator('[data-testid="fee-tile"]').evaluateAll((segs) => segs.flatMap((seg) => {
+    const out: string[] = [];
+    const box = seg.getBoundingClientRect();
+    const strip = seg.querySelector('.mint-fee-strip') as HTMLElement;
+    if (strip.scrollWidth > strip.clientWidth) { out.push(`strip "${strip.textContent?.trim()}" is cut`); }
+    const rate = seg.querySelector('.mint-fee-rate') as HTMLElement;
+    // The glyphs only: a Range over the element would also return the boxes
+    // of the elements inside it (app-fee-rate's host).
+    const rects: DOMRect[] = [];
+    const walker = document.createTreeWalker(rate, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (!(n.textContent ?? '').trim()) { continue; }
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      rects.push(...Array.from(range.getClientRects()).filter((r) => r.width > 0));
+    }
+    const past = Math.max(...rects.map((r) => Math.max(r.right - box.right, box.left - r.left)));
+    if (past > 0.5) { out.push(`rate "${rate.textContent?.trim()}" runs ${past.toFixed(1)} px past its segment (${box.width.toFixed(1)} px wide, ${getComputedStyle(rate).fontSize})`); }
+    return out;
+  }));
+  expect(bad, 'fee bar').toEqual([]);
 }
 
 /** The ledger stays inside the column: its box and its content end at or before the column's right edge. */
@@ -282,10 +339,11 @@ for (const width of WIDTHS) {
         await expectSectionGaps(page);
         await expectInnerGaps(page);
         await expectNumbersWhole(page);
-        await expectLedgerOneLine(page);
+        await expectLedgerOneLine(page, width);
         await expectLedgerInColumn(page);
         await expectLedgerTextEdge(page, 'with a fiat rate');
         await expectChangeBesideOutpoint(page);
+        await expectFeeBarFits(page);
         await expectNoSideScroll(page);
         // Connected, the header button shows the wallet's logo and its name.
         await expect(page.getByTestId('connected-wallet-name').filter({ visible: true }).first()).toHaveText('Leather');
@@ -297,6 +355,7 @@ for (const width of WIDTHS) {
         await expectOneLeftEdge(page, ['[data-testid="coin-list"]', '[data-testid="utxo-row"]', '[data-testid="coin-list-title"]']);
         await expectSectionGaps(page);
         await expectInnerGaps(page);
+        await expectFeeBarFits(page);
         await expectNoSideScroll(page);
       });
 
@@ -311,9 +370,10 @@ for (const width of WIDTHS) {
         await expectLedgerInColumn(page);
         await expectLedgerTextEdge(page, 'without a fiat rate');
         await expectOneRightEdge(page, RIGHT_EDGES);
-        await expectLedgerOneLine(page);
+        await expectLedgerOneLine(page, width);
         await expectPaidFromLayout(page, width);
         await expectChangeBesideOutpoint(page);
+        await expectFeeBarFits(page);
         await expectNoSideScroll(page);
       });
 
@@ -324,6 +384,7 @@ for (const width of WIDTHS) {
         await expectOneLeftEdge(page, ['.mint-title', '.mint-lede', 'app-ordpool-fees-box-clickable', '.mint-form .input-group-lg', '[data-testid="connect-wallet-trigger"]', ...form.edges]);
         await expectSectionGaps(page);
         await expectInnerGaps(page);
+        await expectFeeBarFits(page);
         await expectNoSideScroll(page);
       });
     }

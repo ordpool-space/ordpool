@@ -37,7 +37,9 @@ export const LEATHER = {
   signingSupported: true,
 };
 
-const FEES: Recommendedfees = { fastestFee: 6, halfHourFee: 4, hourFee: 3, economyFee: 2, minimumFee: 1 };
+// Rates with two decimals and two-digit integers: the widest text the fee bar
+// shows, so the width checks meet the worst case.
+const FEES: Recommendedfees = { fastestFee: 12.34, halfHourFee: 10.12, hourFee: 8.76, economyFee: 0.12, minimumFee: 0.1 };
 const CONVERSIONS = { time: 1764399600, USD: 90_000, EUR: 78_000 };
 
 const CLEAN = electrsConfirmedUtxoFixture({ txid: 'c1ea'.repeat(16), vout: 0, value: 40_000 });
@@ -61,7 +63,10 @@ export async function visit(page: Page, path: string, { wallet, coins = 'clean',
   });
   await page.routeWebSocket('**/api/v1/ws', (ws) => {
     ws.onMessage(() => undefined);
-    ws.send(JSON.stringify(rate ? { fees: FEES, conversions: CONVERSIONS } : { fees: FEES }));
+    // `loadingIndicators: {}` is the backend's idle state (loading-indicators.ts
+    // deletes a key at 100 %); without it the fee bar stays a loading skeleton.
+    const frame = { fees: FEES, loadingIndicators: {} };
+    ws.send(JSON.stringify(rate ? { ...frame, conversions: CONVERSIONS } : frame));
   });
   const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   await page.route(/\/api\/address\/[^/]+\/utxo$/, (r) => r.fulfill(json(coins === 'both' ? [INSCRIBED, CLEAN] : [CLEAN])));

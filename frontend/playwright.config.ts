@@ -98,7 +98,7 @@ export default defineConfig({
     },
     {
       // The spend forms' alignment (HQ FORM-CONCEPT.md): /cat21-mint and
-      // /inscribe at 1280 and 390, each test sets its own viewport.
+      // /inscribe at 1280, 390 and 320, each test sets its own viewport.
       name: 'form',
       testDir: './e2e/form',
       use: {

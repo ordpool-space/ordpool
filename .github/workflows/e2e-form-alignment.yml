@@ -1,8 +1,8 @@
 name: E2E (form alignment)
 
 # HQ FORM-CONCEPT.md, "Spacing, alignment, type": /cat21-mint and /inscribe
-# (single, batch, delegate) keep one left edge and one section gap at 1280 and
-# 390, and the connect dialog's row buttons keep one width. Playwright measures
+# (single, batch, delegate) keep one left edge and one section gap at 1280, 390
+# and 320, and the connect dialog's row buttons keep one width. Playwright measures
 # the real layout against the dev server (no proxy, browser offline); the
 # wallet, coin and scan answers come from the SDK's captured fixtures
 # (frontend/e2e/form/form-harness.ts). No wallet extension, no regtest stack.
@@ -48,7 +48,7 @@ env:
 
 jobs:
   form-alignment:
-    name: Form alignment (1280 and 390)
+    name: Form alignment (1280, 390 and 320)
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
