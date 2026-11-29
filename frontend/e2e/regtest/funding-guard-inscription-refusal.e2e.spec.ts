@@ -5,6 +5,7 @@
  * Proves: the funding picker flags a real inscription-bearing coin (seedInscribedCoin) and names its inscription id
  */
 /* eslint-disable no-console */
+import { shortenIdentifier } from 'ordpool-sdk';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
@@ -288,7 +289,8 @@ test('the funding picker flags and names an inscribed coin (real ord, no mock)',
   const detail = assetRow.getByTestId('utxo-row-assets');
   await expect(detail).toContainText('Inscription');
   const detailId = detail.locator(`a[title="${inscribed.inscriptionId}"]`);
-  await expect(detailId).toHaveText(shortId(inscribed.inscriptionId));
+  // The card's line is the SDK's coinCardView text.
+  await expect(detailId).toHaveText(`Inscription ${shortenIdentifier(inscribed.inscriptionId)}`);
   await shot(page, '04-inscription-named');
 
   // The proof is the detection + naming of the inscription above. Whether the

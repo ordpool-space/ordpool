@@ -2,7 +2,7 @@
      of four segments on every width. Each segment is a button that fills the
      fee field with exactly the rate it shows (emitFee). -->
 <div class="mint-fee-bar" data-testid="fee-bar" *ngIf="(isLoading$ | async) === false && (recommendedFees$ | async) as fees; else loadingFees">
-  <button type="button" class="mint-fee-seg" data-testid="fee-tile" *ngFor="let seg of segments(fees); let i = index"
+  <button type="button" class="mint-fee-seg" data-testid="fee-tile" *ngFor="let seg of segments(fees); let i = index; trackBy: trackSegment"
     (click)="emitFee(seg.rate)" [ngbTooltip]="seg.tooltip" placement="top">
     <span class="mint-fee-strip" [style.background-image]="gradient" [style.background-position]="stripPosition(i)">{{ seg.label }}</span>
     <span class="mint-fee-rate"><app-fee-rate [fee]="seg.rate" rounding="1.0-2"></app-fee-rate></span>

@@ -53,4 +53,18 @@ describe('OrdpoolFeesBoxClickableComponent', () => {
     // the field reads what the clicked segment reads.
     expect(emitted.map(String)).toEqual(shown);
   });
+
+  // A click must land on a segment that stays in the DOM: rebuilding the four
+  // buttons on every change-detection pass detached them under a real click.
+  it('keeps the same four segment buttons across change detection', () => {
+    const tiles = (): Element[] => Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button[data-testid="fee-tile"]'));
+    const before = tiles();
+    // A real pass over this OnPush view: the component marks itself (as its
+    // theme subscription does) and the fixture runs change detection.
+    (fixture.componentInstance as unknown as { cd: { markForCheck(): void } }).cd.markForCheck();
+    fixture.detectChanges();
+    const after = tiles();
+    expect(after.length).toBe(4);
+    after.forEach((tile, i) => expect(tile).toBe(before[i]));
+  });
 });

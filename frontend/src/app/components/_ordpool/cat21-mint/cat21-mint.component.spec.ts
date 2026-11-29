@@ -1474,6 +1474,41 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     });
   });
 
+  it('"Change" opens and closes the coin list and keeps its name; choosing a coin closes it', async () => {
+    await connectReal(dualAddr());
+    const a = utxo({ txid: 'a'.repeat(64), value: 50_000 });
+    const b = utxo({ txid: 'b'.repeat(64), value: 60_000 });
+    scanner.setStates([[outpoint(a), { kind: 'scanned-clean' } as UtxoScanState], [outpoint(b), { kind: 'scanned-clean' } as UtxoScanState]]);
+    emit({
+      simulations: [{ utxo: a, simulation: simulation(), insufficient: false }, { utxo: b, simulation: simulation(), insufficient: false }],
+      fundingRecommendation: { status: 'auto', recommended: annotatedCoin(a), candidates: [annotatedCoin(a), annotatedCoin(b)] },
+      resolvedFundingUtxo: annotatedCoin(a),
+    });
+    component.paymentOutputs$.subscribe().unsubscribe();
+    fixture.detectChanges();
+    const toggle = (): HTMLButtonElement => q('[data-testid="coin-list-toggle"]') as HTMLButtonElement;
+    expect(textOf(toggle())).toBe('Change');
+    expect(q('[data-testid="coin-list"]')).toBeNull();
+
+    toggle().click();
+    fixture.detectChanges();
+    expect(q('[data-testid="coin-list"]')).toBeTruthy();
+    expect(textOf(toggle())).toBe('Change');
+
+    toggle().click();
+    fixture.detectChanges();
+    expect(q('[data-testid="coin-list"]')).toBeNull();
+
+    toggle().click();
+    fixture.detectChanges();
+    const radios = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLInputElement>('[data-testid="utxo-row-pick"]'));
+    expect(component.coinListOpen()).toBe(true);
+    radios[1].click();
+    fixture.detectChanges();
+    // Closed by the choice itself, not by the list emptying out.
+    expect(component.coinListOpen()).toBe(false);
+  });
+
   it('renders an insufficient coin as a dimmed "too small at this rate" card whose radio is disabled (real template)', async () => {
     await connectReal(dualAddr());
     const small = utxo({ txid: 's'.repeat(64), value: 500 });

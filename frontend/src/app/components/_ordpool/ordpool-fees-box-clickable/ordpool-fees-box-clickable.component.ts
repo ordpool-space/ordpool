@@ -42,6 +42,15 @@ export class OrdpoolFeesBoxClickableComponent implements OnInit, OnDestroy {
     ];
   }
 
+  /**
+   * The segments by name, so a change-detection pass keeps the same buttons
+   * (segments() builds new objects each pass) and a click never lands on a
+   * button that was just replaced.
+   */
+  trackSegment(_: number, seg: { label: string }): string {
+    return seg.label;
+  }
+
   /** Where segment `i` sits in the one gradient that runs across the bar. */
   stripPosition(i: number): string {
     return `${(i * 100) / (this.labels.length - 1)}% 0`;

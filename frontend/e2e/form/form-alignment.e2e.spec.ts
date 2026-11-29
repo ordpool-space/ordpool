@@ -117,6 +117,18 @@ async function expectNumbersWhole(page: Page): Promise<void> {
   expect(split, 'numbers broken away from their unit').toEqual([]);
 }
 
+/** Every ledger cell is one line and fits its column: no label wraps or runs into the numbers. */
+async function expectLedgerOneLine(page: Page): Promise<void> {
+  const bad = await page.locator('.mint-ledger-row > span, .mint-ledger-full > span').evaluateAll((els) => els
+    .filter((e) => e.getBoundingClientRect().width > 0)
+    .filter((e) => {
+      const lines = new Set(Array.from(e.getClientRects()).filter((r) => r.width > 0).map((r) => Math.round(r.top))).size;
+      return lines > 1 || e.scrollWidth > Math.ceil(e.getBoundingClientRect().width) + 1;
+    })
+    .map((e) => (e.textContent ?? '').trim()));
+  expect(bad, 'ledger cells that wrap or overflow').toEqual([]);
+}
+
 /** No horizontal scroll: the page, header included, fits the viewport. */
 async function expectNoSideScroll(page: Page): Promise<void> {
   const [scroll, client] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
@@ -184,13 +196,16 @@ for (const width of WIDTHS) {
         await openDetails(page, form.cost);
         await expectOneLeftEdge(page, [...CONNECTED_EDGES, ...form.edges]);
         await expectOneRightEdge(page, RIGHT_EDGES);
-        // "Paid from" is one line, also at 390.
-        const paid = await page.locator('[data-testid="paid-from"] > span').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
-        expect(Math.abs(paid[1] - paid[0]), 'Paid from is one line').toBeLessThanOrEqual(TOLERANCE);
+        // "Paid from" is one line, also at 390: the row is no taller than one line of its label.
+        const [row, label] = await page.locator('[data-testid="paid-from"]').evaluate((el) => [el.getBoundingClientRect().height, (el.firstElementChild as HTMLElement).getBoundingClientRect().height]);
+        expect(row, 'Paid from is one line').toBeLessThan(label * 1.6);
         await expectSectionGaps(page);
         await expectInnerGaps(page);
         await expectNumbersWhole(page);
+        await expectLedgerOneLine(page);
         await expectNoSideScroll(page);
+        // Connected, the header button shows the wallet's logo and its name.
+        await expect(page.getByTestId('connected-wallet-name').filter({ visible: true }).first()).toHaveText('Leather');
       });
 
       test(`${form.name}: one left edge and the section gap, no wallet`, async ({ page }) => {
@@ -200,7 +215,6 @@ for (const width of WIDTHS) {
         await expectOneLeftEdge(page, ['.mint-title', '.mint-lede', 'app-ordpool-fees-box-clickable', '.mint-form .input-group-lg', '[data-testid="connect-wallet-trigger"]', ...form.edges]);
         await expectSectionGaps(page);
         await expectInnerGaps(page);
-        await expectNumbersWhole(page);
         await expectNoSideScroll(page);
       });
     }

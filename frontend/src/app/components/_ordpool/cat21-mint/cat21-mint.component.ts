@@ -581,6 +581,8 @@ export class Cat21MintComponent implements OnInit {
   selectPaymentOutput(row: ViableSimulation): void {
     if (!row.available) { return; }
     this.orchestrator.setSelectedUtxo(row.paymentOutput);
+    // Choosing a coin closes the list, as a second click on "Change" does.
+    this.coinList.open.set(false);
   }
 
   /** Template handler: per-row "Scan anyway" / "Retry scan" button. The row's

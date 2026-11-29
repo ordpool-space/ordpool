@@ -5,6 +5,7 @@
  * Proves: on a separate-address wallet with a dirty-only pool the notice names the inscription id while Mint stays enabled, and the coin card names it too
  */
 /* eslint-disable no-console */
+import { shortenIdentifier } from 'ordpool-sdk';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
@@ -243,7 +244,8 @@ test('separate-address wallet, dirty-only pool: asset-notice names the coin and 
   const detail = assetRow.getByTestId('utxo-row-assets');
   await expect(detail).toContainText('Inscription');
   const detailId = detail.locator(`a[title="${inscribed.inscriptionId}"]`);
-  await expect(detailId).toHaveText(shortId(inscribed.inscriptionId));
+  // The card's line is the SDK's coinCardView text.
+  await expect(detailId).toHaveText(`Inscription ${shortenIdentifier(inscribed.inscriptionId)}`);
   await shot(page, '03-picker-open-dirty-proof');
 
   // Deliberately NOT minting: asset-notice proceeds only with the user's

@@ -70,8 +70,8 @@
                   <span title="comes back to your payment address">Change</span><span class="mint-num"><span class="mint-nw">{{ sat(toNumber(sim.changeAmount)) }}</span></span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, toNumber(sim.changeAmount)) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span></span>
                 </div>
                 <!-- Last row: the coin this pays from, and "Change", the one way into the coin list. -->
-                <div class="mint-ledger-row" data-testid="paid-from" *ngIf="resolvedFundingCoin() as coin">
-                  <span>Paid from</span><span class="mint-ledger-wide"><span class="mint-id" data-testid="paid-from-outpoint" [title]="coin.txid + ':' + coin.vout">{{ shortId(coin.txid) }}:{{ coin.vout }}</span>&ngsp;<button type="button" class="mint-link" data-testid="coin-list-toggle" (click)="toggleCoinList()">{{ coinListOpen() ? 'Hide coins' : 'Change' }}</button></span>
+                <div class="mint-ledger-full" data-testid="paid-from" *ngIf="resolvedFundingCoin() as coin">
+                  <span>Paid from</span><span class="mint-ledger-wide"><span class="mint-id" data-testid="paid-from-outpoint" [title]="coin.txid + ':' + coin.vout">{{ shortId(coin.txid) }}:{{ coin.vout }}</span>&ngsp;<button type="button" class="mint-link" data-testid="coin-list-toggle" (click)="toggleCoinList()">Change</button></span>
                 </div>
               </div>
             </div>
@@ -186,7 +186,7 @@
               to <span class="mint-addr" data-testid="fund-payment-address"><ng-container *ngFor="let chunk of addressChunks(x.connectedWallet.paymentAddress)"><span class="addr-chunk">{{ chunk }}</span><wbr></ng-container></span>
               <app-clipboard [button]="true" [text]="x.connectedWallet.paymentAddress" [class]="'btn btn-sm p-0'"></app-clipboard>,
               or lower the fee rate.
-              <button type="button" class="mint-link" data-testid="coin-list-toggle" (click)="toggleCoinList()">{{ coinListOpen() ? 'Hide coins' : 'See your coins' }}</button>
+              <button type="button" class="mint-link" data-testid="coin-list-toggle" (click)="toggleCoinList()">See your coins</button>
             </p>
 
             <div *ngIf="isSingleAddressWallet(x.connectedWallet) && fundingCta().kind !== 'notice' && !(fundingCta().kind === 'warning' && !selectedPaymentOutput && !droppedSelection())">

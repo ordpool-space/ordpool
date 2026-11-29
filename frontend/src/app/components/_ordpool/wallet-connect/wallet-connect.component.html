@@ -185,13 +185,14 @@
       [ngbPopover]="popContent"
       [autoClose]="'outside'"
       popoverClass="walletConnectPopover"
-      class="btn"
-      [ngClass]="(networkMismatch$ | async) ? 'btn-danger' : 'btn-secondary'"
+      class="btn btn-connect-quiet"
+      [ngClass]="{ 'btn-danger': (networkMismatch$ | async) }"
       [title]="(networkMismatch$ | async)
         ? 'Wallet is on the wrong network: expected ' + expectedNetworkGroup
         : 'Your connected ' + knownOrdinalWallets[x.connectedWallet.type].label + ' Wallet'">
-      <img [src]="knownOrdinalWallets[x.connectedWallet.type].logo" width="25" height="25">
-      <span *ngIf="networkMismatch$ | async" aria-hidden="true" class="ms-1">&#9888;</span>
+      <img [src]="knownOrdinalWallets[x.connectedWallet.type].logo" width="20" height="20" alt="">
+      <span class="connect-label" data-testid="connected-wallet-name">{{ knownOrdinalWallets[x.connectedWallet.type].label }}</span>
+      <span *ngIf="networkMismatch$ | async" aria-hidden="true">&#9888;</span>
     </button>
 
     <ng-template #popTitle>

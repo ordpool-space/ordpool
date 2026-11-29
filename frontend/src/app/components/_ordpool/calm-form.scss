@@ -272,10 +272,23 @@
   }
 }
 
-// A ledger value that spans the number columns, ending on the right edge
-// ("Paid from": the coin, then "Change").
+// The ledger's last row ("Paid from"): label on the left edge, the value
+// (the coin, then "Change") on the right edge. It spans every column, so its
+// long value never widens the number columns at the labels' expense.
+.mint-ledger-full {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--mint-gap-inner);
+
+  > span:first-child {
+    color: var(--transparent-fg);
+    white-space: nowrap;
+  }
+}
+
 .mint-ledger-wide {
-  grid-column: 2 / -1;
   text-align: right;
   white-space: nowrap;
 }
@@ -319,13 +332,31 @@
   column-gap: 0.75rem;
   row-gap: 2px;
   margin: 0;
+
+  @media (max-width: 575.98px) {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    column-gap: var(--mint-gap-inner);
+  }
 }
 
+// Every ledger row is one line: the label never wraps, the numbers never do.
 .mint-ledger-row {
   display: contents;
 
   > span:first-child {
     color: var(--transparent-fg);
+    white-space: nowrap;
+  }
+}
+
+// The size column ("153 vB") is small. On a phone it gives its room to the
+// labels: the transaction's size stays on the cost line's right edge, so
+// every ledger row keeps its full label on one line.
+.mint-ledger-row > span:nth-child(4) {
+  font-size: var(--mint-size-small);
+
+  @media (max-width: 575.98px) {
+    display: none;
   }
 }
 

@@ -5,6 +5,7 @@
  * Proves: on a one-address wallet with a dirty-only pool the warning shows, Mint stays disabled, nothing is broadcast, and the open coin list names the inscription on the best-fit card; a sub-floor coin renders as "Can’t be picked: too small at N sat/vB."
  */
 /* eslint-disable no-console */
+import { shortenIdentifier } from 'ordpool-sdk';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
@@ -263,7 +264,8 @@ test('one-address wallet: a dirty-only pool WARNS and BLOCKS the mint (unisat, r
   const detail = assetRow.getByTestId('utxo-row-assets');
   await expect(detail).toContainText('Inscription');
   const detailId = detail.locator(`a[title="${inscribed.inscriptionId}"]`);
-  await expect(detailId).toHaveText(shortId(inscribed.inscriptionId));
+  // The card's line is the SDK's coinCardView text.
+  await expect(detailId).toHaveText(`Inscription ${shortenIdentifier(inscribed.inscriptionId)}`);
 
   // ─── 6b. The show-the-row UNAVAILABLE state, proven + in the frame ────
   // The clean sub-floor coin is too small to cover the fee, so it renders as a

@@ -1867,6 +1867,8 @@ export class InscribeMintComponent implements OnInit {
   selectPaymentOutput(row: ViableInscribeSimulation): void {
     if (!row.available) { return; }
     this.orchestrator.setSelectedUtxo(row.paymentOutput);
+    // Choosing a coin closes the list, as a second click on "Change" does.
+    this.coinList.open.set(false);
   }
 
   /** Template handler: per-row "Scan" / "Retry scan" button. The row's own
