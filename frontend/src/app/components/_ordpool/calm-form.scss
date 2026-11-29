@@ -267,10 +267,13 @@
 
 // The ledger's last row ("Paid from"): label on the left edge, the value
 // (the coin, then "Change") on the right edge. It spans every column, so its
-// long value never widens the number columns at the labels' expense.
+// long value never widens the number columns at the labels' expense. When the
+// column cannot hold label and value on one line, the value moves to a second
+// line as one unit, still on the right edge; "Change" never breaks alone.
 .mint-ledger-full {
   grid-column: 1 / -1;
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
   gap: var(--mint-gap-inner);
@@ -282,6 +285,7 @@
 }
 
 .mint-ledger-wide {
+  margin-left: auto;
   text-align: right;
   white-space: nowrap;
 }
@@ -329,6 +333,20 @@
   @media (max-width: 575.98px) {
     grid-template-columns: minmax(0, 1fr) auto auto;
     column-gap: var(--mint-gap-inner);
+  }
+}
+
+// Without a live rate there is no fiat column: an empty column keeps its gap,
+// which would hold the numbers off the right edge.
+.mint-ledger.mint-ledger-no-fiat {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+
+  .mint-fiat {
+    display: none;
+  }
+
+  @media (max-width: 575.98px) {
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 }
 

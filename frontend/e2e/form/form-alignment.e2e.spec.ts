@@ -156,6 +156,50 @@ async function expectOneRightEdge(page: Page, selectors: string[]): Promise<void
   }
 }
 
+/**
+ * The ledger's numbers end on its right edge (HQ FORM-CONCEPT.md, "Cost
+ * line"): the rightmost glyph of the value columns, measured with a Range on
+ * the text, not the cell box, stands where the ledger's box ends. An empty
+ * column left in the grid (the fiat column without a rate) keeps its gap and
+ * holds the numbers off the edge while every box still lines up, so the box
+ * checks cannot see it. The "Paid from" row is left out: its "Change" link
+ * ends on the edge either way.
+ */
+async function ledgerTextEdgeViolations(page: Page): Promise<string[]> {
+  return page.locator('.mint-ledger').first().evaluate((el) => {
+    const edge = el.getBoundingClientRect().right;
+    const range = document.createRange();
+    let right = -Infinity;
+    for (const cell of Array.from(el.querySelectorAll('.mint-ledger-row > span:not(:first-child)'))) {
+      if (!(cell.textContent ?? '').trim()) { continue; }
+      range.selectNodeContents(cell);
+      const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0);
+      if (rects.length) { right = Math.max(right, ...rects.map((r) => r.right)); }
+    }
+    if (right === -Infinity) { return ['the ledger shows no number']; }
+    const off = edge - right;
+    return Math.abs(off) > 0.5 ? [`the ledger's numbers end ${off.toFixed(1)} px before its right edge`] : [];
+  });
+}
+
+/** The ledger check turns red when the numbers stop 4 px short of the edge. */
+async function expectLedgerTextEdge(page: Page, what: string): Promise<void> {
+  expect(await ledgerTextEdgeViolations(page), `ledger numbers, ${what}`).toEqual([]);
+  await page.locator('.mint-ledger').first().evaluate((el: HTMLElement) => { el.style.paddingRight = '4px'; });
+  expect(await ledgerTextEdgeViolations(page)).toContainEqual(expect.stringContaining('end 4.0 px before its right edge'));
+  await page.locator('.mint-ledger').first().evaluate((el: HTMLElement) => { el.style.paddingRight = ''; });
+}
+
+/** "Change" never breaks alone: it stands on the line of the outpoint it changes. */
+async function expectChangeBesideOutpoint(page: Page): Promise<void> {
+  const [outpoint, change] = await Promise.all(['paid-from-outpoint', 'coin-list-toggle'].map((id) => page.getByTestId(id).evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return { top: r.top, bottom: r.bottom, middle: (r.top + r.bottom) / 2 };
+  })));
+  // One line: each one's vertical middle lies inside the other's box.
+  expect(change.middle > outpoint.top && change.middle < outpoint.bottom && outpoint.middle > change.top && outpoint.middle < change.bottom, `"Change" on the line of the outpoint (${JSON.stringify({ outpoint, change })})`).toBe(true);
+}
+
 async function openDetails(page: Page, costTestId: string): Promise<void> {
   await expect(page.getByTestId(costTestId)).toBeVisible();
   await page.locator('details[data-testid$="cost-details"] > summary').click();
@@ -203,6 +247,8 @@ for (const width of WIDTHS) {
         await expectInnerGaps(page);
         await expectNumbersWhole(page);
         await expectLedgerOneLine(page);
+        await expectLedgerTextEdge(page, 'with a fiat rate');
+        await expectChangeBesideOutpoint(page);
         await expectNoSideScroll(page);
         // Connected, the header button shows the wallet's logo and its name.
         await expect(page.getByTestId('connected-wallet-name').filter({ visible: true }).first()).toHaveText('Leather');
@@ -214,6 +260,21 @@ for (const width of WIDTHS) {
         await expectOneLeftEdge(page, ['[data-testid="coin-list"]', '[data-testid="utxo-row"]', '[data-testid="coin-list-title"]']);
         await expectSectionGaps(page);
         await expectInnerGaps(page);
+        await expectNoSideScroll(page);
+      });
+
+      test(`${form.name}: without a fiat rate the ledger's numbers still end on the right edge`, async ({ page }) => {
+        await visit(page, form.path, { wallet: true, rate: false });
+        await form.prepare(page);
+        await openDetails(page, form.cost);
+        // No rate: the cost line names sats alone and every fiat cell is empty.
+        await expect(page.getByTestId('cost-price')).toContainText('You pay');
+        expect(await page.getByTestId('cost-price').textContent()).not.toContain('(');
+        expect((await page.locator('.mint-ledger .mint-fiat').allTextContents()).map((t) => t.trim()).filter(Boolean)).toEqual([]);
+        await expectLedgerTextEdge(page, 'without a fiat rate');
+        await expectOneRightEdge(page, RIGHT_EDGES);
+        await expectLedgerOneLine(page);
+        await expectChangeBesideOutpoint(page);
         await expectNoSideScroll(page);
       });
 

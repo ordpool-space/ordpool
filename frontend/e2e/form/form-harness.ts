@@ -48,9 +48,11 @@ export interface Visit {
   wallet: boolean;
   /** `clean`: one plain coin; `both`: an inscribed coin and a plain one. */
   coins?: 'clean' | 'both';
+  /** A live fiat rate in the websocket frame (default), or none: the forms then show sats alone. */
+  rate?: boolean;
 }
 
-export async function visit(page: Page, path: string, { wallet, coins = 'clean' }: Visit): Promise<void> {
+export async function visit(page: Page, path: string, { wallet, coins = 'clean', rate = true }: Visit): Promise<void> {
   if (wallet) {
     await page.addInitScript((w) => { localStorage.setItem('LAST_CONNECTED_WALLET', w); }, JSON.stringify(LEATHER));
   }
@@ -59,7 +61,7 @@ export async function visit(page: Page, path: string, { wallet, coins = 'clean' 
   });
   await page.routeWebSocket('**/api/v1/ws', (ws) => {
     ws.onMessage(() => undefined);
-    ws.send(JSON.stringify({ fees: FEES, conversions: CONVERSIONS }));
+    ws.send(JSON.stringify(rate ? { fees: FEES, conversions: CONVERSIONS } : { fees: FEES }));
   });
   const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   await page.route(/\/api\/address\/[^/]+\/utxo$/, (r) => r.fulfill(json(coins === 'both' ? [INSCRIBED, CLEAN] : [CLEAN])));

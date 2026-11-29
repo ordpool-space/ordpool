@@ -59,7 +59,7 @@
               <summary>Details</summary>
 <div class="mint-details-body">
               <!-- One grid for every row: label, sats, fiat, vB, the numbers right-aligned. -->
-              <div class="mint-ledger">
+              <div class="mint-ledger" [class.mint-ledger-no-fiat]="!x.fiat">
                 <div class="mint-ledger-row" data-testid="mint-fee-row">
                   <span>{{ ledger.networkFee }}</span><span class="mint-num"><span class="mint-nw">{{ sat(toNumber(sim.finalTransactionFee)) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, toNumber(sim.finalTransactionFee)) }}</span><span class="mint-num mint-muted"><span class="mint-nw">{{ grouped(sim.vsize) }}&nbsp;vB</span></span>
                 </div>

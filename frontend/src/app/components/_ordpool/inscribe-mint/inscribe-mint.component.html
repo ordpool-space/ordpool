@@ -518,7 +518,7 @@
 <div class="mint-details-body">
             <!-- One grid for every row: label, sats, fiat, vB, the numbers right-aligned.
                  The reveal's parts sit indented under the reveal they make up. -->
-            <div class="mint-ledger">
+            <div class="mint-ledger" [class.mint-ledger-no-fiat]="!x.fiat">
               <div class="mint-ledger-row">
                 <span>{{ ledger.commit }}</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.commitFeeSats) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, cost.commitFeeSats) }}</span><span class="mint-num mint-muted"><span class="mint-nw">{{ grouped(cost.commitVsize) }}&nbsp;vB</span></span>
               </div>
