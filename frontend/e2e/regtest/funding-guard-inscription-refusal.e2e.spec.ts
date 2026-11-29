@@ -26,13 +26,6 @@ import { connectedWalletButton, readPaymentAddress } from './payment-address';
 import { coinCard, openCoinList } from './coin-list';
 
 /**
- * How the funding panel shows a long id: shortened in the middle by the
- * `shortenString:16` pipe, the full value in the element's title (FAMILY_UX,
- * "A long identifier is shortened in the middle").
- */
-const shortId = (id: string): string => `${id.slice(0, 8)}...${id.slice(-8)}`;
-
-/**
  * E2E (regtest) — the funding picker FLAGS and NAMES an inscribed coin.
  *
  * This proves ONE property, and it is careful not to claim more: the funding

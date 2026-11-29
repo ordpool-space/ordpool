@@ -28,13 +28,6 @@ import { connectedWalletButton, readPaymentAddress } from './payment-address';
 import { coinCard, openCoinList } from './coin-list';
 
 /**
- * How the funding panel shows a long id: shortened in the middle by the
- * `shortenString:16` pipe, the full value in the element's title (FAMILY_UX,
- * "A long identifier is shortened in the middle").
- */
-const shortId = (id: string): string => `${id.slice(0, 8)}...${id.slice(-8)}`;
-
-/**
  * E2E (regtest) — the SEPARATE-ADDRESS NOTICE cell: asset-notice, CTA ENABLED.
  *
  * The third funding-panel state, and the one that needs a wallet the other two
@@ -224,7 +217,8 @@ test('separate-address wallet, dirty-only pool: asset-notice names the coin and 
   await expect(noticeAlert).toContainText('This payment uses a coin that carries assets');
   await expect(noticeAlert).toBeVisible();
   const noticeAlertId = noticeAlert.locator(`a[title="${inscribed.inscriptionId}"]`);
-  await expect(noticeAlertId).toHaveText(shortId(inscribed.inscriptionId));
+  // The notice's asset line is the SDK's fundingNoticeView text, as on the card.
+  await expect(noticeAlertId).toHaveText(`Inscription ${shortenIdentifier(inscribed.inscriptionId)}`);
 
   const mintButton = page.getByTestId('mint-cat-button');
   await expect(mintButton).toBeVisible();

@@ -27,13 +27,6 @@ import {
 import { connectedWalletButton, readPaymentAddress } from './payment-address';
 import { coinCard, openCoinList } from './coin-list';
 
-/**
- * How the funding panel shows a long id: shortened in the middle by the
- * `shortenString:16` pipe, the full value in the element's title (FAMILY_UX,
- * "A long identifier is shortened in the middle").
- */
-const shortId = (id: string): string => `${id.slice(0, 8)}...${id.slice(-8)}`;
-
 // A CLEAN coin sized at exactly the CAT-21 postage: it can cover the 546-sat cat
 // output but leaves ZERO for the miner fee, so the mint requirement (postage +
 // a strictly-positive fee) always exceeds it — it stays below the feasibility
@@ -224,7 +217,7 @@ test('one-address wallet: a dirty-only pool WARNS and BLOCKS the mint (unisat, r
   const warningAlert = page.getByTestId('funding-warning');
   await expect(warningAlert).toBeVisible();
   await expect(warningAlert).toHaveAttribute('data-cause', 'named-assets');
-  await expect(warningAlert).toContainText('Every coin that covers this payment carries assets');
+  await expect(warningAlert).toContainText('This payment uses a coin that carries assets');
 
   const mintButton = page.getByTestId('mint-cat-button');
   await expect(mintButton).toBeVisible();
