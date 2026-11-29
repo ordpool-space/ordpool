@@ -1338,6 +1338,21 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     expect(textOf(q('[data-testid="utxo-row-fee"]'))).toBe('Fee 200 sat');
   });
 
+  // A status without the counts (an indexer that answers {}) shows no
+  // footnote and throws nothing; with both it groups them the family's way.
+  it('the cat-count footnote needs both numbers, and groups them with formatSats', () => {
+    const redraw = (): void => {
+      (component as unknown as { cd: { markForCheck(): void } }).cd.markForCheck();
+      fixture.detectChanges();
+    };
+    component.mintStatus$ = of({} as never);
+    expect(redraw).not.toThrow();
+    expect(fixture.nativeElement.querySelector('[data-testid="mint-footnote"]')).toBeNull();
+    component.mintStatus$ = of({ totalCats: 63_757, proofOfCatWork: 468_395_802 } as never);
+    redraw();
+    expect(textOf(fixture.nativeElement.querySelector('[data-testid="mint-footnote"]'))).toBe('63 757 cats revealed so far, 468 395 802 sats of proof of cat work. Every cat lives at cat21.space.');
+  });
+
   // SEAM (load-bearing, do not delete as redundant): the SDK's coinCardView
   // owns every string of a coin card; only this page can prove it passes the
   // right coin, fee row, recommendation and pick into it and renders the view

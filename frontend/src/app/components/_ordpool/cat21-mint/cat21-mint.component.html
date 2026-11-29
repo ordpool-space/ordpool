@@ -222,9 +222,12 @@
         </a>
       </div>
     </ng-container>
-    <p class="mint-muted mint-footnote" *ngIf="mintStatus$ | async as s">
+    <!-- The cat count, only once the status names both numbers. -->
+    <ng-container *ngIf="mintStatus$ | async as s">
+    <p class="mint-muted mint-footnote" data-testid="mint-footnote" *ngIf="s.totalCats != null && s.proofOfCatWork != null">
       <span class="mint-nw">{{ grouped(s.totalCats) }}&nbsp;cats</span> revealed so far, <span class="mint-nw">{{ grouped(s.proofOfCatWork) }}&nbsp;sats</span> of proof of cat work.
       Every cat lives at <a href="https://cat21.space/" target="_blank" rel="noopener">cat21.space</a>.
     </p>
+    </ng-container>
   </div>
 </div>
