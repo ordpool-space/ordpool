@@ -1353,6 +1353,34 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     expect(textOf(fixture.nativeElement.querySelector('[data-testid="mint-footnote"]'))).toBe('63 757 cats revealed so far, 468 395 802 sats of proof of cat work. Every cat lives at cat21.space.');
   });
 
+  // The seed never lands under the cursor (cat21.space saw "100" become
+  // "5100" sat/vB when the first recommendation arrived mid-typing).
+  const feeInput = (): HTMLInputElement => {
+    const el = (fixture.nativeElement as HTMLElement).querySelector('[data-testid="cat21-fee-rate"]');
+    if (!(el instanceof HTMLInputElement)) { throw new Error('fee field not rendered'); }
+    return el;
+  };
+
+  it('the fee seed: a recommendation arriving while the field has focus waits, and seeds on blur', () => {
+    feeInput().dispatchEvent(new Event('focus'));
+    stateSvc.recommendedFeesSubject.next(fees({ fastestFee: 7, hourFee: 2 }));
+    expect(component.cfeeRate.value).not.toBe(7);
+    feeInput().dispatchEvent(new Event('blur'));
+    expect(component.cfeeRate.value).toBe(7);
+    expect(component.feeRateDisplay).toBe('7');
+  });
+
+  it('the fee seed: a rate typed while the recommendation arrives stays as typed, also after blur', () => {
+    const input = feeInput();
+    input.dispatchEvent(new Event('focus'));
+    input.value = '100';
+    input.dispatchEvent(new Event('input'));
+    stateSvc.recommendedFeesSubject.next(fees({ fastestFee: 7, hourFee: 2 }));
+    input.dispatchEvent(new Event('blur'));
+    expect(component.cfeeRate.value).toBe(100);
+    expect(component.feeRateDisplay).toBe('100');
+  });
+
   // FORM-CONCEPT: a "Change back to you 0 sat" row is never rendered. The row
   // shows when change comes back, and only then.
   it('Details shows the change row only when change comes back', async () => {

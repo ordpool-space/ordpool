@@ -6,6 +6,7 @@ import { BehaviorSubject, combineLatest, debounceTime, filter, firstValueFrom, i
 import { detectMimeType } from 'ordpool-parser';
 import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, esploraInscribeTransport, findRareSatsInOutputs, getMinimumUtxoSize, addressVerificationChunks, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, SatPickerRow, singleAddressCaveat, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, COIN_LIST_TITLE, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, LEDGER_LABELS } from 'ordpool-sdk';
 import { shownFeeRate } from '../shown-fee-rate';
+import { FeeSeed } from '../fee-seed';
 import { CoinListState, coinCardOf, coinLineTestId, fiatOf, noticeFor, splitCaveat } from '../calm-form';
 import { fiatRate$ } from '../fiat-available';
 import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
@@ -630,15 +631,8 @@ export class InscribeMintComponent implements OnInit {
     this.seoService.setTitle('Inscribe a file');
     this.seoService.setDescription('Inscribe any file onto Bitcoin directly from your own wallet. No service fee, non-custodial, and every inscription mints two free CAT-21 cats.');
 
-    // Seeded with the High segment's rate as the fee bar shows it, so the field
-    // and the bar name the same number.
-    this.recommendedFees$.pipe(take(1)).subscribe(({ fastestFee }) => {
-      const rate = shownFeeRate(fastestFee);
-      this.cfeeRate.setValue(rate);
-      this.feeRateDisplay = String(rate);
-      this.orchestrator.setFeeRate(rate);
-      this.cd.detectChanges();
-    });
+    // The first recommendation offers the fee field its first value (feeSeed).
+    this.recommendedFees$.pipe(take(1)).subscribe(({ fastestFee }) => this.feeSeed.offer(shownFeeRate(fastestFee)));
 
     this.cfeeRate.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((rate) => {
       if (rate && rate > 0) {
@@ -1623,7 +1617,20 @@ export class InscribeMintComponent implements OnInit {
 
   // ---- Commands -----------------------------------------------------------
 
+  /**
+   * The fee field's first value, the first recommendation (the High segment's
+   * rate as the fee bar shows it, so field and bar name the same number). It
+   * never lands under the cursor: see {@link FeeSeed}.
+   */
+  readonly feeSeed = new FeeSeed((rate) => {
+    this.cfeeRate.setValue(rate);
+    this.feeRateDisplay = String(rate);
+    this.orchestrator.setFeeRate(rate);
+    this.cd.detectChanges();
+  });
+
   setFeeRate(feeRate: number): void {
+    this.feeSeed.userSet();
     this.form.patchValue({ feeRate });
     this.feeRateDisplay = String(feeRate);
   }
@@ -1635,6 +1642,7 @@ export class InscribeMintComponent implements OnInit {
    * control to null so `required` fires (never a NaN that would pass min/max).
    */
   onFeeRateInput(raw: string): void {
+    this.feeSeed.userSet();
     this.feeRateDisplay = raw;
     const n = parseFloat(raw.replace(',', '.').trim());
     this.cfeeRate.setValue(Number.isFinite(n) ? n : null);

@@ -35,7 +35,7 @@
                 <span class="input-group-text">Fee rate</span>
                 <input type="text" inputmode="decimal" class="form-control" data-testid="cat21-fee-rate"
                   [ngModel]="feeRateDisplay" [ngModelOptions]="{ standalone: true }"
-                  (ngModelChange)="onFeeRateInput($event)">
+                  (ngModelChange)="onFeeRateInput($event)" (focus)="feeSeed.focus()" (blur)="feeSeed.blur()">
                 <span class="input-group-text">sat/vB</span>
             </div>
             <div class="feedback-error" role="alert" *ngIf="cfeeRate.invalid">
@@ -62,6 +62,10 @@
               <div class="mint-ledger" [class.mint-ledger-no-fiat]="!x.fiat">
                 <div class="mint-ledger-row" data-testid="mint-fee-row">
                   <span>{{ ledger.networkFee }}</span><span class="mint-num"><span class="mint-nw">{{ sat(toNumber(sim.finalTransactionFee)) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, toNumber(sim.finalTransactionFee)) }}</span><span class="mint-num mint-muted"><span class="mint-nw">{{ grouped(sim.vsize) }}&nbsp;vB</span></span>
+                </div>
+                <!-- Part of the network fee, so indented under it: never a second fee to add. -->
+                <div class="mint-ledger-row mint-ledger-part" data-testid="mint-leftover" *ngIf="activeLeftoverSats() > 0">
+                  <span>{{ ledger.leftoverToMiners }}</span><span class="mint-num"><span class="mint-nw">{{ sat(activeLeftoverSats()) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, activeLeftoverSats()) }}</span><span></span>
                 </div>
                 <div class="mint-ledger-row">
                   <span title="the sats your cat lives on">{{ ledger.newAsset('cat') }}</span><span class="mint-num"><span class="mint-nw">{{ sat(toNumber(sim.amountToRecipient)) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, toNumber(sim.amountToRecipient)) }}</span><span></span>

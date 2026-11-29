@@ -10,7 +10,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
 import * as fs from 'fs';
 import * as path from 'path';
-import { of } from 'rxjs';
+import { Observable, of, Subject } from 'rxjs';
 import * as btc from '@scure/btc-signer';
 
 import { catOutputFixture, cleanOutputFixture, ContentScanPort, InscribePreview, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatSats, LEDGER_LABELS, feeSatsAtRate } from 'ordpool-sdk';
@@ -72,7 +72,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
    * funding panel past scanning once a file is chosen. `scanPort` replaces the orchestrator's
    * funding port for the unnamed-assets cases.
    */
-  async function boot(wallet: WalletInfo, coin: TxnOutput, scan: CoinScan | null, scanPort?: ContentScanPort, catNumbers?: ReadonlyMap<string, number>): Promise<void> {
+  async function boot(wallet: WalletInfo, coin: TxnOutput, scan: CoinScan | null, scanPort?: ContentScanPort, catNumbers?: ReadonlyMap<string, number>, recommendedFees$: Observable<ReturnType<typeof recommendedFeesFixture>> = of(recommendedFeesFixture()), settleFunding = true): Promise<void> {
     net = new FakeNetwork();
     net.utxosByAddress.set(wallet.paymentAddress, [coin]);
     if (scan) { net.scans.set(outpointOf(coin), scan); }
@@ -85,7 +85,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       providers: [
         ...sdkProviders(wallet),
         ...(scanPort ? [{ provide: fundingContentScan, useValue: scanPort }] : []),
-        { provide: StateService, useValue: { recommendedFees$: of(recommendedFeesFixture()), conversions$: of(null), fiatCurrency$: of('USD') } },
+        { provide: StateService, useValue: { recommendedFees$, conversions$: of(null), fiatCurrency$: of('USD') } },
         { provide: SeoService, useValue: { setTitle: () => undefined, setDescription: () => undefined } },
       ],
     }).overrideComponent(InscribeMintComponent, {
@@ -94,6 +94,9 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
     fixture = TestBed.createComponent(InscribeMintComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();
+    // The fee-seed tests need the page before any fee recommendation arrives,
+    // and without one the funding panel never settles.
+    if (!settleFunding) { return; }
     pickFile();
     await settle(() => fixture.detectChanges(), () => component.fundingCta().kind !== 'scanning' && !component.utxoLoading() && !component.repricing());
     // The coin cards render once the list is open ("Change" in Details); the
@@ -403,10 +406,22 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       expect(cost?.absorbedSubDustSats).toBeGreaterThan(0);
       q('[data-testid="inscribe-cost-details"] summary')?.dispatchEvent(new Event('click'));
       fixture.detectChanges();
-      const cells = Array.from(q('[data-testid="inscribe-change"]')?.children ?? []).map((c) => textOf(c));
+      expect(q('[data-testid="inscribe-change"]')).toBeNull();
+      // FORM-CONCEPT afbbcac: the leftover is part of the commit fee, so it is
+      // an indented part row right under Commit, and the main rows add up to
+      // "You pay" without counting it twice.
+      const leftover = q('[data-testid="inscribe-leftover"]');
+      expect(leftover?.classList.contains('mint-ledger-part')).toBe(true);
+      const cells = Array.from(leftover?.children ?? []).map((c) => textOf(c));
       expect(cells[0]).toBe(LEDGER_LABELS.leftoverToMiners);
       expect(cells[0]).toBe('Leftover to the miners');
       expect(cells[1]).toBe(`${formatSats(cost?.absorbedSubDustSats ?? 0).replace(/\s+/g, ' ')} sat`);
+      const rows = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.mint-ledger > .mint-ledger-row'));
+      expect(textOf(rows[rows.indexOf(leftover as Element) - 1]?.firstElementChild ?? null)).toBe(LEDGER_LABELS.commit);
+      const sats = (el: Element): number => Number(textOf(el.children[1]).replace(/ sat$/, '').replace(/\s/g, ''));
+      const mainSum = rows.filter((r) => !r.classList.contains('mint-ledger-part')).reduce((sum, r) => sum + sats(r), 0);
+      expect(mainSum).toBe(cost?.totalSats);
+      expect(textOf(q('[data-testid="cost-price"]'))).toMatch(new RegExp(`^You pay ${formatSats(mainSum).replace(/\s+/g, ' ')} sat`));
     });
 
     // The leftover is what the commit pays beyond the rate at the size built
@@ -471,6 +486,42 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       (component as unknown as { cd: { markForCheck(): void } }).cd.markForCheck();
       fixture.detectChanges();
       expect(q('[data-testid="inscribe-change"]')).toBeNull();
+      expect(q('[data-testid="inscribe-leftover"]')).toBeNull();
+    });
+  });
+
+  // The fee field's first value never lands under the cursor (cat21.space saw
+  // "100" become "5100" sat/vB): a recommendation arriving while the field
+  // has focus waits for the blur, and a rate typed meanwhile stays.
+  describe('the fee seed', () => {
+    const feeInput = (): HTMLInputElement => {
+      const el = q('[data-testid="inscribe-fee-rate"]');
+      if (!(el instanceof HTMLInputElement)) { throw new Error('fee field not rendered'); }
+      return el;
+    };
+
+    it('waits while the field has focus and seeds on blur', async () => {
+      const feed = new Subject<ReturnType<typeof recommendedFeesFixture>>();
+      await boot(separateAddressLeatherWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture(), undefined, undefined, feed, false);
+      const fx = recommendedFeesFixture();
+      feeInput().dispatchEvent(new Event('focus'));
+      feed.next(fx);
+      expect(component.feeRateDisplay).not.toBe(String(fx.fastestFee));
+      feeInput().dispatchEvent(new Event('blur'));
+      expect(component.cfeeRate.value).toBe(fx.fastestFee);
+    });
+
+    it('keeps a rate typed while the recommendation arrives', async () => {
+      const feed = new Subject<ReturnType<typeof recommendedFeesFixture>>();
+      await boot(separateAddressLeatherWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture(), undefined, undefined, feed, false);
+      const input = feeInput();
+      input.dispatchEvent(new Event('focus'));
+      input.value = '100';
+      input.dispatchEvent(new Event('input'));
+      feed.next(recommendedFeesFixture());
+      input.dispatchEvent(new Event('blur'));
+      expect(component.cfeeRate.value).toBe(100);
+      expect(component.feeRateDisplay).toBe('100');
     });
   });
 

@@ -367,6 +367,20 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       const [cardFee, cardLeftover] = [line[1], line[2]].map((n) => Number(n.replace(/\s/g, '')));
       expect(cardFee).toBe(coin.value - postage);
 
+      // FORM-CONCEPT afbbcac: Details names the leftover as an indented part
+      // of the network fee, and the main rows add up to "You pay".
+      q('[data-testid="mint-cost-details"] summary')?.dispatchEvent(new Event('click'));
+      fixture.detectChanges();
+      const leftover = q('[data-testid="mint-leftover"]');
+      expect(leftover?.classList.contains('mint-ledger-part')).toBe(true);
+      const rows = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.mint-ledger > .mint-ledger-row'));
+      expect(textOf(rows[rows.indexOf(leftover as Element) - 1]?.firstElementChild ?? null)).toBe(LEDGER_LABELS.networkFee);
+      const sats = (el: Element): number => Number(textOf(el.children[1]).replace(/ sat$/, '').replace(/\s/g, ''));
+      expect(sats(leftover as Element)).toBe(cardLeftover);
+      const mainSum = rows.filter((r) => !r.classList.contains('mint-ledger-part')).reduce((sum, r) => sum + sats(r), 0);
+      expect(mainSum).toBe(component.totalMintSpendSats());
+      expect(textOf(q('[data-testid="cost-price"]'))).toMatch(new RegExp(`^You pay ${formatSats(mainSum).replace(/\s+/g, ' ')} sat`));
+
       mintButton().click();
       await settle(() => fixture.detectChanges(), () => net.broadcasts.length > 0 || component.mintCat21Error() !== '');
       expect(component.mintCat21Error()).toBe('');

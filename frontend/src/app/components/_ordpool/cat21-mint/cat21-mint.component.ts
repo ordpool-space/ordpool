@@ -7,6 +7,7 @@ import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, Candidate
 import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
 import { fiatRate$ } from '../fiat-available';
 import { shownFeeRate } from '../shown-fee-rate';
+import { FeeSeed } from '../fee-seed';
 import { CoinListState, coinCardOf, coinLineTestId, fiatOf, noticeFor, splitCaveat } from '../calm-form';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 import { StateService } from '../../../services/state.service';
@@ -473,15 +474,8 @@ export class Cat21MintComponent implements OnInit {
   feeRateDisplay = '1';
 
   ngOnInit(): void {
-    // Seeded with the High segment's rate as the fee bar shows it, so the field
-    // and the bar name the same number.
-    this.recommendedFees$.pipe(take(1)).subscribe(({ fastestFee }) => {
-      const rate = shownFeeRate(fastestFee);
-      this.cfeeRate.setValue(rate);
-      this.feeRateDisplay = String(rate);
-      this.orchestrator.setFeeRate(rate);
-      this.cd.markForCheck();
-    });
+    // The first recommendation offers the fee field its first value (feeSeed).
+    this.recommendedFees$.pipe(take(1)).subscribe(({ fastestFee }) => this.feeSeed.offer(shownFeeRate(fastestFee)));
 
     this.cfeeRate.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((rate) => {
       if (rate && Number.isFinite(rate)) this.orchestrator.setFeeRate(rate);
@@ -531,7 +525,20 @@ export class Cat21MintComponent implements OnInit {
     });
   }
 
+  /**
+   * The fee field's first value, the first recommendation (the High segment's
+   * rate as the fee bar shows it, so field and bar name the same number). It
+   * never lands under the cursor: see {@link FeeSeed}.
+   */
+  readonly feeSeed = new FeeSeed((rate) => {
+    this.cfeeRate.setValue(rate);
+    this.feeRateDisplay = String(rate);
+    this.orchestrator.setFeeRate(rate);
+    this.cd.markForCheck();
+  });
+
   setFeeRate(feeRate: number): void {
+    this.feeSeed.userSet();
     this.form.patchValue({ feeRate });
     this.feeRateDisplay = String(feeRate);
   }
@@ -543,6 +550,7 @@ export class Cat21MintComponent implements OnInit {
    * control to null so `required` fires (never a NaN that would pass min/max).
    */
   onFeeRateInput(raw: string): void {
+    this.feeSeed.userSet();
     this.feeRateDisplay = raw;
     const n = parseFloat(raw.replace(',', '.').trim());
     this.cfeeRate.setValue(Number.isFinite(n) ? n : null);
@@ -728,6 +736,16 @@ export class Cat21MintComponent implements OnInit {
   private candidateFeeByOutpoint = computed(
     () => new Map(this.snap().candidateFees.map((f) => [outpointKey(f), f] as const)),
   );
+
+  /**
+   * What the coin being spent pays beyond the chosen rate (the SDK's
+   * `absorbedSubDustSats`): change too small to come back, already inside the
+   * network fee. 0 when the coin pays the rate or nothing is resolved.
+   */
+  activeLeftoverSats(): number {
+    const coin = this.snap().resolvedFundingUtxo;
+    return coin ? this.candidateFeeByOutpoint().get(outpointKey(coin))?.absorbedSubDustSats ?? 0 : 0;
+  }
 
   /** The shared per-coin fee row for a picker row, or undefined if not computed yet. */
   candidateFee(row: ViableSimulation): CandidateFeeRow | undefined {
