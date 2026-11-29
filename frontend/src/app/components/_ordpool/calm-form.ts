@@ -1,8 +1,5 @@
 import { computed, Signal, signal } from '@angular/core';
-import { CandidateFeeRow, CoinCardContentLine, CoinCardView, coinCardView, FundingRecommendationStatus, outpointKey, toAssetDetail, TxnOutput, UtxoScanBucket, UtxoScanState } from 'ordpool-sdk';
-
-/** The one sentence every asset notice carries (HQ FORM-CONCEPT.md, the notice box). */
-export const ASSET_LEAVE_SENTENCE = 'They leave the coin and go to whoever this transaction pays, back to you as change, or to the miners.';
+import { CandidateFeeRow, CoinCardContentLine, CoinCardView, coinCardView, FundingNoticePick, FundingNoticeView, fundingNoticeView, FundingRecommendationStatus, outpointKey, toAssetDetail, TxnOutput, usesSingleAddress, UtxoScanBucket, UtxoScanState, WalletInfo } from 'ordpool-sdk';
 
 /**
  * A custody caveat split for a form: its first sentence is the one muted line
@@ -71,7 +68,6 @@ export function coinCardOf(row: CoinRow, snap: CoinCardSnapshot, fee: CandidateF
       // A coin the simulation cannot fund at this rate is the one card that
       // cannot be picked; its fee row says so even before the flow prices it.
       fee: row.available ? fee : { txid: row.paymentOutput.txid, vout: row.paymentOutput.vout, finalFeeSats: null, vsize: null, absorbedSubDustSats: null, unavailableReason: fee?.unavailableReason ?? null },
-      runeBalances: content?.runes ?? null,
       runeEtchingTxid,
     },
   );
@@ -87,4 +83,16 @@ export function coinLineTestId(line: CoinCardContentLine): string {
   if (href.includes('/cat/')) return 'utxo-cat-link';
   if (href.includes('/sat/')) return line.text.startsWith('Cat') ? 'utxo-cat-sat-link' : 'utxo-rare-sat-link';
   return 'utxo-content-line';
+}
+
+/**
+ * Every string of the funding notice box, from the SDK's `fundingNoticeView`,
+ * for the coin the notice is about, with the wallet's address layout as its
+ * muted line. Null when that coin is plain bitcoin.
+ */
+export function noticeFor(pick: FundingNoticePick | null, wallet: WalletInfo | null | undefined, runeEtchingTxid: (name: string) => string | null): FundingNoticeView | null {
+  return fundingNoticeView(pick, {
+    topology: wallet ? (usesSingleAddress(wallet) ? 'one-address-for-everything' : 'separate-payment-address') : undefined,
+    runeEtchingTxid,
+  });
 }

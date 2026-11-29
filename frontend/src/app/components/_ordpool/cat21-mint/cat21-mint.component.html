@@ -78,10 +78,12 @@
 </details>
           </ng-container>
 
+</div><!-- /cost block -->
+
           <!-- The coin list: cards in the cat21-wallet picker's shape. Opens from
                "Change", from the notice's action, and by itself when the funding
                needs a deliberate pick (expert-required). -->
-          <div class="mint-coins" *ngIf="showCoinList() && !utxoLoading() && !utxoError() && (paymentOutputs$ | async)?.length" data-testid="coin-list" role="radiogroup" [attr.aria-label]="coinListAriaLabel">
+          <div class="mint-coins" data-form-section="coins" *ngIf="showCoinList() && !utxoLoading() && !utxoError() && (paymentOutputs$ | async)?.length" data-testid="coin-list" role="radiogroup" [attr.aria-label]="coinListAriaLabel">
             <p class="mint-label" data-testid="coin-list-title">{{ coinListTitle }}</p>
             <ng-container *ngFor="let row of paymentOutputs$ | async">
             <label class="mint-coin" *ngIf="coinCard(row) as card"
@@ -94,15 +96,16 @@
                 <span *ngIf="card.badge === 'Recommended'" data-testid="utxo-recommended">{{ card.badge }}</span>
                 <span *ngIf="card.badge === 'Best fit, not picked'" data-testid="utxo-best-fit">{{ card.badge }}</span>
               </span>
-              <span class="mint-coin-line mint-muted" data-testid="utxo-row-outpoint" [title]="card.outpointTitle">{{ card.metaLine }}</span>
+              <span class="mint-coin-line mint-muted" *ngIf="card.feeLine" data-testid="utxo-row-fee">{{ card.feeLine }}</span>
+              <span class="mint-coin-line mint-muted" data-testid="utxo-row-outpoint" [title]="card.outpointTitle">{{ card.outpointLine }}</span>
               <!-- What the coin carries: the only signal, no chip beside it. -->
               <span class="mint-coin-line" *ngIf="card.contentLines.length" [ngClass]="row.bucket === 'assets' ? 'mint-attention' : 'mint-muted'" [attr.data-testid]="row.bucket === 'assets' ? 'utxo-row-assets' : 'utxo-row-content'">
                 <ng-container *ngFor="let line of card.contentLines; let last = last"><a *ngIf="line.href; else plainLine" [href]="line.href" target="_blank" rel="noopener" [title]="line.title ?? ''" [attr.data-testid]="coinLineTestId(line)">{{ line.text }}</a><ng-template #plainLine><span [title]="line.title ?? ''">{{ line.text }}</span></ng-template><br *ngIf="!last"></ng-container>
               </span>
               <span class="mint-coin-line mint-muted" *ngIf="card.disabledReason" data-testid="utxo-cant-fund">{{ card.disabledReason }}</span>
               <span class="mint-coin-line mint-muted" *ngFor="let note of card.statusNotes" data-testid="utxo-status-note">{{ note }}</span>
-              <!-- The scan action for a coin not checked yet or whose check failed. -->
-              <span class="mint-coin-line" *ngIf="(row.bucket === 'unscanned' || row.bucket === 'failed') && card.disabledReason === null"><button type="button" class="mint-link" data-testid="utxo-row-scan" (click)="scanRow(row)">{{ row.bucket === 'failed' ? 'Try again' : 'Check' }}</button></span>
+              <!-- The scan action for a coin not checked yet or whose check failed, from the SDK. -->
+              <span class="mint-coin-line" *ngIf="card.scanAction as scan"><button type="button" class="mint-link" data-testid="utxo-row-scan" (click)="scanRow(row)">{{ scan.label }}</button></span>
             </label>
             </ng-container>
 
@@ -111,45 +114,31 @@
               <ng-container *ngIf="totalCoinCount() > shown">Showing <span class="mint-nw">{{ shown }}</span> of <span class="mint-nw">{{ grouped(totalCoinCount()) }}&nbsp;coins</span> (largest first).</ng-container>
             </p>
           </div>
-          </div><!-- /cost block -->
+
 
           <!-- At most one box, directly above the button. -->
           <ng-container *ngIf="!utxoLoading()">
 
             <!-- asset-notice: a coin with named assets will be spent; the button
                  stays enabled and the box names the assets before the click. -->
-            <div class="mint-notice" role="alert" *ngIf="fundingCta().kind === 'notice' && !droppedSelection()" data-testid="funding-asset-notice">
-              <strong class="mint-notice-title">This payment uses a coin that carries assets</strong>&ngsp;
-              <ng-container *ngIf="assetNotice() as a"><app-funding-asset-list [assets]="a"></app-funding-asset-list></ng-container>
-              &ngsp;<p>{{ assetLeaveSentence }}</p>&ngsp;
-              <ng-container *ngIf="isSingleAddressWallet(x.connectedWallet); else noticeSeparateAddress"><div class="mint-muted" data-testid="funding-notice-one-address"><ng-container *ngIf="custodyCaveatParts(x.connectedWallet) as c"><span data-testid="caveat-first">{{ c.first }}</span>&ngsp;<details class="mint-why" *ngIf="c.rest"><summary>Why?</summary>&ngsp;<span data-testid="caveat-rest">{{ c.rest }}</span></details></ng-container></div></ng-container>
-              <ng-template #noticeSeparateAddress><span class="mint-muted" data-testid="funding-notice-separate-address">Your wallet pays from a separate payment address.</span></ng-template>&ngsp;
+            <div class="mint-notice" role="alert" *ngIf="fundingCta().kind === 'notice' && !droppedSelection() && noticeView(x.connectedWallet) as v" data-testid="funding-asset-notice">
+              <strong class="mint-notice-title" data-testid="funding-notice-heading">{{ v.heading }}</strong>&ngsp;
+              <ul class="mint-notice-assets" *ngIf="v.assetLines.length" data-testid="funding-notice-assets"><li *ngFor="let line of v.assetLines"><a *ngIf="line.href; else noticePlainLine" [href]="line.href" target="_blank" rel="noopener" [title]="line.title ?? ''">{{ line.text }}</a><ng-template #noticePlainLine><span [title]="line.title ?? ''">{{ line.text }}</span></ng-template>&ngsp;</li></ul>&ngsp;
+              <p data-testid="funding-notice-sentence">{{ v.sentence }}</p>&ngsp;
+              <p class="mint-muted" *ngIf="v.layoutLine as layout" data-testid="funding-notice-layout">{{ layout }}</p>&ngsp;
               <button type="button" class="mint-notice-action" data-testid="notice-choose-coin" (click)="openCoinList()">Choose another coin</button>
             </div>
 
             <!-- expert-required: blocked until the person picks a coin; the coin
                  list is open below the cost line. -->
             <div class="mint-notice" role="alert" data-testid="funding-warning" [attr.data-cause]="warningCause()"
-              *ngIf="fundingCta().kind === 'warning' && !selectedPaymentOutput && !droppedSelection()" [ngSwitch]="warningCause()">
-              <ng-container *ngSwitchCase="'named-assets'">
-                <strong class="mint-notice-title">Every coin that covers this payment carries assets</strong>&ngsp;
-                <ng-container *ngIf="warningAssets() as a">
-                  <app-funding-asset-list data-testid="funding-warning-assets" [assets]="a"></app-funding-asset-list>
-                </ng-container>
-                &ngsp;<p>{{ assetLeaveSentence }}</p>&ngsp;
-              </ng-container>
-              <ng-container *ngSwitchCase="'unnamed-assets'">
-                <strong class="mint-notice-title">A coin that covers this payment carries something the scan could not identify.</strong>&ngsp;
-                &ngsp;<p>{{ assetLeaveSentence }}</p>&ngsp;
-              </ng-container>
-              <ng-container *ngSwitchDefault>
-                <strong class="mint-notice-title">We could not check what your coins carry, because the scan got no answer.</strong>&ngsp;
-                <p>
-                  <button type="button" class="mint-notice-action" data-testid="funding-warning-retry" (click)="retryFundingScan()">Try again</button>
-                </p>&ngsp;
-              </ng-container>
-              <ng-container *ngIf="isSingleAddressWallet(x.connectedWallet)"><div class="mint-muted" data-testid="single-address-note"><ng-container *ngIf="custodyCaveatParts(x.connectedWallet) as c"><span data-testid="caveat-first">{{ c.first }}</span>&ngsp;<details class="mint-why" *ngIf="c.rest"><summary>Why?</summary>&ngsp;<span data-testid="caveat-rest">{{ c.rest }}</span></details></ng-container></div>&ngsp;</ng-container>
-              <span>Choose a coin above, or send plain bitcoin to your payment address.</span>
+              *ngIf="fundingCta().kind === 'warning' && !selectedPaymentOutput && !droppedSelection() && warningView(x.connectedWallet) as v">
+              <strong class="mint-notice-title" data-testid="funding-notice-heading">{{ v.heading }}</strong>&ngsp;
+              <ul class="mint-notice-assets" *ngIf="v.assetLines.length" data-testid="funding-warning-assets"><li *ngFor="let line of v.assetLines"><a *ngIf="line.href; else warningPlainLine" [href]="line.href" target="_blank" rel="noopener" [title]="line.title ?? ''">{{ line.text }}</a><ng-template #warningPlainLine><span [title]="line.title ?? ''">{{ line.text }}</span></ng-template>&ngsp;</li></ul>&ngsp;
+              <p data-testid="funding-notice-sentence">{{ v.sentence }}</p>&ngsp;
+              <p class="mint-muted" *ngIf="v.layoutLine as layout" data-testid="funding-notice-layout">{{ layout }}</p>&ngsp;
+              <button type="button" class="mint-notice-action" *ngIf="warningCause() !== 'named-assets' && warningCause() !== 'unnamed-assets'" data-testid="funding-warning-retry" (click)="retryFundingScan()">Try again</button>&ngsp;
+              <button type="button" class="mint-notice-action" data-testid="notice-choose-coin" (click)="openCoinList()">Choose a coin</button>
             </div>
           </ng-container>
           </ng-container><!-- /connected -->
@@ -233,7 +222,7 @@
       </div>
     </ng-container>
     <p class="mint-muted mint-footnote" *ngIf="mintStatus$ | async as s">
-      {{ s.totalCats | number }} cats revealed so far, {{ s.proofOfCatWork | number }} sats of proof of cat work.
+      <span class="mint-nw">{{ grouped(s.totalCats) }}&nbsp;cats</span> revealed so far, <span class="mint-nw">{{ grouped(s.proofOfCatWork) }}&nbsp;sats</span> of proof of cat work.
       Every cat lives at <a href="https://cat21.space/" target="_blank" rel="noopener">cat21.space</a>.
     </p>
   </div>

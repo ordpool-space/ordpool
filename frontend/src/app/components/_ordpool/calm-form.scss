@@ -445,6 +445,13 @@
   }
 }
 
+// The assets the notice names, one per line, on the box's left edge.
+.mint-notice-assets {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
 .mint-notice-title {
   color: #ffd34d;
 }

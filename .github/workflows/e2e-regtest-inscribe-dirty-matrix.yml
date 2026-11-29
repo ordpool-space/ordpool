@@ -44,6 +44,7 @@ on:
       - 'frontend/src/app/components/master-page/**'
       - 'frontend/e2e/regtest/cat21-inscribe-dirty-matrix.e2e.spec.ts'
       - 'frontend/e2e/regtest/funding-guard-notice-leather.e2e.spec.ts'
+      - 'frontend/e2e/regtest/funding-guard-rune-leather.e2e.spec.ts'
       - 'frontend/e2e/regtest/fixtures/**'
       - 'frontend/e2e/regtest/payment-address.ts'
 
@@ -560,6 +561,21 @@ jobs:
             npx playwright test e2e/regtest/funding-guard-notice-leather.e2e.spec.ts \
             --config=playwright.regtest.config.ts \
             --output=test-results/funding-guard-notice-leather
+
+      # The rune line of the notice and the card, on the same Leather address
+      # the notice cell leaves holding only its inscribed coin: seedRuneCoin
+      # etches a real rune (divisibility 2) through the stock ord's wallet and
+      # sends it onto a 5 000-sat coin there.
+      - name: Run the rune notice and card cell (Leather)
+        if: always()
+        working-directory: frontend
+        env:
+          LEATHER_EXT_PATH: ${{ github.workspace }}/sdk/e2e/extensions/leather
+        run: |
+          xvfb-run --auto-servernum --server-args='-screen 0 1280x900x24' \
+            npx playwright test e2e/regtest/funding-guard-rune-leather.e2e.spec.ts \
+            --config=playwright.regtest.config.ts \
+            --output=test-results/funding-guard-rune-leather
 
       # Nothing a spec's browser did may leave the runner: every launch was
       # offline (launchWalletContext), and the net logs prove it.

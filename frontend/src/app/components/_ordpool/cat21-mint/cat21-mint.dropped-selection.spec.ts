@@ -278,13 +278,13 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       net.scans.set(outpointOf(small), 'ord-unavailable');
       TestBed.inject(UtxoContentScanner).reset();
       component.retryFundingScan();
-      await settle(() => fixture.detectChanges(), () => rowButton(small, 'Try again') !== undefined);
+      await settle(() => fixture.detectChanges(), () => rowButton(small, 'Check again') !== undefined);
       await pick(small);
       expect(pickedRows()).toEqual([outpointOf(small)]);
 
       net.scans.set(outpointOf(small), inscribedOutputFixture());
-      const retry = rowButton(small, 'Try again');
-      if (!retry) { throw new Error('no Try again on the pinned coin'); }
+      const retry = rowButton(small, 'Check again');
+      if (!retry) { throw new Error('no Check again on the pinned coin'); }
       retry.click();
       await settle(() => fixture.detectChanges(), () => component.droppedSelection()?.reason === 'contents-changed');
     });
@@ -319,7 +319,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       TestBed.inject(UtxoContentScanner).reset();
       component.retryFundingScan();
       await settle(() => fixture.detectChanges(), () =>
-        rows().some((r) => rowOutpoint(r) === outpointOf(small) && textOf(r).includes('Try again')));
+        rows().some((r) => rowOutpoint(r) === outpointOf(small) && textOf(r).includes('Check again')));
       await pick(small);
       expect(pickedRows()).toEqual([outpointOf(small)]);
       net.scans.set(outpointOf(small), inscribedOutputFixture());

@@ -64,7 +64,7 @@ import {
   calculateRecommendedFundingSats, lookupRuneEtching, UtxoContentScanner, WalletService, singleAddressCaveat,
   type MintSnapshot, type RecommendedFees, type SimulateTransactionResult, type TxnOutput, type UtxoAssetDetail,
   type UtxoClassification, type UtxoScanBucket, type UtxoScanState, type WalletInfo,
-  txFailureFields, coinCardView, shortenIdentifier,
+  txFailureFields, coinCardView, shortenIdentifier, coinAssetLines,
 } from 'ordpool-sdk';
 import { bitcoinNetwork, cat21Config } from '@app/services/ordinals/sdk-tokens';
 
@@ -567,7 +567,7 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
       resolved('expert-required');
       expect(component.hasFundingSource()).toBe(false);
       const dirty = utxo({ value: 50_000 });
-      const annotated = annotatedCoin(dirty, 'assets', { inscriptionIds: ['abci0'], runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null });
+      const annotated = annotatedCoin(dirty, 'assets', { inscriptionIds: ['abci0'], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null });
       emit({
         fundingRecommendation: { status: 'expert-required', recommended: null, candidates: [annotated] },
         // The SDK hands the spent coin over annotated: bucket plus named assets.
@@ -584,9 +584,9 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
     // coin's assets would inform the reader about a coin that is not spent.
     it('after an explicit pick the notice names the assets of the coin that will be spent, not the recommended coin', () => {
       const recommended = annotatedCoin(utxo({ txid: 'a'.repeat(64), value: 30_000 }), 'assets',
-        { inscriptionIds: ['recommendedi0'], runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null });
+        { inscriptionIds: ['recommendedi0'], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null });
       const picked = annotatedCoin(utxo({ txid: 'b'.repeat(64), value: 60_000 }), 'assets',
-        { inscriptionIds: ['pickedi0'], runeNames: ['PICKED•RUNE'], catIds: [], cats: [], catSat: null, rareSat: null });
+        { inscriptionIds: ['pickedi0'], runeBalances: null, runeNames: ['PICKED•RUNE'], catIds: [], cats: [], catSat: null, rareSat: null });
       emit({
         fundingRecommendation: { status: 'asset-notice', recommended, candidates: [recommended, picked] },
         resolvedFundingStatus: 'asset-notice', resolvedFundingUtxo: picked,
@@ -1390,7 +1390,7 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     component.paymentOutputs$.subscribe().unsubscribe();
     component.openCoinList();
     fixture.detectChanges();
-    expect(textOf(q('[data-testid="utxo-row-outpoint"]'))).toContain('Fee 1 400 sat, including 1 200 sat of change too small to send back');
+    expect(textOf(q('[data-testid="utxo-row-fee"]'))).toBe('Fee 1 400 sat, including 1 200 sat of change too small to send back');
     expect(q('[data-testid="utxo-recommended"]')).toBeTruthy();
   });
 
@@ -1406,8 +1406,7 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     component.paymentOutputs$.subscribe().unsubscribe();
     component.openCoinList();
     fixture.detectChanges();
-    expect(textOf(q('[data-testid="utxo-row-outpoint"]'))).toMatch(/^Fee 200 sat · /);
-    expect(textOf(q('[data-testid="utxo-row-outpoint"]'))).not.toContain('including');
+    expect(textOf(q('[data-testid="utxo-row-fee"]'))).toBe('Fee 200 sat');
   });
 
   // SEAM (load-bearing, do not delete as redundant): the SDK's coinCardView
@@ -1443,35 +1442,61 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     const recommendation = { status: 'asset-notice' as const, recommended: inscribed };
     const expected = [
       coinCardView(
-        { txid: inscribed.txid, vout: inscribed.vout, value: inscribed.value, bucket: 'assets', assets: { inscriptionIds: [inscriptionId], runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null }, status: { confirmed: true } },
-        { feeRate: 5, recommendation, pickedOutpoint: outpoint(inscribed), fee, runeBalances: null, runeEtchingTxid: () => null },
+        { txid: inscribed.txid, vout: inscribed.vout, value: inscribed.value, bucket: 'assets', assets: { inscriptionIds: [inscriptionId], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null }, status: { confirmed: true } },
+        { feeRate: 5, recommendation, pickedOutpoint: outpoint(inscribed), fee, runeEtchingTxid: () => null },
       ),
       coinCardView(
         { txid: small.txid, vout: small.vout, value: small.value, bucket: 'clean', status: { confirmed: true } },
         { feeRate: 5, recommendation, pickedOutpoint: outpoint(inscribed), fee: { txid: small.txid, vout: small.vout, finalFeeSats: null, vsize: null, absorbedSubDustSats: null } },
       ),
     ];
-    expect(expected[0].contentLines[0].text).toBe(`Inscription ${shortenIdentifier(inscriptionId)}`);
-    expect(expected[1].disabledReason).toBe('Can’t be picked: too small at 5 sat/vB.');
+    expect(expected[0].contentLines[0].text).toBe(`Inscription ${shortenIdentifier(inscriptionId)}`.replace(' ', '\u00A0'));
+    expect((expected[1].disabledReason ?? '').replace(/\s+/g, ' ')).toBe('Can’t be picked: too small at 5 sat/vB.');
 
     const cards = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="utxo-row"]'));
     expect(cards.length).toBe(2);
     cards.forEach((card, i) => {
       const view = expected[i];
+      // textOf collapses every space, the SDK's U+00A0 included.
+      const t = (v: string | null): string => (v ?? '').replace(/\s+/g, ' ').trim();
       const one = (sel: string): string => textOf(card.querySelector(sel));
-      expect(one('[data-testid="utxo-row-amount"]')).toBe(view.amountLabel);
-      expect(one('.mint-coin-tag')).toBe(view.badge ?? '');
-      expect(one('[data-testid="utxo-row-outpoint"]')).toBe(view.metaLine);
+      expect(one('[data-testid="utxo-row-amount"]')).toBe(t(view.amountLabel));
+      expect(one('.mint-coin-tag')).toBe(t(view.badge));
+      expect(one('[data-testid="utxo-row-fee"]')).toBe(t(view.feeLine));
+      expect(one('[data-testid="utxo-row-outpoint"]')).toBe(t(view.outpointLine));
       expect(card.querySelector('[data-testid="utxo-row-outpoint"]')?.getAttribute('title')).toBe(view.outpointTitle);
       const lines = Array.from(card.querySelectorAll('[data-testid="utxo-row-assets"] > a, [data-testid="utxo-row-assets"] > span, [data-testid="utxo-row-content"] > a, [data-testid="utxo-row-content"] > span'));
-      expect(lines.map((l) => textOf(l))).toEqual(view.contentLines.map((l) => l.text));
+      expect(lines.map((l) => textOf(l))).toEqual(view.contentLines.map((l) => t(l.text)));
       expect(lines.map((l) => l.getAttribute('href'))).toEqual(view.contentLines.map((l) => l.href));
-      expect(one('[data-testid="utxo-cant-fund"]')).toBe(view.disabledReason ?? '');
-      expect(Array.from(card.querySelectorAll('[data-testid="utxo-status-note"]')).map((l) => textOf(l))).toEqual(view.statusNotes);
+      expect(one('[data-testid="utxo-cant-fund"]')).toBe(t(view.disabledReason));
+      expect(Array.from(card.querySelectorAll('[data-testid="utxo-status-note"]')).map((l) => textOf(l))).toEqual(view.statusNotes.map(t));
       const radio = card.querySelector('[data-testid="utxo-row-pick"]') as HTMLInputElement;
       expect(radio.checked).toBe(view.picked);
       expect(radio.disabled).toBe(view.disabledReason !== null);
     });
+  });
+
+  // A rune line says how much of that rune sits on this coin: the scan's
+  // balance reaches the SDK card (divisibility 2: 12345 base units).
+  it('a coin carrying a rune names the rune with its amount on that coin', async () => {
+    await connectReal(dualAddr());
+    const coin = utxo({ txid: 'd'.repeat(64), value: 50_000 });
+    const runes = { 'UNCOMMON•GOODS': { amount: 12345, divisibility: 2, symbol: '⧉' } };
+    scanner.setStates([[outpoint(coin), { kind: 'scanned-with-assets', content: { outpoint: outpoint(coin), inscriptionIds: [], runes, catIds: [], cats: [], catSat: null, rareSat: null } } as UtxoScanState]]);
+    emit({
+      simulations: [{ utxo: coin, simulation: simulation(), insufficient: false }],
+      fundingRecommendation: { status: 'asset-notice', recommended: annotatedCoin(coin, 'assets'), candidates: [annotatedCoin(coin, 'assets')] },
+      resolvedFundingUtxo: annotatedCoin(coin, 'assets'),
+    });
+    component.paymentOutputs$.subscribe().unsubscribe();
+    component.openCoinList();
+    fixture.detectChanges();
+    const [line] = coinAssetLines({
+      inscriptionIds: [], runeNames: ['UNCOMMON•GOODS'], catIds: [], cats: [], catSat: null, rareSat: null,
+      runeBalances: { 'UNCOMMON•GOODS': { amount: '12345', divisibility: 2, symbol: '⧉' } },
+    });
+    expect(line.text.replace(/\s+/g, ' ')).toBe('Rune UNCOMMON•GOODS 123.45 ⧉');
+    expect(textOf(q('[data-testid="utxo-row-assets"]'))).toBe(line.text.replace(/\s+/g, ' '));
   });
 
   it('"Change" opens and closes the coin list and keeps its name; choosing a coin closes it', async () => {

@@ -56,7 +56,7 @@ import { secp256k1 } from '@noble/curves/secp256k1';
 import { hex } from '@scure/base';
 import * as btc from '@scure/btc-signer';
 import {
-  Cat21Service, InscribeRevealPendingError, UtxoContentScanner, WalletService, assessCompression, revealWeightVerdict, encodeCborDeterministic, simulateInscribeFees, singleAddressCaveat, validateInscribeOperation, formatSats,
+  Cat21Service, InscribeRevealPendingError, UtxoContentScanner, WalletService, assessCompression, revealWeightVerdict, encodeCborDeterministic, simulateInscribeFees, singleAddressCaveat, validateInscribeOperation, formatSats, getDummyKeypair, prepareInscribeFundingInput, toScureNetwork, InscribeInputError, inscribeUserMessage,
   type CompressionAssessment, type InscribeBroadcastTransport, type InscribeMintOrchestrator, type InscribeSnapshot, type SimulateInscribeFeesResult, type TxnOutput, type UtxoClassification, type WalletInfo,
 } from 'ordpool-sdk';
 import { bitcoinNetwork, cat21Config } from '@app/services/ordinals/sdk-tokens';
@@ -401,7 +401,7 @@ describe('InscribeMintComponent', () => {
     component.setFeeRate(2);
     gzipAssessmentOnce();
     await (component as any).handleFile(textFile());
-    const n = (v: number): string => formatSats(v);
+    const n = (v: number): string => formatSats(v).replace(/\u00A0/g, ' ');
     const shown = (): string => ((fixture.nativeElement as HTMLElement).querySelector('[data-testid="inscribe-total-cost"]')?.textContent ?? '').replace(/\s+/g, ' ').trim();
 
     component.toggleCompression(false);
@@ -704,7 +704,7 @@ describe('InscribeMintComponent', () => {
     const INSCRIPTION_ON_COIN = 'e'.repeat(64) + 'i0';
     const carriesInscription: UtxoClassification = {
       verdict: 'has-assets',
-      assets: { inscriptionIds: [INSCRIPTION_ON_COIN], runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null },
+      assets: { inscriptionIds: [INSCRIPTION_ON_COIN], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null },
     };
     const outpoint = (u: TxnOutput) => `${u.txid}:${u.vout}`;
 
@@ -813,8 +813,8 @@ describe('InscribeMintComponent', () => {
       const onPicked = 'b'.repeat(64) + 'i0';
       const small = coin('a', 60_000);
       const large = coin('b', 100_000);
-      verdicts.set(outpoint(small), { verdict: 'has-assets', assets: { inscriptionIds: [onRecommended], runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null } });
-      verdicts.set(outpoint(large), { verdict: 'has-assets', assets: { inscriptionIds: [onPicked], runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null } });
+      verdicts.set(outpoint(small), { verdict: 'has-assets', assets: { inscriptionIds: [onRecommended], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null } });
+      verdicts.set(outpoint(large), { verdict: 'has-assets', assets: { inscriptionIds: [onPicked], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null } });
       await fund(wallet(), [small, large]);
 
       const recommended = orchestrator.getSnapshot().fundingRecommendation.recommended;
@@ -1426,6 +1426,40 @@ describe('InscribeMintComponent', () => {
       expect(component.signingMessage()).toBe('Signature 2 of 2: approve the parent inputs in your wallet');
       emit({ signing: { step: 1, of: 1, what: 'commit' } });
       expect(component.signingMessage()).toContain('confirm in your wallet'); // single-sig stays generic
+    });
+
+    // A coin too small for the inscription is the SDK's typed
+    // insufficient-funds error; the form shows its userMessage sentence,
+    // never the developer message.
+    it('a coin too small for the inscription shows the SDK\'s insufficient-funds sentence above the button', () => {
+      // The page's own network, as its pre-connect simulation uses it.
+      const network = (component as unknown as { network: Parameters<typeof toScureNetwork>[0] }).network;
+      const dummy = getDummyKeypair(toScureNetwork(network));
+      let thrown: unknown;
+      try {
+        simulateInscribeFees({
+          feeRatePerVbyte: 10,
+          postageSats: 546,
+          body: new Uint8Array(400),
+          contentType: 'text/plain',
+          fundingInput: prepareInscribeFundingInput({
+            utxo: { txid: 'f'.repeat(64), vout: 0, value: 600, status: { confirmed: true } } as TxnOutput,
+            paymentPublicKey: dummy.dummyPublicKey, paymentAddress: dummy.addressP2WPKH, isSimulation: true, network,
+          }),
+          senderChangeAddress: dummy.addressP2WPKH,
+          recipientAddress: dummy.addressP2TR,
+          ephemeralPubkeyXonly: dummy.xOnlyDummyPublicKey,
+          network,
+        });
+      } catch (err) { thrown = err; }
+      expect(thrown instanceof InscribeInputError && thrown.code).toBe('insufficient-funds');
+      const sentence = inscribeUserMessage(thrown);
+      expect(sentence).not.toBe((thrown as Error).message);
+
+      (component as any).mintAttempted = true;
+      emit({ state: 'error', errorMessage: (thrown as Error).message, userMessage: sentence });
+      fixture.detectChanges();
+      expect(((fixture.nativeElement as HTMLElement).querySelector('[data-testid="inscribe-error-message"]')?.textContent ?? '').trim()).toBe(sentence);
     });
 
     it('mintError shows the person-facing userMessage, not the developer errorMessage', () => {

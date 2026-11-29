@@ -37,30 +37,18 @@ class RelativeUrlStubPipe implements PipeTransform {
 
 const INSCRIPTION_ID = 'c'.repeat(64) + 'i0';
 
-/** The three warning texts, as a reader sees them. */
+/** The notice box as a reader sees it: the SDK's fundingNoticeView wording (HQ FORM-CONCEPT.md, the notice box). */
 const LEAVE_SENTENCE = 'They leave the coin and go to whoever this transaction pays, back to you as change, or to the miners.';
-const CHOOSE_LINE = 'Choose a coin above, or send plain bitcoin to your payment address.';
-const NAMED_ASSETS_TEXT =
-  'Every coin that covers this payment carries assets ' +
-  `Inscription: ${shortId(INSCRIPTION_ID)} ` +
-  `${LEAVE_SENTENCE} ${CHOOSE_LINE}`;
-const UNNAMED_ASSETS_TEXT =
-  'A coin that covers this payment carries something the scan could not identify. ' +
-  `${LEAVE_SENTENCE} ${CHOOSE_LINE}`;
-const UNKNOWN_CONTENT_TEXT =
-  'We could not check what your coins carry, because the scan got no answer. Try again ' +
-  CHOOSE_LINE;
-/**
- * The custody line a one-address wallet's warning box carries, as read: the
- * SDK caveat's first sentence, "Why?", then the rest (closed, still in the DOM).
- */
-const ONE_ADDRESS_CAVEAT = (() => {
-  const full = singleAddressCaveat('cats', 'UniSat');
-  const end = full.indexOf('. ');
-  return `${full.slice(0, end + 1)} Why? ${full.slice(end + 2)}`;
-})();
-/** A one-address wallet's warning text: the custody line sits before the closing action line. */
-const onOneAddress = (text: string): string => text.replace(CHOOSE_LINE, `${ONE_ADDRESS_CAVEAT} ${CHOOSE_LINE}`);
+const UNKNOWN_SENTENCE = 'Whatever it carries leaves the coin and goes to whoever this transaction pays, back to you as change, or to the miners.';
+const SEPARATE_LINE = 'Your wallet pays from a separate payment address.';
+const ONE_ADDRESS_LINE = 'Your wallet keeps coins and cats at one address.';
+const INSCRIPTION_LINE = `Inscription ${shortenIdentifier(INSCRIPTION_ID)}`;
+const NAMED_ASSETS_TEXT = (layout: string): string =>
+  `This payment uses a coin that carries assets ${INSCRIPTION_LINE} ${LEAVE_SENTENCE} ${layout} Choose a coin`;
+const UNNAMED_ASSETS_TEXT = (layout: string): string =>
+  `This payment uses a coin with assets that could not be named ${UNKNOWN_SENTENCE} ${layout} Choose a coin`;
+const UNKNOWN_CONTENT_TEXT = (layout: string): string =>
+  `This payment uses a coin whose contents could not be checked ${UNKNOWN_SENTENCE} ${layout} Try again Choose a coin`;
 
 /**
  * The cost line for a priced coin: the SDK's simulation in sats and vB. The
@@ -143,12 +131,12 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
     it('renders the named-assets warning, naming the inscription, with the CTA disabled', () => {
       const warning = q('[data-testid="funding-warning"]');
       expect(warning?.getAttribute('data-cause')).toBe('named-assets');
-      expect(textOf(warning)).toBe(onOneAddress(NAMED_ASSETS_TEXT));
+      expect(textOf(warning)).toBe(NAMED_ASSETS_TEXT(ONE_ADDRESS_LINE));
       expect(mintButton().disabled).toBe(true);
     });
 
     it('justifies the block: the warning names what the coin carries', () => {
-      expect(textOf(q('[data-testid="funding-warning-assets"]'))).toBe(`Inscription: ${shortId(INSCRIPTION_ID)}`);
+      expect(textOf(q('[data-testid="funding-warning-assets"]'))).toBe(INSCRIPTION_LINE);
       expect(q('[data-testid="funding-warning-assets"] a')?.getAttribute('title')).toBe(INSCRIPTION_ID);
     });
 
@@ -162,14 +150,9 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'notice');
 
       const notice = q('[data-testid="funding-asset-notice"]');
-      const oneAddress = q('[data-testid="funding-notice-one-address"]');
-      const first = textOf(oneAddress?.querySelector('[data-testid="caveat-first"]') ?? null);
-      const rest = textOf(oneAddress?.querySelector('details [data-testid="caveat-rest"]') ?? null);
-      expect(first).toBe('Your UniSat wallet keeps your coins and your cats at one address.');
-      expect(`${first} ${rest}`).toBe(singleAddressCaveat('cats', 'UniSat'));
+      expect(textOf(notice?.querySelector('[data-testid="funding-notice-layout"]') ?? null)).toBe(ONE_ADDRESS_LINE);
       expect(textOf(notice)).not.toContain('separate payment address');
-      expect(q('[data-testid="funding-notice-separate-address"]')).toBeNull();
-      expect(textOf(notice?.querySelector('[data-testid="funding-asset-inscriptions"]') ?? null)).toBe(`Inscription: ${shortId(INSCRIPTION_ID)}`);
+      expect(textOf(notice?.querySelector('[data-testid="funding-notice-assets"]') ?? null)).toBe(INSCRIPTION_LINE);
     });
 
     it('does not mark the blocked coin as recommended, nor price it as the total', () => {
@@ -185,14 +168,14 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       await boot(separateAddressWallet(), coin, null, bareHasAssetsPort(outpointOf(coin)));
       const warning = q('[data-testid="funding-warning"]');
       expect(warning?.getAttribute('data-cause')).toBe('unnamed-assets');
-      expect(textOf(warning)).toBe(UNNAMED_ASSETS_TEXT);
+      expect(textOf(warning)).toBe(UNNAMED_ASSETS_TEXT(SEPARATE_LINE));
       expect(mintButton().disabled).toBe(true);
     });
 
     it('justifies the block: the warning says the scan could not identify what the coin carries', async () => {
       const coin = electrsUtxo('b', COVERING_UNSCANNED);
       await boot(oneAddressWallet(), coin, null, bareHasAssetsPort(outpointOf(coin)));
-      expect(textOf(q('[data-testid="funding-warning"]'))).toContain('carries something the scan could not identify');
+      expect(textOf(q('[data-testid="funding-warning"]'))).toContain('assets that could not be named');
     });
 
     it('does not mark the blocked coin as recommended, nor price it as the total', async () => {
@@ -209,21 +192,21 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       await boot(separateAddressWallet(), coin, 'ord-unavailable');
       const warning = q('[data-testid="funding-warning"]');
       expect(warning?.getAttribute('data-cause')).toBe('unknown-content');
-      expect(textOf(warning)).toBe(UNKNOWN_CONTENT_TEXT);
+      expect(textOf(warning)).toBe(UNKNOWN_CONTENT_TEXT(SEPARATE_LINE));
       expect(mintButton().disabled).toBe(true);
     });
 
     it('renders the same warning on a one-address wallet', async () => {
       const coin = electrsUtxo('d', COVERING_SCANNED);
       await boot(oneAddressWallet(), coin, 'ord-unavailable');
-      expect(textOf(q('[data-testid="funding-warning"]'))).toBe(onOneAddress(UNKNOWN_CONTENT_TEXT));
+      expect(textOf(q('[data-testid="funding-warning"]'))).toBe(UNKNOWN_CONTENT_TEXT(ONE_ADDRESS_LINE));
       expect(mintButton().disabled).toBe(true);
     });
 
     it('justifies the block: the warning says the scan got no answer and offers the retry', async () => {
       const coin = electrsUtxo('d', COVERING_SCANNED);
       await boot(separateAddressWallet(), coin, 'ord-unavailable');
-      expect(textOf(q('[data-testid="funding-warning"]'))).toContain('because the scan got no answer');
+      expect(textOf(q('[data-testid="funding-warning"]'))).toContain('could not be checked');
       expect(textOf(q('[data-testid="funding-warning-retry"]'))).toBe('Try again');
     });
 
@@ -273,11 +256,9 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
     // The separate-address branch of the notice (audit F3).
     it('asset-notice on a separate-address wallet keeps the reassurance and names the coin\'s assets', async () => {
       await boot(separateAddressWallet(), electrsUtxo('f', COVERING_SCANNED), inscribedOutputFixture(INSCRIPTION_ID));
-      expect(textOf(q('[data-testid="funding-notice-separate-address"]'))).toBe(
-        'Your wallet pays from a separate payment address.',
-      );
-      expect(q('[data-testid="funding-notice-one-address"]')).toBeNull();
-      expect(textOf(q('[data-testid="funding-asset-notice"] [data-testid="funding-asset-inscriptions"]'))).toBe(`Inscription: ${shortId(INSCRIPTION_ID)}`);
+      expect(textOf(q('[data-testid="funding-asset-notice"] [data-testid="funding-notice-layout"]'))).toBe(SEPARATE_LINE);
+      expect(textOf(q('[data-testid="funding-asset-notice"]'))).not.toContain(ONE_ADDRESS_LINE);
+      expect(textOf(q('[data-testid="funding-asset-notice"] [data-testid="funding-notice-assets"]'))).toBe(INSCRIPTION_LINE);
     });
   });
 
@@ -290,7 +271,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       const coin = electrsUtxo('f', COVERING_SCANNED);
       await boot(separateAddressLeatherWallet(), coin, inscribedOutputFixture(INSCRIPTION_ID));
       expect(component.fundingCta().kind).toBe('notice');
-      expect(textOf(q('[data-testid="funding-asset-notice"]'))).toContain(`Inscription: ${shortId(INSCRIPTION_ID)}`);
+      expect(textOf(q('[data-testid="funding-asset-notice"]'))).toContain(INSCRIPTION_LINE);
 
       mintButton().click();
       await settle(() => fixture.detectChanges(), () => net.broadcasts.length > 0 || component.mintCat21Error() !== '');
@@ -374,8 +355,14 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       // The Network fee row of the Details grid: label, sats, fiat, vB.
       const feeCells = Array.from(q('[data-testid="mint-fee-row"]')?.children ?? []).map((c) => textOf(c));
       expect(feeCells[0]).toBe('Network fee');
-      const shownFee = Number(feeCells[1].replace(/ sat$/, '').replace(/,/g, ''));
+      const shownFee = Number(feeCells[1].replace(/ sat$/, '').replace(/\s/g, ''));
       expect(shownFee).toBeGreaterThan(0);
+      // SEAM (load-bearing): the coin card names the same fee, from the SDK's
+      // candidateFees row of the coin the mint spends.
+      component.openCoinList();
+      fixture.detectChanges();
+      const cardFee = textOf(q('[data-testid="utxo-row-fee"]'));
+      expect(cardFee).toBe(`Fee ${shownFee.toLocaleString('en-US').replace(/,/g, ' ')} sat`);
 
       mintButton().click();
       await settle(() => fixture.detectChanges(), () => net.broadcasts.length > 0 || component.mintCat21Error() !== '');
@@ -434,7 +421,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       const scan = { ...cat, cat21Ord: { ...cat.cat21Ord, sat_ranges: onSatZero } };
       await boot(oneAddressWallet(), electrsUtxo('d', COVERING_SCANNED), scan);
       expect(q('[data-testid="utxo-cat-sat-link"]')?.getAttribute('href')).toBe(cat21SatUrl(0));
-      expect(q('[data-testid="funding-warning-assets"] [data-testid="funding-asset-cat-sat-link"]')?.getAttribute('href')).toBe(cat21SatUrl(0));
+      expect(q('[data-testid="funding-warning-assets"] a')?.getAttribute('href')).toBe(cat21SatUrl(0));
     });
 
     it('a cat coin whose number cat21-ord answers names the cat "Cat #N", linked to its cat21.space page, cat #0 included', async () => {
@@ -446,7 +433,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       expect(textOf(link)).toBe('Cat #0');
       expect(link?.getAttribute('rel')).toBe('noopener');
       expect(q('[data-testid="utxo-cat-sat-link"]')).toBeNull();
-      expect(textOf(q('[data-testid="funding-warning-assets"] [data-testid="funding-asset-cats"]'))).toBe('CAT-21 cat: Cat #0');
+      expect(textOf(q('[data-testid="funding-warning-assets"]'))).toBe('Cat #0');
     });
 
     it('a rare-sat coin links the sat by its number', async () => {
@@ -455,8 +442,8 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       const sat = scan.ord.sat_ranges[0][0];
       const link = q('[data-testid="utxo-rare-sat-link"]');
       expect(link?.getAttribute('href')).toBe(cat21SatUrl(sat));
-      expect(textOf(link)).toMatch(/^Rare sat · \w+ · block \d+$/);
-      expect(link?.getAttribute('title')).toContain(`sat ${sat}`);
+      expect(textOf(link)).toMatch(/^Rare sat\b.*\bblock \d+$/);
+      expect(link?.getAttribute('title')).toContain(String(sat));
       expect(link?.getAttribute('rel')).toBe('noopener');
     });
   });

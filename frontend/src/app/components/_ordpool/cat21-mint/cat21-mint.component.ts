@@ -3,11 +3,11 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, Validators } from '@angular/forms';
 import { BehaviorSubject, catchError, combineLatest, filter, firstValueFrom, interval, map, of, shareReplay, take, tap } from 'rxjs';
 
-import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, CandidateFeeState, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, SMALL_UTXO_WARNING_THRESHOLD_SAT, TxnOutput, UtxoAssetDetail, UtxoContent, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, addressVerificationChunks, bucketOf, calculateRecommendedFundingSats, classifyCandidateFee, expertRequiredCause, isFundingSelectionChangedError, outpointKey, runeNamesFromContent, singleAddressCaveat, usesSingleAddress, COIN_LIST_ARIA_LABEL, COIN_LIST_TITLE, CoinCardView, formatSatAmount, formatSats, shortenIdentifier } from 'ordpool-sdk';
+import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, CandidateFeeState, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, SMALL_UTXO_WARNING_THRESHOLD_SAT, TxnOutput, UtxoAssetDetail, UtxoContent, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, addressVerificationChunks, bucketOf, calculateRecommendedFundingSats, classifyCandidateFee, expertRequiredCause, isFundingSelectionChangedError, outpointKey, runeNamesFromContent, singleAddressCaveat, usesSingleAddress, COIN_LIST_ARIA_LABEL, COIN_LIST_TITLE, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView } from 'ordpool-sdk';
 import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
 import { FiatRate, fiatRate$, satsToFiat } from '../fiat-available';
 import { shownFeeRate } from '../shown-fee-rate';
-import { ASSET_LEAVE_SENTENCE, CoinListState, coinCardOf, coinLineTestId, splitCaveat } from '../calm-form';
+import { CoinListState, coinCardOf, coinLineTestId, noticeFor, splitCaveat } from '../calm-form';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 import { StateService } from '../../../services/state.service';
 import { SeoService } from '../../../services/seo.service';
@@ -295,7 +295,6 @@ export class Cat21MintComponent implements OnInit {
    */
   readonly fundingReconfirm = signal<FundingReconfirmNotice | null>(null);
 
-  readonly assetLeaveSentence = ASSET_LEAVE_SENTENCE;
   private readonly coinList = new CoinListState(() => this.fundingCta().kind === 'warning');
   readonly coinListOpen = this.coinList.open;
   readonly showCoinList = this.coinList.shown;
@@ -651,6 +650,25 @@ export class Cat21MintComponent implements OnInit {
    * change, not here, so this getter has no side effect during render. The
    * signal read re-renders the row when the lookup lands.
    */
+  /** The notice box for the coin the action will spend, from the SDK. */
+  noticeView(wallet: WalletInfo | null | undefined): FundingNoticeView | null {
+    const coin = this.snap().resolvedFundingUtxo;
+    return noticeFor(coin ? { bucket: coin.bucket, assets: coin.assets } : null, wallet, (name) => this.runeTxEtching(name));
+  }
+
+  /**
+   * The notice box while the funding is blocked (expert-required), from the
+   * SDK: the named assets on the best-fit coin, assets the scan could not
+   * name, or a scan that got no answer.
+   */
+  warningView(wallet: WalletInfo | null | undefined): FundingNoticeView | null {
+    const cause = this.warningCause();
+    const pick: FundingNoticePick = cause === 'named-assets'
+      ? { bucket: 'assets', assets: this.warningAssets() ?? undefined }
+      : cause === 'unnamed-assets' ? { bucket: 'assets' } : { bucket: 'failed' };
+    return noticeFor(pick, wallet, (name) => this.runeTxEtching(name));
+  }
+
   /** A sat amount as every family surface writes it ("21 000 sat"), from the SDK. */
   readonly sat = formatSatAmount;
   /** A whole number grouped the same way, for sizes in vB beside the amounts. */

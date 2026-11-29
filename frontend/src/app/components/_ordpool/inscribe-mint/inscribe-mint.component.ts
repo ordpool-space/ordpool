@@ -4,9 +4,9 @@ import { AbstractControl, FormControl, FormGroup, Validators } from '@angular/fo
 import { BehaviorSubject, combineLatest, debounceTime, filter, firstValueFrom, interval, map, shareReplay, Subject, take, tap } from 'rxjs';
 
 import { detectMimeType } from 'ordpool-parser';
-import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, revealWeightVerdict, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, ORD_TAGS, OrdEnvelopeField, SMALL_UTXO_WARNING_THRESHOLD_SAT, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContent, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, encodeInscriptionId, encodeInscriptionProperties, esploraInscribeTransport, findRareSatsInOutputs, getDummyKeypair, getMinimumUtxoSize, addressVerificationChunks, CandidateFeeRow, CandidateFeeState, classifyCandidateFee, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, prepareInscribeFundingInput, runeNamesFromContent, SatPickerRow, simulateInscribeFees, singleAddressCaveat, toScureNetwork, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, COIN_LIST_TITLE, CoinCardView, formatSatAmount, formatSats, shortenIdentifier } from 'ordpool-sdk';
+import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, revealWeightVerdict, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, ORD_TAGS, OrdEnvelopeField, SMALL_UTXO_WARNING_THRESHOLD_SAT, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContent, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, encodeInscriptionId, encodeInscriptionProperties, esploraInscribeTransport, findRareSatsInOutputs, getDummyKeypair, getMinimumUtxoSize, addressVerificationChunks, CandidateFeeRow, CandidateFeeState, classifyCandidateFee, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, prepareInscribeFundingInput, runeNamesFromContent, SatPickerRow, simulateInscribeFees, singleAddressCaveat, toScureNetwork, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, COIN_LIST_TITLE, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView } from 'ordpool-sdk';
 import { shownFeeRate } from '../shown-fee-rate';
-import { ASSET_LEAVE_SENTENCE, CoinListState, coinCardOf, coinLineTestId, splitCaveat } from '../calm-form';
+import { CoinListState, coinCardOf, coinLineTestId, noticeFor, splitCaveat } from '../calm-form';
 import { FiatRate, fiatRate$, satsToFiat } from '../fiat-available';
 import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
@@ -256,15 +256,14 @@ export class InscribeMintComponent implements OnInit {
    * When this coin's would-be COMMIT change fell below the dust floor, the sats
    * folded into the miner fee instead of returning as change; null when the
    * commit emits change (`commitAbsorbedSubDustSats === 0`). Read straight off
-   * the per-row simulation (the inscribe orchestrator does not expose a
-   * candidateFees map), so it exists only on a viable row, whose simulation is
-   * non-null. A positive value is the FAMILY_UX over-pay signal, symmetric with
+   * the per-row simulation, so it exists only on a viable row, whose
+   * simulation is non-null. A positive value is the FAMILY_UX over-pay signal, symmetric with
    * the mint page. Only the commit has this: the reveal's fee is reserved in the
    * commit output, not funded by a coin whose change could fall below dust.
    */
   /**
-   * A shared {@link CandidateFeeRow} built from this row's inscribe simulation
-   * (the inscribe orchestrator exposes no candidateFees map). `finalFeeSats` is
+   * A shared {@link CandidateFeeRow} built from this row's inscribe simulation,
+   * for {@link feeClass} and {@link overPaidSats}. `finalFeeSats` is
    * the COMMIT + REVEAL package total; `absorbedSubDustSats` is the commit's
    * sub-dust fold. Null when the coin can't fund (no simulation). vsize is unused
    * by the classifier, so it is not carried.
@@ -301,7 +300,6 @@ export class InscribeMintComponent implements OnInit {
   readonly fiatRate$ = fiatRate$(inject(StateService));
   readonly satsToFiat = (fiat: FiatRate, sats: number): number => satsToFiat(fiat, sats);
 
-  readonly assetLeaveSentence = ASSET_LEAVE_SENTENCE;
   private readonly coinList = new CoinListState(() => this.fundingCta().kind === 'warning');
   readonly coinListOpen = this.coinList.open;
   readonly showCoinList = this.coinList.shown;
@@ -1901,6 +1899,25 @@ export class InscribeMintComponent implements OnInit {
    * change, not here, so this getter has no side effect during render. The
    * signal read re-renders the row when the lookup lands.
    */
+  /** The notice box for the coin the action will spend, from the SDK. */
+  noticeView(wallet: WalletInfo | null | undefined): FundingNoticeView | null {
+    const coin = this.snap().resolvedFundingUtxo;
+    return noticeFor(coin ? { bucket: coin.bucket, assets: coin.assets } : null, wallet, (name) => this.runeTxEtching(name));
+  }
+
+  /**
+   * The notice box while the funding is blocked (expert-required), from the
+   * SDK: the named assets on the best-fit coin, assets the scan could not
+   * name, or a scan that got no answer.
+   */
+  warningView(wallet: WalletInfo | null | undefined): FundingNoticeView | null {
+    const cause = this.warningCause();
+    const pick: FundingNoticePick = cause === 'named-assets'
+      ? { bucket: 'assets', assets: this.warningAssets() ?? undefined }
+      : cause === 'unnamed-assets' ? { bucket: 'assets' } : { bucket: 'failed' };
+    return noticeFor(pick, wallet, (name) => this.runeTxEtching(name));
+  }
+
   /** A sat amount as every family surface writes it ("21 000 sat"), from the SDK. */
   readonly sat = formatSatAmount;
   /** A whole number grouped the same way, for sizes in vB beside the amounts. */
@@ -1916,20 +1933,10 @@ export class InscribeMintComponent implements OnInit {
 
   /** Every string of `row`'s card, from the SDK's `coinCardView`. */
   coinCard(row: ViableInscribeSimulation): CoinCardView {
-    return coinCardOf(row, this.snap(), this.coinFee(row), (name) => this.runeTxEtching(name));
+    return coinCardOf(row, this.snap(), this.snap().candidateFees.find((f) => outpointKey(f) === outpointKey(row.paymentOutput)) ?? null, (name) => this.runeTxEtching(name));
   }
 
-  /**
-   * The coin's fee row for its card, from the SDK's simulation of this coin
-   * (the fee the card has always shown). The inscribe snapshot carries no
-   * `candidateFees` the way the mint's does, so the row is assembled from
-   * `simulateInscribeFees`: no fee when the coin cannot fund the inscription,
-   * and the folded sub-dust unknown, which the card reads as "claim nothing".
-   */
-  private coinFee(row: ViableInscribeSimulation): CandidateFeeRow {
-    const sim = row.available ? row.simulation : null;
-    return { txid: row.paymentOutput.txid, vout: row.paymentOutput.vout, finalFeeSats: sim ? sim.totalFeeSats : null, vsize: sim ? sim.combinedVsize : null, absorbedSubDustSats: null };
-  }
+
 
   runeTxEtching(name: string): string | null {
     return this.runeResolver.resolved().get(name) ?? null;

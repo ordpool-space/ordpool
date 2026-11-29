@@ -206,6 +206,15 @@ for (const width of WIDTHS) {
         await expectNoSideScroll(page);
         // Connected, the header button shows the wallet's logo and its name.
         await expect(page.getByTestId('connected-wallet-name').filter({ visible: true }).first()).toHaveText('Leather');
+
+        // The coin list, opened from "Change", is a section of its own: one
+        // large gap under the cost block, its cards on the left edge.
+        await page.getByTestId('coin-list-toggle').click();
+        await expect(page.getByTestId('coin-list')).toBeVisible();
+        await expectOneLeftEdge(page, ['[data-testid="coin-list"]', '[data-testid="utxo-row"]', '[data-testid="coin-list-title"]']);
+        await expectSectionGaps(page);
+        await expectInnerGaps(page);
+        await expectNoSideScroll(page);
       });
 
       test(`${form.name}: one left edge and the section gap, no wallet`, async ({ page }) => {

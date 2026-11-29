@@ -53,7 +53,7 @@ describe('FundingAssetListComponent', () => {
   });
 
   it('links an inscription to the transaction that created it', () => {
-    const root = render({ inscriptionIds: [INSCRIPTION], runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null });
+    const root = render({ inscriptionIds: [INSCRIPTION], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null });
     expect(links(item(root, 'funding-asset-inscriptions'))).toEqual([
       { text: `${INSCRIPTION.slice(0, 8)}...${INSCRIPTION.slice(-8)}`, href: '/tx/' + 'a'.repeat(64), target: '_blank', rel: 'noopener' },
     ]);
@@ -62,14 +62,14 @@ describe('FundingAssetListComponent', () => {
   });
 
   it('links a rune to its etching once resolved, and leaves a reserved or unresolved rune as plain text', () => {
-    const root = render({ inscriptionIds: [], runeNames: [ETCHED, RESERVED, UNRESOLVED], catIds: [], cats: [], catSat: null, rareSat: null });
+    const root = render({ inscriptionIds: [], runeBalances: null, runeNames: [ETCHED, RESERVED, UNRESOLVED], catIds: [], cats: [], catSat: null, rareSat: null });
     const runes = item(root, 'funding-asset-runes');
     expect(links(runes)).toEqual([{ text: ETCHED, href: '/tx/' + ETCHING_TXID, target: '_blank', rel: 'noopener' }]);
     expect((runes?.textContent ?? '').replace(/\s+/g, ' ')).toContain(`${ETCHED}, ${RESERVED}, ${UNRESOLVED}`);
   });
 
   it('without cat numbers (a port that does not look them up) names the count and links the cats\' sat page', () => {
-    const root = render({ inscriptionIds: [], runeNames: [], catIds: [CAT], cats: [], catSat: CAT_SAT, rareSat: null });
+    const root = render({ inscriptionIds: [], runeBalances: null, runeNames: [], catIds: [CAT], cats: [], catSat: CAT_SAT, rareSat: null });
     const cats = item(root, 'funding-asset-cats');
     expect(links(cats)).toEqual([
       { text: 'view on cat21.space', href: `https://cat21.space/sat/${CAT_SAT}`, target: '_blank', rel: 'noopener' },
@@ -80,7 +80,7 @@ describe('FundingAssetListComponent', () => {
   it('without cat numbers and without a reported sat names the count alone, linking nothing', () => {
     // undefined stays in: a port's JSON can omit the field even though the type requires it.
     for (const catSat of [null, undefined]) {
-      const root = render({ inscriptionIds: [], runeNames: [], catIds: [CAT, OTHER_CAT], cats: [], catSat: catSat as number | null, rareSat: null });
+      const root = render({ inscriptionIds: [], runeBalances: null, runeNames: [], catIds: [CAT, OTHER_CAT], cats: [], catSat: catSat as number | null, rareSat: null });
       const cats = item(root, 'funding-asset-cats');
       expect(links(cats)).toEqual([]);
       expect((cats?.textContent ?? '').replace(/\s+/g, ' ').trim()).toBe('CAT-21 cats: 2');
@@ -88,13 +88,13 @@ describe('FundingAssetListComponent', () => {
   });
 
   it('links sat 0 like any other sat: the sat is compared with null, not tested for truthiness', () => {
-    const root = render({ inscriptionIds: [], runeNames: [], catIds: [CAT], cats: [], catSat: 0, rareSat: null });
+    const root = render({ inscriptionIds: [], runeBalances: null, runeNames: [], catIds: [CAT], cats: [], catSat: 0, rareSat: null });
     expect(links(item(root, 'funding-asset-cats')).map((l) => l.href)).toEqual(['https://cat21.space/sat/0']);
   });
 
   it('names a numbered cat "Cat #N", linked to its cat21.space page, the Genesis cat #0 included', () => {
     const root = render({
-      inscriptionIds: [], runeNames: [], catIds: [CAT, OTHER_CAT], catSat: null, rareSat: null,
+      inscriptionIds: [], runeBalances: null, runeNames: [], catIds: [CAT, OTHER_CAT], catSat: null, rareSat: null,
       cats: [{ id: CAT, number: 0 }, { id: OTHER_CAT, number: 1234 }],
     });
     expect(links(item(root, 'funding-asset-cats'))).toEqual([
@@ -105,7 +105,7 @@ describe('FundingAssetListComponent', () => {
 
   it('one cat whose number lookup failed turns the whole entry into the count and the sat page, as the picker row does', () => {
     const root = render({
-      inscriptionIds: [], runeNames: [], catIds: [CAT, OTHER_CAT], catSat: CAT_SAT, rareSat: null,
+      inscriptionIds: [], runeBalances: null, runeNames: [], catIds: [CAT, OTHER_CAT], catSat: CAT_SAT, rareSat: null,
       cats: [{ id: CAT, number: null }, { id: OTHER_CAT, number: 1234 }],
     });
     const cats = item(root, 'funding-asset-cats');
@@ -116,7 +116,7 @@ describe('FundingAssetListComponent', () => {
   });
 
   it('names a rare sat by its sat number, linked to its cat21.space sat page, with rarity and block', () => {
-    const root = render({ inscriptionIds: [], runeNames: [], catIds: [], cats: [], catSat: null, rareSat: { sat: '1050000000000000', block: 210000, rarity: 'uncommon' } });
+    const root = render({ inscriptionIds: [], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: { sat: '1050000000000000', block: 210000, rarity: 'uncommon' } });
     const rare = item(root, 'funding-asset-rare-sat');
     expect(links(rare)).toEqual([
       { text: 'sat\u00A01050000000000000', href: 'https://cat21.space/sat/1050000000000000', target: '_blank', rel: 'noopener' },
@@ -125,7 +125,7 @@ describe('FundingAssetListComponent', () => {
   });
 
   it('renders only the kinds the coin carries', () => {
-    const root = render({ inscriptionIds: [INSCRIPTION], runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null });
+    const root = render({ inscriptionIds: [INSCRIPTION], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null });
     expect(item(root, 'funding-asset-runes')).toBeNull();
     expect(item(root, 'funding-asset-cats')).toBeNull();
     expect(item(root, 'funding-asset-rare-sat')).toBeNull();
