@@ -268,7 +268,7 @@ test('one-address wallet: a dirty-only pool WARNS and BLOCKS the mint (unisat, r
   // screenshot below, and asserted here so the spec fails if the state regresses.
   const unavailableRow = page.locator('[data-testid="utxo-row"].mint-coin-off').first();
   await expect(unavailableRow).toBeVisible();
-  await expect(unavailableRow.locator('[data-testid="utxo-cant-fund"]')).toContainText(/^Can’t be picked: too small at [\d.]+ sat\/vB\.$/);
+  await expect(unavailableRow.locator('[data-testid="utxo-cant-fund"]')).toContainText(/^Can’t be picked:\stoo\ssmall\sat\s[\d.]+\ssat\/vB\.$/); // the SDK keeps the number and its unit together with U+00A0
   // Unpickable: its radio is disabled (the handler refuses it too).
   await expect(unavailableRow.getByTestId('utxo-row-pick')).toBeDisabled();
 
