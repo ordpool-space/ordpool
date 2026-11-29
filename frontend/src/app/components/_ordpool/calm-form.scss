@@ -257,13 +257,22 @@ main:has(.mint-page) {
 }
 
 // The cost line: the price on the left, the size muted on the right edge.
+// Where the column cannot hold it, the line breaks only between its units
+// (FORM-CONCEPT point 4): "You pay N sat", "($x)" and "M vB" each stay whole,
+// and the size keeps to the right edge.
 .mint-cost {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
   gap: var(--mint-gap-inner);
   font-size: var(--mint-size-body);
   margin: 0;
+
+  // The size, also when it moves to a line of its own.
+  > :last-child {
+    margin-left: auto;
+  }
 }
 
 // "Details" and everything it opens: small, muted labels; one small gap apart.

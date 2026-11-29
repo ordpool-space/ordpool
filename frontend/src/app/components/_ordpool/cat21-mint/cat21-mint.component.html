@@ -52,7 +52,7 @@
                SDK's simulation of the coin the mint will spend. -->
           <ng-container *ngIf="activeSimulationView() as sim">
             <div class="mint-cost" data-testid="mint-total-cost">
-              <span data-testid="cost-price">You pay <strong><span class="mint-nw">{{ sat(totalMintSpendSats()) }}</span></strong><ng-container *ngIf="fiat(x.fiat, totalMintSpendSats()) as amount"> ({{ amount }})</ng-container></span>
+              <span data-testid="cost-price"><span class="mint-nw">You pay <strong>{{ sat(totalMintSpendSats()) }}</strong></span><ng-container *ngIf="fiat(x.fiat, totalMintSpendSats()) as amount">&ngsp;<span class="mint-nw">({{ amount }})</span></ng-container></span>
               &ngsp;<span class="mint-muted mint-nw" data-testid="cost-size">{{ grouped(sim.vsize) }}&nbsp;vB</span>
             </div>
             <details class="mint-details" data-testid="mint-cost-details">

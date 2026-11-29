@@ -1,5 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
-import { DELEGATE_TARGET, LONG_RUNE_NAME, textFile, visit } from './form-harness';
+import { DELEGATE_TARGET, LONG_RUNE_NAME, largeTextFile, textFile, visit } from './form-harness';
 
 /**
  * HQ FORM-CONCEPT.md, "Spacing, alignment, type": every element of a form
@@ -328,6 +328,55 @@ async function expectCoinCardsWhole(page: Page): Promise<void> {
   await expectWordsWhole(page, '[data-testid="utxo-row"]', '.mint-coin-line', 'coin card');
 }
 
+/**
+ * The cost line (HQ FORM-CONCEPT, point 4): where the column cannot hold it,
+ * it breaks only between its units. "You pay N sat" stays whole, "($x)"
+ * stays whole, "M vB" stays whole and ends on the column's right edge.
+ * Measured on the text with a Range, line bands by vertical overlap.
+ */
+async function expectCostLineUnits(page: Page): Promise<void> {
+  const bad = await page.locator('.mint-column').first().evaluate((col) => {
+    const out: string[] = [];
+    const edge = col.getBoundingClientRect().right;
+    const price = col.querySelector('[data-testid="cost-price"]') as HTMLElement;
+    const size = col.querySelector('[data-testid="cost-size"]') as HTMLElement;
+    const lines = (rects: DOMRect[]): number => {
+      const bands: { top: number; bottom: number }[] = [];
+      for (const r of [...rects].sort((a, b) => a.top - b.top)) {
+        const mid = (r.top + r.bottom) / 2;
+        const band = bands.find((b) => mid >= b.top && mid <= b.bottom);
+        if (band) { band.top = Math.min(band.top, r.top); band.bottom = Math.max(band.bottom, r.bottom); } else { bands.push({ top: r.top, bottom: r.bottom }); }
+      }
+      return bands.length;
+    };
+    const unit = (name: string, range: Range): void => {
+      const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0);
+      if (lines(rects) > 1) { out.push(`"${range.toString().trim()}" (${name}) breaks`); }
+      if (rects.some((r) => r.right > edge + 0.5)) { out.push(`"${range.toString().trim()}" (${name}) runs past the column`); }
+    };
+    const pay = document.createRange();
+    pay.setStart(price, 0);
+    pay.setEndAfter(price.querySelector('strong') as Node);
+    unit('price', pay);
+    const walker = document.createTreeWalker(price, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const i = (n.textContent ?? '').indexOf('(');
+      if (i < 0) { continue; }
+      const fiat = document.createRange();
+      fiat.setStart(n, i);
+      fiat.setEnd(n, (n.textContent ?? '').indexOf(')') + 1);
+      unit('fiat', fiat);
+    }
+    const vb = document.createRange();
+    vb.selectNodeContents(size);
+    unit('size', vb);
+    const sizeRight = Math.max(...Array.from(vb.getClientRects()).map((r) => r.right));
+    if (Math.abs(sizeRight - edge) > 0.5) { out.push(`"${size.textContent?.trim()}" ends ${(edge - sizeRight).toFixed(1)} px before the column's right edge`); }
+    return out;
+  });
+  expect(bad, 'cost line units').toEqual([]);
+}
+
 /** No horizontal scroll: the page, header included, fits the viewport. */
 async function expectNoSideScroll(page: Page): Promise<void> {
   const [scroll, client] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
@@ -504,6 +553,20 @@ for (const width of WIDTHS) {
         await expectLedgerInColumn(page);
         await expectLedgerOneLine(page, width);
         await expectLedgerTextEdge(page, 'large change, high rate');
+        await expectNoSideScroll(page);
+      });
+
+      test(`${form.name}: a large amount at a high rate keeps the cost line's units whole`, async ({ page }) => {
+        await visit(page, form.path, { wallet: true, coins: 'large', rate: 'high' });
+        await form.prepare(page);
+        // The single-file form inscribes 40 kB: an eight-digit sat amount and a five-digit fiat one.
+        if (form.name === 'inscribe, single file') { await page.getByTestId('inscribe-file-input').setInputFiles(largeTextFile('large.txt')); }
+        const fee = page.locator('[data-testid="cat21-fee-rate"], [data-testid="inscribe-fee-rate"]').first();
+        await fee.fill('999');
+        await fee.blur();
+        await expect(page.getByTestId('cost-price')).toContainText('(');
+        console.log(`cost line at ${width} px (${form.name}): ${(await page.getByTestId('cost-price').textContent())?.replace(/\s+/g, ' ').trim()} | ${(await page.getByTestId('cost-size').textContent())?.trim()}`);
+        await expectCostLineUnits(page);
         await expectNoSideScroll(page);
       });
 

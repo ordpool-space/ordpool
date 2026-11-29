@@ -46,8 +46,8 @@ const CONVERSIONS_HIGH = { time: 1764399600, USD: 250_000, EUR: 220_000 };
 
 const CLEAN = electrsConfirmedUtxoFixture({ txid: 'c1ea'.repeat(16), vout: 0, value: 40_000 });
 const INSCRIBED = electrsConfirmedUtxoFixture({ txid: 'a55e'.repeat(16), vout: 0, value: 20_000 });
-/** A coin that leaves a large change (about 4 998 000 sat), the widest sat and fiat amounts the ledger shows. */
-const LARGE = electrsConfirmedUtxoFixture({ txid: 'c0c0'.repeat(16), vout: 0, value: 5_000_000 });
+/** A coin of 1 BTC: a large change, the widest sat and fiat amounts the ledger shows, and enough for a large inscription at a high rate. */
+const LARGE = electrsConfirmedUtxoFixture({ txid: 'c0c0'.repeat(16), vout: 0, value: 100_000_000 });
 const RUNED = electrsConfirmedUtxoFixture({ txid: 'b0b0'.repeat(16), vout: 0, value: 20_000 });
 /** A long etched rune name: its spacers (U+2022) offer no break point, so a narrow card must wrap it. */
 export const LONG_RUNE_NAME = 'UNCOMMON\u2022GOODS\u2022FOR\u2022EVERY\u2022SINGLE\u2022CAT';
@@ -55,7 +55,7 @@ export const LONG_RUNE_NAME = 'UNCOMMON\u2022GOODS\u2022FOR\u2022EVERY\u2022SING
 export interface Visit {
   /** A connected Leather wallet, or none. */
   wallet: boolean;
-  /** `clean`: one plain coin; `both`: an inscribed coin and a plain one; `rune`: a coin with a long-named rune and a plain one; `rune-only`: that rune coin alone; `large`: one plain coin of 5 000 000 sat. */
+  /** `clean`: one plain coin; `both`: an inscribed coin and a plain one; `rune`: a coin with a long-named rune and a plain one; `rune-only`: that rune coin alone; `large`: one plain coin of 100 000 000 sat. */
   coins?: 'clean' | 'both' | 'rune' | 'rune-only' | 'large';
   /** A live fiat rate in the websocket frame (default), a high one, or none: the forms then show sats alone. */
   rate?: boolean | 'high';
@@ -84,6 +84,21 @@ export async function visit(page: Page, path: string, { wallet, coins = 'clean',
     return r.fulfill(json(url.includes('ord.cat21.space') ? fx.cat21Ord : fx.ord));
   });
   await page.goto(path, { waitUntil: 'domcontentloaded' });
+}
+
+/**
+ * A 40 000 byte text file of pseudo-random letters (a fixed LCG, so every run
+ * is the same file) that compression barely shrinks: a reveal of several
+ * thousand vB, so a high fee rate gives a seven- or eight-digit cost.
+ */
+export function largeTextFile(name: string): { name: string; mimeType: string; buffer: Buffer } {
+  const bytes = Buffer.alloc(40_000);
+  let x = 21;
+  for (let i = 0; i < bytes.length; i++) {
+    x = (x * 1_103_515_245 + 12_345) % 2_147_483_648;
+    bytes[i] = 0x21 + (x % 94);
+  }
+  return { name, mimeType: 'text/plain', buffer: bytes };
 }
 
 /** A small text file for the single and batch inscribe forms. */
