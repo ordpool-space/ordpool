@@ -358,9 +358,23 @@ main:has(.mint-page) {
   row-gap: 2px;
   margin: 0;
 
+  // Below 576 px the fiat amount stands under the sat amount in the same
+  // column, right-aligned, small and muted (FORM-CONCEPT cb61a73): a row of
+  // label, sat and fiat side by side does not fit 320 px with a large change
+  // at a high rate. Each row then takes two grid lines, its label both.
   @media (max-width: 575.98px) {
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     column-gap: var(--mint-gap-inner);
+
+    &:not(.mint-ledger-no-fiat) > .mint-ledger-row > span:first-child {
+      grid-row: span 2;
+    }
+
+    > .mint-ledger-row > .mint-fiat {
+      grid-column: 2;
+      font-size: var(--mint-size-small);
+      color: var(--transparent-fg);
+    }
   }
 }
 

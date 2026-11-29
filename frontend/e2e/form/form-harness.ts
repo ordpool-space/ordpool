@@ -41,9 +41,13 @@ export const LEATHER = {
 // shows, so the width checks meet the worst case.
 const FEES: Recommendedfees = { fastestFee: 12.34, halfHourFee: 10.12, hourFee: 8.76, economyFee: 0.12, minimumFee: 0.1 };
 const CONVERSIONS = { time: 1764399600, USD: 90_000, EUR: 78_000 };
+/** A high rate: with a large change the fiat column takes its widest realistic width. */
+const CONVERSIONS_HIGH = { time: 1764399600, USD: 250_000, EUR: 220_000 };
 
 const CLEAN = electrsConfirmedUtxoFixture({ txid: 'c1ea'.repeat(16), vout: 0, value: 40_000 });
 const INSCRIBED = electrsConfirmedUtxoFixture({ txid: 'a55e'.repeat(16), vout: 0, value: 20_000 });
+/** A coin that leaves a large change (about 4 998 000 sat), the widest sat and fiat amounts the ledger shows. */
+const LARGE = electrsConfirmedUtxoFixture({ txid: 'c0c0'.repeat(16), vout: 0, value: 5_000_000 });
 const RUNED = electrsConfirmedUtxoFixture({ txid: 'b0b0'.repeat(16), vout: 0, value: 20_000 });
 /** A long etched rune name: its spacers (U+2022) offer no break point, so a narrow card must wrap it. */
 export const LONG_RUNE_NAME = 'UNCOMMON\u2022GOODS\u2022FOR\u2022EVERY\u2022SINGLE\u2022CAT';
@@ -51,10 +55,10 @@ export const LONG_RUNE_NAME = 'UNCOMMON\u2022GOODS\u2022FOR\u2022EVERY\u2022SING
 export interface Visit {
   /** A connected Leather wallet, or none. */
   wallet: boolean;
-  /** `clean`: one plain coin; `both`: an inscribed coin and a plain one; `rune`: a coin with a long-named rune and a plain one; `rune-only`: that rune coin alone. */
-  coins?: 'clean' | 'both' | 'rune' | 'rune-only';
-  /** A live fiat rate in the websocket frame (default), or none: the forms then show sats alone. */
-  rate?: boolean;
+  /** `clean`: one plain coin; `both`: an inscribed coin and a plain one; `rune`: a coin with a long-named rune and a plain one; `rune-only`: that rune coin alone; `large`: one plain coin of 5 000 000 sat. */
+  coins?: 'clean' | 'both' | 'rune' | 'rune-only' | 'large';
+  /** A live fiat rate in the websocket frame (default), a high one, or none: the forms then show sats alone. */
+  rate?: boolean | 'high';
 }
 
 export async function visit(page: Page, path: string, { wallet, coins = 'clean', rate = true }: Visit): Promise<void> {
@@ -69,10 +73,10 @@ export async function visit(page: Page, path: string, { wallet, coins = 'clean',
     // `loadingIndicators: {}` is the backend's idle state (loading-indicators.ts
     // deletes a key at 100 %); without it the fee bar stays a loading skeleton.
     const frame = { fees: FEES, loadingIndicators: {} };
-    ws.send(JSON.stringify(rate ? { ...frame, conversions: CONVERSIONS } : frame));
+    ws.send(JSON.stringify(rate ? { ...frame, conversions: rate === 'high' ? CONVERSIONS_HIGH : CONVERSIONS } : frame));
   });
   const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
-  await page.route(/\/api\/address\/[^/]+\/utxo$/, (r) => r.fulfill(json(coins === 'both' ? [INSCRIBED, CLEAN] : coins === 'rune' ? [RUNED, CLEAN] : coins === 'rune-only' ? [RUNED] : [CLEAN])));
+  await page.route(/\/api\/address\/[^/]+\/utxo$/, (r) => r.fulfill(json(coins === 'both' ? [INSCRIBED, CLEAN] : coins === 'rune' ? [RUNED, CLEAN] : coins === 'rune-only' ? [RUNED] : coins === 'large' ? [LARGE] : [CLEAN])));
   await page.route(/^https:\/\/ord\.(ordpool|cat21)\.space\/output\//, (r) => {
     const url = r.request().url();
     const outpoint = url.split('/output/')[1];

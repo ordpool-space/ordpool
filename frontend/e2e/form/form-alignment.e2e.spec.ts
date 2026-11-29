@@ -140,7 +140,7 @@ async function expectLedgerOneLine(page: Page, width: number): Promise<void> {
         if (band) { band.top = Math.min(band.top, r.top); band.bottom = Math.max(band.bottom, r.bottom); } else { bands.push({ top: r.top, bottom: r.bottom }); }
       }
       const box = c.getBoundingClientRect();
-      return { full: row.classList.contains('mint-ledger-full'), text: (c.textContent ?? '').trim(), lines: bands.length, firstTop: bands.length ? (bands[0].top + bands[0].bottom) / 2 : 0, overflow: Math.max(...rects.map((r) => r.right)) > box.right + 0.5 || Math.min(...rects.map((r) => r.left)) < box.left - 0.5 };
+      return { fiat: c.classList.contains('mint-fiat'), right: Math.max(...rects.map((r) => r.right)), full: row.classList.contains('mint-ledger-full'), text: (c.textContent ?? '').trim(), lines: bands.length, firstTop: bands.length ? (bands[0].top + bands[0].bottom) / 2 : 0, overflow: Math.max(...rects.map((r) => r.right)) > box.right + 0.5 || Math.min(...rects.map((r) => r.left)) < box.left - 0.5 };
     });
   }));
   const bad: string[] = [];
@@ -149,9 +149,15 @@ async function expectLedgerOneLine(page: Page, width: number): Promise<void> {
     if (!label) { continue; }
     for (const c of cells) { if (c.overflow) { bad.push(`${c.text}: runs past its cell`); } }
     if (width >= 390 && label.lines > 1) { bad.push(`${label.text}: ${label.lines} lines`); }
+    const sat = values.find((v) => !v.fiat);
     for (const v of values) {
       if (v.lines > 1) { bad.push(`${v.text}: ${v.lines} lines`); }
-      if (!label.full && Math.abs(v.firstTop - label.firstTop) > 3) { bad.push(`${v.text}: not on the first line of ${label.text}`); }
+      // Below 576 px the fiat amount stands under the sat amount, same right
+      // edge (FORM-CONCEPT cb61a73); every other amount on the label's first line.
+      if (v.fiat && width < 576 && sat) {
+        if (v.firstTop <= sat.firstTop + 3) { bad.push(`${v.text}: not under ${sat.text}`); }
+        if (Math.abs(v.right - sat.right) > 0.5) { bad.push(`${v.text}: not right-aligned under ${sat.text}`); }
+      } else if (!label.full && Math.abs(v.firstTop - label.firstTop) > 3) { bad.push(`${v.text}: not on the first line of ${label.text}`); }
     }
   }
   expect(bad, 'ledger cells that wrap, overflow or leave their label\'s first line').toEqual([]);
@@ -489,6 +495,17 @@ for (const width of WIDTHS) {
           await expectNoSideScroll(page);
         });
       }
+
+      test(`${form.name}: a large change at a high rate fits the column`, async ({ page }) => {
+        await visit(page, form.path, { wallet: true, coins: 'large', rate: 'high' });
+        await form.prepare(page);
+        await openDetails(page, form.cost);
+        await expect(page.getByTestId('cost-price')).toContainText('(');
+        await expectLedgerInColumn(page);
+        await expectLedgerOneLine(page, width);
+        await expectLedgerTextEdge(page, 'large change, high rate');
+        await expectNoSideScroll(page);
+      });
 
       test(`${form.name}: the notice names a long rune name inside its box`, async ({ page }) => {
         await visit(page, form.path, { wallet: true, coins: 'rune-only' });
