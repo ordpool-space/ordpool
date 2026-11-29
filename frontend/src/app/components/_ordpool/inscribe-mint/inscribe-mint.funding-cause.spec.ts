@@ -13,7 +13,7 @@ import * as path from 'path';
 import { of } from 'rxjs';
 import * as btc from '@scure/btc-signer';
 
-import { catOutputFixture, cleanOutputFixture, ContentScanPort, InscribePreview, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatSats } from 'ordpool-sdk';
+import { catOutputFixture, cleanOutputFixture, ContentScanPort, InscribePreview, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatSats, LEDGER_LABELS } from 'ordpool-sdk';
 /** cat21.space's page for a sat and for a cat, where the SDK's card and notice link them. */
 const cat21SatUrl = (sat: number | string): string => `https://cat21.space/sat/${sat}`;
 const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${catNumber}`;
@@ -370,6 +370,20 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
   // wallet signs spends the coin, returns change to the payment address and
   // funds the reveal; whatever is neither change nor the inscription's postage
   // is the network fee of the two transactions together.
+  // SEAM (load-bearing): the Details rows are named by the SDK's LEDGER_LABELS;
+  // an inscribe shows its two transactions as Commit and Reveal.
+  describe('ledger labels', () => {
+    it('names every Details row with the SDK\'s LEDGER_LABELS', async () => {
+      await boot(separateAddressLeatherWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      await settle(() => fixture.detectChanges(), () => !component.repricing());
+      q('[data-testid="inscribe-cost-details"] summary')?.dispatchEvent(new Event('click'));
+      fixture.detectChanges();
+      const labels = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.mint-ledger > .mint-ledger-row:not(.mint-ledger-part) > span:first-child, .mint-ledger > .mint-ledger-full > span:first-child')).map((c) => textOf(c));
+      expect(labels).toEqual([LEDGER_LABELS.commit, LEDGER_LABELS.reveal, LEDGER_LABELS.newAsset('inscription'), LEDGER_LABELS.change, LEDGER_LABELS.paidFrom]);
+      expect(labels).toEqual(['Commit', 'Reveal', 'Your new inscription', 'Change back to you', 'Paid from']);
+    });
+  });
+
   describe('the card fee is the fee signed', () => {
     let leather: ReturnType<typeof installLeatherSigner>;
     afterEach(() => leather.uninstall());

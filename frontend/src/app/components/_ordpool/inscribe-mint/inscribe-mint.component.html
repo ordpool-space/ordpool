@@ -520,20 +520,20 @@
                  The reveal's parts sit indented under the reveal they make up. -->
             <div class="mint-ledger">
               <div class="mint-ledger-row">
-                <span>Commit</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.commitFeeSats) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, cost.commitFeeSats) }}</span><span class="mint-num mint-muted"><span class="mint-nw">{{ grouped(cost.commitVsize) }}&nbsp;vB</span></span>
+                <span>{{ ledger.commit }}</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.commitFeeSats) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, cost.commitFeeSats) }}</span><span class="mint-num mint-muted"><span class="mint-nw">{{ grouped(cost.commitVsize) }}&nbsp;vB</span></span>
               </div>
               <div class="mint-ledger-row">
-                <span>Reveal</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.revealFeeSats) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, cost.revealFeeSats) }}</span><span class="mint-num mint-muted"><span class="mint-nw">{{ grouped(cost.revealVsize) }}&nbsp;vB</span></span>
+                <span>{{ ledger.reveal }}</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.revealFeeSats) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, cost.revealFeeSats) }}</span><span class="mint-num mint-muted"><span class="mint-nw">{{ grouped(cost.revealVsize) }}&nbsp;vB</span></span>
               </div>
               <div class="mint-ledger-row mint-ledger-part" *ngFor="let row of costRows(cost)" data-testid="inscribe-cost-part" [attr.data-part]="row.label">
                 <span>{{ row.label }}</span><span class="mint-num"><span class="mint-nw">{{ sat(row.feeSats) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, row.feeSats) }}</span><span class="mint-num">{{ row.vbytes | number:'1.0-2' }} vB</span>
               </div>
               <div class="mint-ledger-row">
-                <span title="the sats your inscription lives on">Postage</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.postageSats) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, cost.postageSats) }}</span><span></span>
+                <span title="the sats your inscription lives on">{{ ledger.newAsset('inscription') }}</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.postageSats) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, cost.postageSats) }}</span><span></span>
               </div>
               <ng-container *ngIf="x.connectedWallet">
                 <div class="mint-ledger-row" data-testid="inscribe-change" *ngIf="cost.changeSats !== null; else noChange">
-                  <span title="comes back to your payment address">Change</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.changeSats) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, cost.changeSats) }}</span><span></span>
+                  <span>{{ ledger.change }}</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.changeSats) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, cost.changeSats) }}</span><span></span>
                 </div>
                 <ng-template #noChange>
                   <div class="mint-ledger-row" data-testid="inscribe-change">
@@ -543,7 +543,7 @@
               </ng-container>
               <!-- Last row: the coin this pays from, and "Change", the one way into the coin list. -->
               <div class="mint-ledger-full" data-testid="paid-from" *ngIf="x.connectedWallet && resolvedFundingCoin() as coin">
-                  <span>Paid from</span><span class="mint-ledger-wide"><span class="mint-id" data-testid="paid-from-outpoint" [title]="coin.txid + ':' + coin.vout">{{ shortId(coin.txid) }}:{{ coin.vout }}</span>&ngsp;<button type="button" class="mint-link" data-testid="coin-list-toggle" (click)="toggleCoinList()">Change</button></span>
+                  <span>{{ ledger.paidFrom }}</span><span class="mint-ledger-wide"><span class="mint-id" data-testid="paid-from-outpoint" [title]="coin.txid + ':' + coin.vout">{{ shortId(coin.txid) }}:{{ coin.vout }}</span>&ngsp;<button type="button" class="mint-link" data-testid="coin-list-toggle" (click)="toggleCoinList()">Change</button></span>
                 </div>
             </div>
 

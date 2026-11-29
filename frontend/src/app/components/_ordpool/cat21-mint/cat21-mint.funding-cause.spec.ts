@@ -14,7 +14,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { of } from 'rxjs';
 
-import { catOutputFixture, cleanOutputFixture, ContentScanPort, coinsUnavailableFailure, describeTxFailure, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatFiatAmount, formatSats } from 'ordpool-sdk';
+import { catOutputFixture, cleanOutputFixture, ContentScanPort, coinsUnavailableFailure, describeTxFailure, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatFiatAmount, formatSats, LEDGER_LABELS } from 'ordpool-sdk';
 /** cat21.space's page for a sat and for a cat, where the SDK's card and notice link them. */
 const cat21SatUrl = (sat: number | string): string => `https://cat21.space/sat/${sat}`;
 const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${catNumber}`;
@@ -390,6 +390,19 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       let outputs = 0n;
       for (let i = 0; i < minted.outputsLength; i++) { outputs += minted.getOutput(i).amount ?? 0n; }
       expect(Number(BigInt(coin.value) - outputs)).toBe(shownFee);
+    });
+  });
+
+  // SEAM (load-bearing): the Details rows are named by the SDK's LEDGER_LABELS,
+  // the same words cat21.space and cubes put on the same rows.
+  describe('ledger labels', () => {
+    it('names every Details row with the SDK\'s LEDGER_LABELS', async () => {
+      await boot(separateAddressWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      q('[data-testid="mint-cost-details"] summary')?.dispatchEvent(new Event('click'));
+      fixture.detectChanges();
+      const labels = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.mint-ledger > .mint-ledger-row > span:first-child, .mint-ledger > .mint-ledger-full > span:first-child')).map((c) => textOf(c));
+      expect(labels).toEqual([LEDGER_LABELS.networkFee, LEDGER_LABELS.newAsset('cat'), LEDGER_LABELS.change, LEDGER_LABELS.paidFrom]);
+      expect(labels).toEqual(['Network fee', 'Your new cat', 'Change back to you', 'Paid from']);
     });
   });
 

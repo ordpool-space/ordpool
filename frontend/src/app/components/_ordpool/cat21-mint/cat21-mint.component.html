@@ -61,17 +61,17 @@
               <!-- One grid for every row: label, sats, fiat, vB, the numbers right-aligned. -->
               <div class="mint-ledger">
                 <div class="mint-ledger-row" data-testid="mint-fee-row">
-                  <span>Network fee</span><span class="mint-num"><span class="mint-nw">{{ sat(toNumber(sim.finalTransactionFee)) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, toNumber(sim.finalTransactionFee)) }}</span><span class="mint-num mint-muted"><span class="mint-nw">{{ grouped(sim.vsize) }}&nbsp;vB</span></span>
+                  <span>{{ ledger.networkFee }}</span><span class="mint-num"><span class="mint-nw">{{ sat(toNumber(sim.finalTransactionFee)) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, toNumber(sim.finalTransactionFee)) }}</span><span class="mint-num mint-muted"><span class="mint-nw">{{ grouped(sim.vsize) }}&nbsp;vB</span></span>
                 </div>
                 <div class="mint-ledger-row">
-                  <span title="the sats your cat lives on">Postage</span><span class="mint-num"><span class="mint-nw">{{ sat(toNumber(sim.amountToRecipient)) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, toNumber(sim.amountToRecipient)) }}</span><span></span>
+                  <span title="the sats your cat lives on">{{ ledger.newAsset('cat') }}</span><span class="mint-num"><span class="mint-nw">{{ sat(toNumber(sim.amountToRecipient)) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, toNumber(sim.amountToRecipient)) }}</span><span></span>
                 </div>
                 <div class="mint-ledger-row">
-                  <span title="comes back to your payment address">Change</span><span class="mint-num"><span class="mint-nw">{{ sat(toNumber(sim.changeAmount)) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, toNumber(sim.changeAmount)) }}</span><span></span>
+                  <span>{{ ledger.change }}</span><span class="mint-num"><span class="mint-nw">{{ sat(toNumber(sim.changeAmount)) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, toNumber(sim.changeAmount)) }}</span><span></span>
                 </div>
                 <!-- Last row: the coin this pays from, and "Change", the one way into the coin list. -->
                 <div class="mint-ledger-full" data-testid="paid-from" *ngIf="resolvedFundingCoin() as coin">
-                  <span>Paid from</span><span class="mint-ledger-wide"><span class="mint-id" data-testid="paid-from-outpoint" [title]="coin.txid + ':' + coin.vout">{{ shortId(coin.txid) }}:{{ coin.vout }}</span>&ngsp;<button type="button" class="mint-link" data-testid="coin-list-toggle" (click)="toggleCoinList()">Change</button></span>
+                  <span>{{ ledger.paidFrom }}</span><span class="mint-ledger-wide"><span class="mint-id" data-testid="paid-from-outpoint" [title]="coin.txid + ':' + coin.vout">{{ shortId(coin.txid) }}:{{ coin.vout }}</span>&ngsp;<button type="button" class="mint-link" data-testid="coin-list-toggle" (click)="toggleCoinList()">Change</button></span>
                 </div>
               </div>
             </div>
