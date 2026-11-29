@@ -2,7 +2,11 @@ import OrdpoolIndexer from './ordpool-indexer';
 import OrdpoolMissingStats from './api/ordpool-missing-stats';
 import logger from './logger';
 
-jest.mock('./api/ordpool-missing-stats');
+// The indexer's one IO boundary: the stats backfill, which reads and writes MariaDB.
+jest.mock('./api/ordpool-missing-stats', () => ({ __esModule: true, default: { processMissingStats: jest.fn() } }));
+const mockConfig = { DATABASE: { ENABLED: true } };
+// A getter: jest.mock is hoisted above the const, so the flag is read when run() reads it.
+jest.mock('./config', () => ({ __esModule: true, default: { get DATABASE() { return mockConfig.DATABASE; } } }));
 jest.mock('./logger', () => ({
   info: jest.fn(),
   warn: jest.fn(),
@@ -15,6 +19,7 @@ describe('OrdpoolIndexer', () => {
 
   beforeEach(() => {
     jest.resetAllMocks();
+    mockConfig.DATABASE.ENABLED = true;
 
     // Reset internal properties
     OrdpoolIndexer['batchSize'] = 10;
@@ -30,6 +35,19 @@ describe('OrdpoolIndexer', () => {
     // Mock setTimeout behavior
     // no automatic runs, because it returns a timeoutId
     mockSetTimeout.mockReturnValue(1);
+  });
+
+  // A backend started with DATABASE_ENABLED=false (the SDK's regtest stack)
+  // has no MariaDB: the backfill must not run, or every round logs
+  // "Error during batch processing: connect ECONNREFUSED 127.0.0.1:3306".
+  it('does nothing without a database: no backfill, no error, no rescheduling', async () => {
+    mockConfig.DATABASE.ENABLED = false;
+
+    await OrdpoolIndexer.run();
+
+    expect(OrdpoolMissingStats.processMissingStats).not.toHaveBeenCalled();
+    expect(logger.err).not.toHaveBeenCalled();
+    expect(mockSetTimeout).not.toHaveBeenCalled();
   });
 
   it('processes tasks with initial batch size', async () => {

@@ -1,6 +1,7 @@
 import OrdpoolMissingStats from './api/ordpool-missing-stats';
 // OrdpoolMissingBlocks removed — mempool's $generateBlockDatabase() now indexes
 // from firstInscriptionHeight automatically (see blocks.ts HACK -- Ordpool).
+import config from './config';
 import logger from './logger';
 
 
@@ -53,6 +54,12 @@ class OrdpoolIndexer {
    * Runs the indexing process. Dynamically adjusts workload based on performance and handles exceptions.
    */
   public async run(): Promise<void> {
+    // The backfill reads and writes MariaDB: without a database (the SDK's
+    // regtest stack runs DATABASE_ENABLED=false) there is nothing to index.
+    if (!config.DATABASE.ENABLED) {
+      return;
+    }
+
     if (this.isRunning) {
       logger.debug('Indexer is already running. Skipping new invocation.', 'Ordpool');
       return;
