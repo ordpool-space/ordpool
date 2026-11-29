@@ -1,38 +1,209 @@
 // HQ FORM-CONCEPT.md: one column, at most about 640 px on a desktop, full width
 // on a phone. Colours are the form roles mapped to the mempool skin: surface
 // (--box-bg), muted text, amber for the notice, red only for a failed action.
+//
+// Spacing and type ("One family, one kit"): two gaps and three sizes, all on
+// Bootstrap's spacer and type scale, which is the mempool skin's. Sections sit
+// one large gap apart, the parts of a section one small gap apart; no other
+// margin appears in a form. The tokens are custom properties on the column so
+// the alignment check (e2e/form) reads the same values the layout uses.
 .mint-page {
-  padding-top: 24px;
-  padding-bottom: 32px;
+  padding-top: 1.5rem;
+  padding-bottom: 2rem;
 }
 
 .mint-column {
+  --mint-gap: 1.5rem;
+  --mint-gap-inner: 0.5rem;
+  --mint-size-title: 1.75rem;
+  --mint-size-body: 1rem;
+  --mint-size-small: 0.875rem;
+  --mint-indent: 1rem;
   max-width: 640px;
   margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--mint-gap);
+  font-size: var(--mint-size-body);
+}
+
+// A section: one block of the anatomy (title block, an input, the fee rate,
+// the cost block, the notice, the button). Its parts stack one small gap apart.
+.mint-form,
+.mint-section {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+
+.mint-form {
+  gap: var(--mint-gap);
+}
+
+.mint-section {
+  gap: var(--mint-gap-inner);
+
+  > * {
+    margin: 0;
+  }
+
+  // A section with nothing to say takes no space, so the gaps stay the token.
+  &:empty {
+    display: none;
+  }
 }
 
 .mint-title {
-  font-size: 1.75rem;
-  margin-bottom: 4px;
-}
-
-.mint-title-logo {
-  margin-top: -6px;
-  margin-right: 6px;
+  font-size: var(--mint-size-title);
+  margin: 0;
 }
 
 .mint-lede {
   color: var(--transparent-fg);
-  margin-bottom: 20px;
+  margin: 0;
 }
 
-.mint-fee {
+// The line under the form (the cat count): small, muted, centred.
+.mint-footnote {
+  font-size: var(--mint-size-small);
+  text-align: center;
+  margin: 0;
+}
+
+.mint-label {
+  font-size: var(--mint-size-body);
+  margin: 0;
+}
+
+// The sentence under a field: small and muted.
+.mint-hint {
+  font-size: var(--mint-size-small);
+  color: var(--transparent-fg);
+  margin: 0;
+}
+
+.mint-small {
+  font-size: var(--mint-size-small);
+}
+
+// Several fields of one group (traits, gallery, metadata rows), one small gap apart.
+.mint-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mint-gap-inner);
+}
+
+.mint-inline {
+  display: flex;
+  gap: var(--mint-gap-inner);
+  align-items: flex-start;
+}
+
+// A row with its text on the left and an action on the right.
+.mint-row-between {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--mint-gap-inner);
+}
+
+// A card in a list (a file of a batch, a rare-sat candidate): the coin card's surface.
+.mint-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mint-gap-inner);
+  padding: 0.75rem;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: var(--box-bg);
+
+  &.selected {
+    border-color: var(--primary);
+  }
+}
+
+// A disclosure inside a section or a card ("Options for this inscription").
+.mint-sub > :not(summary) {
+  margin-top: var(--mint-gap-inner);
+}
+
+// "Advanced": its fields one large gap apart, like the form's own sections.
+.mint-advanced > .mint-details-body {
+  gap: var(--mint-gap);
+}
+
+// The file field: a dashed drop target, the text centred inside it.
+.mint-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--mint-gap-inner);
+  padding: 1.5rem;
+  margin: 0;
+  text-align: center;
+}
+
+.mint-delegate-preview {
+  width: 100%;
+  height: 240px;
+  border: 1px solid #444;
+  border-radius: 4px;
+}
+
+// The mempool's recommended rates as one bar of four segments (No priority,
+// Low, Medium, High) on every width. Each segment is a button that fills the
+// fee field with exactly the rate it shows; the coloured strip above the rates
+// is one gradient running across all four.
+.mint-fee-bar {
   display: grid;
-  gap: 8px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px;
 }
 
-.mint-connect {
-  margin-top: 16px;
+.mint-fee-seg {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mint-gap-inner);
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+
+  &:hover .mint-fee-rate,
+  &:focus-visible .mint-fee-rate {
+    text-decoration: underline;
+  }
+}
+
+.mint-fee-strip {
+  display: block;
+  font-size: var(--mint-size-small);
+  color: #fff;
+  padding: 2px 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background-size: 400% 100%;
+}
+
+.mint-fee-seg:first-child .mint-fee-strip {
+  border-radius: 10px 0 0 10px;
+  opacity: 0.6;
+}
+
+.mint-fee-seg:last-child .mint-fee-strip {
+  border-radius: 0 10px 10px 0;
+}
+
+.mint-fee-rate {
+  font-size: var(--mint-size-body);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .mint-muted {
@@ -64,26 +235,70 @@
   overflow-wrap: anywhere;
 }
 
+// The cost line: the price on the left, the size muted on the right edge.
 .mint-cost {
-  margin-top: 20px;
-  font-size: 1.1rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--mint-gap-inner);
+  font-size: var(--mint-size-body);
+  margin: 0;
 }
 
+// "Details" and everything it opens: small, muted labels; one small gap apart.
 .mint-details {
-  margin-top: 4px;
+  margin: 0;
 
-  summary {
+  > summary {
+    font-size: var(--mint-size-small);
     color: var(--transparent-fg);
     text-decoration: underline;
     cursor: pointer;
   }
+
+}
+
+// What a disclosure opens. Its own box, because a browser lays the content of
+// <details> out in a slot of its own, where the disclosure's layout does not
+// reach: one small gap under the summary, its parts one small gap apart.
+.mint-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mint-gap-inner);
+  margin-top: var(--mint-gap-inner);
+
+  > * {
+    margin: 0;
+  }
+}
+
+// A ledger value that spans the number columns, ending on the right edge
+// ("Paid from": the coin, then "Change").
+.mint-ledger-wide {
+  grid-column: 2 / -1;
+  text-align: right;
+  white-space: nowrap;
+}
+
+// A text action inside a line ("Change", "Try again", "Why?"): the link colour,
+// no padding, on the line's baseline.
+.mint-link {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--link-color, var(--primary));
+  text-decoration: underline;
+  vertical-align: baseline;
+  cursor: pointer;
 }
 
 .mint-breakdown {
   display: grid;
   grid-template-columns: max-content 1fr;
-  gap: 2px 16px;
-  margin: 8px 0 0;
+  gap: 2px var(--mint-indent);
+  margin: 0;
 
   dt {
     font-weight: normal;
@@ -101,9 +316,9 @@
 .mint-ledger {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto auto;
-  column-gap: 12px;
+  column-gap: 0.75rem;
   row-gap: 2px;
-  margin: 8px 0 0;
+  margin: 0;
 }
 
 .mint-ledger-row {
@@ -115,12 +330,17 @@
 }
 
 .mint-ledger-part > span {
-  font-size: 0.85rem;
+  font-size: var(--mint-size-small);
   color: var(--transparent-fg);
 
   &:first-child {
-    padding-left: 16px;
+    padding-left: var(--mint-indent);
   }
+}
+
+// A number with its unit or word ("1 049 sat", "153 vB"): never broken apart.
+.mint-nw {
+  white-space: nowrap;
 }
 
 .mint-num {
@@ -132,15 +352,15 @@
 // Coin cards in the shape of the cat21-wallet picker.
 .mint-coins {
   display: grid;
-  gap: 8px;
-  margin-top: 16px;
+  gap: var(--mint-gap-inner);
+  margin: 0;
 }
 
 .mint-coin {
   display: grid;
   grid-template-columns: 20px 1fr auto;
-  gap: 2px 8px;
-  padding: 10px 12px;
+  gap: 2px var(--mint-gap-inner);
+  padding: 0.75rem;
   border-radius: 8px;
   background: var(--box-bg);
   border: 1px solid transparent;
@@ -157,16 +377,13 @@
 
   .mint-coin-tag {
     text-align: right;
-    font-size: 0.875rem;
+    font-size: var(--mint-size-small);
 
-    > span + span::before {
-      content: " · ";
-    }
   }
 
   .mint-coin-line {
     grid-column: 2 / 4;
-    font-size: 0.875rem;
+    font-size: var(--mint-size-small);
     overflow-wrap: anywhere;
   }
 
@@ -192,9 +409,9 @@
 // The one notice box: amber, directly above the button.
 .mint-notice {
   display: grid;
-  gap: 4px;
-  margin-top: 16px;
-  padding: 12px 14px;
+  gap: var(--mint-gap-inner);
+  margin: 0;
+  padding: 0.75rem;
   border-radius: 8px;
   background: rgba(255, 193, 7, 0.12);
   border: 1px solid rgba(255, 193, 7, 0.35);
@@ -214,6 +431,14 @@
   color: #ffd34d;
   text-decoration: underline;
   justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+}
+
+.mint-notice > * {
+  margin: 0;
 }
 
 .mint-why {
@@ -250,39 +475,112 @@
   background: var(--red);
 }
 
+// The line above the button: why it is disabled, a dropped pick, a failed
+// click. Empty, it takes no space.
 .mint-reason {
-  margin-top: 16px;
-  font-size: 0.95rem;
-}
+  display: flex;
+  flex-direction: column;
+  gap: var(--mint-gap-inner);
+  font-size: var(--mint-size-body);
 
-.mint-button {
-  display: block;
-  width: 100%;
-  margin-top: 8px;
-  padding: 12px 16px;
-  font-size: 1.1rem;
+  > * {
+    margin: 0;
+  }
 
-  @media (min-width: 576px) {
-    width: auto;
-    min-width: 280px;
-    margin-left: auto;
-    margin-right: auto;
+  &:empty {
+    display: none;
   }
 }
 
-.mint-button-logo {
-  margin-top: -4px;
-  margin-right: 6px;
+// The one primary button, full column width on every screen.
+.mint-button {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0.75rem 1rem;
+  font-size: var(--mint-size-body);
 }
 
 .mint-success {
-  margin-top: 16px;
-  padding: 16px;
+  margin: 0;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: var(--mint-gap-inner);
   border-radius: 8px;
   background: var(--box-bg);
+
+  > * {
+    margin: 0;
+  }
 }
 
 .mint-success-title {
   color: var(--green);
-  font-size: 1.1rem;
+  font-size: var(--mint-size-body);
+}
+
+// The connect dialog's rows (HQ FORM-CONCEPT.md, the connect dialog): logo,
+// name, button. One grid for the list, so every row has one height and every
+// button the width of the widest label, right-aligned on one line.
+.wallet-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+
+  p {
+    margin: 0;
+  }
+}
+
+.wallet-dialog-intro {
+  font-size: 1rem;
+}
+
+.wallet-dialog-muted {
+  font-size: 0.875rem;
+  color: var(--transparent-fg);
+}
+
+.wallet-also-supported {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.wallet-rows {
+  display: grid;
+  grid-template-columns: 25px minmax(0, 1fr) max-content;
+  grid-auto-rows: 2.25rem;
+  column-gap: 0.75rem;
+  row-gap: 0.5rem;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.wallet-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
+
+  .wallet-name {
+    min-width: 0;
+  }
+
+  .action {
+    width: 100%;
+    justify-self: end;
+  }
+}
+
+.wallet-row-muted {
+  .wallet-name {
+    color: var(--transparent-fg);
+  }
+
+  .wallet-logo {
+    opacity: 0.6;
+  }
 }

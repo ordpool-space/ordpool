@@ -14,7 +14,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { of } from 'rxjs';
 
-import { catOutputFixture, cleanOutputFixture, ContentScanPort, coinsUnavailableFailure, describeTxFailure, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo } from 'ordpool-sdk';
+import { catOutputFixture, cleanOutputFixture, ContentScanPort, coinsUnavailableFailure, describeTxFailure, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier } from 'ordpool-sdk';
 import { cat21CatUrl, cat21SatUrl } from '../funding-asset-list/funding-asset-list.component';
 
 import { fundingContentScan } from '@app/services/ordinals/sdk-tokens';
@@ -66,7 +66,7 @@ const onOneAddress = (text: string): string => text.replace(CHOOSE_LINE, `${ONE_
  * The cost line for a priced coin: the SDK's simulation in sats and vB. The
  * fiat half shows only with a live rate, and this harness has none.
  */
-const TOTAL_LINE = /^You pay [\d,]+ sat · [\d,]+ vB$/;
+const TOTAL_LINE = /^You pay [\d ]+ sat [\d ]+ vB$/;
 
 /** Covers the mint at the fixture's fee rate, and is at or below the auto-scan ceiling, so the row is scanned too. */
 const COVERING_SCANNED = 20_000;
@@ -175,7 +175,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
     it('does not mark the blocked coin as recommended, nor price it as the total', () => {
       expect(q('[data-testid="utxo-recommended"]')).toBeNull();
       expect(q('[data-testid="mint-total-cost"]')).toBeNull();
-      expect(textOf(q('[data-testid="utxo-row"][data-bucket="assets"] [data-testid="utxo-row-assets"]'))).toBe(`Inscription ${shortId(INSCRIPTION_ID)}`);
+      expect(textOf(q('[data-testid="utxo-row"][data-bucket="assets"] [data-testid="utxo-row-assets"]'))).toBe(`Inscription ${shortenIdentifier(INSCRIPTION_ID)}`);
     });
   });
 
@@ -232,7 +232,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       await boot(separateAddressWallet(), coin, 'ord-unavailable');
       expect(q('[data-testid="utxo-recommended"]')).toBeNull();
       expect(q('[data-testid="mint-total-cost"]')).toBeNull();
-      expect(textOf(q('[data-testid="utxo-row"][data-bucket="failed"]'))).toContain('Could not check what this coin carries');
+      expect(textOf(q('[data-testid="utxo-row"][data-bucket="failed"]'))).toContain('What it carries could not be checked.');
     });
 
     it('Retry scan re-decides once ord answers: the coin is clean, recommended, priced, and the CTA enables', async () => {
@@ -256,7 +256,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       expect(component.fundingCta().kind).toBe('ready');
       expect(textOf(q('[data-testid="utxo-recommended"]'))).toBe('Recommended');
       expect(q('[data-testid="utxo-recommended"]')?.getAttribute('title'))
-        .toBe("The safest, best-fit coin we'd pay with automatically. You can still pick another.");
+        .toBeNull(); // the badge is the SDK's word alone, no tooltip of the page's own
       expect(textOf(q('[data-testid="mint-total-cost"]'))).toMatch(TOTAL_LINE);
       expect(mintButton().disabled).toBe(false);
     });
@@ -455,7 +455,8 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       const sat = scan.ord.sat_ranges[0][0];
       const link = q('[data-testid="utxo-rare-sat-link"]');
       expect(link?.getAttribute('href')).toBe(cat21SatUrl(sat));
-      expect(textOf(link)).toBe(`sat ${sat.toLocaleString('en-US')}`);
+      expect(textOf(link)).toMatch(/^Rare sat · \w+ · block \d+$/);
+      expect(link?.getAttribute('title')).toContain(`sat ${sat}`);
       expect(link?.getAttribute('rel')).toBe('noopener');
     });
   });

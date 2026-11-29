@@ -7,20 +7,21 @@
   </div>
   <div class="modal-body">
 
-   <ng-container *ngIf="!xpubMode && (pickerGroups$ | async) as groups">
+   <ng-container *ngIf="!xpubMode && (pickerView$ | async) as view">
 
     <!-- Round 2 (wallet-ux-round2.md §7): before a person is connected we ask
          them to connect, nothing else. One neutral line; each row is logo,
          name, one enabled button. No capability list, no badge, no popover. -->
-    <p class="text-muted small mb-3">Connect a wallet to inscribe files and mint cats on Bitcoin.</p>
+    <div class="wallet-dialog">
+    <p class="wallet-dialog-intro">Connect a wallet to inscribe files and mint cats on Bitcoin.</p>
 
     <!-- Group 1: wallets usable on THIS device. Normal rows, one enabled action
          each. No heading, so the common phone case (every row an Install, no
          connected row) reads as one clean list instead of an orphan heading. -->
-    <ul class="list-unstyled" data-testid="wallet-picker-list">
-      <li *ngFor="let row of groups.usable" class="wallet-row" [attr.data-testid]="'wallet-row-' + row.wallet">
+    <ul class="wallet-rows" data-testid="wallet-picker-list">
+      <li *ngFor="let row of view.here" class="wallet-row" [attr.data-testid]="'wallet-row-' + row.wallet">
 
-        <img [src]="row.logo" width="25" height="25" class="wallet-logo">
+        <img [src]="row.logo" width="25" height="25" class="wallet-logo" alt="">
         <span class="wallet-name">{{ row.label }}</span>
 
         <!-- one enabled button per row; the action AND label come from the SDK's
@@ -52,11 +53,17 @@
          not affordance: plain names, NO button elements - a disabled button
          still sits in the a11y tree and tab order and reads as pressable, and
          the heading already carries "Desktop only" / "Mobile only". -->
-    <div *ngIf="groups.alsoSupported.length" class="wallet-also-supported mt-3" data-testid="wallet-picker-also-supported">
-      <p class="text-muted small mb-1">{{ groups.alsoSupportedHeading }}</p>
-      <p class="wallet-also-supported-names small text-muted mb-0"><ng-container
-        *ngFor="let row of groups.alsoSupported; let last = last"><span
-          [attr.data-testid]="'wallet-unreachable-' + row.wallet">{{ row.label }}</span>{{ last ? '' : ', ' }}</ng-container></p>
+    <div *ngIf="view.otherPlatform as other" class="wallet-also-supported" data-testid="wallet-picker-also-supported">
+      <p class="wallet-dialog-muted">{{ other.heading }}</p>
+      <ul class="wallet-rows">
+        <li *ngFor="let row of other.rows" class="wallet-row wallet-row-muted">
+          <img [src]="row.logo" width="25" height="25" class="wallet-logo" alt="">
+          <span class="wallet-name" [attr.data-testid]="'wallet-unreachable-' + row.wallet">{{ row.label }}</span>
+        </li>
+      </ul>
+    </div>
+
+    <p *ngIf="view.noWalletLine as line" class="wallet-dialog-muted" data-testid="wallet-none-detected">{{ line }}</p>
     </div>
 
     <ng-container *ngIf="showFakeWallet">
@@ -130,7 +137,7 @@
        <label class="label small text-muted" for="xpubPayment">Funding address (pays the mint)</label>
        <select id="xpubPayment" class="form-select form-select-sm" [(ngModel)]="xpubPaymentIndex">
          <option *ngFor="let s of scan.scanned; let i = index" [ngValue]="i">
-           #{{ s.address.index }} · {{ s.address.address | shortenString : 12 }} · {{ (s.probe.fundedSats || 0) | number }} sats{{ s.probe.hasCat ? ' · cat' : '' }}
+           #{{ s.address.index }}, {{ s.address.address | shortenString : 12 }}, {{ (s.probe.fundedSats || 0) | number }}&nbsp;sat{{ s.probe.hasCat ? ', cat' : '' }}
          </option>
        </select>
        <div class="small text-muted mt-1">
@@ -170,7 +177,7 @@
 
     <!-- HACK -- Ordpool: wrong-network indicator on the wallet button. The
          single-address custody note lives beside the Mint / Inscribe button,
-         not here — no marker at connect (wallet-ux-round3 §12.1). -->
+         not here, no marker at connect (wallet-ux-round3 §12.1). -->
     <button
       data-testid="connected-wallet-button"
       #myPopover="ngbPopover"

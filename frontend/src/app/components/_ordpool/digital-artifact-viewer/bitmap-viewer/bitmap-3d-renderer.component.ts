@@ -537,9 +537,9 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
     // ---- Input-scheme tracking ------------------------------------------
     // Strategy: start with touch UI VISIBLE only on devices that report a
     // coarse pointer or any touch points. Pure desktops (precision mouse,
-    // no touch screen) start hidden — no flash of joysticks the user has
+    // no touch screen) start hidden, no flash of joysticks the user has
     // to dismiss. Hybrid devices (iPad with Magic Keyboard, Android in
-    // desktop mode) start showing — they CAN touch, even if they also
+    // desktop mode) start showing, they CAN touch, even if they also
     // have a keyboard. From then on, setLastInput flips based on actual
     // input: first key press hides, first pointerdown(touch|pen) shows
     // again.
@@ -556,7 +556,7 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
     const setLastInput = (t: 'kbm' | 'touch') => {
       if (state !== 'pfp') return;
       setTouchClass(t === 'touch');
-      // Hybrid device that started kbm and then touched the screen — lazily
+      // Hybrid device that started kbm and then touched the screen, lazily
       // bring up nipplejs so the now-visible joystick zones actually work.
       if (t === 'touch') void initJoysticks();
     };
@@ -808,7 +808,7 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
       inputFwd = m.fwd;
       inputSide = m.side;
     };
-    // Scratch for the forward/side scaled adds — avoids a per-substep
+    // Scratch for the forward/side scaled adds, avoids a per-substep
     // .clone() that would otherwise be needed to keep frameForward/Side
     // unmodified across two substep adds in the same frame.
     const moveAddScratch = new THREE.Vector3();
@@ -911,7 +911,7 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
       // earlier and playerOnFloor hasn't been recomputed yet). The vy>0.1
       // check lets bunny-hop chains keep their horizontal momentum: on
       // the substep of a held-Space re-jump, playerOnFloor is still true
-      // from the landing collide, but the player is already rising — so
+      // from the landing collide, but the player is already rising, so
       // applying ground friction here would kill the chain.
       if (!playerOnFloor || playerVelocity.y > 0.1) {
         playerVelocity.y -= gravityForStep(playerVelocity.y, GRAVITY, FALL_GRAVITY_MULT) * dt;
@@ -936,7 +936,7 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
     let pfpFovTarget = FOV_PFP;
 
     // One PFP physics+visual frame. Extracted from the animate loop so the
-    // E2E debug hook can drive it deterministically — headless Chromium
+    // E2E debug hook can drive it deterministically, headless Chromium
     // throttles rAF to 1-5 Hz when there's no compositor, which makes any
     // wall-clock-bound test of the physics layer flaky. Tests call
     // window.__bitmap3d.tick(frames, dt) to advance the simulation
@@ -964,7 +964,7 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
       tryStepUp();
       // FOV ease on sprint (sketches/rapier KCC :191-195). rate=10 gives
       // ~100ms settle. Gate on actual horizontal motion above the run
-      // threshold — pressing Shift while stationary shouldn't widen the
+      // threshold, pressing Shift while stationary shouldn't widen the
       // FOV. SPEED_RUN_SQ is the same threshold derivePlayerState uses
       // for the 'running' player state, so the visual stays in sync
       // with the state machine.
@@ -1010,7 +1010,7 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
 
     // Compute the quaternion the camera would have if it were placed at
     // `pos`, with `up`, looking at `lookAt`. Camera state is mutated then
-    // restored — three.js has no pure quaternion-from-look-at helper.
+    // restored, three.js has no pure quaternion-from-look-at helper.
     // (THREE is a runtime namespace from dynamic import; type position
     // uses InstanceType<typeof X>.)
     type Vec3 = InstanceType<typeof THREE.Vector3>;
@@ -1205,7 +1205,7 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
                 // Tighten the near-plane for PFP. The iso default is
                 // cameraDistance / 100 (~0.5 unit) which is fine when
                 // orbiting far above the cubes but clips chunks out of
-                // any surface within ~0.5 of the eye — including the
+                // any surface within ~0.5 of the eye, including the
                 // top of the cube the player is standing on. 0.05 is
                 // small enough to keep all visible cube faces inside
                 // the frustum.
@@ -1266,7 +1266,7 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
           get jumpPulse() { return jumpPulse; },
           get touchOn() { return hostEl.classList.contains('touch-on'); },
           get pfpOn() { return hostEl.classList.contains('pfp-on'); },
-          // Deterministic substitute for rAF — runs the PFP frame body N
+          // Deterministic substitute for rAF, runs the PFP frame body N
           // times at a fixed dt (default 60Hz). Lets Playwright tests
           // advance simulation without depending on the throttled rAF.
           tick(frames: number = 1, dt: number = 1 / 60) {

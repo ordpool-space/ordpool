@@ -1,0 +1,79 @@
+import { Page } from '@playwright/test';
+import * as btc from '@scure/btc-signer';
+import { hex } from '@scure/base';
+import { secp256k1 } from '@noble/curves/secp256k1';
+import { cleanOutputFixture, inscribedOutputFixture } from 'ordpool-sdk';
+import { electrsConfirmedUtxoFixture } from 'ordpool-sdk/testing';
+import type { Recommendedfees } from '../../src/app/interfaces/websocket.interface';
+
+/**
+ * The page's outside world for the form checks, answered in the browser: the
+ * mempool websocket (fee rates, fiat rate), the coin list of the connected
+ * wallet (electrs `/address/<a>/utxo`) and the asset scan of each coin (ord
+ * and cat21-ord `/output/<outpoint>`). The coin and scan answers are the SDK's
+ * captured fixtures (`electrs-utxo.fixtures`, `utxo-content.fixtures`); the
+ * websocket frame carries the `fees` and `conversions` fields the page's
+ * WebsocketService reads, typed by the app's own `Recommendedfees`. No request
+ * leaves the machine: the dev server has no proxy and the browser is offline.
+ *
+ * A wallet is "connected" the way a returning visitor's is, by the
+ * `LAST_CONNECTED_WALLET` entry the WalletService restores on load, and a
+ * Leather provider object is present so the connect dialog detects Leather.
+ * Nothing here signs: the checks never click the primary button.
+ */
+
+const INSCRIPTION_ID = '6fb976ab49dcec017f1e201e84395983204ae1a7c2abf7ced0a85d692e442799i0';
+
+const key = (b: number): Uint8Array => secp256k1.getPublicKey(new Uint8Array(32).fill(b), true);
+const payPub = key(0x11);
+const ordPub = key(0x22);
+
+export const LEATHER = {
+  type: 'leather',
+  paymentAddress: btc.p2wpkh(payPub).address,
+  paymentPublicKey: hex.encode(payPub),
+  ordinalsAddress: btc.p2tr(ordPub.slice(1)).address,
+  ordinalsPublicKey: hex.encode(ordPub),
+  signingSupported: true,
+};
+
+const FEES: Recommendedfees = { fastestFee: 6, halfHourFee: 4, hourFee: 3, economyFee: 2, minimumFee: 1 };
+const CONVERSIONS = { time: 1764399600, USD: 90_000, EUR: 78_000 };
+
+const CLEAN = electrsConfirmedUtxoFixture({ txid: 'c1ea'.repeat(16), vout: 0, value: 40_000 });
+const INSCRIBED = electrsConfirmedUtxoFixture({ txid: 'a55e'.repeat(16), vout: 0, value: 20_000 });
+
+export interface Visit {
+  /** A connected Leather wallet, or none. */
+  wallet: boolean;
+  /** `clean`: one plain coin; `both`: an inscribed coin and a plain one. */
+  coins?: 'clean' | 'both';
+}
+
+export async function visit(page: Page, path: string, { wallet, coins = 'clean' }: Visit): Promise<void> {
+  if (wallet) {
+    await page.addInitScript((w) => { localStorage.setItem('LAST_CONNECTED_WALLET', w); }, JSON.stringify(LEATHER));
+  }
+  await page.addInitScript(() => {
+    (window as unknown as { LeatherProvider: object }).LeatherProvider = { request: async () => { throw new Error('the form checks never sign'); } };
+  });
+  await page.routeWebSocket('**/api/v1/ws', (ws) => {
+    ws.onMessage(() => undefined);
+    ws.send(JSON.stringify({ fees: FEES, conversions: CONVERSIONS }));
+  });
+  const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  await page.route(/\/api\/address\/[^/]+\/utxo$/, (r) => r.fulfill(json(coins === 'both' ? [INSCRIBED, CLEAN] : [CLEAN])));
+  await page.route(/^https:\/\/ord\.(ordpool|cat21)\.space\/output\//, (r) => {
+    const url = r.request().url();
+    const fx = url.split('/output/')[1].startsWith('a55e') ? inscribedOutputFixture(INSCRIPTION_ID) : cleanOutputFixture();
+    return r.fulfill(json(url.includes('ord.cat21.space') ? fx.cat21Ord : fx.ord));
+  });
+  await page.goto(path, { waitUntil: 'domcontentloaded' });
+}
+
+/** A small text file for the single and batch inscribe forms. */
+export function textFile(name: string): { name: string; mimeType: string; buffer: Buffer } {
+  return { name, mimeType: 'text/plain', buffer: Buffer.from(`ordpool form check ${name}`) };
+}
+
+export const DELEGATE_TARGET = INSCRIPTION_ID;

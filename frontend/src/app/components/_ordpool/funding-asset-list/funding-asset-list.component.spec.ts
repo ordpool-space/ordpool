@@ -74,7 +74,7 @@ describe('FundingAssetListComponent', () => {
     expect(links(cats)).toEqual([
       { text: 'view on cat21.space', href: `https://cat21.space/sat/${CAT_SAT}`, target: '_blank', rel: 'noopener' },
     ]);
-    expect((cats?.textContent ?? '').replace(/\s+/g, ' ').trim()).toBe('CAT-21 cat: 1 · view on cat21.space');
+    expect((cats?.textContent ?? '').replace(/\s+/g, ' ').trim()).toBe('CAT-21 cat: 1, view on cat21.space');
   });
 
   it('without cat numbers and without a reported sat names the count alone, linking nothing', () => {
@@ -112,16 +112,16 @@ describe('FundingAssetListComponent', () => {
     expect(links(cats)).toEqual([
       { text: 'view on cat21.space', href: `https://cat21.space/sat/${CAT_SAT}`, target: '_blank', rel: 'noopener' },
     ]);
-    expect((cats?.textContent ?? '').replace(/\s+/g, ' ').trim()).toBe('CAT-21 cats: 2 · view on cat21.space');
+    expect((cats?.textContent ?? '').replace(/\s+/g, ' ').trim()).toBe('CAT-21 cats: 2, view on cat21.space');
   });
 
   it('names a rare sat by its sat number, linked to its cat21.space sat page, with rarity and block', () => {
     const root = render({ inscriptionIds: [], runeNames: [], catIds: [], cats: [], catSat: null, rareSat: { sat: '1050000000000000', block: 210000, rarity: 'uncommon' } });
     const rare = item(root, 'funding-asset-rare-sat');
     expect(links(rare)).toEqual([
-      { text: 'sat 1050000000000000', href: 'https://cat21.space/sat/1050000000000000', target: '_blank', rel: 'noopener' },
+      { text: 'sat\u00A01050000000000000', href: 'https://cat21.space/sat/1050000000000000', target: '_blank', rel: 'noopener' },
     ]);
-    expect((rare?.textContent ?? '').replace(/\s+/g, ' ').trim()).toBe('Rare sat: uncommon · sat 1050000000000000 · block 210000');
+    expect((rare?.textContent ?? '').replace(/\s+/g, ' ').trim()).toBe('Rare sat: uncommon, sat 1050000000000000, block 210000');
   });
 
   it('renders only the kinds the coin carries', () => {

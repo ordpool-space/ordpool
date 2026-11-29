@@ -7,6 +7,7 @@ import { LOOPBACK_HOSTS, netLogArgs, offlineLaunchArgs } from 'ordpool-sdk/e2e';
  * - Specs are split per project by directory:
  *     e2e/bitmap/desktop  -> only the chromium project runs these
  *     e2e/bitmap/mobile   -> only the mobile (Pixel 7) project
+ *     e2e/form            -> only the form project (the spend forms' alignment)
  *   Files dropped in subfolders are picked up automatically.
  * - Port 4242, not 4200: ordpool's normal dev server and other Angular
  *   dev sessions on this machine collide on 4200. Playwright owns a
@@ -93,6 +94,16 @@ export default defineConfig({
       use: {
         ...devices['Desktop Chrome'],
         launchOptions: { args: launchArgs('desktop') },
+      },
+    },
+    {
+      // The spend forms' alignment (HQ FORM-CONCEPT.md): /cat21-mint and
+      // /inscribe at 1280 and 390, each test sets its own viewport.
+      name: 'form',
+      testDir: './e2e/form',
+      use: {
+        ...devices['Desktop Chrome'],
+        launchOptions: { args: launchArgs('form') },
       },
     },
     {

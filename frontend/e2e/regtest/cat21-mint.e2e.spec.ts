@@ -377,11 +377,9 @@ test('cat21 mint round-trip on regtest via the Angular /cat21-mint page + Xverse
   // already-connected test 1 avoids that whole class of flake.
   const tiles = page.getByTestId('fee-tile');
   await expect(tiles).toHaveCount(4);
-  // Order on screen: 0=economy, 1=hour, 2=halfHour, 3=fastest.
-  // The economy `<a>` ships with its click handler commented out by
-  // design (current screenshot shows the comment block above it), so
-  // we only click the three working tiers (1..3) and assert the input
-  // updates each time.
+  // Order on screen: 0=economy, 1=hour, 2=halfHour, 3=fastest. Every
+  // segment fills the field; economy and hour share the rate 1 here, so the
+  // three that differ prove the field follows the clicked segment.
   await tiles.nth(3).click(); // fastest -> 5 sat/vB
   await expect(feeRateInput).toHaveValue('5');
   await tiles.nth(2).click(); // halfHour -> 3 sat/vB

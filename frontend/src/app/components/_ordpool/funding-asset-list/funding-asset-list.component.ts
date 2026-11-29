@@ -72,10 +72,10 @@ export function numberedCats(content: { catIds: readonly string[]; cats?: readon
       <li *ngIf="assets().catIds.length" data-testid="funding-asset-cats">
         CAT-21 cat{{ assets().catIds.length === 1 ? '' : 's' }}:
         <ng-container *ngIf="numbered() as cats; else catCount"><ng-container *ngFor="let cat of cats; let last = last"><a [href]="catUrl(cat.number)" target="_blank" rel="noopener">Cat #{{ cat.number }}</a><ng-container *ngIf="!last">, </ng-container></ng-container></ng-container>
-        <ng-template #catCount>{{ assets().catIds.length }}<ng-container *ngIf="catSatUrl() as url"> · <a [href]="url" target="_blank" rel="noopener" data-testid="funding-asset-cat-sat-link">view on cat21.space</a></ng-container></ng-template>
+        <ng-template #catCount>{{ assets().catIds.length }}<ng-container *ngIf="catSatUrl() as url">, <a [href]="url" target="_blank" rel="noopener" data-testid="funding-asset-cat-sat-link">view on cat21.space</a></ng-container></ng-template>
       </li>
       <li *ngIf="assets().rareSat as rareSat" data-testid="funding-asset-rare-sat">
-        Rare sat: {{ rareSat.rarity }} · <a [href]="satUrl(rareSat.sat)" target="_blank" rel="noopener">sat {{ rareSat.sat }}</a> · block {{ rareSat.block }}
+        Rare sat: {{ rareSat.rarity }}, <a [href]="satUrl(rareSat.sat)" target="_blank" rel="noopener">sat&nbsp;{{ rareSat.sat }}</a>, block&nbsp;{{ rareSat.block }}
       </li>
     </ul>
   `,

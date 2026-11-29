@@ -31,6 +31,8 @@ jest.mock('ordpool-sdk', () => {
   return {
     ...core,
     AUTO_SCAN_MAX_VALUE_SAT: scannerModule.AUTO_SCAN_MAX_VALUE_SAT,
+    // The scan content as a card's assets, from the same module.
+    toAssetDetail: scannerModule.toAssetDetail,
     Cat21Service: class Cat21Service {},
     UtxoContentScanner: class UtxoContentScanner {},
     WalletService: class WalletService {},
@@ -54,7 +56,7 @@ import { secp256k1 } from '@noble/curves/secp256k1';
 import { hex } from '@scure/base';
 import * as btc from '@scure/btc-signer';
 import {
-  Cat21Service, InscribeRevealPendingError, UtxoContentScanner, WalletService, assessCompression, revealWeightVerdict, encodeCborDeterministic, simulateInscribeFees, singleAddressCaveat, validateInscribeOperation,
+  Cat21Service, InscribeRevealPendingError, UtxoContentScanner, WalletService, assessCompression, revealWeightVerdict, encodeCborDeterministic, simulateInscribeFees, singleAddressCaveat, validateInscribeOperation, formatSats,
   type CompressionAssessment, type InscribeBroadcastTransport, type InscribeMintOrchestrator, type InscribeSnapshot, type SimulateInscribeFeesResult, type TxnOutput, type UtxoClassification, type WalletInfo,
 } from 'ordpool-sdk';
 import { bitcoinNetwork, cat21Config } from '@app/services/ordinals/sdk-tokens';
@@ -374,10 +376,6 @@ describe('InscribeMintComponent', () => {
     expect(last.contentEncoding).toBe(assessment?.bestEncoding);
   });
 
-  // Compression lowers the size the cost line shows to what the SDK's
-  // simulator prices for the compressed body (HQ FORM-CONCEPT.md, the cost
-  // line). Before a wallet connects the line is the real simulateInscribeFees
-  // on the body that would be inscribed; only the codec is stubbed above.
   // A reveal too heavy to relay says so before the click: the SDK's verdict
   // (revealWeight.tooHeavy) with its userMessage, as one line above the button.
   it('a too-heavy reveal shows the SDK sentence above the button, before any click', async () => {
@@ -395,26 +393,31 @@ describe('InscribeMintComponent', () => {
     expect((fixture.nativeElement as HTMLElement).querySelector('[data-testid="inscribe-weight-message"]')).toBeNull();
   });
 
-  it('compression lowers the shown size to what the simulator prices for the compressed body', async () => {
+  it('compression lowers the shown size to what the SDK prices for the compressed body', async () => {
+    utxos = [coin('a', 100_000)];
+    walletSubject.next(wallet());
+    fixture.detectChanges();
+    await settle();
+    component.setFeeRate(2);
     gzipAssessmentOnce();
     await (component as any).handleFile(textFile());
-    const n = (v: number): string => v.toLocaleString('en-US');
-    const shown = (): string => ((fixture.nativeElement as HTMLElement).querySelector('[data-testid="inscribe-cost-estimate"]')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+    const n = (v: number): string => formatSats(v);
+    const shown = (): string => ((fixture.nativeElement as HTMLElement).querySelector('[data-testid="inscribe-total-cost"]')?.textContent ?? '').replace(/\s+/g, ' ').trim();
 
     component.toggleCompression(false);
-    fixture.detectChanges();
-    const plain = component.costView(false);
+    await settle();
+    await priced();
+    const plain = component.costView(true);
     expect(plain).not.toBeNull();
-    expect(plain!.vsize).toBe(simulateSpy.mock.results[simulateSpy.mock.results.length - 1].value.combinedVsize);
-    expect(shown()).toBe(`You pay ${n(plain!.totalSats)} sat · ${n(plain!.vsize)} vB`);
+    expect(shown()).toBe(`You pay ${n(plain!.totalSats)} sat ${n(plain!.vsize)} vB`);
 
     component.toggleCompression(true);
-    fixture.detectChanges();
-    const compressed = component.costView(false);
-    expect(compressed!.vsize).toBe(simulateSpy.mock.results[simulateSpy.mock.results.length - 1].value.combinedVsize);
+    await settle();
+    await priced();
+    const compressed = component.costView(true);
     expect(compressed!.vsize).toBeLessThan(plain!.vsize);
     expect(compressed!.totalSats).toBeLessThan(plain!.totalSats);
-    expect(shown()).toBe(`You pay ${n(compressed!.totalSats)} sat · ${n(compressed!.vsize)} vB`);
+    expect(shown()).toBe(`You pay ${n(compressed!.totalSats)} sat ${n(compressed!.vsize)} vB`);
   });
 
   it('not-worthIt (already compressed) → toggle off, raw body, no content_encoding', async () => {

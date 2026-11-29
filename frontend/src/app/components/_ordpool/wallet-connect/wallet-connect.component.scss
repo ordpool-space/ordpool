@@ -36,15 +36,13 @@
   gap: 0.4rem;
   color: #fff;
 
-  // On narrow phones the navbar cannot fit the brand, a labelled Connect button
-  // and the burger on one row, so the labelled button overflowed the bar by ~21px.
-  // Below 480px the button goes icon-only: the wallet icon still names it and the
-  // aria-label carries the full "Connect a wallet", so the connect affordance stays
-  // visible on mobile (never hidden in the burger) without overflowing the bar.
+  // Icon and "Connect" on every width (the family's header button). On a
+  // narrow phone the header row holds the brand, this button and the burger,
+  // so the button sheds horizontal padding to keep the row inside 390 px.
   @media (max-width: 480px) {
-    .connect-label {
-      display: none;
-    }
+    gap: 0.3rem;
+    padding-left: 0.5rem;
+    padding-right: 0.5rem;
   }
 
   fa-icon {
@@ -85,33 +83,6 @@
     font-family: monospace;
     font-size: 0.8rem;
     word-break: break-all;
-  }
-}
-
-// Wallet picker rows: [logo] name (i) ......... [action]
-.wallet-row {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.4rem 0;
-
-  .wallet-logo {
-    flex-shrink: 0;
-  }
-
-  .wallet-name {
-    flex-grow: 1;
-    min-width: 0;
-  }
-
-  .wallet-sublabel {
-    font-size: 0.7em;
-    opacity: 0.75;
-  }
-
-  .action {
-    flex-shrink: 0;
-    min-width: 96px;
   }
 }
 

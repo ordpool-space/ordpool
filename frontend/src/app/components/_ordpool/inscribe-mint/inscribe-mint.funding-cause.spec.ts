@@ -12,7 +12,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { of } from 'rxjs';
 
-import { catOutputFixture, cleanOutputFixture, ContentScanPort, InscribePreview, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo } from 'ordpool-sdk';
+import { catOutputFixture, cleanOutputFixture, ContentScanPort, InscribePreview, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatSats } from 'ordpool-sdk';
 import { cat21CatUrl, cat21SatUrl } from '../funding-asset-list/funding-asset-list.component';
 
 import { fundingContentScan } from '@app/services/ordinals/sdk-tokens';
@@ -147,9 +147,9 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
   // The cost line and Details show the SDK's numbers and follow every change
   // (HQ FORM-CONCEPT.md, the cost line): nothing on the page estimates.
   describe('the cost line follows the content', () => {
-    const n = (v: number): string => v.toLocaleString('en-US');
+    const n = (v: number): string => formatSats(v);
     const line = (): string => textOf(q('[data-testid="inscribe-total-cost"]'));
-    const shownFor = (p: InscribePreview): string => `You pay ${n(p.totalSpentSats)} sat · ${n(p.commitVsize + p.revealVsize)} vB`;
+    const shownFor = (p: InscribePreview): string => `You pay ${n(p.totalSpentSats)} sat ${n(p.commitVsize + p.revealVsize)} vB`;
     const preview = (): InscribePreview => {
       const p = component.activePreview();
       if (!p) { throw new Error('no preview for the funding coin'); }
@@ -248,7 +248,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
 
     it('does not mark the blocked coin as recommended', () => {
       expect(q('[data-testid="utxo-recommended"]')).toBeNull();
-      expect(textOf(q('[data-testid="utxo-row"][data-bucket="assets"] [data-testid="utxo-row-assets"]'))).toBe(`Inscription ${shortId(INSCRIPTION_ID)}`);
+      expect(textOf(q('[data-testid="utxo-row"][data-bucket="assets"] [data-testid="utxo-row-assets"]'))).toBe(`Inscription ${shortenIdentifier(INSCRIPTION_ID)}`);
     });
   });
 
@@ -303,7 +303,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       const coin = electrsUtxo('d', COVERING_SCANNED);
       await boot(separateAddressWallet(), coin, 'ord-unavailable');
       expect(q('[data-testid="utxo-recommended"]')).toBeNull();
-      expect(textOf(q('[data-testid="utxo-row"][data-bucket="failed"]'))).toContain('Could not check what this coin carries');
+      expect(textOf(q('[data-testid="utxo-row"][data-bucket="failed"]'))).toContain('What it carries could not be checked.');
     });
 
     it('Retry scan re-decides once ord answers: the coin is clean, recommended, and the CTA enables', async () => {
@@ -326,7 +326,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       expect(component.fundingCta().kind).toBe('ready');
       expect(textOf(q('[data-testid="utxo-recommended"]'))).toBe('Recommended');
       expect(q('[data-testid="utxo-recommended"]')?.getAttribute('title'))
-        .toBe("The safest, best-fit coin we'd pay with automatically. You can still pick another.");
+        .toBeNull(); // the badge is the SDK's word alone, no tooltip of the page's own
       expect(inscribeButton().disabled).toBe(false);
     });
 
@@ -435,7 +435,8 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       const sat = scan.ord.sat_ranges[0][0];
       const link = q('[data-testid="utxo-rare-sat-link"]');
       expect(link?.getAttribute('href')).toBe(cat21SatUrl(sat));
-      expect(textOf(link)).toBe(`sat ${sat.toLocaleString('en-US')}`);
+      expect(textOf(link)).toMatch(/^Rare sat · \w+ · block \d+$/);
+      expect(link?.getAttribute('title')).toContain(`sat ${sat}`);
       expect(link?.getAttribute('rel')).toBe('noopener');
     });
   });

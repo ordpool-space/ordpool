@@ -1,7 +1,7 @@
 /**
  * Quadtree slot allocator for the inscription image atlas.
  *
- * Pure, DOM-free, WebGL-free — easy to unit-test in isolation. Used only by
+ * Pure, DOM-free, WebGL-free, easy to unit-test in isolation. Used only by
  * `OrdpoolInscriptionAtlas`.
  *
  * # Layout
@@ -25,7 +25,7 @@
  *
  * `expand(root)` doubles the atlas in both dimensions by wrapping the
  * existing root as the top-left child of a fresh, larger root. Every
- * existing leaf keeps its `(x, y, size)` — they're still valid pixel
+ * existing leaf keeps its `(x, y, size)`, they're still valid pixel
  * coordinates in the new canvas after a `drawImage(oldCanvas, 0, 0)` blit.
  * The other three quadrants of the new root are empty leaves available for
  * fresh allocations.
@@ -47,9 +47,9 @@
  * has been "budded" into four equal quadrants. The mutually-exclusive states
  * are:
  *
- *  - **empty leaf** — `!budded && !filled && !full`. Available for allocation.
- *  - **filled leaf** — `!budded && filled && full`. Holds one allocation.
- *  - **internal** — `budded && !filled`. Has 4 children; `full` reflects whether
+ *  - **empty leaf**, `!budded && !filled && !full`. Available for allocation.
+ *  - **filled leaf**, `!budded && filled && full`. Holds one allocation.
+ *  - **internal**, `budded && !filled`. Has 4 children; `full` reflects whether
  *    every leaf in this subtree is filled.
  */
 export interface QuadNode {
@@ -94,7 +94,7 @@ export function createRoot(size: number): QuadNode {
  *
  * `requestSize` must be a power of two ≤ `node.size`. Allocation is depth-
  * first into the lowest-index quadrant that still has capacity, so allocations
- * cluster in the top-left of the atlas — this is intentional, it leaves
+ * cluster in the top-left of the atlas, this is intentional, it leaves
  * larger contiguous free space for big slots that may arrive later.
  */
 export function insert(node: QuadNode, requestSize: number): QuadNode | null {
@@ -181,7 +181,7 @@ export function expand(root: QuadNode): QuadNode {
     children: null,
     parent: null,
   };
-  // Old root keeps its (x=0, y=0, size=oldSize) — that's exactly the top-left
+  // Old root keeps its (x=0, y=0, size=oldSize), that's exactly the top-left
   // quadrant of the new root. Just re-parent it; preserving its budded /
   // filled / children state preserves every existing allocation.
   root.parent = newRoot;

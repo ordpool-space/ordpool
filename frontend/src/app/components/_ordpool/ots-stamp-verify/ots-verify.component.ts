@@ -174,7 +174,7 @@ export class OtsVerifyComponent {
 
       if (cat.ots.length === 0 && cat.data.length === 1) {
         if (this.lastReceipt) {
-          // Receipt already verified — second drop is the match step.
+          // Receipt already verified, second drop is the match step.
           await this.runFileMatch(cat.data[0]);
           return;
         }

@@ -23,7 +23,7 @@ import * as btc from '@scure/btc-signer';
 import { hex } from '@scure/base';
 import {
   Cat21ApiService, Cat21Service, catInscriptionFixture, KnownOrdinalWalletType, LAST_CONNECTED_WALLET, Network,
-  OutputFixture, TxnOutput, UtxoContentScanner, WalletInfo, WalletService,
+  OutputFixture, shortenIdentifier, TxnOutput, UtxoContentScanner, WalletInfo, WalletService,
 } from 'ordpool-sdk';
 import { electrsConfirmedUtxoFixture } from 'ordpool-sdk/testing';
 
@@ -150,6 +150,18 @@ export function namedOutpoint(el: Element | null): string {
   const title = el?.getAttribute('title') ?? '';
   const [txid, vout] = title.split(':');
   expect(textOf(el)).toBe(shortOutpointOf({ txid, vout: Number(vout) }));
+  return title;
+}
+
+/**
+ * The full outpoint a coin card's meta line names (its `title`), after
+ * checking the line ends with that outpoint shortened the SDK's way
+ * (`shortenIdentifier`): "Fee 306 sat · bbbbbbbb…bbbbbbbb:0".
+ */
+export function cardOutpoint(el: Element | null): string {
+  const title = el?.getAttribute('title') ?? '';
+  const [txid, vout] = title.split(':');
+  expect(textOf(el).endsWith(`${shortenIdentifier(txid)}:${vout}`)).toBe(true);
   return title;
 }
 

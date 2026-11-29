@@ -4,20 +4,18 @@ import { AbstractControl, FormControl, FormGroup, Validators } from '@angular/fo
 import { BehaviorSubject, combineLatest, debounceTime, filter, firstValueFrom, interval, map, shareReplay, Subject, take, tap } from 'rxjs';
 
 import { detectMimeType } from 'ordpool-parser';
-import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, revealWeightVerdict, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, ORD_TAGS, OrdEnvelopeField, SMALL_UTXO_WARNING_THRESHOLD_SAT, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContent, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, encodeInscriptionId, encodeInscriptionProperties, esploraInscribeTransport, findRareSatsInOutputs, getDummyKeypair, getMinimumUtxoSize, addressVerificationChunks, CandidateFeeRow, CandidateFeeState, classifyCandidateFee, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, prepareInscribeFundingInput, runeNamesFromContent, SatPickerRow, simulateInscribeFees, singleAddressCaveat, toScureNetwork, usesSingleAddress, validateInscribeOperation } from 'ordpool-sdk';
+import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, revealWeightVerdict, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, ORD_TAGS, OrdEnvelopeField, SMALL_UTXO_WARNING_THRESHOLD_SAT, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContent, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, encodeInscriptionId, encodeInscriptionProperties, esploraInscribeTransport, findRareSatsInOutputs, getDummyKeypair, getMinimumUtxoSize, addressVerificationChunks, CandidateFeeRow, CandidateFeeState, classifyCandidateFee, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, prepareInscribeFundingInput, runeNamesFromContent, SatPickerRow, simulateInscribeFees, singleAddressCaveat, toScureNetwork, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, COIN_LIST_TITLE, CoinCardView, formatSatAmount, formatSats, shortenIdentifier } from 'ordpool-sdk';
 import { shownFeeRate } from '../shown-fee-rate';
-import { ASSET_LEAVE_SENTENCE, CoinListState, splitCaveat, spends } from '../calm-form';
+import { ASSET_LEAVE_SENTENCE, CoinListState, coinCardOf, coinLineTestId, splitCaveat } from '../calm-form';
 import { FiatRate, fiatRate$, satsToFiat } from '../fiat-available';
 import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 
 import { environment } from '../../../../environments/environment';
-import { cat21CatUrl, cat21SatUrl, numberedCats } from '../funding-asset-list/funding-asset-list.component';
 
 import { StateService } from '../../../services/state.service';
 import { SeoService } from '../../../services/seo.service';
 import { PsbtExportPromptService } from '../psbt-export-prompt/psbt-export-prompt.service';
-import { runeLabel } from '../rune-label.helper';
 import { RuneEtchingResolverService } from '../rune-etching-resolver.service';
 
 /** One funding UTXO joined with its content-scan bucket. */
@@ -288,7 +286,7 @@ export class InscribeMintComponent implements OnInit {
   }
 
   /**
-   * The sub-dust sats folded into the fee, for the over-pay note — only when
+   * The sub-dust sats folded into the fee, for the over-pay note, only when
    * this coin DEFINITELY over-pays (`overpay`), never collapsing an unknown fold
    * into a false "no over-pay". Only the commit folds; the reveal's fee is
    * reserved in the commit output.
@@ -364,7 +362,7 @@ export class InscribeMintComponent implements OnInit {
         value: r.paymentOutput.value,
       })));
 
-      // Kick off rune-etching resolution here — on a scan/simulation change,
+      // Kick off rune-etching resolution here, on a scan/simulation change,
       // not from the template. Doing it in the render getter re-fires the
       // lookup every change-detection pass for a rune that resolves to null
       // (a reserved rune's all-zero etching, e.g. UNCOMMON•GOODS, which never
@@ -416,11 +414,6 @@ export class InscribeMintComponent implements OnInit {
     return picked === null ? undefined : this.shownRows.find((r) => outpointKey(r.paymentOutput) === picked);
   }
 
-  /** Whether `row` is the coin the user picked and the SDK still spends. */
-  isPickedRow(row: ViableInscribeSimulation): boolean {
-    return this.pickedOutpoint() === outpointKey(row.paymentOutput);
-  }
-
   /**
    * The user's pick the SDK replaced, with the reason (`gone`: no longer in
    * the wallet; `below-requirement`: no longer covers at this rate), or null.
@@ -462,8 +455,8 @@ export class InscribeMintComponent implements OnInit {
    * The SINGLE value the CTA button state AND the funding notice both derive
    * from, so they can never disagree (two surfaces reading one status
    * independently is exactly what split them before). Reads the SDK's
-   * `resolvedFundingStatus` — the verdict of the coin that WILL be spent, which
-   * honours an explicit manual pick — never the topology-shaped
+   * `resolvedFundingStatus`, the verdict of the coin that WILL be spent, which
+   * honours an explicit manual pick, never the topology-shaped
    * `fundingRecommendation.status`, and never re-decides it: `ready` and
    * `asset-notice` are both fundable (`asset-notice` = a coin carrying assets
    * will be spent, enabled with a visible notice per the FAMILY_UX funding-panel
@@ -947,7 +940,7 @@ export class InscribeMintComponent implements OnInit {
     const d = destination.trim();
     if (!d) { return false; }
     // Instant shape feedback only, across ANY network (bech32 bc1/tb1/bcrt1 with
-    // the bech32 data charset — no 1/b/i/o; or legacy base58 — no 0/O/I/l). The
+    // the bech32 data charset, no 1/b/i/o; or legacy base58, no 0/O/I/l). The
     // authoritative address + network + self-send check runs in the per-entry
     // gate (validateInscribeOperation) at mint time, which also verifies the
     // checksum this cannot.
@@ -1587,7 +1580,7 @@ export class InscribeMintComponent implements OnInit {
    * derive the coin's address, before any signature. A sat that sits below its
    * coin's dust floor needs a padding coin: the orchestrator sources one during
    * recompute (surfaced as `snapshot.padding`), so nothing is blocked here for
-   * padding — only a key that cannot be derived leaves the target unbuilt.
+   * padding, only a key that cannot be derived leaves the target unbuilt.
    */
   private updateSatTarget(): void {
     this.rareSatTargetError = '';
@@ -1658,7 +1651,7 @@ export class InscribeMintComponent implements OnInit {
       });
       if (props) {fields.push({ tag: ORD_TAGS.properties, value: props.properties });}
     } catch {
-      // invalid properties (e.g. duplicate trait) — omit from the estimate
+      // invalid properties (e.g. duplicate trait), omit from the estimate
     }
     return fields;
   }
@@ -1840,15 +1833,6 @@ export class InscribeMintComponent implements OnInit {
   /** The SDK's sentence when the reveal is too heavy to relay, shown before the click. */
   readonly weightMessage = computed(() => (this.snap().revealWeight?.tooHeavy ? this.snap().userMessage : null));
 
-  isSpentRow(row: ViableInscribeSimulation): boolean {
-    return spends(this.snap().resolvedFundingUtxo, row);
-  }
-
-  /** Whether `row` is the best fit on an expert-required verdict, marked "Best fit, not picked". */
-  isBestFitRow(row: ViableInscribeSimulation): boolean {
-    return this.snap().fundingRecommendation.status === 'expert-required' && this.recommendedOutpoint() === outpointKey(row.paymentOutput);
-  }
-
   /**
    * The custody caveat split for the form: its first sentence is the one muted
    * line, the rest opens behind "Why?". The SDK text is shown unchanged.
@@ -1908,14 +1892,6 @@ export class InscribeMintComponent implements OnInit {
 
   runeNames(content: UtxoContent): string[] { return runeNamesFromContent(content); }
 
-  /** Rune name + its raw pile value ({amount,divisibility,symbol}) for each rune on a UTXO. */
-  runeEntries(content: UtxoContent): { name: string; value: unknown }[] {
-    return Object.entries(content.runes ?? {}).map(([name, value]) => ({ name, value }));
-  }
-
-  /** ord-rendered balance + name for a rune row; bare name if the pile shape is off. */
-  readonly formatRuneLabel = runeLabel;
-
   /**
    * The etching txid for a rune, for the /tx/<etching> link, or null while it's
    * unresolved or has none (reserved runes → plain text). Pure read of the
@@ -1923,22 +1899,39 @@ export class InscribeMintComponent implements OnInit {
    * change, not here, so this getter has no side effect during render. The
    * signal read re-renders the row when the lookup lands.
    */
-  runeTxEtching(name: string): string | null {
-    return this.runeResolver.resolved().get(name) ?? null;
+  /** A sat amount as every family surface writes it ("21 000 sat"), from the SDK. */
+  readonly sat = formatSatAmount;
+  /** A whole number grouped the same way, for sizes in vB beside the amounts. */
+  readonly grouped = formatSats;
+  /** A txid shortened the SDK's way ("c1eac1ea…c1eac1ea"), as the coin cards show it. */
+  readonly shortId = (id: string): string => shortenIdentifier(id);
+
+  /** The coin list's title and its accessible label, from the SDK. */
+  readonly coinListTitle = COIN_LIST_TITLE;
+  readonly coinListAriaLabel = COIN_LIST_ARIA_LABEL;
+  /** A test id for one content line of a card. */
+  readonly coinLineTestId = coinLineTestId;
+
+  /** Every string of `row`'s card, from the SDK's `coinCardView`. */
+  coinCard(row: ViableInscribeSimulation): CoinCardView {
+    return coinCardOf(row, this.snap(), this.coinFee(row), (name) => this.runeTxEtching(name));
   }
 
   /**
-   * cat21.space sat-page link, for the cats and for a rare sat on a funding
-   * UTXO. All cats at an outpoint share offset 0, so one sat page lists every
-   * one and shows where each sits now. The mint tx would mislead here: it shows
-   * where a cat started, not where it is after a transfer. A rare sat is
-   * identified by its sat number, which the same page resolves.
+   * The coin's fee row for its card, from the SDK's simulation of this coin
+   * (the fee the card has always shown). The inscribe snapshot carries no
+   * `candidateFees` the way the mint's does, so the row is assembled from
+   * `simulateInscribeFees`: no fee when the coin cannot fund the inscription,
+   * and the folded sub-dust unknown, which the card reads as "claim nothing".
    */
-  readonly satUrl = cat21SatUrl;
-  /** cat21.space's page for a cat, by its cat number. */
-  readonly catUrl = cat21CatUrl;
-  /** A picker row's cats by number, or null to keep the count and the sat page. */
-  readonly numberedCats = numberedCats;
+  private coinFee(row: ViableInscribeSimulation): CandidateFeeRow {
+    const sim = row.available ? row.simulation : null;
+    return { txid: row.paymentOutput.txid, vout: row.paymentOutput.vout, finalFeeSats: sim ? sim.totalFeeSats : null, vsize: sim ? sim.combinedVsize : null, absorbedSubDustSats: null };
+  }
+
+  runeTxEtching(name: string): string | null {
+    return this.runeResolver.resolved().get(name) ?? null;
+  }
 
   /**
    * Whether the connected wallet hands out one address for both payments and
@@ -2211,7 +2204,7 @@ export class InscribeMintComponent implements OnInit {
   /**
    * Reset the single-inscription Advanced options (title, traits, gallery,
    * metaprotocol, postage, commit-fee, rare-sat) to their defaults so they
-   * never ride from one file onto the next — an inscription is immutable, so
+   * never ride from one file onto the next, an inscription is immutable, so
    * stale cross-file trait/gallery/postage/sat state must not leak.
    */
   private resetAdvancedOptions(): void {

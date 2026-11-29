@@ -14,13 +14,13 @@
     canvas2d (which has top-left origin, while WebGL textures default to
     bottom-left).
   - The fragment shader has a tristate branch on `vIsTexture`:
-      `> 1.5` — sample the atlas. The texture is composited over the flat
+      `> 1.5`, sample the atlas. The texture is composited over the flat
         colour using the image's own alpha, so transparent pixels in the
         inscription show the underlying tx tint.
-      `> 0.5` — render a procedural rotating-arc spinner over the flat
+      `> 0.5`, render a procedural rotating-arc spinner over the flat
         colour, driven by the existing `now` uniform. No texture asset
         required; arc + ring math runs in ~10 GPU instructions per pixel.
-      `else`  — flat colour fallback.
+      `else`, flat colour fallback.
 
   Atlas size and slot quantum match `OrdpoolInscriptionAtlas` (1024 px /
   32 px). The numeric constants in the shader match `packSlot()`'s

@@ -47,7 +47,7 @@ import { ChangeDetectionStrategy, Component } from '@angular/core';
   standalone: false,
 })
 export class Bitmap3dE2EComponent {
-  // OnPush + (click) bindings — Angular runs CD on the bound event, so
+  // OnPush + (click) bindings, Angular runs CD on the bound event, so
   // these setters don't need an explicit markForCheck.
   sizes: number[] | null = ((window as unknown as { __bitmap3dFixture?: { sizes: number[] } })
     .__bitmap3dFixture?.sizes) ?? null;

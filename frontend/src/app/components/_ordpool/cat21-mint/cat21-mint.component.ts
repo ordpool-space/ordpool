@@ -3,18 +3,16 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, Validators } from '@angular/forms';
 import { BehaviorSubject, catchError, combineLatest, filter, firstValueFrom, interval, map, of, shareReplay, take, tap } from 'rxjs';
 
-import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, CandidateFeeState, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, SMALL_UTXO_WARNING_THRESHOLD_SAT, TxnOutput, UtxoAssetDetail, UtxoContent, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, addressVerificationChunks, bucketOf, calculateRecommendedFundingSats, classifyCandidateFee, expertRequiredCause, isFundingSelectionChangedError, outpointKey, runeNamesFromContent, singleAddressCaveat, usesSingleAddress } from 'ordpool-sdk';
+import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, CandidateFeeState, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, SMALL_UTXO_WARNING_THRESHOLD_SAT, TxnOutput, UtxoAssetDetail, UtxoContent, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, addressVerificationChunks, bucketOf, calculateRecommendedFundingSats, classifyCandidateFee, expertRequiredCause, isFundingSelectionChangedError, outpointKey, runeNamesFromContent, singleAddressCaveat, usesSingleAddress, COIN_LIST_ARIA_LABEL, COIN_LIST_TITLE, CoinCardView, formatSatAmount, formatSats, shortenIdentifier } from 'ordpool-sdk';
 import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
 import { FiatRate, fiatRate$, satsToFiat } from '../fiat-available';
 import { shownFeeRate } from '../shown-fee-rate';
-import { ASSET_LEAVE_SENTENCE, CoinListState, splitCaveat, spends } from '../calm-form';
+import { ASSET_LEAVE_SENTENCE, CoinListState, coinCardOf, coinLineTestId, splitCaveat } from '../calm-form';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 import { StateService } from '../../../services/state.service';
 import { SeoService } from '../../../services/seo.service';
 import { PsbtExportPromptService } from '../psbt-export-prompt/psbt-export-prompt.service';
-import { runeLabel } from '../rune-label.helper';
 import { RuneEtchingResolverService } from '../rune-etching-resolver.service';
-import { cat21CatUrl, cat21SatUrl, numberedCats } from '../funding-asset-list/funding-asset-list.component';
 
 export interface ViableSimulation {
   /** The mint simulation for this coin; null when the coin can't fund the mint
@@ -26,7 +24,7 @@ export interface ViableSimulation {
   /** Whether this coin can fund the mint at the current fee rate. A false row is
    *  rendered "can't fund at this rate", dimmed and unpickable (FAMILY_UX): it
    *  names the RATE as the variable so a user lowering the rate can predict the
-   *  row flipping. The picker no longer hides these — hiding them read as coins
+   *  row flipping. The picker no longer hides these, hiding them read as coins
    *  gone missing rather than coins too small. */
   available: boolean;
 }
@@ -134,19 +132,6 @@ export class Cat21MintComponent implements OnInit {
   /** Asset-detail link bases sourced from cat21Config so dev / regtest / prod stay aligned with the scanner's own endpoints. */
   readonly ordReviewBase = this.config.ordApiUrl;
   readonly cat21OrdReviewBase = this.config.cat21OrdApiUrl;
-
-  /**
-   * cat21.space sat-page link, for the cats and for a rare sat on a funding
-   * UTXO. All cats at an outpoint share offset 0, so one sat page lists every
-   * one and shows where each sits now. The mint tx would mislead here: it shows
-   * where a cat started, not where it is after a transfer. A rare sat is
-   * identified by its sat number, which the same page resolves.
-   */
-  readonly satUrl = cat21SatUrl;
-  /** cat21.space's page for a cat, by its cat number. */
-  readonly catUrl = cat21CatUrl;
-  /** A picker row's cats by number, or null to keep the count and the sat page. */
-  readonly numberedCats = numberedCats;
 
   /** Auto-scan threshold echoed into the template for the "Scan anyway" hint. */
   readonly autoScanThreshold = AUTO_SCAN_MAX_VALUE_SAT;
@@ -264,11 +249,6 @@ export class Cat21MintComponent implements OnInit {
     return picked === null ? undefined : this.shownRows.find((r) => outpointKey(r.paymentOutput) === picked);
   }
 
-  /** Whether `row` is the coin the user picked and the SDK still spends. */
-  isPickedRow(row: ViableSimulation): boolean {
-    return this.pickedOutpoint() === outpointKey(row.paymentOutput);
-  }
-
   /**
    * The user's pick the SDK replaced, with the reason (`gone`: no longer in
    * the wallet; `below-requirement`: no longer covers at this rate), or null.
@@ -326,8 +306,8 @@ export class Cat21MintComponent implements OnInit {
    * The SINGLE value the CTA button state AND the funding notice both derive
    * from, so they can never disagree (two surfaces reading one status
    * independently is exactly what split them before). Reads the SDK's
-   * `resolvedFundingStatus` — the verdict of the coin that WILL be spent, which
-   * honours an explicit manual pick — never the topology-shaped
+   * `resolvedFundingStatus`, the verdict of the coin that WILL be spent, which
+   * honours an explicit manual pick, never the topology-shaped
    * `fundingRecommendation.status`, and never re-decides it: `ready` and
    * `asset-notice` are both fundable (`asset-notice` = a coin carrying assets
    * will be spent, enabled with a visible notice per the FAMILY_UX funding-panel
@@ -662,14 +642,6 @@ export class Cat21MintComponent implements OnInit {
   /** Pass-through to the SDK helper so the template can read rune names off a UtxoContent. */
   runeNames(content: UtxoContent): string[] { return runeNamesFromContent(content); }
 
-  /** Rune name + its raw pile value ({amount,divisibility,symbol}) for each rune on a UTXO. */
-  runeEntries(content: UtxoContent): { name: string; value: unknown }[] {
-    return Object.entries(content.runes ?? {}).map(([name, value]) => ({ name, value }));
-  }
-
-  /** ord-rendered balance + name for a rune row; bare name if the pile shape is off. */
-  readonly formatRuneLabel = runeLabel;
-
   /**
    * The etching txid for a rune, for the /tx/<etching> link, or null while it's
    * unresolved or has none (reserved runes → plain text). Pure read of the
@@ -677,6 +649,24 @@ export class Cat21MintComponent implements OnInit {
    * change, not here, so this getter has no side effect during render. The
    * signal read re-renders the row when the lookup lands.
    */
+  /** A sat amount as every family surface writes it ("21 000 sat"), from the SDK. */
+  readonly sat = formatSatAmount;
+  /** A whole number grouped the same way, for sizes in vB beside the amounts. */
+  readonly grouped = formatSats;
+  /** A txid shortened the SDK's way ("c1eac1ea…c1eac1ea"), as the coin cards show it. */
+  readonly shortId = (id: string): string => shortenIdentifier(id);
+
+  /** The coin list's title and its accessible label, from the SDK. */
+  readonly coinListTitle = COIN_LIST_TITLE;
+  readonly coinListAriaLabel = COIN_LIST_ARIA_LABEL;
+  /** A test id for one content line of a card. */
+  readonly coinLineTestId = coinLineTestId;
+
+  /** Every string of `row`'s card, from the SDK's `coinCardView`. */
+  coinCard(row: ViableSimulation): CoinCardView {
+    return coinCardOf(row, this.snap(), this.candidateFee(row) ?? null, (name) => this.runeTxEtching(name));
+  }
+
   runeTxEtching(name: string): string | null {
     return this.runeResolver.resolved().get(name) ?? null;
   }
@@ -710,19 +700,6 @@ export class Cat21MintComponent implements OnInit {
    */
   activeSimulationView(): UtxoSimulationView | null {
     return this.activeSimulation();
-  }
-
-  isSpentRow(row: ViableSimulation): boolean {
-    return spends(this.snap().resolvedFundingUtxo, row);
-  }
-
-  /**
-   * Whether `row` is the best fit on an expert-required verdict: the coin the
-   * policy would pick if it were allowed to, marked "Best fit, not picked" and
-   * never "Recommended" (HQ FORM-CONCEPT.md, the coin list).
-   */
-  isBestFitRow(row: ViableSimulation): boolean {
-    return this.snap().fundingRecommendation.status === 'expert-required' && this.recommendedOutpoint() === outpointKey(row.paymentOutput);
   }
 
   private activeSimulation(): UtxoSimulationView | null {
@@ -763,8 +740,8 @@ export class Cat21MintComponent implements OnInit {
   }
 
   /**
-   * The four-state reading of this coin's fee — `normal` / `overpay` /
-   * `overpay-unknown` / `unavailable` — routed through the SDK's shared
+   * The four-state reading of this coin's fee, `normal` / `overpay` /
+   * `overpay-unknown` / `unavailable`, routed through the SDK's shared
    * {@link classifyCandidateFee} so ordpool's picker cannot drift from
    * cat21.space's reading of the same row. `normal` (no note) when the fee row
    * has not been computed yet.
@@ -775,10 +752,10 @@ export class Cat21MintComponent implements OnInit {
   }
 
   /**
-   * The sub-dust sats folded into the miner fee, for the over-pay note — only
+   * The sub-dust sats folded into the miner fee, for the over-pay note, only
    * when this coin DEFINITELY over-pays (`overpay`). Null for a coin that emits
    * change, an unavailable one, OR one whose fold the simulator cannot see
-   * (`overpay-unknown`) — that last one gets its own note rather than being
+   * (`overpay-unknown`), that last one gets its own note rather than being
    * collapsed into a false "no over-pay". A positive value is the FAMILY_UX
    * over-pay signal; never a block, folding sub-dust change is deliberate.
    */

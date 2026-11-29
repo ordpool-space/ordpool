@@ -136,7 +136,7 @@ test('an unconfirmed funding coin blocks with the unknown-content warning, and T
   await openCoinList(page);
   const row = coinCard(page, `${coin.txid}:${coin.vout}`);
   await expect(row).toHaveAttribute('data-bucket', 'failed');
-  await expect(row).toContainText('Could not check what this coin carries');
+  await expect(row).toContainText('What it carries could not be checked.');
   await expect(page.getByTestId('utxo-recommended')).toHaveCount(0);
   await shot(page, '01-unknown-content');
 

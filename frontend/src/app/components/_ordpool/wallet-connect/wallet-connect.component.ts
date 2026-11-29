@@ -13,12 +13,12 @@ import {
 } from 'ordpool-sdk';
 import {
   WalletCapability,
-  WalletPickerRow,
+  WalletPickerOptions,
   WatchOnlyScanResult,
   WatchOnlyScriptType,
   makeWatchOnlyProbe,
   scanWatchOnly,
-  walletPickerRows,
+  walletPickerView,
 } from 'ordpool-sdk';
 import {
   CONNECT_BUTTON_ACCESSIBLE_NAME,
@@ -86,7 +86,7 @@ export class WalletConnectComponent implements OnDestroy {
    * GLOBAL (opened from the header and from any page via
    * `requestWalletConnect()`), so the action is derived from the route:
    * `/inscribe` needs Inscription, everything else (the mint page + the header
-   * CTA) defaults to Cat21Mint. `walletPickerRows` scopes the picker to wallets
+   * CTA) defaults to Cat21Mint. `walletPickerView` scopes the picker to wallets
    * that can do THAT action on this platform, so an incapable wallet never
    * shows up and the login screen can stay silent about capability
    * (wallet-ux-round2.md §7.2/§7.3).
@@ -97,25 +97,12 @@ export class WalletConnectComponent implements OnDestroy {
       : WalletCapability.Cat21Mint;
   }
 
-  // wallets$ is only the re-emit trigger so the list refreshes when a provider
-  // appears/disappears; the rows themselves come from the SDK's walletPickerRows.
-  // Split into two groups by reachableHere: the usable wallets render as normal
-  // rows, the ones this device can't reach render compact under a heading.
-  pickerGroups$ = this.walletService.wallets$.pipe(
-    map(() => {
-      const rows = this.buildPickerRows();
-      const usable = rows.filter(r => r.reachableHere);
-      const alsoSupported = rows.filter(r => !r.reachableHere);
-      // Every unreachable row carries the same action (the opposite platform,
-      // computed once by walletPickerRows), so a single heading is always
-      // correct and a mixed group can't occur.
-      const alsoSupportedHeading = alsoSupported.length === 0
-        ? ''
-        : alsoSupported[0].action === 'use-on-desktop'
-          ? 'Also supported on desktop'
-          : 'Also supported on mobile';
-      return { usable, alsoSupported, alsoSupportedHeading };
-    }),
+  // wallets$ is only the re-emit trigger so the dialog refreshes when a
+  // provider appears or disappears. The groups, the other-platform heading and
+  // the "No wallet detected" line all come from the SDK's walletPickerView, so
+  // every site shows the same dialog.
+  pickerView$ = this.walletService.wallets$.pipe(
+    map(() => walletPickerView(this.pickerOptions())),
   );
 
   connectedWallet$ = this.walletService.connectedWallet$;
@@ -166,7 +153,7 @@ export class WalletConnectComponent implements OnDestroy {
   }
 
   /**
-   * The picker rows, from the SDK's walletPickerRows: it owns provider
+   * The options of the SDK's walletPickerView: it owns provider
    * detection, platform detection (read from `win`, not the viewport, so
    * resizing a desktop window never changes the list), the button action +
    * label (so labels cannot drift from the other sites), and the watch-only
@@ -174,15 +161,15 @@ export class WalletConnectComponent implements OnDestroy {
    * carries `reachableHere: false` and a discovery action ('use-on-desktop' /
    * 'use-on-mobile') so the picker shows what the person holds instead of
    * hiding it. Rows are pre-sorted (usable first, unreachable last). Scoped to
-   * the page's action so an incapable wallet never appears — which is what
+   * the page's action so an incapable wallet never appears, which is what
    * makes silence at login safe (wallet-ux-round2.md §7.2/§7.3).
    */
-  private buildPickerRows(): WalletPickerRow[] {
-    return walletPickerRows({
+  private pickerOptions(): WalletPickerOptions {
+    return {
       win: typeof window !== 'undefined' ? window : undefined,
       capability: this.pageAction,
       currentUrl: this.router.url,
-    });
+    };
   }
 
   open(): void {

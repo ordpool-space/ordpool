@@ -2,7 +2,7 @@
  * @test-kind e2e
  * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, Unisat 1.7.15 (.crx, onboarded by onboardUnisat)
  * Faked:  Unisat's wallet API -> installUnisatOfflineRoutes (ordpool-sdk, captured); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs)
- * Proves: on a one-address wallet with a dirty-only pool the warning shows, Mint stays disabled, nothing is broadcast, and the open coin list names the inscription on the best-fit card; a sub-floor coin renders as "Too small at N sat/vB"
+ * Proves: on a one-address wallet with a dirty-only pool the warning shows, Mint stays disabled, nothing is broadcast, and the open coin list names the inscription on the best-fit card; a sub-floor coin renders as "Can’t be picked: too small at N sat/vB."
  */
 /* eslint-disable no-console */
 import { test, expect, BrowserContext, Page } from '@playwright/test';
@@ -37,7 +37,7 @@ const shortId = (id: string): string => `${id.slice(0, 8)}...${id.slice(-8)}`;
 // output but leaves ZERO for the miner fee, so the mint requirement (postage +
 // a strictly-positive fee) always exceeds it — it stays below the feasibility
 // floor for ANY fee rate or vsize, never becoming a covering option. This is the
-// show-the-row "Too small at N sat/vB" card, seeded so it appears in the
+// show-the-row "Can’t be picked: too small at N sat/vB." card, seeded so it appears in the
 // coin-list screenshot this spec already captures. 0.00000546 BTC = 546 sats,
 // above the p2wpkh dust floor so it relays as a standalone output.
 const SUB_FLOOR_COIN_BTC = 0.00000546;
@@ -201,7 +201,7 @@ test('one-address wallet: a dirty-only pool WARNS and BLOCKS the mint (unisat, r
   // ─── 2b. Seed a CLEAN sub-floor coin so the show-the-row unavailable state
   // is exercised + captured. It doesn't cover (below the feasibility floor), so
   // the ONLY covering coin is still the dirty one and the block premise holds;
-  // it renders as the dimmed "Too small at N sat/vB" card in the coin list.
+  // it renders as the dimmed "Can’t be picked: too small at N sat/vB." card in the coin list.
   await fundCommonSats(paymentAddress, SUB_FLOOR_COIN_BTC);
   console.log(`[warning-block-unisat] seeded clean sub-floor coin ${Math.round(SUB_FLOOR_COIN_BTC * 1e8)} sat`);
 
@@ -267,13 +267,13 @@ test('one-address wallet: a dirty-only pool WARNS and BLOCKS the mint (unisat, r
 
   // ─── 6b. The show-the-row UNAVAILABLE state, proven + in the frame ────
   // The clean sub-floor coin is too small to cover the fee, so it renders as a
-  // dimmed, unpickable "Too small at N sat/vB" card (naming the rate as the
+  // dimmed, unpickable "Can’t be picked: too small at N sat/vB." card (naming the rate as the
   // variable). This is the one thing a picture answers that a DOM assertion
   // can't — whether dimmed reads as deliberate — so it is captured in the
   // screenshot below, and asserted here so the spec fails if the state regresses.
   const unavailableRow = page.locator('[data-testid="utxo-row"].mint-coin-off').first();
   await expect(unavailableRow).toBeVisible();
-  await expect(unavailableRow.locator('[data-testid="utxo-cant-fund"]')).toContainText(/^Too small at [\d.]+ sat\/vB$/);
+  await expect(unavailableRow.locator('[data-testid="utxo-cant-fund"]')).toContainText(/^Can’t be picked: too small at [\d.]+ sat\/vB\.$/);
   // Unpickable: its radio is disabled (the handler refuses it too).
   await expect(unavailableRow.getByTestId('utxo-row-pick')).toBeDisabled();
 

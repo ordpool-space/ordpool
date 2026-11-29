@@ -4,13 +4,15 @@
 <div class="container-xl mint-page">
   <div class="mint-column">
 
-    <h1 class="mint-title" data-testid="page-title">Inscribe a file</h1>
-    <p class="mint-lede">Your wallet signs, you pay only the network fee, and every inscription also mints two CAT-21 cats.</p>
+    <header class="mint-section" data-form-section="title">
+      <h1 class="mint-title" data-testid="page-title">Inscribe a file</h1>
+      <div class="mint-lede" data-testid="page-lede">Put a file on Bitcoin; you pay only the network fee.&ngsp;<details class="mint-why"><summary>Why?</summary>&ngsp;There is no service fee: your wallet signs both transactions and this page sends them to the network. Both carry nLockTime 21, so every inscription also mints two CAT-21 cats.</details></div>
+    </header>
 
     <ng-container *ngIf="{ connectedWallet: connectedWallet$ | async, fiat: fiatRate$ | async } as x">
 
-      <!-- Single vs batch -->
-      <div class="btn-group w-100 mb-2" role="group" data-testid="inscribe-batch-mode">
+      <!-- Single vs batch: the one switch above the inputs. -->
+      <div class="btn-group w-100" role="group" data-testid="inscribe-batch-mode" data-form-section="mode">
         <button type="button" class="btn"
                 [class.btn-primary]="!batchMode"
                 [class.btn-outline-secondary]="batchMode"
@@ -24,145 +26,135 @@
       </div>
 
       <ng-container *ngIf="!batchMode">
-      <!-- Mode: inscribe a file, or delegate to an existing inscription -->
-      <div class="btn-group w-100 mb-2" role="group" data-testid="inscribe-mode">
-        <button type="button" class="btn"
-                [class.btn-primary]="inscribeMode === 'file'"
-                [class.btn-outline-secondary]="inscribeMode !== 'file'"
-                data-testid="inscribe-mode-file"
-                (click)="switchInscribeMode('file')">Inscribe a file</button>
-        <button type="button" class="btn"
-                [class.btn-primary]="inscribeMode === 'delegate'"
-                [class.btn-outline-secondary]="inscribeMode !== 'delegate'"
-                data-testid="inscribe-mode-delegate"
-                (click)="switchInscribeMode('delegate')">Delegate</button>
-      </div>
-
-      <!-- File dropzone -->
+      <!-- The input: a file, or (chosen under Advanced) the inscription to delegate to. -->
+      <div class="mint-section" data-form-section="input">
       <label *ngIf="inscribeMode === 'file'"
-             class="dropzone d-block text-center p-5 mt-2"
+             class="dropzone mint-dropzone"
              [class.dragging]="isDragging"
              (dragover)="onDragOver($event)"
              (dragleave)="onDragLeave($event)"
              (drop)="onDrop($event)">
         <input type="file" class="dropzone-input" data-testid="inscribe-file-input" (change)="onPick($event)">
         <ng-container *ngIf="!pickedFile">
-          <div class="fs-5">Drag a file here, or <span class="link-like">click to choose</span></div>
-          <div class="text-muted small mt-2">Max {{ 350000 / 1000 }} KB per inscription</div>
+          <div>Drag a file here, or <span class="link-like">click to choose</span></div>
+          <div class="mint-hint">At most {{ 350000 / 1000 }} KB</div>
         </ng-container>
         <ng-container *ngIf="pickedFile as f">
-          <div class="fs-5" data-testid="inscribe-file-name">{{ f.name }}</div>
-          <div class="text-muted small mt-1">
+          <div data-testid="inscribe-file-name">{{ f.name }}</div>
+          <div class="mint-hint">
             <span data-testid="inscribe-detected-type">{{ f.contentType }}</span>
-            · {{ f.sizeBytes | number }} bytes
+, <span class="mint-nw">{{ grouped(f.sizeBytes) }}&nbsp;bytes</span>
           </div>
-          <button type="button" class="btn btn-sm btn-outline-secondary mt-2"
+          <button type="button" class="btn btn-sm btn-outline-secondary"
                   (click)="clearFile(); $event.preventDefault()">Choose a different file</button>
         </ng-container>
       </label>
 
       <!-- Delegate: point at an existing inscription -->
-      <div *ngIf="inscribeMode === 'delegate'" class="mt-2 text-start" data-testid="inscribe-delegate">
-        <label class="small text-muted" for="inscribe-delegate-id">Inscription id to delegate to</label>
+      <ng-container *ngIf="inscribeMode === 'delegate'">
+      <div class="mint-section" data-testid="inscribe-delegate">
+        <label class="mint-label" for="inscribe-delegate-id">Inscription id to delegate to</label>
         <input #delId type="text" class="form-control" id="inscribe-delegate-id" spellcheck="false"
                placeholder="e.g. 6fb976ab49dcec017f1e201e84395983204ae1a7c2abf7ced0a85d692e442799i0"
                data-testid="inscribe-delegate-id"
                [value]="delegateId"
                (input)="onDelegateIdChange(delId.value)">
-        <div class="text-muted small mt-1">
+        <div class="mint-hint">
           A delegate carries an empty body and points at another inscription.
           Ord renders the target's content, so this inscription costs only a
           few sats.
         </div>
-        <div class="feedback-error p-1 small mt-1" role="alert" *ngIf="delegateIdError" data-testid="inscribe-delegate-error">
+        <div class="feedback-error mint-small" role="alert" *ngIf="delegateIdError" data-testid="inscribe-delegate-error">
           {{ delegateIdError }}
         </div>
 
-        <div *ngIf="delegatePreviewId as id" class="mt-3" data-testid="inscribe-delegate-preview">
-          <div class="small text-muted mb-1">Preview of {{ id }}</div>
+        <div *ngIf="delegatePreviewId as id" class="mint-section" data-testid="inscribe-delegate-preview">
+          <div class="mint-hint">Preview of <span class="mint-id" [title]="id">{{ id | shortenString:16 }}</span></div>
           <!-- SECURITY LOCK: do not add allow-same-origin. See safe-url.pipe.ts. -->
           <iframe [src]="'/preview/' + id | safeResourceUrl"
                   sandbox="allow-scripts" scrolling="no" loading="lazy"
-                  class="w-100" style="height: 240px; border: 1px solid #444; border-radius: 4px;"></iframe>
+                  class="mint-delegate-preview"></iframe>
         </div>
       </div>
+      </ng-container>
 
-      <div class="feedback-error p-2 mt-2" role="alert" *ngIf="fileError" data-testid="inscribe-file-error">
+      <div class="feedback-error" role="alert" *ngIf="fileError" data-testid="inscribe-file-error">
         {{ fileError }}
       </div>
+      </div><!-- /input -->
       </ng-container><!-- /!batchMode -->
 
       <!-- Batch: several files in one commit -->
-      <ng-container *ngIf="batchMode">
-        <label class="dropzone d-block text-center p-4 mt-2"
+      <div class="mint-section" *ngIf="batchMode" data-form-section="input">
+        <label class="dropzone mint-dropzone"
                [class.dragging]="isDragging"
                (dragover)="onDragOver($event)"
                (dragleave)="onDragLeave($event)"
                (drop)="onBatchDrop($event)">
           <input type="file" class="dropzone-input" multiple data-testid="inscribe-batch-input" (change)="onBatchPick($event)">
-          <div class="fs-5">Drag files here, or <span class="link-like">click to choose</span></div>
-          <div class="text-muted small mt-2">All files are inscribed together in one transaction, one inscription per file. All files together may be at most {{ 350000 / 1000 }} KB.</div>
+          <div>Drag files here, or <span class="link-like">click to choose</span></div>
+          <div class="mint-hint">All files are inscribed together in one transaction, one inscription per file. All files together may be at most {{ 350000 / 1000 }} KB.</div>
         </label>
 
-        <div class="feedback-error p-2 mt-2" role="alert" *ngIf="batchError" data-testid="inscribe-batch-error">{{ batchError }}</div>
+        <div class="feedback-error" role="alert" *ngIf="batchError" data-testid="inscribe-batch-error">{{ batchError }}</div>
 
-        <div *ngIf="batchFiles.length" class="mt-3 text-start" data-testid="inscribe-batch-list">
-          <div class="d-flex justify-content-between align-items-center mb-2">
-            <span class="small text-muted">{{ batchFiles.length }} file{{ batchFiles.length === 1 ? '' : 's' }}, {{ batchTotalBytes | number }} bytes total</span>
+        <div *ngIf="batchFiles.length" class="mint-section" data-testid="inscribe-batch-list">
+          <div class="mint-row-between">
+            <span class="mint-hint">{{ batchFiles.length }} file{{ batchFiles.length === 1 ? '' : 's' }}, {{ batchTotalBytes | number }} bytes total</span>
             <button type="button" class="btn btn-sm btn-outline-secondary" data-testid="inscribe-batch-clear" (click)="clearBatch()">Clear all</button>
           </div>
           <div *ngFor="let f of batchFiles; let i = index"
-               class="ps-2 pe-2 pt-1 pb-1 shape-border mb-1"
+               class="mint-card"
                [attr.data-testid]="'inscribe-batch-row-' + i">
-            <div class="d-flex justify-content-between align-items-center">
+            <div class="mint-row-between">
               <span class="text-truncate">
                 {{ f.name }}
-                <span class="text-muted small">· {{ f.contentType }} · {{ f.sizeBytes | number }} bytes</span>
+                <span class="mint-hint">{{ f.contentType }}, <span class="mint-nw">{{ grouped(f.sizeBytes) }}&nbsp;bytes</span></span>
               </span>
-              <button type="button" class="btn btn-sm btn-outline-secondary ms-2" title="Remove"
+              <button type="button" class="btn btn-sm btn-outline-secondary" title="Remove"
                       [attr.data-testid]="'inscribe-batch-remove-' + i" (click)="removeBatchFile(i)">&#10005;</button>
             </div>
             <!-- Per-entry options: this inscription's own title + destination -->
-            <details class="mt-1">
-              <summary class="small text-muted">Options for this inscription</summary>
-              <div class="mt-2">
-                <input type="text" class="form-control form-control-sm mb-2" placeholder="title (optional)" spellcheck="false"
+            <details class="mint-sub">
+              <summary class="mint-hint">Options for this inscription</summary>
+              <div class="mint-rows">
+                <input type="text" class="form-control form-control-sm" placeholder="title (optional)" spellcheck="false"
                        [attr.data-testid]="'inscribe-batch-title-' + i"
                        [value]="f.title" (input)="setBatchEntryTitle(i, $any($event.target).value)">
                 <input type="text" class="form-control form-control-sm" placeholder="destination address (optional, defaults to your ordinals address)" spellcheck="false"
                        [attr.data-testid]="'inscribe-batch-destination-' + i"
                        [value]="f.destination" (input)="setBatchEntryDestination(i, $any($event.target).value)">
-                <div class="feedback-error p-1 small mt-1" role="alert" *ngIf="batchEntryDestinationInvalid(f.destination)"
+                <div class="feedback-error mint-small" role="alert" *ngIf="batchEntryDestinationInvalid(f.destination)"
                      [attr.data-testid]="'inscribe-batch-destination-error-' + i">
                   That does not look like a bitcoin address. Leave it empty to send this inscription to your ordinals address.
                 </div>
               </div>
             </details>
           </div>
-          <p class="text-muted small mt-2 mb-0">
+          <p class="mint-hint">
             Every file mints in one commit and reveal to your ordinals address.
             You also get two free CAT-21 cats. 😺
           </p>
 
           <!-- Parents (ord --parent): the batch is a child of these; the reveal
                spends each and hands it back, so the wallet signs twice. -->
-          <div class="mt-4" data-testid="inscribe-batch-parents">
-            <label class="small text-muted mb-0">Parent inscriptions (optional)</label>
-            <div class="text-muted small mb-2">
+          <div class="mint-section" data-testid="inscribe-batch-parents">
+            <label class="mint-label">Parent inscriptions (optional)</label>
+            <div class="mint-hint">
               Make this batch a child of inscriptions you own. Each must be at
               your ordinals address; the reveal spends and returns it, so your
               wallet signs twice.
             </div>
-            <div *ngFor="let row of batchParentRows; let i = index" class="mb-2"
+            <div *ngFor="let row of batchParentRows; let i = index" class="mint-rows"
                  [attr.data-testid]="'inscribe-batch-parent-row-' + i">
-              <div class="d-flex gap-2 align-items-start">
+              <div class="mint-inline">
                 <input type="text" class="form-control" placeholder="parent inscription id (abcd…i0)" spellcheck="false"
                        [attr.data-testid]="'inscribe-batch-parent-id-' + i"
                        [value]="row.id" (input)="onBatchParentIdChange(i, $any($event.target).value)">
                 <button type="button" class="btn btn-outline-secondary" title="Remove parent"
                         [attr.data-testid]="'inscribe-batch-parent-remove-' + i" (click)="removeBatchParentRow(i)">&#10005;</button>
               </div>
-              <div class="feedback-error p-1 small mt-1" role="alert"
+              <div class="feedback-error mint-small" role="alert"
                    *ngIf="batchParentIdInvalid(row.id)"
                    [attr.data-testid]="'inscribe-batch-parent-invalid-' + i">
                 Enter a valid inscription id: 64 hex characters, then &ldquo;i&rdquo;, then an index.
@@ -172,40 +164,51 @@
                     data-testid="inscribe-batch-parent-add" (click)="addBatchParentRow()">+ Add parent</button>
 
             <!-- What the orchestrator resolved the ids to -->
-            <div class="mt-2" *ngIf="resolvedParents() as parents" data-testid="inscribe-batch-parents-resolved">
-              <div class="small text-success" *ngFor="let p of parents">
+            <div class="mint-rows" *ngIf="resolvedParents() as parents" data-testid="inscribe-batch-parents-resolved">
+              <div class="mint-small text-success" *ngFor="let p of parents">
                 &#10003; parent <code>{{ p.id.slice(0, 12) }}…</code> at <code>{{ p.address.slice(0, 10) }}…</code>
-                ({{ p.value | number }} sats), returns to itself
+                (<span class="mint-nw">{{ sat(p.value) }}</span>), returns to itself
               </div>
             </div>
           </div>
         </div>
-      </ng-container>
+      </div><!-- /batch input -->
 
-      <!-- Advanced options (compression, note, metadata) - single mode only -->
-      <details class="mt-3 inscribe-advanced text-start" *ngIf="hasContent && !batchMode" data-testid="inscribe-advanced">
-        <summary>Advanced options</summary>
+      <!-- Advanced (single mode): delegating instead of a file, and the
+           inscription's optional fields (title, traits, gallery, compression,
+           note, metadata, metaprotocol, postage, commit fee rate). -->
+      <details class="mint-details mint-advanced" *ngIf="!batchMode" data-testid="inscribe-advanced">
+        <summary>Advanced</summary>
+<div class="mint-details-body">
+
+        <div class="form-check" data-testid="inscribe-delegate-toggle">
+          <input class="form-check-input" type="checkbox" id="inscribe-mode-delegate" data-testid="inscribe-mode-delegate"
+                 [checked]="inscribeMode === 'delegate'" (change)="switchInscribeMode(inscribeMode === 'delegate' ? 'file' : 'delegate')">
+          <label class="form-check-label" for="inscribe-mode-delegate">Delegate: point at an existing inscription instead of inscribing a file</label>
+        </div>
+
+        <ng-container *ngIf="hasContent">
 
         <!-- Title (ord --title) -->
-        <div class="mt-3" data-testid="inscribe-title">
-          <label class="small text-muted" for="inscribe-title-input">Title</label>
+        <div class="mint-section" data-testid="inscribe-title">
+          <label class="mint-label" for="inscribe-title-input">Title</label>
           <input type="text" class="form-control" id="inscribe-title-input"
                  data-testid="inscribe-title-input" [formControl]="titleControl"
                  placeholder="A name for this inscription">
-          <div class="text-muted small mt-1">
+          <div class="mint-hint">
             Shown by ord under the inscription number. Leave empty to omit it.
           </div>
         </div>
 
         <!-- Traits (ord properties, tag 17, ordered) -->
-        <div class="mt-4" data-testid="inscribe-traits">
-          <label class="small text-muted mb-0">Traits</label>
-          <div class="text-muted small mb-2">
+        <div class="mint-section" data-testid="inscribe-traits">
+          <label class="mint-label">Traits</label>
+          <div class="mint-hint">
             Named values shown with the inscription, in the order you add them.
           </div>
 
           <div *ngFor="let row of traitRows; let i = index"
-               class="d-flex gap-2 mb-2 align-items-start"
+               class="mint-inline"
                [attr.data-testid]="'inscribe-trait-row-' + i">
             <input type="text" class="form-control" placeholder="name" spellcheck="false"
                    [attr.data-testid]="'inscribe-trait-name-' + i"
@@ -221,7 +224,7 @@
           <button type="button" class="btn btn-sm btn-outline-secondary"
                   data-testid="inscribe-trait-add" (click)="addTraitRow()">+ Add trait</button>
 
-          <div class="feedback-error p-1 small mt-1" role="alert" *ngIf="traitDuplicateName as dup"
+          <div class="feedback-error mint-small" role="alert" *ngIf="traitDuplicateName as dup"
                data-testid="inscribe-trait-dup-error">
             Duplicate trait name &ldquo;{{ dup }}&rdquo;. ord rejects duplicate names and would
             drop all properties, so remove or rename one.
@@ -229,17 +232,17 @@
         </div>
 
         <!-- Gallery (ord --gallery, tag 17 properties) -->
-        <div class="mt-4" data-testid="inscribe-gallery">
-          <label class="small text-muted mb-0">Gallery</label>
-          <div class="text-muted small mb-2">
+        <div class="mint-section" data-testid="inscribe-gallery">
+          <label class="mint-label">Gallery</label>
+          <div class="mint-hint">
             Other inscriptions this one is a gallery of, in the order you add
             them. Each id must be an inscription that already exists.
           </div>
 
           <div *ngFor="let row of galleryRows; let i = index"
-               class="mb-2"
+               class="mint-rows"
                [attr.data-testid]="'inscribe-gallery-row-' + i">
-            <div class="d-flex gap-2 align-items-start">
+            <div class="mint-inline">
               <input type="text" class="form-control" placeholder="inscription id (abcd…i0)" spellcheck="false"
                      [attr.data-testid]="'inscribe-gallery-id-' + i"
                      [value]="row.id" (input)="onGalleryIdChange(i, $any($event.target).value)">
@@ -253,11 +256,11 @@
                       [attr.data-testid]="'inscribe-gallery-remove-' + i"
                       (click)="removeGalleryRow(i)">&#10005;</button>
             </div>
-            <div class="feedback-error p-1 small mt-1" role="alert" *ngIf="galleryItemStatus(row.id) === 'invalid'"
+            <div class="feedback-error mint-small" role="alert" *ngIf="galleryItemStatus(row.id) === 'invalid'"
                  [attr.data-testid]="'inscribe-gallery-invalid-' + i">
               Enter a valid inscription id: 64 hex characters, then &ldquo;i&rdquo;, then an index (e.g. abcd&hellip;i0).
             </div>
-            <div class="feedback-error p-1 small mt-1" role="alert" *ngIf="galleryItemStatus(row.id) === 'missing'"
+            <div class="feedback-error mint-small" role="alert" *ngIf="galleryItemStatus(row.id) === 'missing'"
                  [attr.data-testid]="'inscribe-gallery-missing-' + i">
               No inscription with this id exists. ord would refuse to inscribe a
               gallery that points at it.
@@ -269,7 +272,7 @@
         </div>
 
         <!-- Compression (content_encoding tag) - file mode only -->
-        <div class="mt-3" *ngIf="inscribeMode === 'file'" data-testid="inscribe-compression">
+        <div class="mint-section" *ngIf="inscribeMode === 'file'" data-testid="inscribe-compression">
           <div class="form-check">
             <input class="form-check-input" type="checkbox" id="inscribe-compress" #compressBox
                    data-testid="inscribe-compress-toggle"
@@ -278,7 +281,7 @@
                    (change)="toggleCompression(compressBox.checked)">
             <label class="form-check-label" for="inscribe-compress">Compress the body</label>
           </div>
-          <div class="text-muted small mt-1" *ngIf="compression as c">
+          <div class="mint-hint" *ngIf="compression as c">
             <span *ngIf="c.worthIt" data-testid="inscribe-compression-savings">
               {{ c.originalSize | number }} → {{ c.compressedSize | number }} bytes
               ({{ c.savedPercent }}% smaller), stored as
@@ -294,21 +297,21 @@
         </div>
 
         <!-- Note (ord tag 15, UTF-8) -->
-        <div class="mt-3" data-testid="inscribe-note">
-          <label class="small text-muted" for="inscribe-note-input">Note</label>
+        <div class="mint-section" data-testid="inscribe-note">
+          <label class="mint-label" for="inscribe-note-input">Note</label>
           <input type="text" class="form-control" id="inscribe-note-input"
                  data-testid="inscribe-note-input" [formControl]="noteControl"
                  placeholder="ordpool.space">
-          <div class="text-muted small mt-1">
+          <div class="mint-hint">
             A short on-chain text tag stored with the inscription. Leave empty to
             omit it.
           </div>
         </div>
 
         <!-- Metadata (ord tag 5, CBOR) -->
-        <div class="mt-4" data-testid="inscribe-metadata">
+        <div class="mint-section" data-testid="inscribe-metadata">
           <div class="d-flex justify-content-between align-items-center">
-            <label class="small text-muted mb-0">Metadata</label>
+            <label class="mint-label">Metadata</label>
             <div class="btn-group btn-group-sm" role="group">
               <button type="button" class="btn"
                       [class.btn-primary]="metadataMode === 'kv'"
@@ -324,8 +327,8 @@
           </div>
 
           <!-- Key-value editor -->
-          <div *ngIf="metadataMode === 'kv'" class="mt-2" data-testid="inscribe-metadata-kv">
-            <div class="input-group input-group-sm mb-2" *ngFor="let row of metadataRows; let i = index">
+          <div *ngIf="metadataMode === 'kv'" class="mint-rows" data-testid="inscribe-metadata-kv">
+            <div class="input-group input-group-sm" *ngFor="let row of metadataRows; let i = index">
               <input #k type="text" class="form-control" placeholder="key" [value]="row.key"
                      [attr.data-testid]="'inscribe-metadata-key-' + i"
                      (input)="setMetadataRow(i, k.value, v.value)">
@@ -341,7 +344,7 @@
           </div>
 
           <!-- JSON editor -->
-          <div *ngIf="metadataMode === 'json'" class="mt-2">
+          <div *ngIf="metadataMode === 'json'" class="mint-rows">
             <textarea #jsonArea class="form-control" rows="5" spellcheck="false"
                       placeholder='&#123; "collection": "cats", "edition": 21 &#125;'
                       data-testid="inscribe-metadata-json"
@@ -349,76 +352,78 @@
                       (input)="onMetadataJsonChange(jsonArea.value)"></textarea>
           </div>
 
-          <div class="feedback-error p-1 small mt-1" role="alert" *ngIf="metadataError" data-testid="inscribe-metadata-error">
+          <div class="feedback-error mint-small" role="alert" *ngIf="metadataError" data-testid="inscribe-metadata-error">
             {{ metadataError }}
           </div>
-          <div class="text-muted small mt-1" *ngIf="metadataModeHint" data-testid="inscribe-metadata-hint">
+          <div class="mint-hint" *ngIf="metadataModeHint" data-testid="inscribe-metadata-hint">
             {{ metadataModeHint }}
           </div>
-          <div class="text-muted small mt-1" *ngIf="metadataBytes as m" data-testid="inscribe-metadata-size">
+          <div class="mint-hint" *ngIf="metadataBytes as m" data-testid="inscribe-metadata-size">
             {{ m.length | number }} bytes of CBOR metadata will be stored on-chain.
           </div>
         </div>
 
         <!-- Metaprotocol (ord tag 7, UTF-8) -->
-        <div class="mt-4" data-testid="inscribe-metaprotocol">
-          <label class="small text-muted" for="inscribe-metaprotocol-input">Metaprotocol</label>
+        <div class="mint-section" data-testid="inscribe-metaprotocol">
+          <label class="mint-label" for="inscribe-metaprotocol-input">Metaprotocol</label>
           <input type="text" class="form-control" id="inscribe-metaprotocol-input"
                  data-testid="inscribe-metaprotocol-input" spellcheck="false"
                  [formControl]="metaprotocolControl"
                  placeholder="a metaprotocol identifier">
-          <div class="text-muted small mt-1">
+          <div class="mint-hint">
             An optional protocol tag some indexers read. Leave empty to omit it.
           </div>
         </div>
 
         <!-- Postage + commit fee rate (output value + ord --commit-fee-rate) -->
-        <div class="mt-4" data-testid="inscribe-postage">
-          <label class="small text-muted" for="inscribe-postage-input">Postage</label>
+        <div class="mint-section" data-testid="inscribe-postage">
+          <label class="mint-label" for="inscribe-postage-input">Postage</label>
           <div class="input-group">
             <input type="number" class="form-control" id="inscribe-postage-input"
                    data-testid="inscribe-postage-input" min="546" max="1000000" step="1"
                    [formControl]="postageControl">
             <span class="input-group-text">sats</span>
           </div>
-          <div class="feedback-error p-1 small mt-1" role="alert" *ngIf="postageControl.invalid"
+          <div class="feedback-error mint-small" role="alert" *ngIf="postageControl.invalid"
                data-testid="inscribe-postage-error">
             Postage must be between 546 and 1,000,000 sats.
           </div>
-          <div class="text-muted small mt-1">
+          <div class="mint-hint">
             The sats the inscription output carries. 546 is the standard minimum;
             raise it for a chunkier inscription UTXO.
           </div>
         </div>
 
-        <div class="mt-3" data-testid="inscribe-commit-fee">
-          <label class="small text-muted" for="inscribe-commit-fee-input">Commit fee rate</label>
+        <div class="mint-section" data-testid="inscribe-commit-fee">
+          <label class="mint-label" for="inscribe-commit-fee-input">Commit fee rate</label>
           <div class="input-group">
             <input type="number" class="form-control" id="inscribe-commit-fee-input"
                    data-testid="inscribe-commit-fee-input" min="0.1" max="1000" step="0.1"
                    [formControl]="commitFeeRateControl" placeholder="same as fee rate">
             <span class="input-group-text">sat/vB</span>
           </div>
-          <div class="feedback-error p-1 small mt-1" role="alert" *ngIf="commitFeeRateControl.invalid"
+          <div class="feedback-error mint-small" role="alert" *ngIf="commitFeeRateControl.invalid"
                data-testid="inscribe-commit-fee-error">
             Commit fee rate must be between 0.1 and 1000 sat/vB.
           </div>
-          <div class="text-muted small mt-1">
+          <div class="mint-hint">
             The commit transaction&rsquo;s own fee rate. Leave empty to pay the
             same rate as the reveal.
           </div>
         </div>
-      </details>
+        </ng-container>
+      </div>
+</details>
 
       <form class="validated mint-form" [formGroup]="form" (ngSubmit)="x.connectedWallet && inscribe(x.connectedWallet)" *ngIf="!mintSuccess()">
 
         <!-- Rare-sat target (ord --sat): an input, so it sits with the inputs. -->
         <ng-container *ngIf="x.connectedWallet">
           <!-- Rare-sat picker (ord --sat): optional, opt-in, single mode only. -->
-          <div class="mt-3" *ngIf="!batchMode" data-testid="inscribe-raresat">
-            <details>
+          <details class="mint-details" *ngIf="!batchMode" data-testid="inscribe-raresat" data-form-section="raresat">
               <summary>Inscribe onto a rare sat (optional)</summary>
-              <p class="mt-2 mb-2 small text-muted">
+<div class="mint-details-body">
+              <p class="mint-hint">
                 Scan the sats your ordinals address already holds and inscribe
                 onto a notable one. Leave this closed to inscribe onto a fresh
                 sat as usual.
@@ -431,15 +436,15 @@
                 {{ rareSatLoading ? 'Scanning…' : (rareSatRows ? 'Scan again' : 'Scan my wallet for rare sats') }}
               </button>
 
-              <div class="feedback-error p-1 small mt-2" role="alert" *ngIf="rareSatError"
+              <div class="feedback-error mint-small" role="alert" *ngIf="rareSatError"
                    data-testid="inscribe-raresat-error">{{ rareSatError }}</div>
 
               <!-- Candidates -->
               <div *ngFor="let row of rareSatCandidates; let i = index"
-                   class="mt-3 ps-2 pe-2 pt-1 pb-1 shape-border"
+                   class="mint-card"
                    [ngClass]="{ selected: row === selectedRareSat }"
                    [attr.data-testid]="'inscribe-raresat-row-' + i">
-                <button type="button" class="btn float-end mt-1"
+                <button type="button" class="btn float-end"
                         [class.btn-primary]="row !== selectedRareSat"
                         [class.btn-outline-secondary]="row === selectedRareSat"
                         [attr.data-testid]="'inscribe-raresat-pick-' + i"
@@ -449,45 +454,44 @@
                 <span class="badge bg-info text-dark text-capitalize" [attr.data-testid]="'inscribe-raresat-rarity-' + i">{{ row.rareSat.rarity }}</span>
                 sat {{ row.rareSat.sat | number }}
                 <br>
-                <span class="small text-muted">on <span class="text-nowrap" [title]="row.utxo.txid + ':' + row.utxo.vout">{{ row.utxo.txid | shortenString:16 }}:{{ row.utxo.vout }}</span>, offset {{ row.rareSat.offset | number }}</span>
+                <span class="mint-label">on <span class="text-nowrap" [title]="row.utxo.txid + ':' + row.utxo.vout">{{ row.utxo.txid | shortenString:16 }}:{{ row.utxo.vout }}</span>, offset {{ row.rareSat.offset | number }}</span>
               </div>
 
               <!-- Block reason for a selected-but-unbuildable sat -->
-              <div class="feedback-error p-1 small mt-2" role="alert" *ngIf="rareSatBlocked"
+              <div class="feedback-error mint-small" role="alert" *ngIf="rareSatBlocked"
                    data-testid="inscribe-raresat-blocked">{{ rareSatBlockReason }}</div>
 
               <!-- Padding: the sat sits below its coin's dust floor, so the
                    orchestrator adds a second coin to pad its alignment output. -->
-              <div class="text-muted small mt-2" *ngIf="rareSatPadding() as pad" data-testid="inscribe-raresat-padding">
-                This sat sits {{ pad.shortfallSats | number }} sats below its coin’s dust floor, so
+              <div class="mint-hint" *ngIf="rareSatPadding() as pad" data-testid="inscribe-raresat-padding">
+                This sat sits <span class="mint-nw">{{ sat(pad.shortfallSats) }}</span> below its coin’s dust floor, so
                 it’s padded with coin <code class="text-nowrap" [title]="pad.utxo.txid + ':' + pad.utxo.vout">{{ pad.utxo.txid | shortenString:16 }}:{{ pad.utxo.vout }}</code>
-                ({{ pad.utxo.value | number }} sats). No action needed.
+                (<span class="mint-nw">{{ sat(pad.utxo.value) }}</span>). No action needed.
               </div>
 
               <!-- Empty + unknown notes -->
-              <p class="small text-muted mt-2 mb-0" *ngIf="rareSatScannedEmpty && rareSatUnknownCount === 0"
+              <p class="mint-hint" *ngIf="rareSatScannedEmpty && rareSatUnknownCount === 0"
                  data-testid="inscribe-raresat-empty">
                 No rare sats on this wallet’s coins. Your inscription will land on a fresh sat.
               </p>
-              <p class="small text-muted mt-2 mb-0" *ngIf="rareSatUnknownCount > 0"
+              <p class="mint-hint" *ngIf="rareSatUnknownCount > 0"
                  data-testid="inscribe-raresat-unknown">
                 Couldn’t check {{ rareSatUnknownCount | number }} coin{{ rareSatUnknownCount === 1 ? '' : 's' }}
                 (ord didn’t answer). They aren’t ruled out; scan again to retry.
               </p>
 
-              <button type="button" class="btn btn-sm btn-link ps-0 mt-2" *ngIf="selectedRareSat"
+              <button type="button" class="mint-link mint-small" *ngIf="selectedRareSat"
                       data-testid="inscribe-raresat-clear" (click)="clearRareSat()">
                 Clear selection (inscribe onto a fresh sat)
               </button>
-            </details>
           </div>
+</details>
 
         </ng-container>
 
         <!-- Fee rate: the field and the mempool's recommended rates as one clickable bar above it. -->
-        <div class="mint-fee mt-3">
+        <div class="mint-section" data-form-section="fee">
           <app-ordpool-fees-box-clickable (feeClicked)="setFeeRate($event)" class="d-block"></app-ordpool-fees-box-clickable>
-          <div>
             <div class="input-group input-group-lg">
               <span class="input-group-text">Fee rate</span>
               <input type="text" inputmode="decimal" class="form-control" data-testid="inscribe-fee-rate"
@@ -495,130 +499,105 @@
                 (ngModelChange)="onFeeRateInput($event)">
               <span class="input-group-text">sat/vB</span>
             </div>
+          <div class="feedback-error" role="alert" *ngIf="cfeeRate.invalid">
+            <div *ngIf="cfeeRate.hasError('required')">Enter a fee rate.</div>
+            <div *ngIf="cfeeRate.hasError('min')">Enter at least 0.1 sat/vB; lower rates do not relay.</div>
           </div>
         </div>
-        <div class="feedback-error mt-1" role="alert" *ngIf="cfeeRate.invalid">
-          <div *ngIf="cfeeRate.hasError('required')">Enter a fee rate.</div>
-          <div *ngIf="cfeeRate.hasError('min')">Enter at least 0.1 sat/vB; lower rates do not relay.</div>
-        </div>
+
+        <!-- The cost block: the cost line, Details, and the coin list under it.
+             Before a wallet is connected there is no cost line. -->
+        <div class="mint-section" data-form-section="cost" *ngIf="x.connectedWallet">
 
         <!-- Cost line: price in sats and fiat plus the size, from the SDK (the
              funding coin's preview, or the simulation before a wallet connects). -->
-        <ng-container *ngIf="hasContent && costView(!!x.connectedWallet) as cost">
-          <div class="mint-cost" [attr.data-testid]="x.connectedWallet ? 'inscribe-total-cost' : 'inscribe-cost-estimate'">
-            You pay <strong>{{ cost.totalSats | number }} sat</strong><ng-container *ngIf="x.fiat as f"> ({{ satsToFiat(f, cost.totalSats) | fiatCurrency:'1.2-2':f.currency }})</ng-container>
-            <span class="mint-muted"> · {{ cost.vsize | number }} vB</span>
+        <ng-container *ngIf="hasContent && costView(true) as cost">
+          <div class="mint-cost" data-testid="inscribe-total-cost">
+            <span data-testid="cost-price">You pay <strong><span class="mint-nw">{{ sat(cost.totalSats) }}</span></strong><ng-container *ngIf="x.fiat as f"> ({{ satsToFiat(f, cost.totalSats) | fiatCurrency:'1.2-2':f.currency }})</ng-container></span>
+            &ngsp;<span class="mint-muted mint-nw" data-testid="cost-size">{{ grouped(cost.vsize) }}&nbsp;vB</span>
           </div>
           <details class="mint-details" data-testid="inscribe-cost-details">
             <summary>Details</summary>
+<div class="mint-details-body">
             <!-- One grid for every row: label, sats, fiat, vB, the numbers right-aligned.
                  The reveal's parts sit indented under the reveal they make up. -->
             <div class="mint-ledger">
               <div class="mint-ledger-row">
-                <span>Commit</span><span class="mint-num">{{ cost.commitFeeSats | number }} sat</span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, cost.commitFeeSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span class="mint-num mint-muted">{{ cost.commitVsize | number }} vB</span>
+                <span>Commit</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.commitFeeSats) }}</span></span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, cost.commitFeeSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span class="mint-num mint-muted"><span class="mint-nw">{{ grouped(cost.commitVsize) }}&nbsp;vB</span></span>
               </div>
               <div class="mint-ledger-row">
-                <span>Reveal</span><span class="mint-num">{{ cost.revealFeeSats | number }} sat</span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, cost.revealFeeSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span class="mint-num mint-muted">{{ cost.revealVsize | number }} vB</span>
+                <span>Reveal</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.revealFeeSats) }}</span></span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, cost.revealFeeSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span class="mint-num mint-muted"><span class="mint-nw">{{ grouped(cost.revealVsize) }}&nbsp;vB</span></span>
               </div>
               <div class="mint-ledger-row mint-ledger-part" *ngFor="let row of costRows(cost)" data-testid="inscribe-cost-part" [attr.data-part]="row.label">
-                <span>{{ row.label }}</span><span class="mint-num">{{ row.feeSats | number }} sat</span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, row.feeSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span class="mint-num">{{ row.vbytes | number:'1.0-2' }} vB</span>
+                <span>{{ row.label }}</span><span class="mint-num"><span class="mint-nw">{{ sat(row.feeSats) }}</span></span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, row.feeSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span class="mint-num">{{ row.vbytes | number:'1.0-2' }} vB</span>
               </div>
               <div class="mint-ledger-row">
-                <span title="the sats your inscription lives on">Postage</span><span class="mint-num">{{ cost.postageSats | number }} sat</span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, cost.postageSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span></span>
+                <span title="the sats your inscription lives on">Postage</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.postageSats) }}</span></span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, cost.postageSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span></span>
               </div>
               <ng-container *ngIf="x.connectedWallet">
                 <div class="mint-ledger-row" data-testid="inscribe-change" *ngIf="cost.changeSats !== null; else noChange">
-                  <span title="comes back to your payment address">Change</span><span class="mint-num">{{ cost.changeSats | number }} sat</span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, cost.changeSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span></span>
+                  <span title="comes back to your payment address">Change</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.changeSats) }}</span></span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, cost.changeSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span></span>
                 </div>
                 <ng-template #noChange>
                   <div class="mint-ledger-row" data-testid="inscribe-change">
-                    <span>Below dust, to the miners</span><span class="mint-num">{{ cost.absorbedSubDustSats | number }} sat</span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, cost.absorbedSubDustSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span></span>
+                    <span>Below dust, to the miners</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.absorbedSubDustSats) }}</span></span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, cost.absorbedSubDustSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span></span>
                   </div>
                 </ng-template>
               </ng-container>
+              <!-- Last row: the coin this pays from, and "Change", the one way into the coin list. -->
+              <div class="mint-ledger-row" data-testid="paid-from" *ngIf="x.connectedWallet && resolvedFundingCoin() as coin">
+                  <span>Paid from</span><span class="mint-ledger-wide"><span class="mint-id" data-testid="paid-from-outpoint" [title]="coin.txid + ':' + coin.vout">{{ shortId(coin.txid) }}:{{ coin.vout }}</span>&ngsp;<button type="button" class="mint-link" data-testid="coin-list-toggle" (click)="toggleCoinList()">{{ coinListOpen() ? 'Hide coins' : 'Change' }}</button></span>
+                </div>
             </div>
 
             <!-- The reveal against the relay limit; coloured only when too heavy. -->
             <ng-container *ngIf="weightVerdict(!!x.connectedWallet) as w">
-              <div class="mint-weight mt-2" data-testid="inscribe-weight" [class.mint-weight-over]="w.tooHeavy">
+              <div class="mint-weight" data-testid="inscribe-weight" [class.mint-weight-over]="w.tooHeavy">
                 <div class="mint-weight-bar"><span [style.width.%]="weightPercent(w)"></span></div>
-                <span class="mint-muted small">Reveal {{ w.revealWeight | number }} of {{ w.limit | number }} weight units</span>
+                <span class="mint-muted small">Reveal <span class="mint-nw">{{ grouped(w.revealWeight) }}</span> of <span class="mint-nw">{{ grouped(w.limit) }}&nbsp;weight&nbsp;units</span></span>
               </div>
             </ng-container>
 
-            <ng-container *ngIf="x.connectedWallet && resolvedFundingCoin() as coin">
-              <p class="mt-2 mb-0">
-                <span class="mint-muted">Paid from</span>&ngsp;
-                <span class="mint-id" data-testid="paid-from-outpoint" [title]="coin.txid + ':' + coin.vout">{{ coin.txid | shortenString:16 }}:{{ coin.vout }}</span>
-                ({{ coin.value | number }} sat)
-                <button type="button" class="btn btn-link p-0 align-baseline ms-1" data-testid="coin-list-toggle" (click)="toggleCoinList()">{{ coinListOpen() ? 'Hide coins' : 'Change' }}</button>
-              </p>
-            </ng-container>
-          </details>
+          </div>
+</details>
         </ng-container>
 
-        <ng-container *ngIf="x.connectedWallet">
           <!-- The coin list: cards in the cat21-wallet picker's shape. Opens from
                "Change", from the notice's action, and by itself when the funding
                needs a deliberate pick (expert-required). -->
-          <div class="mint-coins" *ngIf="showCoinList() && !utxoLoading() && !utxoError() && (paymentOutputs$ | async)?.length" data-testid="coin-list">
-            <label class="mint-coin" *ngFor="let row of paymentOutputs$ | async"
+          <div class="mint-coins" *ngIf="showCoinList() && !utxoLoading() && !utxoError() && (paymentOutputs$ | async)?.length" data-testid="coin-list" role="radiogroup" [attr.aria-label]="coinListAriaLabel">
+            <p class="mint-label" data-testid="coin-list-title">{{ coinListTitle }}</p>
+            <ng-container *ngFor="let row of paymentOutputs$ | async">
+            <label class="mint-coin" *ngIf="coinCard(row) as card"
               data-testid="utxo-row" [attr.data-bucket]="row.bucket"
-              [ngClass]="{ 'mint-coin-off': !row.available, 'mint-coin-on': isSpentRow(row) }">
+              [ngClass]="{ 'mint-coin-off': card.disabledReason !== null, 'mint-coin-on': card.picked }">
               <input type="radio" name="funding-coin" class="form-check-input mint-coin-radio" data-testid="utxo-row-pick"
-                [checked]="isSpentRow(row)" [disabled]="!row.available" (click)="selectPaymentOutput(row)">
-              <span class="mint-coin-amount">{{ row.paymentOutput.value | number }} sat</span>
+                [checked]="card.picked" [disabled]="card.disabledReason !== null" (click)="selectPaymentOutput(row)">
+              <span class="mint-coin-amount" data-testid="utxo-row-amount">{{ card.amountLabel }}</span>
               <span class="mint-coin-tag mint-muted">
-                <span *ngIf="isRecommendedRow(row)" data-testid="utxo-recommended" title="The safest, best-fit coin we'd pay with automatically. You can still pick another.">Recommended</span>
-                <span *ngIf="isBestFitRow(row)" data-testid="utxo-best-fit">Best fit, not picked</span>
-                <span *ngIf="isPickedRow(row)" data-testid="utxo-picked">Your pick</span>
+                <span *ngIf="card.badge === 'Recommended'" data-testid="utxo-recommended">{{ card.badge }}</span>
+                <span *ngIf="card.badge === 'Best fit, not picked'" data-testid="utxo-best-fit">{{ card.badge }}</span>
               </span>
-
-              <span class="mint-coin-line mint-muted">
-                <ng-container *ngIf="row.available && row.simulation as sim">Fee {{ sim.totalFeeSats | number }} sat · </ng-container>
-                <span class="mint-id" data-testid="utxo-row-outpoint" [title]="row.paymentOutput.txid + ':' + row.paymentOutput.vout">{{ row.paymentOutput.txid | shortenString:16 }}:{{ row.paymentOutput.vout }}</span>
-                <ng-container *ngIf="!row.paymentOutput.status.confirmed"> · Unconfirmed</ng-container>
-              </span>
-
+              <span class="mint-coin-line mint-muted" data-testid="utxo-row-outpoint" [title]="card.outpointTitle">{{ card.metaLine }}</span>
               <!-- What the coin carries: the only signal, no chip beside it. -->
-              <span class="mint-coin-line" [ngSwitch]="row.bucket">
-                <span *ngSwitchCase="'clean'" class="mint-muted">Plain bitcoin</span>
-                <span *ngSwitchCase="'scanning'" class="mint-muted">Checking what this coin carries…</span>
-                <span *ngSwitchCase="'unscanned'" class="mint-muted">Not checked yet
-                  <button type="button" *ngIf="row.available" class="btn btn-link p-0 align-baseline" (click)="scanRow(row)">Check</button></span>
-                <span *ngSwitchCase="'failed'" class="mint-muted">Could not check what this coin carries
-                  <button type="button" *ngIf="row.available" class="btn btn-link p-0 align-baseline" (click)="scanRow(row)">Try again</button></span>
-                <span *ngSwitchCase="'assets'" class="mint-attention" data-testid="utxo-row-assets">
-                  <ng-container *ngIf="row.scan.kind === 'scanned-with-assets'">
-                    <ng-container *ngFor="let id of row.scan.content.inscriptionIds; let last = last">Inscription <a class="mint-id" [routerLink]="['/tx/' | relativeUrl, txidFromInscriptionId(id)]" target="_blank" rel="noopener" [title]="id">{{ id | shortenString:16 }}</a><ng-container *ngIf="!last"> · </ng-container></ng-container>
-                    <ng-container *ngFor="let rune of runeEntries(row.scan.content)"> · Rune
-                      <ng-container *ngIf="runeTxEtching(rune.name) as etching; else runePlain"><a [routerLink]="['/tx/' | relativeUrl, etching]" target="_blank" rel="noopener">{{ formatRuneLabel(rune.name, rune.value) }}</a></ng-container>
-                      <ng-template #runePlain>{{ formatRuneLabel(rune.name, rune.value) }}</ng-template>
-                    </ng-container>
-                    <ng-container *ngIf="row.scan.content.catIds.length > 0"> ·
-                      <ng-container *ngIf="numberedCats(row.scan.content) as cats; else catCount"><ng-container *ngFor="let cat of cats; let last = last"><a [href]="catUrl(cat.number)" target="_blank" rel="noopener" data-testid="utxo-cat-link">Cat #{{ cat.number }}</a><ng-container *ngIf="!last">, </ng-container></ng-container></ng-container>
-                      <ng-template #catCount>CAT-21 cats: {{ row.scan.content.catIds.length }}<ng-container *ngIf="row.scan.content.catSat !== null">
-                        (<a [href]="satUrl(row.scan.content.catSat)" target="_blank" rel="noopener" data-testid="utxo-cat-sat-link">view on cat21.space</a>)</ng-container></ng-template>
-                    </ng-container>
-                    <ng-container *ngIf="row.scan.content.rareSat as rareSat"> · Rare sat · {{ rareSat.rarity }} · <a [href]="satUrl(rareSat.sat)" target="_blank" rel="noopener" data-testid="utxo-rare-sat-link">sat {{ rareSat.sat | number }}</a> · block {{ rareSat.block | number }}</ng-container>
-                  </ng-container>
-                </span>
+              <span class="mint-coin-line" *ngIf="card.contentLines.length" [ngClass]="row.bucket === 'assets' ? 'mint-attention' : 'mint-muted'" [attr.data-testid]="row.bucket === 'assets' ? 'utxo-row-assets' : 'utxo-row-content'">
+                <ng-container *ngFor="let line of card.contentLines; let last = last"><a *ngIf="line.href; else plainLine" [href]="line.href" target="_blank" rel="noopener" [title]="line.title ?? ''" [attr.data-testid]="coinLineTestId(line)">{{ line.text }}</a><ng-template #plainLine><span [title]="line.title ?? ''">{{ line.text }}</span></ng-template><br *ngIf="!last"></ng-container>
               </span>
-
-              <!-- A coin too small at this rate stays in the list with its reason. -->
-              <span class="mint-coin-line mint-muted" *ngIf="!row.available" data-testid="utxo-cant-fund">Too small at {{ cfeeRate.value || 0.1 }} sat/vB</span>
-              <span class="mint-coin-line mint-muted" *ngIf="overPaidSats(row) as folded" data-testid="utxo-overpay-note">{{ folded | number }} sat of change is below the dust limit and goes to the miners; a larger coin returns it to you.</span>
-              <span class="mint-coin-line mint-muted" *ngIf="feeClass(row) === 'overpay-unknown'" data-testid="utxo-overpay-unknown-note">This coin may add change below the dust limit to the fee; it is not known at this rate.</span>
-              <span class="mint-coin-line mint-muted"
-                *ngIf="isPickedRow(row) && isSingleAddressWallet(x.connectedWallet) && row.paymentOutput.value <= smallUtxoWarningThreshold && row.bucket !== 'clean' && row.bucket !== 'assets'"
-                data-testid="per-utxo-unverified">Not checked: a coin of {{ smallUtxoWarningThreshold | number }} sat or less may carry an inscription, rune, rare sat or cat.</span>
+              <span class="mint-coin-line mint-muted" *ngIf="card.disabledReason" data-testid="utxo-cant-fund">{{ card.disabledReason }}</span>
+              <span class="mint-coin-line mint-muted" *ngFor="let note of card.statusNotes" data-testid="utxo-status-note">{{ note }}</span>
+              <!-- The scan action for a coin not checked yet or whose check failed. -->
+              <span class="mint-coin-line" *ngIf="(row.bucket === 'unscanned' || row.bucket === 'failed') && card.disabledReason === null"><button type="button" class="mint-link" data-testid="utxo-row-scan" (click)="scanRow(row)">{{ row.bucket === 'failed' ? 'Try again' : 'Check' }}</button></span>
             </label>
+            </ng-container>
 
             <!-- The list is capped; a cut is stated, never silent. -->
-            <p class="mint-muted small mb-0" *ngIf="(paymentOutputs$ | async)?.length as shown" data-testid="coin-count-note">
-              <ng-container *ngIf="totalCoinCount() > shown">Showing {{ shown }} of {{ totalCoinCount() | number }} coins (largest first).</ng-container>
+            <p class="mint-hint" *ngIf="(paymentOutputs$ | async)?.length as shown" data-testid="coin-count-note">
+              <ng-container *ngIf="totalCoinCount() > shown">Showing <span class="mint-nw">{{ shown }}</span> of <span class="mint-nw">{{ grouped(totalCoinCount()) }}&nbsp;coins</span> (largest first).</ng-container>
             </p>
           </div>
+        </div><!-- /cost block -->
+
+        <ng-container *ngIf="x.connectedWallet">
 
           <!-- At most one box, directly above the button. -->
           <ng-container *ngIf="!utxoLoading()">
@@ -628,10 +607,10 @@
             <div class="mint-notice" role="alert" *ngIf="fundingCta().kind === 'notice' && !droppedSelection()" data-testid="funding-asset-notice">
               <strong class="mint-notice-title">This payment uses a coin that carries assets</strong>&ngsp;
               <ng-container *ngIf="assetNotice() as a"><app-funding-asset-list [assets]="a"></app-funding-asset-list></ng-container>
-              &ngsp;<p class="mb-1">{{ assetLeaveSentence }}</p>&ngsp;
+              &ngsp;<p>{{ assetLeaveSentence }}</p>&ngsp;
               <ng-container *ngIf="isSingleAddressWallet(x.connectedWallet); else noticeSeparateAddress"><div class="mint-muted" data-testid="funding-notice-one-address"><ng-container *ngIf="custodyCaveatParts(x.connectedWallet) as c"><span data-testid="caveat-first">{{ c.first }}</span>&ngsp;<details class="mint-why" *ngIf="c.rest"><summary>Why?</summary>&ngsp;<span data-testid="caveat-rest">{{ c.rest }}</span></details></ng-container></div></ng-container>
               <ng-template #noticeSeparateAddress><span class="mint-muted" data-testid="funding-notice-separate-address">Your wallet pays from a separate payment address.</span></ng-template>&ngsp;
-              <button type="button" class="btn btn-link p-0 mint-notice-action" data-testid="notice-choose-coin" (click)="openCoinList()">Choose another coin</button>
+              <button type="button" class="mint-notice-action" data-testid="notice-choose-coin" (click)="openCoinList()">Choose another coin</button>
             </div>
 
             <!-- expert-required: blocked until the person picks a coin; the coin
@@ -643,16 +622,16 @@
                 <ng-container *ngIf="warningAssets() as a">
                   <app-funding-asset-list data-testid="funding-warning-assets" [assets]="a"></app-funding-asset-list>
                 </ng-container>
-                &ngsp;<p class="mb-1">{{ assetLeaveSentence }}</p>&ngsp;
+                &ngsp;<p>{{ assetLeaveSentence }}</p>&ngsp;
               </ng-container>
               <ng-container *ngSwitchCase="'unnamed-assets'">
                 <strong class="mint-notice-title">A coin that covers this payment carries something the scan could not identify.</strong>&ngsp;
-                &ngsp;<p class="mb-1">{{ assetLeaveSentence }}</p>&ngsp;
+                &ngsp;<p>{{ assetLeaveSentence }}</p>&ngsp;
               </ng-container>
               <ng-container *ngSwitchDefault>
                 <strong class="mint-notice-title">We could not check what your coins carry, because the scan got no answer.</strong>&ngsp;
-                <p class="mb-1">
-                  <button type="button" class="btn btn-link p-0 align-baseline mint-notice-action" data-testid="funding-warning-retry" (click)="retryFundingScan()">Try again</button>
+                <p>
+                  <button type="button" class="mint-notice-action" data-testid="funding-warning-retry" (click)="retryFundingScan()">Try again</button>
                 </p>&ngsp;
               </ng-container>
               <ng-container *ngIf="isSingleAddressWallet(x.connectedWallet)"><div class="mint-muted" data-testid="single-address-note"><ng-container *ngIf="custodyCaveatParts(x.connectedWallet) as c"><span data-testid="caveat-first">{{ c.first }}</span>&ngsp;<details class="mint-why" *ngIf="c.rest"><summary>Why?</summary>&ngsp;<span data-testid="caveat-rest">{{ c.rest }}</span></details></ng-container></div>&ngsp;</ng-container>
@@ -662,11 +641,12 @@
 
         </ng-container>
 
-        <!-- One line above the button: the reason it is disabled, a dropped
-             pick, a failed click. -->
+        <!-- The button and, in the line directly above it, the reason it is
+             disabled, a dropped pick, a failed click. -->
+        <div class="mint-section" data-form-section="action">
         <div class="mint-reason">
           <ng-container *ngIf="x.connectedWallet">
-            <p class="mint-attention mb-1" role="alert" data-testid="funding-dropped-selection" *ngIf="droppedSelection() as dropped" [attr.data-reason]="dropped.reason">
+            <p class="mint-attention" role="alert" data-testid="funding-dropped-selection" *ngIf="droppedSelection() as dropped" [attr.data-reason]="dropped.reason">
               <ng-container [ngSwitch]="dropped.reason">
                 <ng-container *ngSwitchCase="'gone'">The coin you picked, <span class="mint-id" data-testid="funding-dropped-outpoint" [title]="dropped.txid + ':' + dropped.vout">{{ dropped.txid | shortenString:16 }}:{{ dropped.vout }}</span>, is no longer available.</ng-container>
                 <ng-container *ngSwitchCase="'below-requirement'">The coin you picked, <span class="mint-id" data-testid="funding-dropped-outpoint" [title]="dropped.txid + ':' + dropped.vout">{{ dropped.txid | shortenString:16 }}:{{ dropped.vout }}</span>, no longer covers this inscription at {{ cfeeRate.value }} sat/vB.</ng-container>
@@ -674,52 +654,49 @@
                 <ng-container *ngSwitchDefault>The coin you picked, <span class="mint-id" data-testid="funding-dropped-outpoint" [title]="dropped.txid + ':' + dropped.vout">{{ dropped.txid | shortenString:16 }}:{{ dropped.vout }}</span>, can no longer be spent as picked.</ng-container>
               </ng-container>
               <ng-container *ngIf="resolvedFundingCoin() as coin; else noFundingCoin">
-                The inscription now spends <span class="mint-id" data-testid="funding-resolved-outpoint" [title]="coin.txid + ':' + coin.vout">{{ coin.txid | shortenString:16 }}:{{ coin.vout }}</span> ({{ coin.value | number }} sat).
+                The inscription now spends <span class="mint-id" data-testid="funding-resolved-outpoint" [title]="coin.txid + ':' + coin.vout">{{ coin.txid | shortenString:16 }}:{{ coin.vout }}</span> (<span class="mint-nw">{{ sat(coin.value) }}</span>).
               </ng-container>
               <ng-template #noFundingCoin>No other coin funds the inscription right now.</ng-template>
-              <button type="button" class="btn btn-link p-0 align-baseline" (click)="openCoinList()">Choose another coin</button>
+              <button type="button" class="mint-link" (click)="openCoinList()">Choose another coin</button>
             </p>
 
-            <p class="mint-muted mb-1" *ngIf="!hasContent" data-testid="inscribe-no-content">{{ batchMode ? 'Choose the files to inscribe.' : inscribeMode === 'delegate' ? 'Enter the inscription to delegate to.' : 'Choose a file to inscribe.' }}</p>
-            <p class="mint-muted mb-1" role="status" aria-live="polite" *ngIf="hasContent && fundingCta().kind === 'scanning' && !utxoLoading()" data-testid="funding-scanning-reason">
+            <p class="mint-muted" *ngIf="!hasContent" data-testid="inscribe-no-content">{{ batchMode ? 'Choose the files to inscribe.' : inscribeMode === 'delegate' ? 'Enter the inscription to delegate to.' : 'Choose a file to inscribe.' }}</p>
+            <p class="mint-muted" role="status" aria-live="polite" *ngIf="hasContent && fundingCta().kind === 'scanning' && !utxoLoading()" data-testid="funding-scanning-reason">
               <i class="spinner-border spinner-border-sm" aria-hidden="true"></i> Checking your coins…
             </p>
 
-            <p class="mb-1" *ngIf="(recommendedFees$ | async) && fundingCta().kind === 'insufficient' && !utxoLoading()" data-testid="funding-insufficient">
+            <p *ngIf="(recommendedFees$ | async) && fundingCta().kind === 'insufficient' && !utxoLoading()" data-testid="funding-insufficient">
               Not enough bitcoin at
               <span data-testid="funding-insufficient-rate" *ngIf="verdictFeeRate() as rate; else insufficientCurrentRate">{{ rate }} sat/vB</span><ng-template #insufficientCurrentRate>the current fee rate</ng-template>.
               Send bitcoin to <span class="mint-addr" data-testid="fund-payment-address"><ng-container *ngFor="let chunk of addressChunks(x.connectedWallet.paymentAddress)"><span class="addr-chunk">{{ chunk }}</span><wbr></ng-container></span>
               <app-clipboard [button]="true" [text]="x.connectedWallet.paymentAddress" [class]="'btn btn-sm p-0'"></app-clipboard>,
               or lower the fee rate.
-              <button type="button" class="btn btn-link p-0 align-baseline" data-testid="coin-list-toggle" (click)="toggleCoinList()">{{ coinListOpen() ? 'Hide coins' : 'See your coins' }}</button>
+              <button type="button" class="mint-link" data-testid="coin-list-toggle" (click)="toggleCoinList()">{{ coinListOpen() ? 'Hide coins' : 'See your coins' }}</button>
             </p>
 
-            <div class="mb-1" *ngIf="isSingleAddressWallet(x.connectedWallet) && fundingCta().kind !== 'notice' && !(fundingCta().kind === 'warning' && !selectedPaymentOutput && !droppedSelection())">
+            <div *ngIf="isSingleAddressWallet(x.connectedWallet) && fundingCta().kind !== 'notice' && !(fundingCta().kind === 'warning' && !selectedPaymentOutput && !droppedSelection())">
               <div class="mint-muted" data-testid="single-address-note"><ng-container *ngIf="custodyCaveatParts(x.connectedWallet) as c"><span data-testid="caveat-first">{{ c.first }}</span>&ngsp;<details class="mint-why" *ngIf="c.rest"><summary>Why?</summary>&ngsp;<span data-testid="caveat-rest">{{ c.rest }}</span></details></ng-container></div>
             </div>
 
-            <p class="mint-attention mb-1" role="alert" *ngIf="fundingReconfirm() as notice" data-testid="inscribe-funding-reconfirm">
+            <p class="mint-attention" role="alert" *ngIf="fundingReconfirm() as notice" data-testid="inscribe-funding-reconfirm">
               {{ notice.before }}<span class="mint-id" *ngIf="notice.outpoint as o" data-testid="funding-reconfirm-outpoint" [title]="o.txid + ':' + o.vout">{{ o.txid | shortenString:16 }}:{{ o.vout }}</span>{{ notice.after }} The coin list now shows the coin the next click spends.
             </p>
 
           </ng-container>
-          <p class="mint-muted mb-1" role="status" aria-live="polite" *ngIf="x.connectedWallet && hasContent && repricing()" data-testid="inscribe-repricing">Updating the price…</p>
-          <p class="mint-danger mb-1" role="alert" *ngIf="weightMessage() as msg" data-testid="inscribe-weight-message">{{ msg }}</p>
-          <p class="mint-danger mb-1" role="alert" *ngIf="mintGateError" data-testid="inscribe-gate-error">{{ mintGateError }}</p>
-          <p class="mint-danger mb-1" role="alert" *ngIf="mintError() as err" data-testid="inscribe-error-message">{{ err }}</p>
-          <p class="mint-danger mb-1" role="alert" *ngIf="utxoError() as err" data-testid="utxo-error">{{ err }}</p>
+          <p class="mint-muted" role="status" aria-live="polite" *ngIf="x.connectedWallet && hasContent && repricing()" data-testid="inscribe-repricing">Updating the price…</p>
+          <p class="mint-danger" role="alert" *ngIf="weightMessage() as msg" data-testid="inscribe-weight-message">{{ msg }}</p>
+          <p class="mint-danger" role="alert" *ngIf="mintGateError" data-testid="inscribe-gate-error">{{ mintGateError }}</p>
+          <p class="mint-danger" role="alert" *ngIf="mintError() as err" data-testid="inscribe-error-message">{{ err }}</p>
+          <p class="mint-danger" role="alert" *ngIf="utxoError() as err" data-testid="utxo-error">{{ err }}</p>
         </div>
 
-        <p *ngIf="!x.connectedWallet" class="mint-connect">
-          <button type="button" data-testid="connect-wallet-trigger" class="btn btn-link p-0 align-baseline" (click)="walletService.requestWalletConnect()">Connect your wallet</button>
-          to inscribe.
-        </p>
+        <button type="button" *ngIf="!x.connectedWallet" data-testid="connect-wallet-trigger" class="btn btn-primary text-white mint-button" (click)="walletService.requestWalletConnect()">Connect a wallet</button>
 
         <ng-container *ngIf="x.connectedWallet">
           <button type="submit" data-testid="inscribe-btn" class="btn btn-primary text-white mint-button"
             *ngIf="!utxoLoading()" [attr.aria-busy]="mintLoading()" aria-live="polite" [disabled]="mintDisabled">
             <ng-container *ngIf="!mintLoading()">
-              Inscribe<ng-container *ngIf="hasFundingSource() && costView(true) as cost"> for {{ cost.totalSats | number }} sat</ng-container>
+              Inscribe<ng-container *ngIf="hasFundingSource() && costView(true) as cost"> for <span class="mint-nw">{{ sat(cost.totalSats) }}</span></ng-container>
             </ng-container>
             <ng-container *ngIf="mintLoading()"><i class="spinner-border spinner-border-sm text-light" aria-hidden="true"></i> {{ signingMessage() }}</ng-container>
           </button>
@@ -727,6 +704,7 @@
             <i class="spinner-border spinner-border-sm text-light" aria-hidden="true"></i> Checking your coins…
           </button>
         </ng-container>
+        </div><!-- /action -->
       </form>
 
       <!-- After a broadcast the success panel replaces the form. -->
@@ -740,31 +718,31 @@
           <dt>Inscription</dt>
           <dd><a class="mint-id" [routerLink]="['/tx/' | relativeUrl, success.revealTxId]" target="_blank" rel="noopener" [title]="inscriptionId(success.revealTxId)">{{ inscriptionId(success.revealTxId) | shortenString:16 }}</a></dd>
         </dl>
-        <p class="mt-2 mb-3">It shows once the reveal confirms. The two CAT-21 cats it minted appear on <a href="https://cat21.space/" target="_blank" rel="noopener">cat21.space</a>.</p>
-        <button type="button" data-testid="inscribe-another" (click)="inscribeAnother()" class="btn btn-primary text-white">Inscribe another file</button>
+        <p>It shows once the reveal confirms. The two CAT-21 cats it minted appear on <a href="https://cat21.space/" target="_blank" rel="noopener">cat21.space</a>.</p>
+        <button type="button" data-testid="inscribe-another" (click)="inscribeAnother()" class="btn btn-primary text-white mint-button">Inscribe another file</button>
       </div>
 
       <!-- The commit may be out while its reveal is not: one box, one action. -->
       <div class="mint-notice" role="alert" *ngIf="revealPending() as pending" data-testid="inscribe-reveal-pending">
         <strong class="mint-notice-title">Your commit may be in the mempool, but its reveal is not.</strong>&ngsp;
-        <p class="mb-1">The reveal is already signed. Keep this page open and send it again; a new inscription would pay for a second commit.</p>
+        <p>The reveal is already signed. Keep this page open and send it again; a new inscription would pay for a second commit.</p>
         <dl class="mint-breakdown">
           <dt>Commit</dt>
           <dd><a class="mint-id" data-testid="inscribe-reveal-pending-commit" [routerLink]="['/tx/' | relativeUrl, pending.commitTxId]" [title]="pending.commitTxId">{{ pending.commitTxId | shortenString:16 }}</a></dd>
           <dt>Reveal</dt>
           <dd><span class="mint-id" data-testid="inscribe-reveal-pending-reveal" [title]="pending.revealTxId">{{ pending.revealTxId | shortenString:16 }}</span></dd>
         </dl>
-        <button type="button" class="btn btn-warning mt-2 justify-self-start" data-testid="inscribe-reveal-resend"
+        <button type="button" class="btn btn-warning justify-self-start" data-testid="inscribe-reveal-resend"
           [disabled]="revealResendState() === 'sending' || revealResendState() === 'sent'"
           (click)="resendReveal()">
           <ng-container *ngIf="revealResendState() !== 'sending'">Send the reveal again</ng-container>
           <ng-container *ngIf="revealResendState() === 'sending'"><i class="spinner-border spinner-border-sm" aria-hidden="true"></i> Sending the reveal</ng-container>
         </button>
-        <p class="mb-0 mt-2" *ngIf="revealResendState() === 'sent'" data-testid="inscribe-reveal-resend-sent">
+        <p *ngIf="revealResendState() === 'sent'" data-testid="inscribe-reveal-resend-sent">
           &#10003; The reveal is in the mempool. Inscription
           <a [routerLink]="['/tx/' | relativeUrl, pending.revealTxId]" [title]="inscriptionId(pending.revealTxId)">{{ inscriptionId(pending.revealTxId) | shortenString:16 }}</a>, shown once it confirms.
         </p>
-        <p class="mb-0 mt-2" *ngIf="revealResendState() === 'failed'" data-testid="inscribe-reveal-resend-failed">
+        <p *ngIf="revealResendState() === 'failed'" data-testid="inscribe-reveal-resend-failed">
           The node refused the reveal: {{ revealResendError() }}. The commit is still paid for, so you can send it again.
         </p>
       </div>

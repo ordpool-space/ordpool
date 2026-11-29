@@ -316,3 +316,9 @@ body .time-ltr .bitcoin-block.bitcoin-block {
   border: 1px solid rgba(255, 255, 255, 0.25);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
 }
+
+// The spend forms' one stylesheet (HQ FORM-CONCEPT.md, "Classes, not one-off
+// styles"): /cat21-mint, /inscribe, the fee bar and the connect dialog all use
+// its classes, loaded once for the whole app and after Bootstrap, so a form
+// class wins over Bootstrap's own at equal specificity.
+@import "app/components/_ordpool/calm-form";

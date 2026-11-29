@@ -1,101 +1,19 @@
-<div class="fee-estimation-wrapper" *ngIf="(isLoading$ | async) === false && (recommendedFees$ | async) as recommendedFees; else loadingFees">
-  <div class="d-flex">
-    <div class="opacity-50 fee-progress-bar" [style.background]="noPriority">
-      <span class="fee-label" i18n="fees-box.no-priority" i18n-ngbTooltip="Transaction feerate tooltip (economy)" ngbTooltip="Either 2x the minimum, or the Low Priority rate (whichever is lower)" placement="top">No Priority</span>
-    </div>
-    <div class="band-separator fill"></div>
-    <div class="fee-progress-bar priority" [style.background]="gradient">
-      <span class="fee-label prority" i18n="fees-box.low-priority" i18n-ngbTooltip="Transaction feerate tooltip (low priority)" ngbTooltip="Usually places your transaction in between the second and third mempool blocks" placement="top">Low Priority</span>
-      <span class="fee-label prority" i18n="fees-box.medium-priority" i18n-ngbTooltip="Transaction feerate tooltip (medium priority)" ngbTooltip="Usually places your transaction in between the first and second mempool blocks" placement="top">Medium Priority</span>
-      <span class="fee-label prority" i18n="fees-box.high-priority" i18n-ngbTooltip="Transaction feerate tooltip (high priority)" ngbTooltip="Places your transaction in the first mempool block" placement="top">High Priority</span>
-    </div>
-  </div>
-  <div class="fee-estimation-container">
-    <div class="opacity-50 item">
-      <div class="card-text">
-        <div class="fee-text">
-          <!-- Use `1.0-2` here so sub-1 economy rates render as e.g.
-               "0.55 sat/vB" instead of rounding to "0 sat/vB" at low
-               mainnet fees. -->
-          <!-- <a href="javascript:void(0)" (click)="emitFee(recommendedFees.economyFee)"> -->
-          <a data-testid="fee-tile">
-            <app-fee-rate [fee]="recommendedFees.economyFee"  rounding="1.0-2"></app-fee-rate>
-          </a>
-        </div>
-        <span class="fiat"><app-fiat i18n-ngbTooltip="Transaction fee tooltip" ngbTooltip="Based on average native segwit transaction of 140 vBytes" placement="bottom" [value]="recommendedFees.economyFee * 140" ></app-fiat></span>
-      </div>
-    </div>
-    <div class="band-separator"></div>
-    <div class="item">
-      <div class="card-text">
-        <div class="fee-text">
-          <button type="button" data-testid="fee-tile" (click)="emitFee(recommendedFees.hourFee)" style="border:0;background:none;padding:0;text-align:inherit;font:inherit;color:inherit;width:100%">
-            <app-fee-rate [fee]="recommendedFees.hourFee"  rounding="1.0-2"></app-fee-rate>
-          </button>
-        </div>
-        <span class="fiat"><app-fiat i18n-ngbTooltip="Transaction fee tooltip" ngbTooltip="Based on average native segwit transaction of 140 vBytes" placement="bottom" [value]="recommendedFees.hourFee * 140" ></app-fiat></span>
-      </div>
-    </div>
-    <div class="item">
-      <div class="card-text">
-        <div class="fee-text">
-          <button type="button" data-testid="fee-tile" (click)="emitFee(recommendedFees.halfHourFee)" style="border:0;background:none;padding:0;text-align:inherit;font:inherit;color:inherit;width:100%">
-            <app-fee-rate [fee]="recommendedFees.halfHourFee"  rounding="1.0-2"></app-fee-rate>
-          </button>
-        </div>
-        <span class="fiat"><app-fiat i18n-ngbTooltip="Transaction fee tooltip" ngbTooltip="Based on average native segwit transaction of 140 vBytes" placement="bottom" [value]="recommendedFees.halfHourFee * 140" ></app-fiat></span>
-      </div>
-    </div>
-    <div class="item">
-      <div class="card-text">
-        <div class="fee-text">
-          <button type="button" data-testid="fee-tile" (click)="emitFee(recommendedFees.fastestFee)" style="border:0;background:none;padding:0;text-align:inherit;font:inherit;color:inherit;width:100%">
-            <app-fee-rate [fee]="recommendedFees.fastestFee"  rounding="1.0-2"></app-fee-rate>
-          </button>
-        </div>
-        <span class="fiat"><app-fiat i18n-ngbTooltip="Transaction fee tooltip" ngbTooltip="Based on average native segwit transaction of 140 vBytes" placement="bottom" [value]="recommendedFees.fastestFee * 140" ></app-fiat></span>
-      </div>
-    </div>
-  </div>
+<!-- HQ FORM-CONCEPT.md, the fee rate: the mempool's recommended rates as one bar
+     of four segments on every width. Each segment is a button that fills the
+     fee field with exactly the rate it shows (emitFee). -->
+<div class="mint-fee-bar" data-testid="fee-bar" *ngIf="(isLoading$ | async) === false && (recommendedFees$ | async) as fees; else loadingFees">
+  <button type="button" class="mint-fee-seg" data-testid="fee-tile" *ngFor="let seg of segments(fees); let i = index"
+    (click)="emitFee(seg.rate)" [ngbTooltip]="seg.tooltip" placement="top">
+    <span class="mint-fee-strip" [style.background-image]="gradient" [style.background-position]="stripPosition(i)">{{ seg.label }}</span>
+    <span class="mint-fee-rate"><app-fee-rate [fee]="seg.rate" rounding="1.0-2"></app-fee-rate></span>
+  </button>
 </div>
 
 <ng-template #loadingFees>
-  <div class="d-flex">
-    <div class="fee-progress-bar" [style.background]="noPriority">
-      <span class="fee-label" i18n="fees-box.no-priority">No Priority</span>
-    </div>
-    <div class="band-separator fill"></div>
-    <div class="fee-progress-bar priority" [style.background]="gradient">
-      <span class="fee-label prority" i18n="fees-box.low-priority">Low Priority</span>
-      <span class="fee-label prority" i18n="fees-box.medium-priority">Medium Priority</span>
-      <span class="fee-label prority" i18n="fees-box.high-priority">High Priority</span>
-    </div>
-  </div>
-  <div class="fee-estimation-container loading-container">
-    <div class="item">
-      <div class="card-text">
-        <div class="skeleton-loader"></div>
-        <div class="skeleton-loader"></div>
-      </div>
-    </div>
-    <div class="band-separator"></div>
-    <div class="item">
-      <div class="card-text">
-        <div class="skeleton-loader"></div>
-        <div class="skeleton-loader"></div>
-      </div>
-    </div>
-    <div class="item">
-      <div class="card-text">
-        <div class="skeleton-loader"></div>
-        <div class="skeleton-loader"></div>
-      </div>
-    </div>
-    <div class="item">
-      <div class="card-text">
-        <div class="skeleton-loader"></div>
-        <div class="skeleton-loader"></div>
-      </div>
+  <div class="mint-fee-bar" aria-hidden="true">
+    <div class="mint-fee-seg" *ngFor="let label of labels; let i = index">
+      <span class="mint-fee-strip" [style.background-image]="gradient" [style.background-position]="stripPosition(i)">{{ label }}</span>
+      <span class="skeleton-loader"></span>
     </div>
   </div>
 </ng-template>

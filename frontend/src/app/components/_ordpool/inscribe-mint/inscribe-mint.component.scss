@@ -1,6 +1,3 @@
-// The form layout and colours shared with /cat21-mint (HQ FORM-CONCEPT.md).
-@use '../calm-form';
-
 // Dropzone (adapted from ots-stamp).
 .dropzone {
   min-height: 140px;
@@ -27,65 +24,11 @@
   color: #dc3545;
 }
 
-// UTXO picker (from cat21-mint).
-.shape-border {
-  background-color: var(--panel-bg);
-}
-
-.shape-border.selected {
-  background-color: #276134;
-}
-
-.shape-border.utxo-row-assets {
-  border: 1px solid rgba(220, 53, 69, 0.6);
-}
-
-.shape-border.utxo-row-clean {
-  border: 1px solid rgba(40, 167, 69, 0.4);
-}
-
-// A coin that can't cover the commit + reveal fee at the current rate: shown
-// (not hidden) but dimmed and unpickable, so it reads as "too small at this
-// rate", not missing. 0.7 is the measured floor: the amber "Can't fund at this
-// rate" text is 9.2:1 at full opacity and drops with the row's dimming; at 0.7
-// the composited pair is 5.25:1 (WCAG AA for small text), at 0.55 it was 3.78:1
-// (fail). Do not lower without re-measuring — the label must stay legible.
-.shape-border.utxo-row-unavailable {
-  opacity: 0.7;
-}
-
-.utxo-bucket-badge .badge {
-  font-size: 0.7rem;
-  vertical-align: middle;
-}
-
-.utxo-assets-detail {
-  background: rgba(220, 53, 69, 0.08);
-  border-left: 3px solid rgba(220, 53, 69, 0.6);
-  font-size: 0.85rem;
-  word-break: break-all;
-
-  a {
-    color: inherit;
-    text-decoration: underline;
-  }
-}
-
-.no-cursor {
-  cursor: default;
-}
-
-// wallet-ux-round3 §12: the single-address note is INFO in a quiet register,
-// full body colour (--fg) at help-text size — not fine print (§9 / §12.3).
-.single-address-note {
-  color: var(--fg);
-}
-
 // wallet-ux-round3 §12.4 / SDK addressVerificationChunks: the "Fund this
 // address" instruction renders four-character chunks so a person can compare
 // against their wallet, while a copy still yields the RAW address.
 //
-// display: inline is LOAD-BEARING — do NOT make these flex/grid items or
+// display: inline is LOAD-BEARING, do NOT make these flex/grid items or
 // inline-block. The browser's copy serialiser inserts line breaks by LAYOUT,
 // so flex/grid/inline-block chunks reach the clipboard newline-separated even
 // though the DOM holds no newline and textContent reports it clean. Verified
@@ -93,21 +36,4 @@
 .addr-chunk {
   display: inline;
   margin-right: 0.35em;
-}
-
-// The retry inside the light warning alert: the alert's own dark text colour,
-// bold and underlined, because the link orange on the alert's pale yellow
-// does not reach a readable contrast.
-.funding-warning-retry {
-  color: inherit;
-  font-weight: 700;
-  text-decoration: underline;
-  vertical-align: baseline;
-}
-
-// Asset links inside the notice and the warning (both pale-yellow alerts) take
-// the alert's dark text colour, underlined, for the same contrast reason.
-.alert-warning a {
-  color: inherit;
-  text-decoration: underline;
 }

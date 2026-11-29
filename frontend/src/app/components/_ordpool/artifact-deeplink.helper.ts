@@ -7,7 +7,7 @@ function normalizeRuneName(name: string): string {
 
 /**
  * Index of the digital artifact a `?artifact=<id>` deep link points at on the tx
- * page, or -1 when there's no match (or an empty/unknown param — the caller then
+ * page, or -1 when there's no match (or an empty/unknown param, the caller then
  * leaves the default page 1).
  *
  * Matches by IDENTITY, not array position: `digitalArtifacts` mixes all types

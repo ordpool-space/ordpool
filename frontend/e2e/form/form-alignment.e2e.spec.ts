@@ -1,0 +1,227 @@
+import { test, expect, Page } from '@playwright/test';
+import { DELEGATE_TARGET, textFile, visit } from './form-harness';
+
+/**
+ * HQ FORM-CONCEPT.md, "Spacing, alignment, type": every element of a form
+ * starts on the column's left edge, the fields, the button and the "Paid
+ * from" value end on its right edge, the sections sit exactly one large gap
+ * apart and their parts one small gap apart, and the connect dialog's row
+ * buttons have one width. Measured in the
+ * real layout at 1280 and 390, so an element pushed off the line by a stray
+ * margin, padding or wrapper fails here even when every unit test is green.
+ */
+
+const WIDTHS = [1280, 390] as const;
+/** Rounding of sub-pixel layout; a 4 px shift is far outside it. */
+const TOLERANCE = 0.5;
+
+interface Box { what: string; left: number; top: number; bottom: number; }
+
+/** The form column's two spacing tokens, read from the custom properties the layout uses. */
+async function tokens(page: Page): Promise<{ gap: number; column: Box }> {
+  return page.locator('.mint-column').first().evaluate((el) => {
+    const px = (v: string): number => {
+      const probe = document.createElement('div');
+      probe.style.height = v;
+      el.appendChild(probe);
+      const h = probe.getBoundingClientRect().height;
+      probe.remove();
+      return h;
+    };
+    const r = el.getBoundingClientRect();
+    return { gap: px(getComputedStyle(el).getPropertyValue('--mint-gap')), column: { what: 'column', left: r.left, top: r.top, bottom: r.bottom } };
+  });
+}
+
+/** The visible boxes of `selector`, each labelled with the selector. */
+async function boxes(page: Page, selector: string): Promise<Box[]> {
+  return page.locator(selector).evaluateAll((els, sel) => els
+    .map((e) => e.getBoundingClientRect())
+    .filter((r) => r.width > 0 && r.height > 0)
+    .map((r) => ({ what: sel, left: r.left, top: r.top, bottom: r.bottom })), selector);
+}
+
+/** Every selector names at least one visible element, and each starts on the column's left edge. */
+async function expectOneLeftEdge(page: Page, selectors: string[]): Promise<void> {
+  const { column } = await tokens(page);
+  for (const selector of selectors) {
+    const found = await boxes(page, selector);
+    expect(found.length, `${selector} is on the page`).toBeGreaterThan(0);
+    for (const b of found) {
+      expect(Math.abs(b.left - column.left), `${selector} starts on the column's left edge (${b.left} vs ${column.left})`).toBeLessThanOrEqual(TOLERANCE);
+    }
+  }
+}
+
+/** The sections of the column and of the form sit exactly one large gap apart. */
+async function expectSectionGaps(page: Page): Promise<void> {
+  const { gap } = await tokens(page);
+  expect(gap).toBeGreaterThan(0);
+  for (const parent of ['.mint-column', '.mint-form']) {
+    const kids = await boxes(page, `${parent} > *`);
+    expect(kids.length, `${parent} has sections`).toBeGreaterThan(1);
+    for (let i = 1; i < kids.length; i++) {
+      const between = kids[i].top - kids[i - 1].bottom;
+      expect(Math.abs(between - gap), `${parent}: gap ${i} is the section token (${between} vs ${gap})`).toBeLessThanOrEqual(TOLERANCE);
+    }
+  }
+}
+
+/**
+ * Inside every section (and an open Details) the parts start at the section's
+ * top and sit exactly one small gap apart, so a part pushed down inside its
+ * section fails even though the section's own box has not moved.
+ */
+async function expectInnerGaps(page: Page): Promise<void> {
+  await expectPartGaps(page, '--mint-gap-inner', '.mint-column .mint-section, .mint-column .mint-details[open], .mint-column .mint-details-body:not(.mint-advanced > *)');
+  // "Advanced" holds fields, which sit one large gap apart like sections.
+  await expectPartGaps(page, '--mint-gap', '.mint-column .mint-advanced > .mint-details-body');
+}
+
+async function expectPartGaps(page: Page, token: string, selector: string): Promise<void> {
+  const inner = await page.locator('.mint-column').first().evaluate((el, t) => {
+    const probe = document.createElement('div');
+    probe.style.height = getComputedStyle(el).getPropertyValue(t);
+    el.appendChild(probe);
+    const h = probe.getBoundingClientRect().height;
+    probe.remove();
+    return h;
+  }, token);
+  expect(inner).toBeGreaterThan(0);
+  const sections = await page.locator(selector).evaluateAll((els) => els
+    .map((e) => ({
+      what: (e.getAttribute('data-form-section') ?? e.getAttribute('data-testid') ?? e.className).toString(),
+      top: e.getBoundingClientRect().top,
+      height: e.getBoundingClientRect().height,
+      kids: Array.from(e.children).map((k) => k.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0).map((r) => ({ top: r.top, bottom: r.bottom })),
+    }))
+    .filter((s) => s.height > 0 && s.kids.length > 0));
+  for (const sec of sections) {
+    expect(Math.abs(sec.kids[0].top - sec.top), `${sec.what}: its first part starts at its top`).toBeLessThanOrEqual(TOLERANCE);
+    for (let i = 1; i < sec.kids.length; i++) {
+      const between = sec.kids[i].top - sec.kids[i - 1].bottom;
+      expect(Math.abs(between - inner), `${sec.what}: part ${i} is ${token} below the last (${between} vs ${inner})`).toBeLessThanOrEqual(TOLERANCE);
+    }
+  }
+}
+
+/**
+ * A number never breaks away from its unit or word ("1 049 sat", "153 vB",
+ * "400 000 weight units", a fee rate): each such pair renders as one line box.
+ */
+async function expectNumbersWhole(page: Page): Promise<void> {
+  const split = await page.locator('.mint-column .mint-nw, .mint-column .mint-num, .mint-column .mint-fee-rate').evaluateAll((els) => els
+    .filter((e) => e.getClientRects().length > 0)
+    .filter((e) => new Set(Array.from(e.getClientRects()).filter((r) => r.width > 0).map((r) => Math.round(r.top))).size > 1)
+    .map((e) => (e.textContent ?? '').trim()));
+  expect(split, 'numbers broken away from their unit').toEqual([]);
+}
+
+/** No horizontal scroll: the page, header included, fits the viewport. */
+async function expectNoSideScroll(page: Page): Promise<void> {
+  const [scroll, client] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+  expect(scroll, 'page width fits the viewport').toBeLessThanOrEqual(client);
+}
+
+/** What every form shows with a clean coin and Details open: the left-edge elements of the anatomy. */
+const CONNECTED_EDGES = [
+  '.mint-title', '.mint-lede', 'app-ordpool-fees-box-clickable', '.mint-form .input-group-lg',
+  '.mint-cost', '.mint-details > summary', '.mint-ledger-row:not(.mint-ledger-part) > span:first-child',
+  '[data-testid="paid-from"] > span:first-child', '.mint-button',
+];
+
+/** What ends on the column's right edge: the fields, the button and the "Paid from" value. */
+const RIGHT_EDGES = ['.mint-form .input-group-lg', '.mint-button', '[data-testid="paid-from"] > .mint-ledger-wide'];
+
+async function expectOneRightEdge(page: Page, selectors: string[]): Promise<void> {
+  const right = await page.locator('.mint-column').first().evaluate((el) => el.getBoundingClientRect().right);
+  for (const selector of selectors) {
+    const found = await page.locator(selector).evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0).map((r) => r.right));
+    expect(found.length, `${selector} is on the page`).toBeGreaterThan(0);
+    for (const r of found) {
+      expect(Math.abs(r - right), `${selector} ends on the column's right edge (${r} vs ${right})`).toBeLessThanOrEqual(TOLERANCE);
+    }
+  }
+}
+
+async function openDetails(page: Page, costTestId: string): Promise<void> {
+  await expect(page.getByTestId(costTestId)).toBeVisible();
+  await page.locator('details[data-testid$="cost-details"] > summary').click();
+  await expect(page.getByTestId('paid-from-outpoint')).toBeVisible();
+}
+
+const FORMS: { name: string; path: string; cost: string; edges: string[]; prepare: (page: Page) => Promise<void> }[] = [
+  { name: 'CAT-21 mint', path: '/cat21-mint', cost: 'mint-total-cost', edges: [], prepare: async () => undefined },
+  {
+    name: 'inscribe, single file', path: '/inscribe', cost: 'inscribe-total-cost', edges: ['[data-testid="inscribe-batch-mode"]', '.mint-dropzone', '[data-testid="inscribe-advanced"] > summary'],
+    prepare: async (page) => { await page.getByTestId('inscribe-file-input').setInputFiles(textFile('one.txt')); },
+  },
+  {
+    name: 'inscribe, batch', path: '/inscribe', cost: 'inscribe-total-cost', edges: ['[data-testid="inscribe-batch-mode"]', '.mint-dropzone', '[data-testid="inscribe-batch-list"]'],
+    prepare: async (page) => {
+      await page.getByTestId('inscribe-batch-mode-batch').click();
+      await page.getByTestId('inscribe-batch-input').setInputFiles([textFile('one.txt'), textFile('two.txt'), textFile('three.txt')]);
+    },
+  },
+  {
+    name: 'inscribe, delegate', path: '/inscribe', cost: 'inscribe-total-cost', edges: ['[data-testid="inscribe-batch-mode"]', '[data-testid="inscribe-delegate-id"]', '[data-testid="inscribe-advanced"] > summary'],
+    prepare: async (page) => {
+      await page.locator('[data-testid="inscribe-advanced"] > summary').click();
+      await page.getByTestId('inscribe-mode-delegate').check();
+      await page.getByTestId('inscribe-delegate-id').fill(DELEGATE_TARGET);
+    },
+  },
+];
+
+for (const width of WIDTHS) {
+  test.describe(`form alignment at ${width} px`, () => {
+    test.beforeEach(async ({ page }) => { await page.setViewportSize({ width, height: 900 }); });
+
+    for (const form of FORMS) {
+      test(`${form.name}: one left edge and the section gap, wallet connected, Details open`, async ({ page }) => {
+        await visit(page, form.path, { wallet: true });
+        await form.prepare(page);
+        await openDetails(page, form.cost);
+        await expectOneLeftEdge(page, [...CONNECTED_EDGES, ...form.edges]);
+        await expectOneRightEdge(page, RIGHT_EDGES);
+        // "Paid from" is one line, also at 390.
+        const paid = await page.locator('[data-testid="paid-from"] > span').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
+        expect(Math.abs(paid[1] - paid[0]), 'Paid from is one line').toBeLessThanOrEqual(TOLERANCE);
+        await expectSectionGaps(page);
+        await expectInnerGaps(page);
+        await expectNumbersWhole(page);
+        await expectNoSideScroll(page);
+      });
+
+      test(`${form.name}: one left edge and the section gap, no wallet`, async ({ page }) => {
+        await visit(page, form.path, { wallet: false });
+        await form.prepare(page);
+        await expect(page.getByTestId('connect-wallet-trigger')).toHaveText('Connect a wallet');
+        await expectOneLeftEdge(page, ['.mint-title', '.mint-lede', 'app-ordpool-fees-box-clickable', '.mint-form .input-group-lg', '[data-testid="connect-wallet-trigger"]', ...form.edges]);
+        await expectSectionGaps(page);
+        await expectInnerGaps(page);
+        await expectNumbersWhole(page);
+        await expectNoSideScroll(page);
+      });
+    }
+
+    test('connect dialog: one row height, one button width, the buttons right-aligned', async ({ page }) => {
+      await visit(page, '/cat21-mint', { wallet: false });
+      await page.getByTestId('connect-wallet-trigger').click();
+      const rows = page.locator('[data-testid="wallet-picker-list"] > .wallet-row');
+      await expect(rows.first()).toBeVisible();
+      const measured = await rows.evaluateAll((els) => els.map((row) => {
+        const action = row.querySelector('.action');
+        const a = action?.getBoundingClientRect();
+        return { height: row.getBoundingClientRect().height, width: a?.width ?? 0, right: a?.right ?? 0 };
+      }));
+      expect(measured.length).toBeGreaterThan(1);
+      for (const m of measured) {
+        expect(Math.abs(m.height - measured[0].height), 'one row height').toBeLessThanOrEqual(TOLERANCE);
+        expect(m.width, 'every row has a button').toBeGreaterThan(0);
+        expect(Math.abs(m.width - measured[0].width), 'one button width').toBeLessThanOrEqual(TOLERANCE);
+        expect(Math.abs(m.right - measured[0].right), 'one right edge').toBeLessThanOrEqual(TOLERANCE);
+      }
+    });
+  });
+}

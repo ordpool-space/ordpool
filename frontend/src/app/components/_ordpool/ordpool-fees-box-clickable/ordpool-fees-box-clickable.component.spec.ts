@@ -42,10 +42,11 @@ describe('OrdpoolFeesBoxClickableComponent', () => {
     const emitted: number[] = [];
     fixture.componentInstance.feeClicked.subscribe((rate: number) => emitted.push(rate));
     const tiles = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button[data-testid="fee-tile"]'));
-    expect(tiles.length).toBe(3);
+    expect(tiles.length).toBe(4);
+    expect(tiles.map((tile) => tile.querySelector('.mint-fee-strip')?.textContent?.trim())).toEqual(['No priority', 'Low', 'Medium', 'High']);
 
-    const shown = tiles.map((tile) => (tile.textContent ?? '').replace(/\s+/g, ' ').trim().replace(/ sat\/vB$/, ''));
-    expect(shown).toEqual(['3.33', '4.86', '6.01']);
+    const shown = tiles.map((tile) => (tile.querySelector('.mint-fee-rate')?.textContent ?? '').replace(/\s+/g, ' ').trim().replace(/ sat\/vB$/, ''));
+    expect(shown).toEqual(['0.2', '3.33', '4.86', '6.01']);
 
     tiles.forEach((tile) => (tile as HTMLButtonElement).click());
     // The fee field renders String(rate) (setFeeRate), so equal strings mean

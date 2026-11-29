@@ -31,6 +31,8 @@ jest.mock('ordpool-sdk', () => {
   return {
     ...core,
     AUTO_SCAN_MAX_VALUE_SAT: scannerModule.AUTO_SCAN_MAX_VALUE_SAT,
+    // The scan content as a card's assets, from the same module.
+    toAssetDetail: scannerModule.toAssetDetail,
     // Token-only classes — TestBed replaces them via { provide: X, useValue }.
     Cat21ApiService: class Cat21ApiService {},
     Cat21Service: class Cat21Service {},
@@ -62,7 +64,7 @@ import {
   calculateRecommendedFundingSats, lookupRuneEtching, UtxoContentScanner, WalletService, singleAddressCaveat,
   type MintSnapshot, type RecommendedFees, type SimulateTransactionResult, type TxnOutput, type UtxoAssetDetail,
   type UtxoClassification, type UtxoScanBucket, type UtxoScanState, type WalletInfo,
-  txFailureFields,
+  txFailureFields, coinCardView, shortenIdentifier,
 } from 'ordpool-sdk';
 import { bitcoinNetwork, cat21Config } from '@app/services/ordinals/sdk-tokens';
 
@@ -70,6 +72,9 @@ import { Cat21MintComponent, ViableSimulation } from './cat21-mint.component';
 import { SeoService } from '../../../services/seo.service';
 import { StateService } from '../../../services/state.service';
 import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
+
+/** An element's text, whitespace collapsed. */
+const textOf = (el: Element | null): string => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
 
 // -------------------------------------------------------------------------
 // Real keys, so the real simulator and funding policy accept the wallet.
@@ -1331,7 +1336,8 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     expect(first).toBe('Your UniSat wallet keeps your coins and your cats at one address.');
     expect(`${first} ${rest}`).toBe(singleAddressCaveat('cats', 'UniSat'));
     expect(note!.querySelector('details summary')?.textContent).toBe('Why?');
-    expect(q('[data-testid="per-utxo-unverified"]')).toBeNull();
+    // A clean coin's card carries no "Not scanned" note.
+    expect(component.coinCard(viable({ paymentOutput: utxo({ value: 50_000 }), bucket: 'clean' })).statusNotes).toEqual([]);
   });
 
   // The disabled button states its reason while the content scan runs (audit
@@ -1351,7 +1357,7 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     expect(q('[data-testid="single-address-note"]')).toBeNull();
   });
 
-  it('renders the per-UTXO note inside the picker for a single-address wallet with a small unverified coin selected', async () => {
+  it('a small coin not checked yet says so on its card, beside the single-address note', async () => {
     // Real IO: load the coin so the pick sticks (selectPaymentOutput's real
     // setSelectedUtxo keeps a coin the orchestrator actually holds). The
     // single-address wallet uses a VALID taproot address for both roles, so
@@ -1368,11 +1374,11 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     component.selectPaymentOutput(viable({ paymentOutput: u, bucket: 'unscanned', scan: { kind: 'not-scanned' } as UtxoScanState }));
     component.openCoinList();
     await settle();
-    expect(q('[data-testid="per-utxo-unverified"]')).toBeTruthy();
+    expect(textOf(q('[data-testid="utxo-status-note"]'))).toBe('Not scanned');
     expect(q('[data-testid="single-address-note"]')).toBeTruthy();
   });
 
-  it('renders the over-pay note + recommended badge inside the picker on the real template', async () => {
+  it('names the folded sub-dust change in the card\'s fee line, beside the recommended badge, on the real template', async () => {
     await connectReal(dualAddr());
     const u = utxo({ value: 50_000 });
     scanner.setStates([[outpoint(u), { kind: 'scanned-clean' } as UtxoScanState]]);
@@ -1384,14 +1390,12 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     component.paymentOutputs$.subscribe().unsubscribe();
     component.openCoinList();
     fixture.detectChanges();
-    const overpay = q('[data-testid="utxo-overpay-note"]');
-    expect(overpay).toBeTruthy();
-    expect(overpay!.textContent).toContain('1,200');
+    expect(textOf(q('[data-testid="utxo-row-outpoint"]'))).toContain('Fee 1 400 sat, including 1 200 sat of change too small to send back');
     expect(q('[data-testid="utxo-recommended"]')).toBeTruthy();
   });
 
-  it('does NOT render the over-pay note for a coin that emits change (absorbedSubDustSats 0)', () => {
-    wallets.connectedWalletSubject.next(dualAddr());
+  it('names no folded change for a coin that emits change (absorbedSubDustSats 0)', async () => {
+    await connectReal(dualAddr());
     const u = utxo({ value: 50_000 });
     scanner.setStates([[outpoint(u), { kind: 'scanned-clean' } as UtxoScanState]]);
     emit({
@@ -1400,8 +1404,74 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
       fundingRecommendation: { status: 'auto', recommended: annotatedCoin(u), candidates: [annotatedCoin(u)] },
     });
     component.paymentOutputs$.subscribe().unsubscribe();
+    component.openCoinList();
     fixture.detectChanges();
-    expect(q('[data-testid="utxo-overpay-note"]')).toBeNull();
+    expect(textOf(q('[data-testid="utxo-row-outpoint"]'))).toMatch(/^Fee 200 sat · /);
+    expect(textOf(q('[data-testid="utxo-row-outpoint"]'))).not.toContain('including');
+  });
+
+  // SEAM (load-bearing, do not delete as redundant): the SDK's coinCardView
+  // owns every string of a coin card; only this page can prove it passes the
+  // right coin, fee row, recommendation and pick into it and renders the view
+  // verbatim. The expected card is coinCardView called here, independently,
+  // with the inputs the test set up.
+  it('SEAM: a card shows exactly coinCardView(...) for a coin with assets and for one too small', async () => {
+    await connectReal(dualAddr());
+    const inscriptionId = `${'c'.repeat(64)}i0`;
+    const inscribed = utxo({ txid: 'a'.repeat(64), value: 50_000 });
+    const small = utxo({ txid: 'b'.repeat(64), value: 500 });
+    const content = { outpoint: outpoint(inscribed), inscriptionIds: [inscriptionId], runes: null, catIds: [], cats: [], catSat: null, rareSat: null };
+    scanner.setStates([
+      [outpoint(inscribed), { kind: 'scanned-with-assets', content } as UtxoScanState],
+      [outpoint(small), { kind: 'scanned-clean' } as UtxoScanState],
+    ]);
+    const fee = { txid: inscribed.txid, vout: inscribed.vout, finalFeeSats: 954, vsize: 150, absorbedSubDustSats: 0 };
+    emit({
+      feeRate: 5,
+      simulations: [
+        { utxo: inscribed, simulation: simulation(), insufficient: false },
+        { utxo: small, simulation: null, insufficient: true },
+      ],
+      candidateFees: [fee] as MintSnapshot['candidateFees'],
+      fundingRecommendation: { status: 'asset-notice', recommended: annotatedCoin(inscribed, 'assets'), candidates: [annotatedCoin(inscribed, 'assets')] },
+      resolvedFundingUtxo: annotatedCoin(inscribed, 'assets'),
+    });
+    component.paymentOutputs$.subscribe().unsubscribe();
+    component.openCoinList();
+    fixture.detectChanges();
+
+    const recommendation = { status: 'asset-notice' as const, recommended: inscribed };
+    const expected = [
+      coinCardView(
+        { txid: inscribed.txid, vout: inscribed.vout, value: inscribed.value, bucket: 'assets', assets: { inscriptionIds: [inscriptionId], runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null }, status: { confirmed: true } },
+        { feeRate: 5, recommendation, pickedOutpoint: outpoint(inscribed), fee, runeBalances: null, runeEtchingTxid: () => null },
+      ),
+      coinCardView(
+        { txid: small.txid, vout: small.vout, value: small.value, bucket: 'clean', status: { confirmed: true } },
+        { feeRate: 5, recommendation, pickedOutpoint: outpoint(inscribed), fee: { txid: small.txid, vout: small.vout, finalFeeSats: null, vsize: null, absorbedSubDustSats: null } },
+      ),
+    ];
+    expect(expected[0].contentLines[0].text).toBe(`Inscription ${shortenIdentifier(inscriptionId)}`);
+    expect(expected[1].disabledReason).toBe('Can’t be picked: too small at 5 sat/vB.');
+
+    const cards = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="utxo-row"]'));
+    expect(cards.length).toBe(2);
+    cards.forEach((card, i) => {
+      const view = expected[i];
+      const one = (sel: string): string => textOf(card.querySelector(sel));
+      expect(one('[data-testid="utxo-row-amount"]')).toBe(view.amountLabel);
+      expect(one('.mint-coin-tag')).toBe(view.badge ?? '');
+      expect(one('[data-testid="utxo-row-outpoint"]')).toBe(view.metaLine);
+      expect(card.querySelector('[data-testid="utxo-row-outpoint"]')?.getAttribute('title')).toBe(view.outpointTitle);
+      const lines = Array.from(card.querySelectorAll('[data-testid="utxo-row-assets"] > a, [data-testid="utxo-row-assets"] > span, [data-testid="utxo-row-content"] > a, [data-testid="utxo-row-content"] > span'));
+      expect(lines.map((l) => textOf(l))).toEqual(view.contentLines.map((l) => l.text));
+      expect(lines.map((l) => l.getAttribute('href'))).toEqual(view.contentLines.map((l) => l.href));
+      expect(one('[data-testid="utxo-cant-fund"]')).toBe(view.disabledReason ?? '');
+      expect(Array.from(card.querySelectorAll('[data-testid="utxo-status-note"]')).map((l) => textOf(l))).toEqual(view.statusNotes);
+      const radio = card.querySelector('[data-testid="utxo-row-pick"]') as HTMLInputElement;
+      expect(radio.checked).toBe(view.picked);
+      expect(radio.disabled).toBe(view.disabledReason !== null);
+    });
   });
 
   it('renders an insufficient coin as a dimmed "too small at this rate" card whose radio is disabled (real template)', async () => {
@@ -1413,7 +1483,7 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     component.openCoinList();
     fixture.detectChanges();
     const cantFund = q('[data-testid="utxo-cant-fund"]');
-    expect(cantFund).toBeTruthy();
+    expect(textOf(cantFund)).toMatch(/^Can’t be picked: /);
     expect(q('[data-testid="utxo-row"].mint-coin-off')).toBeTruthy();
     // Not pickable: its radio is disabled, and selectPaymentOutput refuses it too.
     const radio = q('[data-testid="utxo-row"].mint-coin-off [data-testid="utxo-row-pick"]');

@@ -134,12 +134,12 @@ export function getSeriesData<T extends ChartType>(
       { name: 'JSON', type: 'line', data: stats.map((stat) => [stat.minTime, stat.inscriptionJsons]) },
     ],
     'inscription-type-sizes': (stats: InscriptionTypeSizeStatistic[]) => [
-      { name: 'Images — total envelope', type: 'line', data: stats.map((stat) => [stat.minTime, stat.imageTotalEnvelopeSize]) },
-      { name: 'Images — total content',  type: 'line', data: stats.map((stat) => [stat.minTime, stat.imageTotalContentSize]) },
-      { name: 'Text — total envelope',   type: 'line', data: stats.map((stat) => [stat.minTime, stat.textTotalEnvelopeSize]) },
-      { name: 'Text — total content',    type: 'line', data: stats.map((stat) => [stat.minTime, stat.textTotalContentSize]) },
-      { name: 'JSON — total envelope',   type: 'line', data: stats.map((stat) => [stat.minTime, stat.jsonTotalEnvelopeSize]) },
-      { name: 'JSON — total content',    type: 'line', data: stats.map((stat) => [stat.minTime, stat.jsonTotalContentSize]) },
+      { name: 'Images: total envelope', type: 'line', data: stats.map((stat) => [stat.minTime, stat.imageTotalEnvelopeSize]) },
+      { name: 'Images: total content',  type: 'line', data: stats.map((stat) => [stat.minTime, stat.imageTotalContentSize]) },
+      { name: 'Text: total envelope',   type: 'line', data: stats.map((stat) => [stat.minTime, stat.textTotalEnvelopeSize]) },
+      { name: 'Text: total content',    type: 'line', data: stats.map((stat) => [stat.minTime, stat.textTotalContentSize]) },
+      { name: 'JSON: total envelope',   type: 'line', data: stats.map((stat) => [stat.minTime, stat.jsonTotalEnvelopeSize]) },
+      { name: 'JSON: total content',    type: 'line', data: stats.map((stat) => [stat.minTime, stat.jsonTotalContentSize]) },
     ],
     'inscription-type-fees': (stats: InscriptionTypeFeeStatistic[]) => [
       { name: 'Image mint fees', type: 'line', data: stats.map((stat) => [stat.minTime, stat.feesInscriptionImageMints]) },
@@ -196,7 +196,7 @@ export function getSeriesData<T extends ChartType>(
 
 /**
  * Builds the tooltip HTML shown on chart hover. Different chart types pull
- * different fields out of the statistic — the body branches on `type` to
+ * different fields out of the statistic, the body branches on `type` to
  * format the right metrics. Returns a special "block not yet indexed"
  * message when every per-chart-type metric is null (e.g. the period is
  * after the indexer's tip).
@@ -377,15 +377,15 @@ export function formatChartDescription(chartType: ChartType, interval: Interval,
     fees: 'This chart illustrates the total fees incurred during minting activities for CAT-21 assets, inscriptions, Runes, BRC-20 tokens, and SRC-20 tokens.',
     'inscription-sizes': 'This chart analyzes the sizes of inscriptions during minting activities, showing total sizes, largest sizes, and average sizes for both envelope and content data.',
     protocols: 'This chart tracks activity from older Bitcoin meta-protocols: Counterparty, Stamp, SRC-721 and SRC-101.',
-    'inscription-types': 'This chart breaks down inscriptions by content type: images (any image/* MIME), text (text/plain, text/html, etc.), and JSON (application/json or text/plain bodies that parse as JSON objects). The same mint can contribute to multiple buckets — a JSON inscribed as text/plain hits both Text and JSON.',
+    'inscription-types': 'This chart breaks down inscriptions by content type: images (any image/* MIME), text (text/plain, text/html, etc.), and JSON (application/json or text/plain bodies that parse as JSON objects). The same mint can contribute to multiple buckets, a JSON inscribed as text/plain hits both Text and JSON.',
     'inscription-type-sizes': 'Per-content-type envelope and content sizes for inscriptions, broken into image, text, and JSON buckets. Shows whether one bucket dominates the bytes, even when the counts look balanced.',
-    'inscription-type-fees': 'Per-content-type fees for inscription mints (image, text, JSON). The three sub-totals sum to ≤ the total inscription mint fees — each tx attributes to at most one bucket.',
+    'inscription-type-fees': 'Per-content-type fees for inscription mints (image, text, JSON). The three sub-totals sum to ≤ the total inscription mint fees, each tx attributes to at most one bucket.',
     'inscription-compression': 'Compression telemetry for inscriptions: brotli vs gzip counts and total compressed envelope bytes. Useful for tracking how much of the inscription weight is compressed.',
     'cat21-stats': 'CAT-21 block aggregates: total mints, genesis cats minted (the rare hash-derived trait, ~1 per 256), and average fee rate per cat.',
-    'rune-activity': 'Rune mint activity: distinct runes seeing mints + the top single-rune mint count. Each metric is shown twice — overall and excluding UNCOMMON•GOODS (rune 1:0, which dominates every rune mint stat).',
+    'rune-activity': 'Rune mint activity: distinct runes seeing mints + the top single-rune mint count. Each metric is shown twice, overall and excluding UNCOMMON•GOODS (rune 1:0, which dominates every rune mint stat).',
     'atomical-ops': 'Atomical operations breakdown by op type (nft / ft / dft / dmt / dat / mod / evt / sl / splat / split / custom-color).',
-    'counterparty-messages': 'Counterparty message activity per period — sends, dispensers, fairmints, bets, sweeps, and the rest of the 22+ message types.',
-    'ots': 'OpenTimestamps batch-commit transactions per period. Each row is one calendar publishing a Merkle root anchoring however many user submissions arrived since its last anchor — count goes up when calendars publish more often or more calendars are tracked.',
+    'counterparty-messages': 'Counterparty message activity per period: sends, dispensers, fairmints, bets, sweeps, and the rest of the 22+ message types.',
+    'ots': 'OpenTimestamps batch-commit transactions per period. Each row is one calendar publishing a Merkle root anchoring however many user submissions arrived since its last anchor; the count goes up when calendars publish more often or more calendars are tracked.',
   };
 
   const intervalDescriptions: Record<Interval, string> = {

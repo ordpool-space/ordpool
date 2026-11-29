@@ -1,6 +1,3 @@
-// The form layout and colours shared with /inscribe (HQ FORM-CONCEPT.md).
-@use '../calm-form';
-
 // Always exactly 2 rows of cat thumbnails.
 // Column count adapts to breakpoint; we fetch 12 cats and clip the rest with
 // overflow:hidden so the row count stays at 2 regardless of viewport width.
@@ -32,10 +29,10 @@
 // yields the RAW address (no space character is in the DOM; the gap is the
 // margin below).
 //
-// display: inline is LOAD-BEARING — do NOT make these flex or grid items or
+// display: inline is LOAD-BEARING, do NOT make these flex or grid items or
 // inline-block. The browser's copy serialiser inserts line breaks by LAYOUT,
 // so flex/grid/inline-block chunks reach the clipboard newline-separated
-// ("bc1p\n3z9k\n…") — a broken address a person pastes into a send field —
+// ("bc1p\n3z9k\n…"), a broken address a person pastes into a send field , 
 // even though the DOM never held a newline and textContent reports it clean.
 // Verified by actually copying in a browser, not by textContent.
 .addr-chunk {
