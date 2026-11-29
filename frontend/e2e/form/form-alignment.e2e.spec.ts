@@ -11,7 +11,7 @@ import { DELEGATE_TARGET, textFile, visit } from './form-harness';
  * margin, padding or wrapper fails here even when every unit test is green.
  */
 
-const WIDTHS = [1280, 390] as const;
+const WIDTHS = [1280, 390, 320] as const;
 /** Rounding of sub-pixel layout; a 4 px shift is far outside it. */
 const TOLERANCE = 0.5;
 
@@ -129,6 +129,44 @@ async function expectLedgerOneLine(page: Page): Promise<void> {
   expect(bad, 'ledger cells that wrap or overflow').toEqual([]);
 }
 
+/** The ledger stays inside the column: its box and its content end at or before the column's right edge. */
+async function expectLedgerInColumn(page: Page): Promise<void> {
+  const over = await page.locator('.mint-column').first().evaluate((col) => {
+    const ledger = col.querySelector('.mint-ledger');
+    if (!ledger) { return 'no ledger'; }
+    const right = col.getBoundingClientRect().right;
+    const box = ledger.getBoundingClientRect();
+    const content = Math.max(box.right, box.left + ledger.scrollWidth,
+      ...Array.from(ledger.querySelectorAll('span')).map((e) => e.getBoundingClientRect().right));
+    return Math.round((content - right) * 10) / 10;
+  });
+  expect(over, 'px the ledger runs past the column').toBeLessThanOrEqual(TOLERANCE);
+}
+
+/**
+ * "Paid from" (HQ FORM-CONCEPT.md): one line where the column holds it, which
+ * it does at 390 and up. Otherwise the value (outpoint plus "Change") moves to
+ * a second line as one unit: label and value each stay one line, and the value
+ * starts below the label.
+ */
+async function expectPaidFromLayout(page: Page, width: number): Promise<void> {
+  const m = await page.locator('[data-testid="paid-from"]').evaluate((el) => {
+    const lines = (e: Element): number => new Set(Array.from(e.getClientRects()).filter((r) => r.width > 0).map((r) => Math.round(r.top))).size;
+    const label = el.firstElementChild as HTMLElement;
+    const value = el.querySelector('.mint-ledger-wide') as HTMLElement;
+    const l = label.getBoundingClientRect();
+    const v = value.getBoundingClientRect();
+    return { labelLines: lines(label), valueLines: lines(value), sameLine: Math.abs(v.top - l.top) < l.height / 2, below: v.top >= l.bottom - 1 };
+  });
+  expect(m.labelLines, '"Paid from" label is one line').toBe(1);
+  expect(m.valueLines, 'outpoint and "Change" are one line').toBe(1);
+  if (width >= 390) {
+    expect(m.sameLine, 'Paid from is one line').toBe(true);
+  } else {
+    expect(m.sameLine || m.below, 'the value sits on the label\'s line or wholly below it').toBe(true);
+  }
+}
+
 /** No horizontal scroll: the page, header included, fits the viewport. */
 async function expectNoSideScroll(page: Page): Promise<void> {
   const [scroll, client] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
@@ -240,13 +278,12 @@ for (const width of WIDTHS) {
         await openDetails(page, form.cost);
         await expectOneLeftEdge(page, [...CONNECTED_EDGES, ...form.edges]);
         await expectOneRightEdge(page, RIGHT_EDGES);
-        // "Paid from" is one line, also at 390: the row is no taller than one line of its label.
-        const [row, label] = await page.locator('[data-testid="paid-from"]').evaluate((el) => [el.getBoundingClientRect().height, (el.firstElementChild as HTMLElement).getBoundingClientRect().height]);
-        expect(row, 'Paid from is one line').toBeLessThan(label * 1.6);
+        await expectPaidFromLayout(page, width);
         await expectSectionGaps(page);
         await expectInnerGaps(page);
         await expectNumbersWhole(page);
         await expectLedgerOneLine(page);
+        await expectLedgerInColumn(page);
         await expectLedgerTextEdge(page, 'with a fiat rate');
         await expectChangeBesideOutpoint(page);
         await expectNoSideScroll(page);
@@ -271,9 +308,11 @@ for (const width of WIDTHS) {
         await expect(page.getByTestId('cost-price')).toContainText('You pay');
         expect(await page.getByTestId('cost-price').textContent()).not.toContain('(');
         expect((await page.locator('.mint-ledger .mint-fiat').allTextContents()).map((t) => t.trim()).filter(Boolean)).toEqual([]);
+        await expectLedgerInColumn(page);
         await expectLedgerTextEdge(page, 'without a fiat rate');
         await expectOneRightEdge(page, RIGHT_EDGES);
         await expectLedgerOneLine(page);
+        await expectPaidFromLayout(page, width);
         await expectChangeBesideOutpoint(page);
         await expectNoSideScroll(page);
       });

@@ -1,3 +1,14 @@
+// The forms hold their edges down to a 320 px screen (HQ FORM-CONCEPT.md), so a
+// page with a form drops the 375 px minimum width the explorer pages keep
+// (body in styles-ordpool-overrides1.scss, <main> inline in master-page).
+body:has(.mint-page) {
+  min-width: 0;
+}
+
+main:has(.mint-page) {
+  min-width: 0 !important;
+}
+
 // HQ FORM-CONCEPT.md: one column, at most about 640 px on a desktop, full width
 // on a phone. Colours are the form roles mapped to the mempool skin: surface
 // (--box-bg), muted text, amber for the notice, red only for a failed action.
@@ -350,13 +361,14 @@
   }
 }
 
-// Every ledger row is one line: the label never wraps, the numbers never do.
+// A ledger row is one line where the column holds it. Otherwise the label
+// breaks between words while the amounts stay whole (.mint-nw) on its first
+// line, right-aligned.
 .mint-ledger-row {
   display: contents;
 
   > span:first-child {
     color: var(--transparent-fg);
-    white-space: nowrap;
   }
 }
 

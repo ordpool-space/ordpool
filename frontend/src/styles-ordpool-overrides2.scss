@@ -327,6 +327,28 @@ body .time-ltr .bitcoin-block.bitcoin-block {
   }
 }
 
+// Below 360 px (a 320 px phone) the brand is set smaller, so the row still
+// holds brand, "Connect" and the burger without a side scroll.
+@media (max-width: 359.98px) {
+  .navbar app-wallet-connect {
+    margin-right: 0.25rem !important;
+  }
+
+  .navbar .navbar-brand {
+    margin-right: 0.25rem;
+
+    h4 {
+      font-size: 1.125rem;
+    }
+
+    img {
+      width: 24px;
+      height: 24px;
+      margin-right: 4px !important;
+    }
+  }
+}
+
 // The spend forms' one stylesheet (HQ FORM-CONCEPT.md, "Classes, not one-off
 // styles"): /cat21-mint, /inscribe, the fee bar and the connect dialog all use
 // its classes, loaded once for the whole app and after Bootstrap, so a form
