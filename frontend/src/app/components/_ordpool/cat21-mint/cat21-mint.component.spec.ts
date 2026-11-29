@@ -593,7 +593,7 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
       });
       expect(component.fundingCta().kind).toBe('notice');
       expect(component.noticeView(null)?.assetLines.filter((l) => l.text.startsWith('Inscription')).map((l) => l.title)).toEqual(['pickedi0']);
-      expect(component.noticeView(null)?.assetLines.filter((l) => l.text.startsWith('Rune')).map((l) => l.text.startsWith('Rune PICKED•RUNE'))).toEqual([true]);
+      expect(component.noticeView(null)?.assetLines.filter((l) => l.text.startsWith('Rune')).map((l) => l.text.replace(/\s+/g, ' ').startsWith('Rune PICKED•RUNE'))).toEqual([true]);
     });
   });
 

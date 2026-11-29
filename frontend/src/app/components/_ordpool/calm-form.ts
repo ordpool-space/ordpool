@@ -1,5 +1,6 @@
 import { computed, Signal, signal } from '@angular/core';
-import { CandidateFeeRow, CoinCardContentLine, CoinCardView, coinCardView, FundingNoticePick, FundingNoticeView, fundingNoticeView, FundingRecommendationStatus, outpointKey, toAssetDetail, TxnOutput, usesSingleAddress, UtxoScanBucket, UtxoScanState, WalletInfo } from 'ordpool-sdk';
+import { CandidateFeeRow, formatFiatAmount, CoinCardContentLine, CoinCardView, coinCardView, FundingNoticePick, FundingNoticeView, fundingNoticeView, FundingRecommendationStatus, outpointKey, toAssetDetail, TxnOutput, usesSingleAddress, UtxoScanBucket, UtxoScanState, WalletInfo } from 'ordpool-sdk';
+import type { FiatRate } from './fiat-available';
 
 /**
  * A custody caveat split for a form: its first sentence is the one muted line
@@ -95,4 +96,13 @@ export function noticeFor(pick: FundingNoticePick | null, wallet: WalletInfo | n
     topology: wallet ? (usesSingleAddress(wallet) ? 'one-address-for-everything' : 'separate-payment-address') : undefined,
     runeEtchingTxid,
   });
+}
+
+/**
+ * A sat amount in the visitor's currency at the live rate, as every family
+ * surface writes it (the SDK's `formatFiatAmount`), or null without a rate:
+ * the fiat half is then left out, never guessed.
+ */
+export function fiatOf(rate: FiatRate | null, sats: number | null | undefined): string | null {
+  return rate && sats != null ? formatFiatAmount(sats, rate.rate, { currency: rate.currency }) : null;
 }

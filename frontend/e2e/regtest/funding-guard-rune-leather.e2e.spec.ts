@@ -168,7 +168,7 @@ test('a coin carrying a real rune: the notice and the card name the rune with it
     runeBalances: { [rune.runeName]: { amount: String(rune.amount), divisibility: rune.divisibility, symbol: rune.symbol } },
   });
   console.log(`[rune-leather] expected line: ${expectedLine.text}`);
-  expect(expectedLine.text.startsWith(`Rune ${rune.runeName} `)).toBe(true);
+  expect(expectedLine.text.replace(/\s+/g, ' ').startsWith(`Rune ${rune.runeName} `)).toBe(true);
 
   const knownPagesBeforeReload = new Set(context.pages());
   await page.reload({ waitUntil: 'domcontentloaded' });

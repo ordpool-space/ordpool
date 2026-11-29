@@ -14,7 +14,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { of } from 'rxjs';
 
-import { catOutputFixture, cleanOutputFixture, ContentScanPort, coinsUnavailableFailure, describeTxFailure, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier } from 'ordpool-sdk';
+import { catOutputFixture, cleanOutputFixture, ContentScanPort, coinsUnavailableFailure, describeTxFailure, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatFiatAmount, formatSats } from 'ordpool-sdk';
 /** cat21.space's page for a sat and for a cat, where the SDK's card and notice link them. */
 const cat21SatUrl = (sat: number | string): string => `https://cat21.space/sat/${sat}`;
 const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${catNumber}`;
@@ -42,7 +42,7 @@ const INSCRIPTION_ID = 'c'.repeat(64) + 'i0';
 const LEAVE_SENTENCE = 'They leave the coin and go to whoever this transaction pays, back to you as change, or to the miners.';
 const UNKNOWN_SENTENCE = 'Whatever it carries leaves the coin and goes to whoever this transaction pays, back to you as change, or to the miners.';
 const SEPARATE_LINE = 'Your wallet pays from a separate payment address.';
-const ONE_ADDRESS_LINE = 'Your wallet keeps coins and cats at one address.';
+const ONE_ADDRESS_LINE = 'Your wallet keeps bitcoin and assets at one address.';
 const INSCRIPTION_LINE = `Inscription ${shortenIdentifier(INSCRIPTION_ID)}`;
 const NAMED_ASSETS_TEXT = (layout: string): string =>
   `This payment uses a coin that carries assets ${INSCRIPTION_LINE} ${LEAVE_SENTENCE} ${layout} Choose a coin`;
@@ -79,6 +79,11 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
    * funding panel past scanning. `scanPort` replaces the orchestrator's
    * funding port for the unnamed-assets cases.
    */
+  /** The live rates and the visitor's currency the StateService stub answers. */
+  let conversions: Record<string, number> | null = null;
+  let fiatCurrency = 'USD';
+  afterEach(() => { conversions = null; fiatCurrency = 'USD'; });
+
   async function boot(wallet: WalletInfo, coin: TxnOutput, scan: CoinScan | null, scanPort?: ContentScanPort, catNumbers?: ReadonlyMap<string, number>, utxoReadStatus?: number): Promise<void> {
     net = new FakeNetwork();
     net.utxosByAddress.set(wallet.paymentAddress, [coin]);
@@ -93,7 +98,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       providers: [
         ...sdkProviders(wallet),
         ...(scanPort ? [{ provide: fundingContentScan, useValue: scanPort }] : []),
-        { provide: StateService, useValue: { recommendedFees$: of(recommendedFeesFixture()), conversions$: of(null), fiatCurrency$: of('USD') } },
+        { provide: StateService, useValue: { recommendedFees$: of(recommendedFeesFixture()), conversions$: of(conversions), fiatCurrency$: of(fiatCurrency) } },
         { provide: SeoService, useValue: { setTitle: () => undefined, setDescription: () => undefined } },
       ],
     }).overrideComponent(Cat21MintComponent, {
@@ -164,6 +169,12 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
   });
 
   describe('unnamed-assets: the port says has-assets and names nothing', () => {
+    it('the open coin list says, above the cards, that no plain coin covers and how to go on', async () => {
+      const coin = electrsUtxo('b', COVERING_UNSCANNED);
+      await boot(separateAddressWallet(), coin, null, bareHasAssetsPort(outpointOf(coin)));
+      expect(textOf(q('[data-testid="coin-list-expert-line"]'))).toBe('No plain coin covers this. Pick one of the coins below to pay with it anyway, or send plain bitcoin to your payment address.');
+    });
+
     it('renders the unnamed-assets warning with the CTA disabled, on a separate-address wallet', async () => {
       const coin = electrsUtxo('b', COVERING_UNSCANNED);
       await boot(separateAddressWallet(), coin, null, bareHasAssetsPort(outpointOf(coin)));
@@ -188,6 +199,12 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
   });
 
   describe('unknown-content: the only covering coin\'s scan fails', () => {
+    it('the open coin list says, above the cards, that the coins could not be checked and how to go on', async () => {
+      const coin = electrsUtxo('d', COVERING_SCANNED);
+      await boot(separateAddressWallet(), coin, 'ord-unavailable');
+      expect(textOf(q('[data-testid="coin-list-expert-line"]'))).toBe('What these coins carry could not be checked. Check again, or pick one below to pay with it anyway.');
+    });
+
     it('blocks a SEPARATE-address wallet too: unknown-content warning, CTA disabled', async () => {
       const coin = electrsUtxo('d', COVERING_SCANNED);
       await boot(separateAddressWallet(), coin, 'ord-unavailable');
@@ -373,6 +390,32 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       let outputs = 0n;
       for (let i = 0; i < minted.outputsLength; i++) { outputs += minted.getOutput(i).amount ?? 0n; }
       expect(Number(BigInt(coin.value) - outputs)).toBe(shownFee);
+    });
+  });
+
+  // SEAM (load-bearing): every fiat amount of the form is the SDK's
+  // formatFiatAmount at the live rate in the visitor's currency, the same
+  // figure cat21.space and cubes show for the same sats.
+  describe('fiat amounts', () => {
+    it('the cost line and the Details column show formatFiatAmount at the live rate, in the visitor\'s currency', async () => {
+      conversions = { USD: 90_000, EUR: 80_000 };
+      fiatCurrency = 'EUR';
+      await boot(separateAddressWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      const total = component.totalMintSpendSats();
+      expect(total).toBeGreaterThan(0);
+      const eur = (sats: number): string => (formatFiatAmount(sats, 80_000, { currency: 'EUR' }) ?? '').replace(/\s+/g, ' ');
+      expect(textOf(q('[data-testid="cost-price"]'))).toBe(`You pay ${formatSats(total ?? 0).replace(/\s+/g, ' ')} sat (${eur(total ?? 0)})`);
+
+      q('[data-testid="mint-cost-details"] summary')?.dispatchEvent(new Event('click'));
+      fixture.detectChanges();
+      const feeCells = Array.from(q('[data-testid="mint-fee-row"]')?.children ?? []).map((c) => textOf(c));
+      const fee = Number(feeCells[1].replace(/ sat$/, '').replace(/\s/g, ''));
+      expect(feeCells[2]).toBe(eur(fee));
+    });
+
+    it('without a live rate the form shows sats alone', async () => {
+      await boot(separateAddressWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      expect(textOf(q('[data-testid="cost-price"]'))).toMatch(/^You pay [\d ]+ sat$/);
     });
   });
 

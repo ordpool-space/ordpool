@@ -52,7 +52,7 @@
                SDK's simulation of the coin the mint will spend. -->
           <ng-container *ngIf="activeSimulationView() as sim">
             <div class="mint-cost" data-testid="mint-total-cost">
-              <span data-testid="cost-price">You pay <strong><span class="mint-nw">{{ sat(totalMintSpendSats()) }}</span></strong><ng-container *ngIf="x.fiat as f"> ({{ satsToFiat(f, totalMintSpendSats()) | fiatCurrency:'1.2-2':f.currency }})</ng-container></span>
+              <span data-testid="cost-price">You pay <strong><span class="mint-nw">{{ sat(totalMintSpendSats()) }}</span></strong><ng-container *ngIf="fiat(x.fiat, totalMintSpendSats()) as amount"> ({{ amount }})</ng-container></span>
               &ngsp;<span class="mint-muted mint-nw" data-testid="cost-size">{{ grouped(sim.vsize) }}&nbsp;vB</span>
             </div>
             <details class="mint-details" data-testid="mint-cost-details">
@@ -61,13 +61,13 @@
               <!-- One grid for every row: label, sats, fiat, vB, the numbers right-aligned. -->
               <div class="mint-ledger">
                 <div class="mint-ledger-row" data-testid="mint-fee-row">
-                  <span>Network fee</span><span class="mint-num"><span class="mint-nw">{{ sat(toNumber(sim.finalTransactionFee)) }}</span></span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, toNumber(sim.finalTransactionFee)) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span class="mint-num mint-muted"><span class="mint-nw">{{ grouped(sim.vsize) }}&nbsp;vB</span></span>
+                  <span>Network fee</span><span class="mint-num"><span class="mint-nw">{{ sat(toNumber(sim.finalTransactionFee)) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, toNumber(sim.finalTransactionFee)) }}</span><span class="mint-num mint-muted"><span class="mint-nw">{{ grouped(sim.vsize) }}&nbsp;vB</span></span>
                 </div>
                 <div class="mint-ledger-row">
-                  <span title="the sats your cat lives on">Postage</span><span class="mint-num"><span class="mint-nw">{{ sat(toNumber(sim.amountToRecipient)) }}</span></span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, toNumber(sim.amountToRecipient)) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span></span>
+                  <span title="the sats your cat lives on">Postage</span><span class="mint-num"><span class="mint-nw">{{ sat(toNumber(sim.amountToRecipient)) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, toNumber(sim.amountToRecipient)) }}</span><span></span>
                 </div>
                 <div class="mint-ledger-row">
-                  <span title="comes back to your payment address">Change</span><span class="mint-num"><span class="mint-nw">{{ sat(toNumber(sim.changeAmount)) }}</span></span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, toNumber(sim.changeAmount)) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span></span>
+                  <span title="comes back to your payment address">Change</span><span class="mint-num"><span class="mint-nw">{{ sat(toNumber(sim.changeAmount)) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, toNumber(sim.changeAmount)) }}</span><span></span>
                 </div>
                 <!-- Last row: the coin this pays from, and "Change", the one way into the coin list. -->
                 <div class="mint-ledger-full" data-testid="paid-from" *ngIf="resolvedFundingCoin() as coin">
@@ -85,6 +85,7 @@
                needs a deliberate pick (expert-required). -->
           <div class="mint-coins" data-form-section="coins" *ngIf="showCoinList() && !utxoLoading() && !utxoError() && (paymentOutputs$ | async)?.length" data-testid="coin-list" role="radiogroup" [attr.aria-label]="coinListAriaLabel">
             <p class="mint-label" data-testid="coin-list-title">{{ coinListTitle }}</p>
+            <p class="mint-hint" *ngIf="expertListLine() as line" data-testid="coin-list-expert-line">{{ line }}</p>
             <ng-container *ngFor="let row of paymentOutputs$ | async">
             <label class="mint-coin" *ngIf="coinCard(row) as card"
               data-testid="utxo-row" [attr.data-bucket]="row.bucket"

@@ -41,7 +41,7 @@ const INSCRIPTION_ID = 'c'.repeat(64) + 'i0';
 const LEAVE_SENTENCE = 'They leave the coin and go to whoever this transaction pays, back to you as change, or to the miners.';
 const UNKNOWN_SENTENCE = 'Whatever it carries leaves the coin and goes to whoever this transaction pays, back to you as change, or to the miners.';
 const SEPARATE_LINE = 'Your wallet pays from a separate payment address.';
-const ONE_ADDRESS_LINE = 'Your wallet keeps coins and cats at one address.';
+const ONE_ADDRESS_LINE = 'Your wallet keeps bitcoin and assets at one address.';
 const INSCRIPTION_LINE = `Inscription ${shortenIdentifier(INSCRIPTION_ID)}`;
 const NAMED_ASSETS_TEXT = (layout: string): string =>
   `This payment uses a coin that carries assets ${INSCRIPTION_LINE} ${LEAVE_SENTENCE} ${layout} Choose a coin`;
@@ -238,6 +238,12 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
   });
 
   describe('unnamed-assets: the port says has-assets and names nothing', () => {
+    it('the open coin list says, above the cards, that no plain coin covers and how to go on', async () => {
+      const coin = electrsUtxo('b', COVERING_UNSCANNED);
+      await boot(separateAddressWallet(), coin, null, bareHasAssetsPort(outpointOf(coin)));
+      expect(textOf(q('[data-testid="coin-list-expert-line"]'))).toBe('No plain coin covers this. Pick one of the coins below to pay with it anyway, or send plain bitcoin to your payment address.');
+    });
+
     it('renders the unnamed-assets warning with the CTA disabled, on a separate-address wallet', async () => {
       const coin = electrsUtxo('b', COVERING_UNSCANNED);
       await boot(separateAddressWallet(), coin, null, bareHasAssetsPort(outpointOf(coin)));
@@ -261,6 +267,12 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
   });
 
   describe('unknown-content: the only covering coin\'s scan fails', () => {
+    it('the open coin list says, above the cards, that the coins could not be checked and how to go on', async () => {
+      const coin = electrsUtxo('d', COVERING_SCANNED);
+      await boot(separateAddressWallet(), coin, 'ord-unavailable');
+      expect(textOf(q('[data-testid="coin-list-expert-line"]'))).toBe('What these coins carry could not be checked. Check again, or pick one below to pay with it anyway.');
+    });
+
     it('blocks a SEPARATE-address wallet too: unknown-content warning, CTA disabled', async () => {
       const coin = electrsUtxo('d', COVERING_SCANNED);
       await boot(separateAddressWallet(), coin, 'ord-unavailable');

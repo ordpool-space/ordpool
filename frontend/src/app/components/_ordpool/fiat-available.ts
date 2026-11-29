@@ -17,8 +17,3 @@ export function fiatRate$(state: StateService): Observable<FiatRate | null> {
     map(([conversions, currency]) => (conversions && conversions[currency] > 0 ? { currency, rate: conversions[currency] } : null)),
   );
 }
-
-/** `sats` in the fiat currency of `fiat`, for the `fiatCurrency` pipe. */
-export function satsToFiat(fiat: FiatRate, sats: number): number {
-  return (fiat.rate * sats) / 100_000_000;
-}

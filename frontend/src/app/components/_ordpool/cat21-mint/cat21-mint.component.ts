@@ -3,11 +3,11 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, Validators } from '@angular/forms';
 import { BehaviorSubject, catchError, combineLatest, filter, firstValueFrom, interval, map, of, shareReplay, take, tap } from 'rxjs';
 
-import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, addressVerificationChunks, bucketOf, calculateRecommendedFundingSats, expertRequiredCause, isFundingSelectionChangedError, outpointKey, singleAddressCaveat, usesSingleAddress, COIN_LIST_ARIA_LABEL, COIN_LIST_TITLE, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView } from 'ordpool-sdk';
+import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, addressVerificationChunks, bucketOf, calculateRecommendedFundingSats, expertRequiredCause, isFundingSelectionChangedError, outpointKey, singleAddressCaveat, usesSingleAddress, COIN_LIST_ARIA_LABEL, COIN_LIST_TITLE, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine } from 'ordpool-sdk';
 import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
-import { FiatRate, fiatRate$, satsToFiat } from '../fiat-available';
+import { fiatRate$ } from '../fiat-available';
 import { shownFeeRate } from '../shown-fee-rate';
-import { CoinListState, coinCardOf, coinLineTestId, noticeFor, splitCaveat } from '../calm-form';
+import { CoinListState, coinCardOf, coinLineTestId, fiatOf, noticeFor, splitCaveat } from '../calm-form';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 import { StateService } from '../../../services/state.service';
 import { SeoService } from '../../../services/seo.service';
@@ -142,7 +142,6 @@ export class Cat21MintComponent implements OnInit {
   recommendedFees$ = inject(StateService).recommendedFees$;
   /** The live fiat rate, or null; without one the form shows sats alone. */
   readonly fiatRate$ = fiatRate$(inject(StateService));
-  readonly satsToFiat = (fiat: FiatRate, sats: number): number => satsToFiat(fiat, sats);
   connectedWallet$ = this.walletService.connectedWallet$;
 
   // Indexer status + latest cats for the hero panel + thumbnail grid.
@@ -623,6 +622,14 @@ export class Cat21MintComponent implements OnInit {
    * change, not here, so this getter has no side effect during render. The
    * signal read re-renders the row when the lookup lands.
    */
+  /**
+   * The muted line above the open coin list when the funding is blocked and no
+   * notice can name what the covering coins carry, from the SDK.
+   */
+  expertListLine(): string | null {
+    return expertRequiredListLine(this.snap().fundingRecommendation);
+  }
+
   /** The notice box for the coin the action will spend, from the SDK. */
   noticeView(wallet: WalletInfo | null | undefined): FundingNoticeView | null {
     const coin = this.snap().resolvedFundingUtxo;
@@ -641,6 +648,9 @@ export class Cat21MintComponent implements OnInit {
       : cause === 'unnamed-assets' ? { bucket: 'assets' } : { bucket: 'failed' };
     return noticeFor(pick, wallet, (name) => this.runeTxEtching(name));
   }
+
+  /** A sat amount in the visitor's currency at the live rate, from the SDK; null without a rate. */
+  readonly fiat = fiatOf;
 
   /** A sat amount as every family surface writes it ("21 000 sat"), from the SDK. */
   readonly sat = formatSatAmount;

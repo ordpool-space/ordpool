@@ -4,10 +4,10 @@ import { AbstractControl, FormControl, FormGroup, Validators } from '@angular/fo
 import { BehaviorSubject, combineLatest, debounceTime, filter, firstValueFrom, interval, map, shareReplay, Subject, take, tap } from 'rxjs';
 
 import { detectMimeType } from 'ordpool-parser';
-import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, esploraInscribeTransport, findRareSatsInOutputs, getMinimumUtxoSize, addressVerificationChunks, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, SatPickerRow, singleAddressCaveat, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, COIN_LIST_TITLE, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView } from 'ordpool-sdk';
+import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, esploraInscribeTransport, findRareSatsInOutputs, getMinimumUtxoSize, addressVerificationChunks, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, SatPickerRow, singleAddressCaveat, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, COIN_LIST_TITLE, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine } from 'ordpool-sdk';
 import { shownFeeRate } from '../shown-fee-rate';
-import { CoinListState, coinCardOf, coinLineTestId, noticeFor, splitCaveat } from '../calm-form';
-import { FiatRate, fiatRate$, satsToFiat } from '../fiat-available';
+import { CoinListState, coinCardOf, coinLineTestId, fiatOf, noticeFor, splitCaveat } from '../calm-form';
+import { fiatRate$ } from '../fiat-available';
 import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 
@@ -245,7 +245,6 @@ export class InscribeMintComponent implements OnInit {
   recommendedFees$ = inject(StateService).recommendedFees$;
   /** The live fiat rate, or null; without one the form shows sats alone. */
   readonly fiatRate$ = fiatRate$(inject(StateService));
-  readonly satsToFiat = (fiat: FiatRate, sats: number): number => satsToFiat(fiat, sats);
 
   private readonly coinList = new CoinListState(() => this.fundingCta().kind === 'warning');
   readonly coinListOpen = this.coinList.open;
@@ -1680,6 +1679,14 @@ export class InscribeMintComponent implements OnInit {
    * change, not here, so this getter has no side effect during render. The
    * signal read re-renders the row when the lookup lands.
    */
+  /**
+   * The muted line above the open coin list when the funding is blocked and no
+   * notice can name what the covering coins carry, from the SDK.
+   */
+  expertListLine(): string | null {
+    return expertRequiredListLine(this.snap().fundingRecommendation);
+  }
+
   /** The notice box for the coin the action will spend, from the SDK. */
   noticeView(wallet: WalletInfo | null | undefined): FundingNoticeView | null {
     const coin = this.snap().resolvedFundingUtxo;
@@ -1698,6 +1705,9 @@ export class InscribeMintComponent implements OnInit {
       : cause === 'unnamed-assets' ? { bucket: 'assets' } : { bucket: 'failed' };
     return noticeFor(pick, wallet, (name) => this.runeTxEtching(name));
   }
+
+  /** A sat amount in the visitor's currency at the live rate, from the SDK; null without a rate. */
+  readonly fiat = fiatOf;
 
   /** A sat amount as every family surface writes it ("21 000 sat"), from the SDK. */
   readonly sat = formatSatAmount;

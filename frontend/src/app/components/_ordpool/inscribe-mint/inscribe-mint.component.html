@@ -512,7 +512,7 @@
              funding coin's preview, or the simulation before a wallet connects). -->
         <ng-container *ngIf="hasContent && costView() as cost">
           <div class="mint-cost" data-testid="inscribe-total-cost">
-            <span data-testid="cost-price">You pay <strong><span class="mint-nw">{{ sat(cost.totalSats) }}</span></strong><ng-container *ngIf="x.fiat as f"> ({{ satsToFiat(f, cost.totalSats) | fiatCurrency:'1.2-2':f.currency }})</ng-container></span>
+            <span data-testid="cost-price">You pay <strong><span class="mint-nw">{{ sat(cost.totalSats) }}</span></strong><ng-container *ngIf="fiat(x.fiat, cost.totalSats) as amount"> ({{ amount }})</ng-container></span>
             &ngsp;<span class="mint-muted mint-nw" data-testid="cost-size">{{ grouped(cost.vsize) }}&nbsp;vB</span>
           </div>
           <details class="mint-details" data-testid="inscribe-cost-details">
@@ -522,24 +522,24 @@
                  The reveal's parts sit indented under the reveal they make up. -->
             <div class="mint-ledger">
               <div class="mint-ledger-row">
-                <span>Commit</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.commitFeeSats) }}</span></span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, cost.commitFeeSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span class="mint-num mint-muted"><span class="mint-nw">{{ grouped(cost.commitVsize) }}&nbsp;vB</span></span>
+                <span>Commit</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.commitFeeSats) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, cost.commitFeeSats) }}</span><span class="mint-num mint-muted"><span class="mint-nw">{{ grouped(cost.commitVsize) }}&nbsp;vB</span></span>
               </div>
               <div class="mint-ledger-row">
-                <span>Reveal</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.revealFeeSats) }}</span></span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, cost.revealFeeSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span class="mint-num mint-muted"><span class="mint-nw">{{ grouped(cost.revealVsize) }}&nbsp;vB</span></span>
+                <span>Reveal</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.revealFeeSats) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, cost.revealFeeSats) }}</span><span class="mint-num mint-muted"><span class="mint-nw">{{ grouped(cost.revealVsize) }}&nbsp;vB</span></span>
               </div>
               <div class="mint-ledger-row mint-ledger-part" *ngFor="let row of costRows(cost)" data-testid="inscribe-cost-part" [attr.data-part]="row.label">
-                <span>{{ row.label }}</span><span class="mint-num"><span class="mint-nw">{{ sat(row.feeSats) }}</span></span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, row.feeSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span class="mint-num">{{ row.vbytes | number:'1.0-2' }} vB</span>
+                <span>{{ row.label }}</span><span class="mint-num"><span class="mint-nw">{{ sat(row.feeSats) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, row.feeSats) }}</span><span class="mint-num">{{ row.vbytes | number:'1.0-2' }} vB</span>
               </div>
               <div class="mint-ledger-row">
-                <span title="the sats your inscription lives on">Postage</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.postageSats) }}</span></span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, cost.postageSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span></span>
+                <span title="the sats your inscription lives on">Postage</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.postageSats) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, cost.postageSats) }}</span><span></span>
               </div>
               <ng-container *ngIf="x.connectedWallet">
                 <div class="mint-ledger-row" data-testid="inscribe-change" *ngIf="cost.changeSats !== null; else noChange">
-                  <span title="comes back to your payment address">Change</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.changeSats) }}</span></span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, cost.changeSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span></span>
+                  <span title="comes back to your payment address">Change</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.changeSats) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, cost.changeSats) }}</span><span></span>
                 </div>
                 <ng-template #noChange>
                   <div class="mint-ledger-row" data-testid="inscribe-change">
-                    <span>Below dust, to the miners</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.absorbedSubDustSats) }}</span></span><span class="mint-num mint-fiat"><ng-container *ngIf="x.fiat as f">{{ satsToFiat(f, cost.absorbedSubDustSats) | fiatCurrency:'1.2-2':f.currency }}</ng-container></span><span></span>
+                    <span>Below dust, to the miners</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.absorbedSubDustSats) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, cost.absorbedSubDustSats) }}</span><span></span>
                   </div>
                 </ng-template>
               </ng-container>
@@ -568,6 +568,7 @@
                needs a deliberate pick (expert-required). -->
           <div class="mint-coins" data-form-section="coins" *ngIf="showCoinList() && !utxoLoading() && !utxoError() && (paymentOutputs$ | async)?.length" data-testid="coin-list" role="radiogroup" [attr.aria-label]="coinListAriaLabel">
             <p class="mint-label" data-testid="coin-list-title">{{ coinListTitle }}</p>
+            <p class="mint-hint" *ngIf="expertListLine() as line" data-testid="coin-list-expert-line">{{ line }}</p>
             <ng-container *ngFor="let row of paymentOutputs$ | async">
             <label class="mint-coin" *ngIf="coinCard(row) as card"
               data-testid="utxo-row" [attr.data-bucket]="row.bucket"
