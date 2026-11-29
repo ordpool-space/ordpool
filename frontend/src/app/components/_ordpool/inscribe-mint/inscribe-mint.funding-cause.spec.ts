@@ -5,7 +5,7 @@
  * Proves: the expert-required warning says which of the SDK's three causes blocks the inscription while the CTA stays disabled; the recommended badge appears only for a recommendation the inscription may spend; on asset-notice, Inscribe has the wallet sign a commit funded by the recommended asset coin the notice names
  */
 import { CommonModule } from '@angular/common';
-import { NO_ERRORS_SCHEMA, Pipe, PipeTransform } from '@angular/core';
+import { NO_ERRORS_SCHEMA, Pipe, PipeTransform, WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
 import * as fs from 'fs';
@@ -13,7 +13,7 @@ import * as path from 'path';
 import { Observable, of, Subject } from 'rxjs';
 import * as btc from '@scure/btc-signer';
 
-import { catOutputFixture, cleanOutputFixture, ContentScanPort, InscribePreview, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatSats, LEDGER_LABELS, feeSatsAtRate } from 'ordpool-sdk';
+import { catOutputFixture, cleanOutputFixture, ContentScanPort, InscribePreview, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatSats, LEDGER_LABELS, feeSatsAtRate, InscribeSnapshot } from 'ordpool-sdk';
 /** cat21.space's page for a sat and for a cat, where the SDK's card and notice link them. */
 const cat21SatUrl = (sat: number | string): string => `https://cat21.space/sat/${sat}`;
 const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${catNumber}`;
@@ -403,7 +403,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       await boot(separateAddressLeatherWallet(), electrsUtxo('f', total + 1), cleanOutputFixture());
       const cost = component.costView();
       expect(cost?.changeSats).toBeNull();
-      expect(cost?.absorbedSubDustSats).toBeGreaterThan(0);
+      expect(component.activeLeftoverSats()).toBeGreaterThan(0);
       q('[data-testid="inscribe-cost-details"] summary')?.dispatchEvent(new Event('click'));
       fixture.detectChanges();
       expect(q('[data-testid="inscribe-change"]')).toBeNull();
@@ -415,7 +415,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       const cells = Array.from(leftover?.children ?? []).map((c) => textOf(c));
       expect(cells[0]).toBe(LEDGER_LABELS.leftoverToMiners);
       expect(cells[0]).toBe('Leftover to the miners');
-      expect(cells[1]).toBe(`${formatSats(cost?.absorbedSubDustSats ?? 0).replace(/\s+/g, ' ')} sat`);
+      expect(cells[1]).toBe(`${formatSats(component.activeLeftoverSats()).replace(/\s+/g, ' ')} sat`);
       const rows = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.mint-ledger > .mint-ledger-row'));
       expect(textOf(rows[rows.indexOf(leftover as Element) - 1]?.firstElementChild ?? null)).toBe(LEDGER_LABELS.commit);
       const sats = (el: Element): number => Number(textOf(el.children[1]).replace(/ sat$/, '').replace(/\s/g, ''));
@@ -463,16 +463,34 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
         expect(commitFee).toBe(cost.commitFeeSats);
         const leftover = commitFee - feeSatsAtRate(cost.commitVsize, component.verdictFeeRate() ?? 0);
         expect(leftover).toBeGreaterThan(0);
-        expect(cost.absorbedSubDustSats).toBe(leftover);
+        expect(component.activeLeftoverSats()).toBe(leftover);
         expect(cardLeftover).toBe(leftover);
       });
     });
   });
 
+  // SEAM (load-bearing): the leftover row reads the orchestrator snapshot's
+  // resolvedAbsorbedSubDustSats. On top of the real SDK's snapshot (a coin
+  // that pays the rate, so its preview says 0) only that field is set, to a
+  // figure nothing else carries, so the row proves which field it renders.
+  describe('leftover from the snapshot', () => {
+    it('renders resolvedAbsorbedSubDustSats under Commit', async () => {
+      await boot(separateAddressLeatherWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      const snap = (component as unknown as { snap: WritableSignal<InscribeSnapshot> }).snap;
+      expect(snap().resolvedAbsorbedSubDustSats).toBe(0);
+      snap.set({ ...snap(), resolvedAbsorbedSubDustSats: 321 });
+      fixture.detectChanges();
+      q('[data-testid="inscribe-cost-details"] summary')?.dispatchEvent(new Event('click'));
+      fixture.detectChanges();
+      const row = q('[data-testid="inscribe-leftover"]');
+      expect(Array.from(row?.children ?? []).slice(0, 2).map((c) => textOf(c))).toEqual([LEDGER_LABELS.leftoverToMiners, '321 sat']);
+    });
+  });
+
   // FORM-CONCEPT: a "0 sat" row is never rendered. With change and leftover
-  // both 0, Details shows neither row. The cost view is the template's one
-  // input for these rows, so the test sets the two fields on the SDK's own
-  // view and leaves every other number as the SDK computed it.
+  // both 0, Details shows neither row. The change comes from the cost view,
+  // so the test sets it to 0 on the SDK's own view; the leftover is the
+  // snapshot's, which is 0 for a coin that pays the rate.
   describe('no 0 sat row', () => {
     it('shows neither the change nor the leftover row when both are 0', async () => {
       await boot(separateAddressLeatherWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
@@ -482,7 +500,8 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       fixture.detectChanges();
       expect(textOf(q('[data-testid="inscribe-change"]'))).toContain(LEDGER_LABELS.change);
 
-      jest.spyOn(component, 'costView').mockReturnValue({ ...real, changeSats: 0, absorbedSubDustSats: 0 });
+      jest.spyOn(component, 'costView').mockReturnValue({ ...real, changeSats: 0 });
+      expect(component.activeLeftoverSats()).toBe(0);
       (component as unknown as { cd: { markForCheck(): void } }).cd.markForCheck();
       fixture.detectChanges();
       expect(q('[data-testid="inscribe-change"]')).toBeNull();

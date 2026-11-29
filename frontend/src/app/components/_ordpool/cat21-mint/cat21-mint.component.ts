@@ -738,13 +738,12 @@ export class Cat21MintComponent implements OnInit {
   );
 
   /**
-   * What the coin being spent pays beyond the chosen rate (the SDK's
-   * `absorbedSubDustSats`): change too small to come back, already inside the
-   * network fee. 0 when the coin pays the rate or nothing is resolved.
+   * What the coin being spent pays beyond the chosen rate: the snapshot's
+   * `resolvedAbsorbedSubDustSats`, change too small to come back, already
+   * inside the network fee. 0 when the coin pays the rate or nothing resolves.
    */
   activeLeftoverSats(): number {
-    const coin = this.snap().resolvedFundingUtxo;
-    return coin ? this.candidateFeeByOutpoint().get(outpointKey(coin))?.absorbedSubDustSats ?? 0 : 0;
+    return this.snap().resolvedAbsorbedSubDustSats ?? 0;
   }
 
   /** The shared per-coin fee row for a picker row, or undefined if not computed yet. */

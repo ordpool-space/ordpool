@@ -1381,6 +1381,30 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     expect(component.feeRateDisplay).toBe('100');
   });
 
+  // SEAM (load-bearing): the leftover row reads the orchestrator snapshot's
+  // resolvedAbsorbedSubDustSats, the SDK's figure for the coin being spent.
+  // The candidate-fee row here carries a different number on purpose, so the
+  // row proves which field it renders.
+  it('the leftover row shows the snapshot\'s resolvedAbsorbedSubDustSats', async () => {
+    await connectReal(dualAddr());
+    const coin = utxo({ txid: 'e'.repeat(64), value: 50_000 });
+    scanner.setStates([[outpoint(coin), { kind: 'scanned-clean' } as UtxoScanState]]);
+    emit({
+      feeRate: 5,
+      simulations: [{ utxo: coin, simulation: simulation({ changeAmount: 0n }), insufficient: false }],
+      candidateFees: [{ txid: coin.txid, vout: coin.vout, finalFeeSats: 954, vsize: 150, absorbedSubDustSats: 7 }] as MintSnapshot['candidateFees'],
+      fundingRecommendation: { status: 'auto', recommended: annotatedCoin(coin), candidates: [annotatedCoin(coin)] },
+      resolvedFundingUtxo: annotatedCoin(coin),
+      resolvedAbsorbedSubDustSats: 321,
+    });
+    (component as unknown as { cd: { markForCheck(): void } }).cd.markForCheck();
+    fixture.detectChanges();
+    ((fixture.nativeElement as HTMLElement).querySelector('[data-testid="mint-cost-details"]') as HTMLDetailsElement).open = true;
+    fixture.detectChanges();
+    const row = (fixture.nativeElement as HTMLElement).querySelector('[data-testid="mint-leftover"]');
+    expect(Array.from(row?.children ?? []).slice(0, 2).map((c) => textOf(c))).toEqual([LEDGER_LABELS.leftoverToMiners, '321 sat']);
+  });
+
   // FORM-CONCEPT: a "Change back to you 0 sat" row is never rendered. The row
   // shows when change comes back, and only then.
   it('Details shows the change row only when change comes back', async () => {

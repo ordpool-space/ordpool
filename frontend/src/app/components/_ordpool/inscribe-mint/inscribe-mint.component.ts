@@ -34,8 +34,6 @@ export interface InscribeCostView {
   postageSats: number;
   /** Change back to the payment address; null before a wallet is connected or when it is below dust. */
   changeSats: number | null;
-  /** Leftover below the dust floor that goes to the miners instead of coming back. */
-  absorbedSubDustSats: number;
   breakdown: RevealBreakdown;
 }
 
@@ -1549,6 +1547,15 @@ export class InscribeMintComponent implements OnInit {
     return this.snap().simulations.find((s) => outpointKey(s.utxo) === key)?.preview ?? null;
   }
 
+  /**
+   * What the coin being spent pays beyond the chosen rate on its commit: the
+   * snapshot's `resolvedAbsorbedSubDustSats`, change too small to come back,
+   * already inside the commit fee. 0 when it pays the rate or nothing resolves.
+   */
+  activeLeftoverSats(): number {
+    return this.snap().resolvedAbsorbedSubDustSats ?? 0;
+  }
+
   /** The cost line and Details: the funding coin's preview. Every number is the SDK's. */
   costView(): InscribeCostView | null {
     const p = this.activePreview();
@@ -1561,7 +1568,6 @@ export class InscribeMintComponent implements OnInit {
       revealFeeSats: p.revealFeeSats,
       postageSats: p.postageSats,
       changeSats: p.changeSats,
-      absorbedSubDustSats: p.absorbedSubDustSats,
       breakdown: p.revealBreakdown,
     } : null;
   }

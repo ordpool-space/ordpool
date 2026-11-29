@@ -523,8 +523,8 @@
                 <span>{{ ledger.commit }}</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.commitFeeSats) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, cost.commitFeeSats) }}</span><span class="mint-num mint-muted"><span class="mint-nw">{{ grouped(cost.commitVsize) }}&nbsp;vB</span></span>
               </div>
               <!-- Part of the commit fee, so indented under it: never a second fee to add. -->
-              <div class="mint-ledger-row mint-ledger-part" data-testid="inscribe-leftover" *ngIf="x.connectedWallet && cost.absorbedSubDustSats > 0">
-                <span>{{ ledger.leftoverToMiners }}</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.absorbedSubDustSats) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, cost.absorbedSubDustSats) }}</span><span></span>
+              <div class="mint-ledger-row mint-ledger-part" data-testid="inscribe-leftover" *ngIf="x.connectedWallet && activeLeftoverSats() > 0">
+                <span>{{ ledger.leftoverToMiners }}</span><span class="mint-num"><span class="mint-nw">{{ sat(activeLeftoverSats()) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, activeLeftoverSats()) }}</span><span></span>
               </div>
               <div class="mint-ledger-row">
                 <span>{{ ledger.reveal }}</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.revealFeeSats) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, cost.revealFeeSats) }}</span><span class="mint-num mint-muted"><span class="mint-nw">{{ grouped(cost.revealVsize) }}&nbsp;vB</span></span>
