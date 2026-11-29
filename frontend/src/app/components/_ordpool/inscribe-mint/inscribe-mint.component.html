@@ -186,6 +186,74 @@
           <label class="form-check-label" for="inscribe-mode-delegate">Delegate: point at an existing inscription instead of inscribing a file</label>
         </div>
 
+        <!-- Rare-sat target (ord --sat): optional, single mode only, behind the one disclosure. -->
+        <ng-container *ngIf="x.connectedWallet">
+          <div class="mint-section" data-testid="inscribe-raresat">
+              <p class="mint-label">Inscribe onto a rare sat (optional)</p>
+              <p class="mint-hint">
+                Scan the sats your ordinals address already holds and inscribe
+                onto a notable one. Without a pick the inscription lands on a
+                fresh sat as usual.
+              </p>
+
+              <button type="button" class="btn btn-sm btn-outline-secondary"
+                      data-testid="inscribe-raresat-scan"
+                      [disabled]="rareSatLoading"
+                      (click)="scanForRareSats(x.connectedWallet.ordinalsAddress)">
+                {{ rareSatLoading ? 'Scanning…' : (rareSatRows ? 'Scan again' : 'Scan my wallet for rare sats') }}
+              </button>
+
+              <div class="feedback-error mint-small" role="alert" *ngIf="rareSatError"
+                   data-testid="inscribe-raresat-error">{{ rareSatError }}</div>
+
+              <!-- Candidates -->
+              <div *ngFor="let row of rareSatCandidates; let i = index"
+                   class="mint-card"
+                   [ngClass]="{ selected: row === selectedRareSat }"
+                   [attr.data-testid]="'inscribe-raresat-row-' + i">
+                <button type="button" class="btn float-end"
+                        [class.btn-primary]="row !== selectedRareSat"
+                        [class.btn-outline-secondary]="row === selectedRareSat"
+                        [attr.data-testid]="'inscribe-raresat-pick-' + i"
+                        (click)="pickRareSat(row)">
+                  {{ row === selectedRareSat ? 'Selected' : 'Inscribe here' }}
+                </button>
+                <span class="badge bg-info text-dark text-capitalize" [attr.data-testid]="'inscribe-raresat-rarity-' + i">{{ row.rareSat.rarity }}</span>
+                sat {{ row.rareSat.sat | number }}
+                <br>
+                <span class="mint-label">on <span class="text-nowrap" [title]="row.utxo.txid + ':' + row.utxo.vout">{{ row.utxo.txid | shortenString:16 }}:{{ row.utxo.vout }}</span>, offset {{ row.rareSat.offset | number }}</span>
+              </div>
+
+              <!-- Block reason for a selected-but-unbuildable sat -->
+              <div class="feedback-error mint-small" role="alert" *ngIf="rareSatBlocked"
+                   data-testid="inscribe-raresat-blocked">{{ rareSatBlockReason }}</div>
+
+              <!-- Padding: the sat sits below its coin's dust floor, so the
+                   orchestrator adds a second coin to pad its alignment output. -->
+              <div class="mint-hint" *ngIf="rareSatPadding() as pad" data-testid="inscribe-raresat-padding">
+                This sat sits <span class="mint-nw">{{ sat(pad.shortfallSats) }}</span> below its coin’s dust floor, so
+                it’s padded with coin <code class="text-nowrap" [title]="pad.utxo.txid + ':' + pad.utxo.vout">{{ pad.utxo.txid | shortenString:16 }}:{{ pad.utxo.vout }}</code>
+                (<span class="mint-nw">{{ sat(pad.utxo.value) }}</span>). No action needed.
+              </div>
+
+              <!-- Empty + unknown notes -->
+              <p class="mint-hint" *ngIf="rareSatScannedEmpty && rareSatUnknownCount === 0"
+                 data-testid="inscribe-raresat-empty">
+                No rare sats on this wallet’s coins. Your inscription will land on a fresh sat.
+              </p>
+              <p class="mint-hint" *ngIf="rareSatUnknownCount > 0"
+                 data-testid="inscribe-raresat-unknown">
+                Couldn’t check {{ rareSatUnknownCount | number }} coin{{ rareSatUnknownCount === 1 ? '' : 's' }}
+                (ord didn’t answer). They aren’t ruled out; scan again to retry.
+              </p>
+
+              <button type="button" class="mint-link mint-small" *ngIf="selectedRareSat"
+                      data-testid="inscribe-raresat-clear" (click)="clearRareSat()">
+                Clear selection (inscribe onto a fresh sat)
+              </button>
+          </div>
+        </ng-container>
+
         <ng-container *ngIf="hasContent">
 
         <!-- Title (ord --title) -->
@@ -416,77 +484,7 @@
 
       <form class="validated mint-form" [formGroup]="form" (ngSubmit)="x.connectedWallet && inscribe(x.connectedWallet)" *ngIf="!mintSuccess()">
 
-        <!-- Rare-sat target (ord --sat): an input, so it sits with the inputs. -->
-        <ng-container *ngIf="x.connectedWallet">
-          <!-- Rare-sat picker (ord --sat): optional, opt-in, single mode only. -->
-          <details class="mint-details" *ngIf="!batchMode" data-testid="inscribe-raresat" data-form-section="raresat">
-              <summary>Inscribe onto a rare sat (optional)</summary>
-<div class="mint-details-body">
-              <p class="mint-hint">
-                Scan the sats your ordinals address already holds and inscribe
-                onto a notable one. Leave this closed to inscribe onto a fresh
-                sat as usual.
-              </p>
 
-              <button type="button" class="btn btn-sm btn-outline-secondary"
-                      data-testid="inscribe-raresat-scan"
-                      [disabled]="rareSatLoading"
-                      (click)="scanForRareSats(x.connectedWallet.ordinalsAddress)">
-                {{ rareSatLoading ? 'Scanning…' : (rareSatRows ? 'Scan again' : 'Scan my wallet for rare sats') }}
-              </button>
-
-              <div class="feedback-error mint-small" role="alert" *ngIf="rareSatError"
-                   data-testid="inscribe-raresat-error">{{ rareSatError }}</div>
-
-              <!-- Candidates -->
-              <div *ngFor="let row of rareSatCandidates; let i = index"
-                   class="mint-card"
-                   [ngClass]="{ selected: row === selectedRareSat }"
-                   [attr.data-testid]="'inscribe-raresat-row-' + i">
-                <button type="button" class="btn float-end"
-                        [class.btn-primary]="row !== selectedRareSat"
-                        [class.btn-outline-secondary]="row === selectedRareSat"
-                        [attr.data-testid]="'inscribe-raresat-pick-' + i"
-                        (click)="pickRareSat(row)">
-                  {{ row === selectedRareSat ? 'Selected' : 'Inscribe here' }}
-                </button>
-                <span class="badge bg-info text-dark text-capitalize" [attr.data-testid]="'inscribe-raresat-rarity-' + i">{{ row.rareSat.rarity }}</span>
-                sat {{ row.rareSat.sat | number }}
-                <br>
-                <span class="mint-label">on <span class="text-nowrap" [title]="row.utxo.txid + ':' + row.utxo.vout">{{ row.utxo.txid | shortenString:16 }}:{{ row.utxo.vout }}</span>, offset {{ row.rareSat.offset | number }}</span>
-              </div>
-
-              <!-- Block reason for a selected-but-unbuildable sat -->
-              <div class="feedback-error mint-small" role="alert" *ngIf="rareSatBlocked"
-                   data-testid="inscribe-raresat-blocked">{{ rareSatBlockReason }}</div>
-
-              <!-- Padding: the sat sits below its coin's dust floor, so the
-                   orchestrator adds a second coin to pad its alignment output. -->
-              <div class="mint-hint" *ngIf="rareSatPadding() as pad" data-testid="inscribe-raresat-padding">
-                This sat sits <span class="mint-nw">{{ sat(pad.shortfallSats) }}</span> below its coin’s dust floor, so
-                it’s padded with coin <code class="text-nowrap" [title]="pad.utxo.txid + ':' + pad.utxo.vout">{{ pad.utxo.txid | shortenString:16 }}:{{ pad.utxo.vout }}</code>
-                (<span class="mint-nw">{{ sat(pad.utxo.value) }}</span>). No action needed.
-              </div>
-
-              <!-- Empty + unknown notes -->
-              <p class="mint-hint" *ngIf="rareSatScannedEmpty && rareSatUnknownCount === 0"
-                 data-testid="inscribe-raresat-empty">
-                No rare sats on this wallet’s coins. Your inscription will land on a fresh sat.
-              </p>
-              <p class="mint-hint" *ngIf="rareSatUnknownCount > 0"
-                 data-testid="inscribe-raresat-unknown">
-                Couldn’t check {{ rareSatUnknownCount | number }} coin{{ rareSatUnknownCount === 1 ? '' : 's' }}
-                (ord didn’t answer). They aren’t ruled out; scan again to retry.
-              </p>
-
-              <button type="button" class="mint-link mint-small" *ngIf="selectedRareSat"
-                      data-testid="inscribe-raresat-clear" (click)="clearRareSat()">
-                Clear selection (inscribe onto a fresh sat)
-              </button>
-          </div>
-</details>
-
-        </ng-container>
 
         <!-- Fee rate: the field and the mempool's recommended rates as one clickable bar above it. -->
         <div class="mint-section" data-form-section="fee">
