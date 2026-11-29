@@ -211,7 +211,9 @@ main:has(.mint-page) {
 }
 
 // Below 360 px a segment is about 71 px wide: the strip and the rate are set
-// smaller so "No priority" and "12.34 sat/vB" each fit their segment whole.
+// smaller so "No priority" and "12.34 sat/vB" each fit their segment whole,
+// number and unit on one line. At 11 px the rate measured 72.7 px with the
+// Linux runner's fonts; 10 px leaves room.
 @media (max-width: 359.98px) {
   .mint-fee-strip {
     font-size: 0.6875rem;
@@ -219,7 +221,7 @@ main:has(.mint-page) {
   }
 
   .mint-fee-rate {
-    font-size: 0.6875rem;
+    font-size: 0.625rem;
   }
 }
 
