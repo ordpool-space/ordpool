@@ -197,6 +197,23 @@ async function expectFeeBarFits(page: Page, width: number): Promise<void> {
       const last = Math.max(...row.map((r) => r.right));
       if (last > barBox.right + 0.5) { out.push(`a row's last tile ends ${(last - barBox.right).toFixed(1)} px past the bar`); }
     }
+    // The rates of one row stand on one baseline (FORM-CONCEPT c9f8dce): the
+    // bottom of each rate's number glyphs, within 1 px across the row.
+    const baselines = new Map<number, number[]>();
+    for (const seg of segs) {
+      const walker = document.createTreeWalker(seg.querySelector('.mint-fee-rate') as Node, NodeFilter.SHOW_TEXT);
+      const first = walker.nextNode();
+      if (!first) { out.push('a segment shows no rate'); continue; }
+      const range = document.createRange();
+      range.selectNodeContents(first);
+      const glyphs = Array.from(range.getClientRects()).filter((r) => r.width > 0);
+      const key = Math.round(seg.getBoundingClientRect().top);
+      baselines.set(key, [...(baselines.get(key) ?? []), Math.max(...glyphs.map((r) => r.bottom))]);
+    }
+    for (const row of baselines.values()) {
+      const spread = Math.max(...row) - Math.min(...row);
+      if (spread > 1) { out.push(`the rates of a row stand ${spread.toFixed(1)} px apart`); }
+    }
     // Headroom per segment (FORM-CONCEPT 08bec19): the segment's width minus
     // its widest unbreakable content, the strip's text plus its padding or
     // the rate's text, measured on the glyphs.
