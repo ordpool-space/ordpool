@@ -15,7 +15,9 @@ import * as path from 'path';
 import { of } from 'rxjs';
 
 import { catOutputFixture, cleanOutputFixture, ContentScanPort, coinsUnavailableFailure, describeTxFailure, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier } from 'ordpool-sdk';
-import { cat21CatUrl, cat21SatUrl } from '../funding-asset-list/funding-asset-list.component';
+/** cat21.space's page for a sat and for a cat, where the SDK's card and notice link them. */
+const cat21SatUrl = (sat: number | string): string => `https://cat21.space/sat/${sat}`;
+const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${catNumber}`;
 
 import { fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 import { SeoService } from '../../../services/seo.service';
@@ -26,7 +28,6 @@ import {
   shortId,
 } from '../funding-panel.spec-harness';
 import { Cat21MintComponent } from './cat21-mint.component';
-import { FundingAssetListComponent } from '../funding-asset-list/funding-asset-list.component';
 import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
 
 /** mempool's router-prefix pipe; identity here, the funding panel only reads the link target. */
@@ -86,7 +87,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
     catNumbers?.forEach((number, id) => net.catNumbers.set(id, number));
     net.install();
     TestBed.configureTestingModule({
-      declarations: [Cat21MintComponent, FundingAssetListComponent, ShortenStringPipe],
+      declarations: [Cat21MintComponent, ShortenStringPipe],
       imports: [CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
       schemas: [NO_ERRORS_SCHEMA],
       providers: [

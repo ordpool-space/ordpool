@@ -575,7 +575,7 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
       });
       expect(component.hasFundingSource()).toBe(true);
       expect(component.fundingCta().kind).toBe('notice');
-      expect(component.assetNotice()?.inscriptionIds).toEqual(['abci0']);
+      expect(component.noticeView(null)?.assetLines.filter((l) => l.text.startsWith('Inscription')).map((l) => l.title)).toEqual(['abci0']);
     });
 
     // Seam for the SDK's resolved-coin assets (audit B1): after an explicit
@@ -592,8 +592,8 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
         resolvedFundingStatus: 'asset-notice', resolvedFundingUtxo: picked,
       });
       expect(component.fundingCta().kind).toBe('notice');
-      expect(component.assetNotice()?.inscriptionIds).toEqual(['pickedi0']);
-      expect(component.assetNotice()?.runeNames).toEqual(['PICKED•RUNE']);
+      expect(component.noticeView(null)?.assetLines.filter((l) => l.text.startsWith('Inscription')).map((l) => l.title)).toEqual(['pickedi0']);
+      expect(component.noticeView(null)?.assetLines.filter((l) => l.text.startsWith('Rune')).map((l) => l.text.startsWith('Rune PICKED•RUNE'))).toEqual([true]);
     });
   });
 
@@ -882,18 +882,6 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
   // -------------------------------------------------------------------
 
   describe('M. helpers', () => {
-    it('M1: runeNames extracts keys; null runes → empty array', () => {
-      expect(component.runeNames({ outpoint: 'x:0', inscriptionIds: [], runes: null, catIds: [], cats: [], catSat: null, rareSat: null })).toEqual([]);
-      expect(component.runeNames({ outpoint: 'x:0', inscriptionIds: [], runes: { ALPHA: {}, BETA: {} }, catIds: [], cats: [], catSat: null, rareSat: null }).sort()).toEqual(['ALPHA', 'BETA']);
-    });
-
-    it('M1b: txidFromInscriptionId strips the i<index> suffix (single- and multi-digit)', () => {
-      const txid = 'a'.repeat(64);
-      expect(component.txidFromInscriptionId(`${txid}i0`)).toBe(txid);
-      expect(component.txidFromInscriptionId(`${txid}i15`)).toBe(txid);
-      expect(component.txidFromInscriptionId(txid)).toBe(txid);
-    });
-
     it('M2: autoScanThreshold matches the SDK constant', () => {
       expect(component.autoScanThreshold).toBe(AUTO_SCAN_MAX_VALUE_SAT);
     });
@@ -901,10 +889,6 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
     it('M3: toNumber converts bigint → number', () => {
       expect(component.toNumber(0n)).toBe(0);
       expect(component.toNumber(1234n)).toBe(1234);
-    });
-
-    it('M4: smallUtxoWarningThreshold is 10,000 sat', () => {
-      expect(component.smallUtxoWarningThreshold).toBe(10_000);
     });
 
     it('M5: ordReviewBase / cat21OrdReviewBase mirror the injected cat21Config URLs', () => {
@@ -1076,10 +1060,6 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
   });
 
   describe('MATRIX-I. edge cases', () => {
-    it('MATRIX-I20(B): runeNames returns [] for null runes (no crash)', () => {
-      const empty = component.runeNames({ outpoint: 'x:0', inscriptionIds: [], runes: null, catIds: [], cats: [], catSat: null, rareSat: null });
-      expect(empty).toEqual([]);
-    });
   });
 
   // -------------------------------------------------------------------
@@ -1097,45 +1077,6 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
 
     beforeEach(async () => { await connect(); component.setFeeRate(5); });
 
-    it('N0: feeClass routes the four states through the shared classifier (no drift)', () => {
-      const normal = big(50_001), over = big(50_002), unknown = big(50_003), unavail = big(50_004);
-      emit({ candidateFees: [
-        feeRow(normal, { finalFeeSats: 200, absorbedSubDustSats: 0 }),
-        feeRow(over, { finalFeeSats: 1_400, absorbedSubDustSats: 1_200 }),
-        feeRow(unknown, { finalFeeSats: 200, absorbedSubDustSats: null }),
-        feeRow(unavail, { finalFeeSats: null, absorbedSubDustSats: null }),
-      ] as Fees });
-      expect(component.feeClass(row(normal))).toBe('normal');
-      expect(component.feeClass(row(over))).toBe('overpay');
-      expect(component.feeClass(row(unknown))).toBe('overpay-unknown');
-      expect(component.overPaidSats(row(unknown))).toBeNull();
-      expect(component.feeClass(row(unavail))).toBe('unavailable');
-    });
-
-    it('N1: overPaidSats is the folded sats when a coin over-pays (absorbedSubDustSats > 0)', () => {
-      const u = big(50_000);
-      emit({ candidateFees: [feeRow(u, { finalFeeSats: 1_400, absorbedSubDustSats: 1_200 })] as Fees });
-      expect(component.overPaidSats(row(u))).toBe(1_200);
-    });
-
-    it('N2: overPaidSats is null when the coin emits change (absorbedSubDustSats === 0) — NOT 0', () => {
-      const u = big(50_000);
-      emit({ candidateFees: [feeRow(u, { absorbedSubDustSats: 0 })] as Fees });
-      expect(component.overPaidSats(row(u))).toBeNull();
-    });
-
-    it('N3: overPaidSats is null when the fee cannot be computed (absorbedSubDustSats === null)', () => {
-      const u = big(50_000);
-      emit({ candidateFees: [feeRow(u, { finalFeeSats: null, vsize: null, absorbedSubDustSats: null })] as Fees });
-      expect(component.overPaidSats(row(u))).toBeNull();
-    });
-
-    it('N4: overPaidSats is null when this coin has no candidateFees row yet', () => {
-      const u = big(50_000);
-      emit({ candidateFees: [] as Fees });
-      expect(component.overPaidSats(row(u))).toBeNull();
-    });
-
     it('N5: candidateFee joins the shared row by outpoint (not by index/order)', () => {
       const a = big(50_000);
       const b = big(30_000);
@@ -1144,18 +1085,6 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
       expect(component.candidateFee(row(b))?.finalFeeSats).toBe(900);
     });
 
-    it('N6: isRecommendedRow marks the coin selection would auto-pick, and only that one', () => {
-      const r = big(40_000);
-      const other = big(50_000);
-      emit({ fundingRecommendation: { status: 'auto', recommended: annotatedCoin(r), candidates: [annotatedCoin(r), annotatedCoin(other)] } });
-      expect(component.isRecommendedRow(row(r))).toBe(true);
-      expect(component.isRecommendedRow(row(other))).toBe(false);
-    });
-
-    it('N7: isRecommendedRow is false for every row when there is no recommendation', () => {
-      emit({ fundingRecommendation: { status: 'scanning', recommended: null, candidates: [] } });
-      expect(component.isRecommendedRow(row(big(50_000)))).toBe(false);
-    });
   });
 
   // -------------------------------------------------------------------

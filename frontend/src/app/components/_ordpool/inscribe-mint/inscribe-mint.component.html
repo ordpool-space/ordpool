@@ -510,7 +510,7 @@
 
         <!-- Cost line: price in sats and fiat plus the size, from the SDK (the
              funding coin's preview, or the simulation before a wallet connects). -->
-        <ng-container *ngIf="hasContent && costView(true) as cost">
+        <ng-container *ngIf="hasContent && costView() as cost">
           <div class="mint-cost" data-testid="inscribe-total-cost">
             <span data-testid="cost-price">You pay <strong><span class="mint-nw">{{ sat(cost.totalSats) }}</span></strong><ng-container *ngIf="x.fiat as f"> ({{ satsToFiat(f, cost.totalSats) | fiatCurrency:'1.2-2':f.currency }})</ng-container></span>
             &ngsp;<span class="mint-muted mint-nw" data-testid="cost-size">{{ grouped(cost.vsize) }}&nbsp;vB</span>
@@ -550,7 +550,7 @@
             </div>
 
             <!-- The reveal against the relay limit; coloured only when too heavy. -->
-            <ng-container *ngIf="weightVerdict(!!x.connectedWallet) as w">
+            <ng-container *ngIf="weightVerdict() as w">
               <div class="mint-weight" data-testid="inscribe-weight" [class.mint-weight-over]="w.tooHeavy">
                 <div class="mint-weight-bar"><span [style.width.%]="weightPercent(w)"></span></div>
                 <span class="mint-muted small">Reveal <span class="mint-nw">{{ grouped(w.revealWeight) }}</span> of <span class="mint-nw">{{ grouped(w.limit) }}&nbsp;weight&nbsp;units</span></span>
@@ -684,7 +684,7 @@
           <button type="submit" data-testid="inscribe-btn" class="btn btn-primary text-white mint-button"
             *ngIf="!utxoLoading()" [attr.aria-busy]="mintLoading()" aria-live="polite" [disabled]="mintDisabled">
             <ng-container *ngIf="!mintLoading()">
-              Inscribe<ng-container *ngIf="hasFundingSource() && costView(true) as cost"> for <span class="mint-nw">{{ sat(cost.totalSats) }}</span></ng-container>
+              Inscribe<ng-container *ngIf="hasFundingSource() && costView() as cost"> for <span class="mint-nw">{{ sat(cost.totalSats) }}</span></ng-container>
             </ng-container>
             <ng-container *ngIf="mintLoading()"><i class="spinner-border spinner-border-sm text-light" aria-hidden="true"></i> {{ signingMessage() }}</ng-container>
           </button>

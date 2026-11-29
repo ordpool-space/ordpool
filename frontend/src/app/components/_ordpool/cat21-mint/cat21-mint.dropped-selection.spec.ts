@@ -23,7 +23,6 @@ import {
   separateAddressLeatherWallet, settle, shortOutpointOf, textOf,
 } from '../funding-panel.spec-harness';
 import { Cat21MintComponent } from './cat21-mint.component';
-import { FundingAssetListComponent } from '../funding-asset-list/funding-asset-list.component';
 import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
 
 /** mempool's router-prefix pipe; identity here, the funding panel only reads the link target. */
@@ -64,7 +63,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
     for (const c of coins) { net.scans.set(outpointOf(c), cleanOutputFixture()); }
     net.install();
     TestBed.configureTestingModule({
-      declarations: [Cat21MintComponent, FundingAssetListComponent, ShortenStringPipe],
+      declarations: [Cat21MintComponent, ShortenStringPipe],
       imports: [CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
       schemas: [NO_ERRORS_SCHEMA],
       providers: [

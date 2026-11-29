@@ -14,7 +14,9 @@ import { of } from 'rxjs';
 import * as btc from '@scure/btc-signer';
 
 import { catOutputFixture, cleanOutputFixture, ContentScanPort, InscribePreview, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatSats } from 'ordpool-sdk';
-import { cat21CatUrl, cat21SatUrl } from '../funding-asset-list/funding-asset-list.component';
+/** cat21.space's page for a sat and for a cat, where the SDK's card and notice link them. */
+const cat21SatUrl = (sat: number | string): string => `https://cat21.space/sat/${sat}`;
+const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${catNumber}`;
 
 import { fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 import { SeoService } from '../../../services/seo.service';
@@ -25,7 +27,6 @@ import {
   shortId,
 } from '../funding-panel.spec-harness';
 import { InscribeMintComponent } from './inscribe-mint.component';
-import { FundingAssetListComponent } from '../funding-asset-list/funding-asset-list.component';
 import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
 
 /** mempool's router-prefix pipe; identity here, the funding panel only reads the link target. */
@@ -78,7 +79,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
     catNumbers?.forEach((number, id) => net.catNumbers.set(id, number));
     net.install();
     TestBed.configureTestingModule({
-      declarations: [InscribeMintComponent, FundingAssetListComponent, ShortenStringPipe],
+      declarations: [InscribeMintComponent, ShortenStringPipe],
       imports: [CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
       schemas: [NO_ERRORS_SCHEMA],
       providers: [
@@ -177,7 +178,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       await boot(separateAddressWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
       const button = (): HTMLButtonElement => q('[data-testid="inscribe-btn"]') as HTMLButtonElement;
       expect(button().disabled).toBe(false);
-      const before = component.costView(true)?.totalSats;
+      const before = component.costView()?.totalSats;
 
       const mint = jest.spyOn((component as unknown as { orchestrator: { mint: () => Promise<unknown> } }).orchestrator, 'mint');
       component.onFeeRateInput('9');
@@ -194,7 +195,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       await settle(() => fixture.detectChanges(), () => !component.repricing());
       expect(button().disabled).toBe(false);
       expect(q('[data-testid="inscribe-repricing"]')).toBeNull();
-      expect(component.costView(true)?.totalSats).toBeGreaterThan(before ?? Infinity);
+      expect(component.costView()?.totalSats).toBeGreaterThan(before ?? Infinity);
     });
   });
 

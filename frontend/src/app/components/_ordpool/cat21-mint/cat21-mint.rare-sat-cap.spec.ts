@@ -25,7 +25,6 @@ import {
   electrsUtxo, FakeNetwork, installLeatherSigner, outpointOf, sdkProviders, separateAddressLeatherWallet, settle,
 } from '../funding-panel.spec-harness';
 import { Cat21MintComponent } from './cat21-mint.component';
-import { FundingAssetListComponent } from '../funding-asset-list/funding-asset-list.component';
 import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
 
 /** mempool's router-prefix pipe; identity here, the funding panel only reads the link target. */
@@ -71,7 +70,7 @@ describe('Cat21MintComponent rare-sat cap (real ordpool-sdk)', () => {
     net.scans.set(outpointOf(coin), cleanCoinWithRanges(ranges));
     net.install();
     TestBed.configureTestingModule({
-      declarations: [Cat21MintComponent, FundingAssetListComponent, ShortenStringPipe],
+      declarations: [Cat21MintComponent, ShortenStringPipe],
       imports: [CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
       schemas: [NO_ERRORS_SCHEMA],
       providers: [

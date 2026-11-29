@@ -282,14 +282,6 @@ describe('InscribeMintComponent', () => {
     expect(component.pickedFile?.contentType).toBe('application/octet-stream');
   });
 
-  it('computes a pre-connect cost estimate once a file is picked', async () => {
-    await (component as any).handleFile(pngFile());
-    // The estimate is the real simulator's funding requirement, unaltered.
-    const sim = simulateSpy.mock.results[simulateSpy.mock.results.length - 1].value as SimulateInscribeFeesResult;
-    expect(sim.fundingRequirementSats).toBeGreaterThan(0);
-    expect(component.preConnectMintSats).toBe(sim.fundingRequirementSats);
-  });
-
   it('runs the gate before minting; ok → orchestrator.mint()', async () => {
     await (component as any).handleFile(pngFile());
     await priced();
@@ -326,13 +318,6 @@ describe('InscribeMintComponent', () => {
 
   it('derives the inscription id as revealTxId + i0', () => {
     expect(component.inscriptionId('r'.repeat(64))).toBe('r'.repeat(64) + 'i0');
-  });
-
-  it('txidFromInscriptionId strips the i<index> suffix (single- and multi-digit)', () => {
-    const txid = 'a'.repeat(64);
-    expect(component.txidFromInscriptionId(`${txid}i0`)).toBe(txid);
-    expect(component.txidFromInscriptionId(`${txid}i15`)).toBe(txid);
-    expect(component.txidFromInscriptionId(txid)).toBe(txid);
   });
 
   it('inscribeAnother resets orchestrator + local file state', () => {
@@ -407,14 +392,14 @@ describe('InscribeMintComponent', () => {
     component.toggleCompression(false);
     await settle();
     await priced();
-    const plain = component.costView(true);
+    const plain = component.costView();
     expect(plain).not.toBeNull();
     expect(shown()).toBe(`You pay ${n(plain!.totalSats)} sat ${n(plain!.vsize)} vB`);
 
     component.toggleCompression(true);
     await settle();
     await priced();
-    const compressed = component.costView(true);
+    const compressed = component.costView();
     expect(compressed!.vsize).toBeLessThan(plain!.vsize);
     expect(compressed!.totalSats).toBeLessThan(plain!.totalSats);
     expect(shown()).toBe(`You pay ${n(compressed!.totalSats)} sat ${n(compressed!.vsize)} vB`);
@@ -618,22 +603,6 @@ describe('InscribeMintComponent', () => {
     expect(mintSpy).not.toHaveBeenCalled();
   });
 
-  it('pre-connect cost sim includes the note + metadata envelope fields', async () => {
-    await (component as any).handleFile(pngFile());   // note defaults to 'ordpool.space'
-    component.addMetadataRow();
-    component.setMetadataRow(0, 'k', 'v');
-    const lastSim = simulateSpy.mock.calls[simulateSpy.mock.calls.length - 1][0];
-    const tags = (lastSim.envelopeFields ?? []).map((f: { tag: number }) => f.tag);
-    expect(tags).toContain(15); // note
-    expect(tags).toContain(5);  // metadata
-  });
-
-  it('non-finite Infinity fee-rate does not produce a pre-connect estimate', async () => {
-    await (component as any).handleFile(pngFile());
-    component.cfeeRate.setValue(Infinity);
-    expect(component.preConnectMintSats).toBeNull();
-  });
-
   // The fee input is text (not type=number) so its DISPLAY is always dots,
   // matching the presets, regardless of the browser locale. onFeeRateInput
   // coerces the raw string back to the numeric control.
@@ -726,7 +695,7 @@ describe('InscribeMintComponent', () => {
       expect(component.fundingStatus()).toBe('auto');
       expect(component.fundingCta().kind).toBe('ready');
       expect(component.hasFundingSource()).toBe(true);
-      expect(component.assetNotice()).toBeNull();
+      expect(component.noticeView(null)).toBeNull();
     });
 
     it('only a dirty coin covers, separate payment address: CTA enabled WITH a notice naming the inscription', async () => {
@@ -734,7 +703,7 @@ describe('InscribeMintComponent', () => {
       await fund(wallet(), [dirty], [dirty]);
       expect(component.fundingCta().kind).toBe('notice');
       expect(component.hasFundingSource()).toBe(true);
-      expect(component.assetNotice()?.inscriptionIds).toEqual([INSCRIPTION_ON_COIN]);
+      expect(component.noticeView(null)?.assetLines.filter((l) => l.text.startsWith('Inscription')).map((l) => l.title)).toEqual([INSCRIPTION_ON_COIN]);
     });
 
     it('only a dirty coin covers, one address for everything: CTA disabled with the warning', async () => {
@@ -801,7 +770,7 @@ describe('InscribeMintComponent', () => {
       expect(orchestrator.getSnapshot().resolvedFundingStatus).toBe('asset-notice');
       expect(component.hasFundingSource()).toBe(true);
       expect(component.fundingCta().kind).toBe('notice');
-      expect(component.assetNotice()?.inscriptionIds).toEqual([INSCRIPTION_ON_COIN]);
+      expect(component.noticeView(null)?.assetLines.filter((l) => l.text.startsWith('Inscription')).map((l) => l.title)).toEqual([INSCRIPTION_ON_COIN]);
     });
 
     // Seam for the SDK's resolved-coin assets (audit B1): after an explicit
@@ -819,7 +788,7 @@ describe('InscribeMintComponent', () => {
 
       const recommended = orchestrator.getSnapshot().fundingRecommendation.recommended;
       expect(recommended ? outpoint(recommended) : null).toBe(outpoint(small));
-      expect(component.assetNotice()?.inscriptionIds).toEqual([onRecommended]);
+      expect(component.noticeView(null)?.assetLines.filter((l) => l.text.startsWith('Inscription')).map((l) => l.title)).toEqual([onRecommended]);
 
       const sim = orchestrator.getSnapshot().simulations.find((r) => outpoint(r.utxo) === outpoint(large));
       expect(sim?.simulation).toBeTruthy();
@@ -829,76 +798,7 @@ describe('InscribeMintComponent', () => {
       const spent = orchestrator.getSnapshot().resolvedFundingUtxo;
       expect(spent ? outpoint(spent) : null).toBe(outpoint(large));
       expect(component.fundingCta().kind).toBe('notice');
-      expect(component.assetNotice()?.inscriptionIds).toEqual([onPicked]);
-    });
-  });
-
-  // The per-coin fee column (FAMILY_UX): the inscribe row marks, in place, the
-  // coin selection would auto-pick (joined by outpoint), AND carries the over-pay
-  // note, read off the per-row simulation's commitAbsorbedSubDustSats (the
-  // inscribe orchestrator exposes no candidateFees map). Only the commit folds
-  // sub-dust change; the reveal's fee is reserved in the commit output.
-  describe('per-coin fee column (recommended mark + over-pay)', () => {
-    const out = (v: number): TxnOutput =>
-      ({ txid: String(v).repeat(64).slice(0, 64), vout: 0, value: v, status: { confirmed: true } } as TxnOutput);
-    const row = (u: TxnOutput, commitAbsorbedSubDustSats = 0): ViableInscribeSimulation =>
-      ({ paymentOutput: u, simulation: { fundingRequirementSats: 4321, totalFeeSats: 3000, commitAbsorbedSubDustSats } as SimulateInscribeFeesResult, available: true, scan: { kind: 'scanned-clean' }, bucket: 'clean' });
-
-    it('marks the auto-pick coin, and only that one, by outpoint', async () => {
-      // Both cover; ord's best fit (the SDK's selection) takes the smaller one.
-      const recCoin = out(40_000);
-      const other = out(50_000);
-      utxos = [other, recCoin];
-      walletSubject.next(wallet());
-      fixture.detectChanges();
-      await settle();
-      component.switchInscribeMode('delegate');
-      component.onDelegateIdChange('6fb976ab49dcec017f1e201e84395983204ae1a7c2abf7ced0a85d692e442799i0');
-      component.setFeeRate(2);
-      await settle();
-      expect(orchestrator.getSnapshot().fundingRecommendation.recommended?.txid).toBe(recCoin.txid);
-      expect(component.isRecommendedRow(row(recCoin))).toBe(true);
-      expect(component.isRecommendedRow(row(other))).toBe(false);
-    });
-
-    it('marks nothing when there is no recommendation', () => {
-      expect(orchestrator.getSnapshot().fundingRecommendation.recommended).toBeNull();
-      expect(component.isRecommendedRow(row(out(50_000)))).toBe(false);
-    });
-
-    it('overPaidSats is the folded sats when the commit over-pays (commitAbsorbedSubDustSats > 0)', () => {
-      expect(component.overPaidSats(row(out(50_000), 1_200))).toBe(1_200);
-    });
-
-    it('overPaidSats is null when the commit emits change (commitAbsorbedSubDustSats === 0) — NOT 0', () => {
-      // The 0-vs-positive boundary: returning 0 here (the mutation) would misfire
-      // the "change folded into the fee" note on every roomy coin. Assert null.
-      expect(component.overPaidSats(row(out(50_000), 0))).toBeNull();
-    });
-
-    it('feeClass routes through the shared classifier (normal / overpay / unavailable)', () => {
-      // Inscribe builds a CandidateFeeRow from the per-row simulation and classifies
-      // it with the same SDK function the mint page uses, so the two can't drift.
-      expect(component.feeClass(row(out(50_000), 0))).toBe('normal');
-      expect(component.feeClass(row(out(50_000), 1_200))).toBe('overpay');
-      const unavailable: ViableInscribeSimulation = { paymentOutput: out(500), simulation: null, available: false, scan: { kind: 'not-scanned' }, bucket: 'unscanned' };
-      expect(component.feeClass(unavailable)).toBe('unavailable');
-    });
-
-    it('overPaidSats is null on an unavailable row (null simulation), never a crash', () => {
-      const unavailable: ViableInscribeSimulation = { paymentOutput: out(500), simulation: null, available: false, scan: { kind: 'not-scanned' }, bucket: 'unscanned' };
-      expect(component.overPaidSats(unavailable)).toBeNull();
-      expect(component.changeSats(unavailable)).toBe(0);
-    });
-
-    // show-the-row (FAMILY_UX): a coin that can't fund the inscription at the
-    // current rate is unpickable, and the rule lives in the HANDLER, not only the
-    // hidden button. Mutation-checkable: dropping the guard lets the pick land.
-    it('selectPaymentOutput REFUSES an unavailable row (handler is the authority)', () => {
-      const unavailable: ViableInscribeSimulation = { paymentOutput: out(500), simulation: null, available: false, scan: { kind: 'not-scanned' }, bucket: 'unscanned' };
-      component.selectPaymentOutput(unavailable);
-      expect(component.selectedPaymentOutput).toBeUndefined();
-      expect(orchestrator.getSnapshot().selectedUtxo).toBeNull();
+      expect(component.noticeView(null)?.assetLines.filter((l) => l.text.startsWith('Inscription')).map((l) => l.title)).toEqual([onPicked]);
     });
   });
 
@@ -1387,6 +1287,18 @@ describe('InscribeMintComponent', () => {
       expect(component.batchParentsInvalid).toBe(true);
       // a malformed parent is dropped from the wire, valid one stays
       expect(lastBatch().parentIds).toEqual(['a'.repeat(64) + 'i0']);
+    });
+  });
+
+  describe('picking a coin', () => {
+    const out = (v: number): TxnOutput =>
+      ({ txid: String(v).repeat(64).slice(0, 64), vout: 0, value: v, status: { confirmed: true } } as TxnOutput);
+
+    it('selectPaymentOutput REFUSES an unavailable row (handler is the authority)', () => {
+      const unavailable: ViableInscribeSimulation = { paymentOutput: out(500), simulation: null, available: false, scan: { kind: 'not-scanned' }, bucket: 'unscanned' };
+      component.selectPaymentOutput(unavailable);
+      expect(component.selectedPaymentOutput).toBeUndefined();
+      expect(orchestrator.getSnapshot().selectedUtxo).toBeNull();
     });
   });
 

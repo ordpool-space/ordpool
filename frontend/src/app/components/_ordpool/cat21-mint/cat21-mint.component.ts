@@ -3,7 +3,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, Validators } from '@angular/forms';
 import { BehaviorSubject, catchError, combineLatest, filter, firstValueFrom, interval, map, of, shareReplay, take, tap } from 'rxjs';
 
-import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, CandidateFeeState, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, SMALL_UTXO_WARNING_THRESHOLD_SAT, TxnOutput, UtxoAssetDetail, UtxoContent, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, addressVerificationChunks, bucketOf, calculateRecommendedFundingSats, classifyCandidateFee, expertRequiredCause, isFundingSelectionChangedError, outpointKey, runeNamesFromContent, singleAddressCaveat, usesSingleAddress, COIN_LIST_ARIA_LABEL, COIN_LIST_TITLE, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView } from 'ordpool-sdk';
+import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, addressVerificationChunks, bucketOf, calculateRecommendedFundingSats, expertRequiredCause, isFundingSelectionChangedError, outpointKey, singleAddressCaveat, usesSingleAddress, COIN_LIST_ARIA_LABEL, COIN_LIST_TITLE, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView } from 'ordpool-sdk';
 import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
 import { FiatRate, fiatRate$, satsToFiat } from '../fiat-available';
 import { shownFeeRate } from '../shown-fee-rate';
@@ -351,15 +351,6 @@ export class Cat21MintComponent implements OnInit {
     return this.snap().previewUpToDate && (kind === 'ready' || kind === 'notice');
   });
 
-  /** The assets the auto-funding coin carries when the CTA is in the `notice`
-   *  state, so the template can NAME them (a notice that doesn't say what the
-   *  coin carries is not a notice). Null in every other state. A projection of
-   *  the single {@link fundingCta} value, not an independent recompute. */
-  readonly assetNotice = computed(() => {
-    const cta = this.fundingCta();
-    return cta.kind === 'notice' ? cta.assets ?? null : null;
-  });
-
   /** Why the `warning` state blocks, for the copy branch: `named-assets`,
    *  `unnamed-assets` or `unknown-content`. Null outside the `warning` state. */
   readonly warningCause = computed(() => {
@@ -372,18 +363,6 @@ export class Cat21MintComponent implements OnInit {
   readonly warningAssets = computed(() => {
     const cta = this.fundingCta();
     return cta.kind === 'warning' && cta.cause === 'named-assets' ? cta.assets ?? null : null;
-  });
-
-  /**
-   * Whether the recommendation is a coin the mint may spend without a manual
-   * pick: `auto` (clean) or `asset-notice` (named assets, separate-address
-   * wallet). On `expert-required` the recommendation is only the best fit
-   * among blocked coins, so it is neither marked as recommended nor priced as
-   * what the user will pay.
-   */
-  private recommendationActionable = computed(() => {
-    const status = this.snap().fundingRecommendation.status;
-    return status === 'auto' || status === 'asset-notice';
   });
 
   // State-machine projections: read-only views of the snapshot's `state`
@@ -417,9 +396,6 @@ export class Cat21MintComponent implements OnInit {
   private isMintingFlow(): boolean { return this.mintAttempted; }
 
   checkerError = '';
-
-  /** Re-exported into the template for the warning copy that displays the literal number. */
-  smallUtxoWarningThreshold = SMALL_UTXO_WARNING_THRESHOLD_SAT;
 
   /**
    * Whether the connected wallet hands out one address for both payments and
@@ -640,9 +616,6 @@ export class Cat21MintComponent implements OnInit {
     this.cd.markForCheck();
   }
 
-  /** Pass-through to the SDK helper so the template can read rune names off a UtxoContent. */
-  runeNames(content: UtxoContent): string[] { return runeNamesFromContent(content); }
-
   /**
    * The etching txid for a rune, for the /tx/<etching> link, or null while it's
    * unresolved or has none (reserved runes → plain text). Pure read of the
@@ -689,16 +662,6 @@ export class Cat21MintComponent implements OnInit {
 
   runeTxEtching(name: string): string | null {
     return this.runeResolver.resolved().get(name) ?? null;
-  }
-
-  /**
-   * The genesis/reveal txid an inscription id points at, for the in-app
-   * /tx/<txid> link. An inscription id is `<64-hex-txid>i<index>`; the
-   * index suffix is stripped. The tx page renders the inscription from
-   * the witness, so it works for unconfirmed txs too.
-   */
-  txidFromInscriptionId(inscriptionId: string): string {
-    return inscriptionId.replace(/i\d+$/, '');
   }
 
   /** The success-panel "mint another" action: reload for a fresh mint. */
@@ -759,31 +722,6 @@ export class Cat21MintComponent implements OnInit {
     return this.candidateFeeByOutpoint().get(outpointKey(row.paymentOutput));
   }
 
-  /**
-   * The four-state reading of this coin's fee, `normal` / `overpay` /
-   * `overpay-unknown` / `unavailable`, routed through the SDK's shared
-   * {@link classifyCandidateFee} so ordpool's picker cannot drift from
-   * cat21.space's reading of the same row. `normal` (no note) when the fee row
-   * has not been computed yet.
-   */
-  feeClass(row: ViableSimulation): CandidateFeeState {
-    const cf = this.candidateFee(row);
-    return cf ? classifyCandidateFee(cf) : 'normal';
-  }
-
-  /**
-   * The sub-dust sats folded into the miner fee, for the over-pay note, only
-   * when this coin DEFINITELY over-pays (`overpay`). Null for a coin that emits
-   * change, an unavailable one, OR one whose fold the simulator cannot see
-   * (`overpay-unknown`), that last one gets its own note rather than being
-   * collapsed into a false "no over-pay". A positive value is the FAMILY_UX
-   * over-pay signal; never a block, folding sub-dust change is deliberate.
-   */
-  overPaidSats(row: ViableSimulation): number | null {
-    const cf = this.candidateFee(row);
-    return cf && classifyCandidateFee(cf) === 'overpay' ? cf.absorbedSubDustSats : null;
-  }
-
   /** Total coins the wallet has (all simulation rows). The picker caps how many
    *  it renders, so the template states "Showing N of {{ totalCoinCount() }}"
    *  when it truncates: a silent cut reads as coins gone missing (FAMILY_UX). */
@@ -791,23 +729,5 @@ export class Cat21MintComponent implements OnInit {
     return this.snap().simulations.length;
   }
 
-  /** The auto-recommended funding coin's outpoint, or null before one exists. */
-  private recommendedOutpoint = computed(() => {
-    const rec = this.snap().fundingRecommendation.recommended;
-    return rec ? outpointKey(rec) : null;
-  });
-
-  /**
-   * Whether this row is the coin selection would pick on its own. Marked IN
-   * PLACE (a badge on its natural value-sorted row), never sorted to the top:
-   * the cost column exists so a reader can see the recommended coin is cheaper
-   * for a reason, and "why not the cheaper one above it?" is only answerable
-   * while that cheaper row stays visible above it (FAMILY_UX). Only for an
-   * actionable recommendation: the badge's "safest, best-fit coin" tooltip
-   * would be false on a coin the funding policy blocks.
-   */
-  isRecommendedRow(row: ViableSimulation): boolean {
-    return this.recommendationActionable() && this.recommendedOutpoint() === outpointKey(row.paymentOutput);
-  }
 }
 /* jscpd:ignore-end */
