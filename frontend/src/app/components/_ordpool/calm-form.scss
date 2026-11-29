@@ -210,17 +210,18 @@ main:has(.mint-page) {
   font-variant-numeric: tabular-nums;
 }
 
-// On a phone the rate is set in the kit's small size, like the segment name:
-// a 360 px screen gives each of the four segments 81 px, and "12.34 sat/vB"
-// in the body size takes 83. Below 360 px the bar stands 2 x 2
-// (No priority | Low, Medium | High).
+// On a phone the rate is set in the kit's small size, like the segment name.
+// Below 390 px the bar stands 2 x 2 (No priority | Low, Medium | High). The
+// threshold is measured with the widest real rate ("12.34 sat/vB") and the CI
+// runner's fonts: at 360 a segment is 81 px and the rate or "No priority"
+// takes 82; at 390 a segment is 88.5 px, about 6 px to spare.
 @media (max-width: 575.98px) {
   .mint-fee-rate {
     font-size: var(--mint-size-small);
   }
 }
 
-@media (max-width: 359.98px) {
+@media (max-width: 389.98px) {
   .mint-fee-bar {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

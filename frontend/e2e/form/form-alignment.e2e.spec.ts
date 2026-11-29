@@ -159,7 +159,7 @@ async function expectLedgerOneLine(page: Page, width: number): Promise<void> {
 
 /**
  * The fee bar holds at every width (HQ FORM-CONCEPT.md): one row of four from
- * 360 px, below that 2 x 2 (No priority | Low, Medium | High). No segment
+ * 390 px, below that 2 x 2 (No priority | Low, Medium | High). No segment
  * name and no rate is cut (scrollWidth within clientWidth), no rate's glyphs
  * run past their segment, and the last tile of each row ends inside the bar.
  */
@@ -200,7 +200,7 @@ async function expectFeeBarFits(page: Page, width: number): Promise<void> {
     return { out, rows: Array.from(rows.values()).map((r) => r.length) };
   });
   expect(m.out, 'fee bar').toEqual([]);
-  expect(m.rows, 'fee bar rows').toEqual(width >= 360 ? [4] : [2, 2]);
+  expect(m.rows, 'fee bar rows').toEqual(width >= 390 ? [4] : [2, 2]);
 }
 
 /** The ledger stays inside the column: its box and its content end at or before the column's right edge. */
