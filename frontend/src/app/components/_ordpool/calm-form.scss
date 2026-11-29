@@ -210,18 +210,19 @@ main:has(.mint-page) {
   font-variant-numeric: tabular-nums;
 }
 
-// Below 360 px a segment is about 71 px wide: the strip and the rate are set
-// smaller so "No priority" and "12.34 sat/vB" each fit their segment whole,
-// number and unit on one line. At 11 px the rate measured 72.7 px with the
-// Linux runner's fonts; 10 px leaves room.
-@media (max-width: 359.98px) {
-  .mint-fee-strip {
-    font-size: 0.6875rem;
-    padding: 2px;
-  }
-
+// On a phone the rate is set in the kit's small size, like the segment name:
+// a 360 px screen gives each of the four segments 81 px, and "12.34 sat/vB"
+// in the body size takes 83. Below 360 px the bar stands 2 x 2
+// (No priority | Low, Medium | High).
+@media (max-width: 575.98px) {
   .mint-fee-rate {
-    font-size: 0.625rem;
+    font-size: var(--mint-size-small);
+  }
+}
+
+@media (max-width: 359.98px) {
+  .mint-fee-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

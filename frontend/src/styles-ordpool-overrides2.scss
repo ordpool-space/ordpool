@@ -327,17 +327,17 @@ body .time-ltr .bitcoin-block.bitcoin-block {
   }
 }
 
-// Below 360 px (a 320 px phone) brand, button label and burger are set
-// smaller, so the row holds brand, icon plus "Connect" and the burger without
-// a side scroll, with room left for wider system fonts (Linux runners set the
-// row about 14 px wider than macOS).
+// Below 360 px (a 320 px phone) the brand is set in the body size without its
+// superscript "v2" and the burger sheds padding, so the row holds brand, icon
+// plus "Connect" and the burger without a side scroll, with room left for
+// wider system fonts (Linux runners set the row about 14 px wider than macOS).
 @media (max-width: 359.98px) {
   .navbar app-wallet-connect {
     margin-right: 0.25rem !important;
+  }
 
-    .btn-connect-quiet {
-      font-size: 0.8125rem;
-    }
+  .navbar .navbar-brand h4 sup {
+    display: none;
   }
 
   .navbar .navbar-toggler {

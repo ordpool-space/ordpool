@@ -11,7 +11,7 @@ import { DELEGATE_TARGET, textFile, visit } from './form-harness';
  * margin, padding or wrapper fails here even when every unit test is green.
  */
 
-const WIDTHS = [1280, 390, 320] as const;
+const WIDTHS = [1280, 390, 360, 320] as const;
 /** Rounding of sub-pixel layout; a 4 px shift is far outside it. */
 const TOLERANCE = 0.5;
 
@@ -158,32 +158,49 @@ async function expectLedgerOneLine(page: Page, width: number): Promise<void> {
 }
 
 /**
- * The fee bar holds at every width: no strip label is cut ("No priority" in
- * full) and no rate runs past its segment into the next one.
+ * The fee bar holds at every width (HQ FORM-CONCEPT.md): one row of four from
+ * 360 px, below that 2 x 2 (No priority | Low, Medium | High). No segment
+ * name and no rate is cut (scrollWidth within clientWidth), no rate's glyphs
+ * run past their segment, and the last tile of each row ends inside the bar.
  */
-async function expectFeeBarFits(page: Page): Promise<void> {
+async function expectFeeBarFits(page: Page, width: number): Promise<void> {
   await expect(page.getByTestId('fee-tile'), 'the fee bar shows its four segments').toHaveCount(4);
-  const bad = await page.locator('[data-testid="fee-tile"]').evaluateAll((segs) => segs.flatMap((seg) => {
+  const m = await page.getByTestId('fee-bar').evaluate((bar) => {
+    const barBox = bar.getBoundingClientRect();
+    const segs = Array.from(bar.querySelectorAll('[data-testid="fee-tile"]'));
     const out: string[] = [];
-    const box = seg.getBoundingClientRect();
-    const strip = seg.querySelector('.mint-fee-strip') as HTMLElement;
-    if (strip.scrollWidth > strip.clientWidth) { out.push(`strip "${strip.textContent?.trim()}" is cut`); }
-    const rate = seg.querySelector('.mint-fee-rate') as HTMLElement;
-    // The glyphs only: a Range over the element would also return the boxes
-    // of the elements inside it (app-fee-rate's host).
-    const rects: DOMRect[] = [];
-    const walker = document.createTreeWalker(rate, NodeFilter.SHOW_TEXT);
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-      if (!(n.textContent ?? '').trim()) { continue; }
-      const range = document.createRange();
-      range.selectNodeContents(n);
-      rects.push(...Array.from(range.getClientRects()).filter((r) => r.width > 0));
+    for (const seg of segs) {
+      const box = seg.getBoundingClientRect();
+      for (const el of Array.from(seg.querySelectorAll('.mint-fee-strip, .mint-fee-rate')) as HTMLElement[]) {
+        if (el.scrollWidth > el.clientWidth) { out.push(`"${el.textContent?.trim()}" is cut (${el.scrollWidth} > ${el.clientWidth})`); }
+      }
+      // The glyphs only: a Range over the element would also return the boxes
+      // of the elements inside it (app-fee-rate's host).
+      const rects: DOMRect[] = [];
+      const walker = document.createTreeWalker(seg.querySelector('.mint-fee-rate') as Node, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        if (!(n.textContent ?? '').trim()) { continue; }
+        const range = document.createRange();
+        range.selectNodeContents(n);
+        rects.push(...Array.from(range.getClientRects()).filter((r) => r.width > 0));
+      }
+      const past = Math.max(...rects.map((r) => Math.max(r.right - box.right, box.left - r.left)));
+      if (past > 0.5) { out.push(`rate "${seg.querySelector('.mint-fee-rate')?.textContent?.trim()}" runs ${past.toFixed(1)} px past its segment`); }
     }
-    const past = Math.max(...rects.map((r) => Math.max(r.right - box.right, box.left - r.left)));
-    if (past > 0.5) { out.push(`rate "${rate.textContent?.trim()}" runs ${past.toFixed(1)} px past its segment (${box.width.toFixed(1)} px wide, ${getComputedStyle(rate).fontSize})`); }
-    return out;
-  }));
-  expect(bad, 'fee bar').toEqual([]);
+    const rows = new Map<number, DOMRect[]>();
+    for (const seg of segs) {
+      const r = seg.getBoundingClientRect();
+      const key = Math.round(r.top);
+      rows.set(key, [...(rows.get(key) ?? []), r]);
+    }
+    for (const row of rows.values()) {
+      const last = Math.max(...row.map((r) => r.right));
+      if (last > barBox.right + 0.5) { out.push(`a row's last tile ends ${(last - barBox.right).toFixed(1)} px past the bar`); }
+    }
+    return { out, rows: Array.from(rows.values()).map((r) => r.length) };
+  });
+  expect(m.out, 'fee bar').toEqual([]);
+  expect(m.rows, 'fee bar rows').toEqual(width >= 360 ? [4] : [2, 2]);
 }
 
 /** The ledger stays inside the column: its box and its content end at or before the column's right edge. */
@@ -343,7 +360,7 @@ for (const width of WIDTHS) {
         await expectLedgerInColumn(page);
         await expectLedgerTextEdge(page, 'with a fiat rate');
         await expectChangeBesideOutpoint(page);
-        await expectFeeBarFits(page);
+        await expectFeeBarFits(page, width);
         await expectNoSideScroll(page);
         // Connected, the header button shows the wallet's logo and its name.
         await expect(page.getByTestId('connected-wallet-name').filter({ visible: true }).first()).toHaveText('Leather');
@@ -355,7 +372,7 @@ for (const width of WIDTHS) {
         await expectOneLeftEdge(page, ['[data-testid="coin-list"]', '[data-testid="utxo-row"]', '[data-testid="coin-list-title"]']);
         await expectSectionGaps(page);
         await expectInnerGaps(page);
-        await expectFeeBarFits(page);
+        await expectFeeBarFits(page, width);
         await expectNoSideScroll(page);
       });
 
@@ -373,7 +390,7 @@ for (const width of WIDTHS) {
         await expectLedgerOneLine(page, width);
         await expectPaidFromLayout(page, width);
         await expectChangeBesideOutpoint(page);
-        await expectFeeBarFits(page);
+        await expectFeeBarFits(page, width);
         await expectNoSideScroll(page);
       });
 
@@ -384,7 +401,7 @@ for (const width of WIDTHS) {
         await expectOneLeftEdge(page, ['.mint-title', '.mint-lede', 'app-ordpool-fees-box-clickable', '.mint-form .input-group-lg', '[data-testid="connect-wallet-trigger"]', ...form.edges]);
         await expectSectionGaps(page);
         await expectInnerGaps(page);
-        await expectFeeBarFits(page);
+        await expectFeeBarFits(page, width);
         await expectNoSideScroll(page);
       });
     }
