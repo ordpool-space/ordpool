@@ -1,5 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
-import { DELEGATE_TARGET, textFile, visit } from './form-harness';
+import { DELEGATE_TARGET, LONG_RUNE_NAME, textFile, visit } from './form-harness';
 
 /**
  * HQ FORM-CONCEPT.md, "Spacing, alignment, type": every element of a form
@@ -287,11 +287,12 @@ async function expectPaidFromLayout(page: Page, width: number): Promise<void> {
  * by a no-break space) stands whole on one line and inside its card. A line
  * may break between words, never inside one.
  */
-async function expectCoinCardsWhole(page: Page): Promise<void> {
-  const bad = await page.locator('[data-testid="utxo-row"]').evaluateAll((cards) => cards.flatMap((card) => {
+async function expectWordsWhole(page: Page, boxes: string, lineSelector: string, what: string): Promise<void> {
+  await expect(page.locator(boxes).first()).toBeVisible();
+  const bad = await page.locator(boxes).evaluateAll((cards, sel) => cards.flatMap((card) => {
     const out: string[] = [];
     const cardBox = card.getBoundingClientRect();
-    const lines = Array.from(card.querySelectorAll('.mint-coin-line'));
+    const lines = Array.from(card.querySelectorAll(sel));
     for (const line of lines) {
       const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
       for (let n = walker.nextNode(); n; n = walker.nextNode()) {
@@ -303,14 +304,22 @@ async function expectCoinCardsWhole(page: Page): Promise<void> {
           range.setEnd(n, m.index + m[0].length);
           const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0);
           const tops = new Set(rects.map((r) => Math.round((r.top + r.bottom) / 2)));
-          if (tops.size > 1) { out.push(`"${m[0]}" breaks across ${tops.size} lines`); }
+          // A word breaks only when it is wider than its line (overflow-wrap:
+          // anywhere, FORM-CONCEPT 8e5971a), never when it would fit whole.
+          const lineBox = (n.parentElement as HTMLElement).closest(sel)?.getBoundingClientRect().width ?? cardBox.width;
+          const wordWidth = rects.reduce((sum, r) => sum + r.width, 0);
+          if (tops.size > 1 && wordWidth <= lineBox) { out.push(`"${m[0]}" breaks across ${tops.size} lines though it fits`); }
           if (rects.some((r) => r.right > cardBox.right + 0.5)) { out.push(`"${m[0]}" runs past its card`); }
         }
       }
     }
     return out;
-  }));
-  expect(bad, 'coin card words').toEqual([]);
+  }), lineSelector);
+  expect(bad, `${what} words`).toEqual([]);
+}
+
+async function expectCoinCardsWhole(page: Page): Promise<void> {
+  await expectWordsWhole(page, '[data-testid="utxo-row"]', '.mint-coin-line', 'coin card');
 }
 
 /** No horizontal scroll: the page, header included, fits the viewport. */
@@ -466,15 +475,27 @@ for (const width of WIDTHS) {
         await expectNoSideScroll(page);
       });
 
-      test(`${form.name}: the open coin list fits, every identifier whole`, async ({ page }) => {
-        await visit(page, form.path, { wallet: true, coins: 'both' });
+      for (const coins of ['both', 'rune'] as const) {
+        test(`${form.name}: the open coin list fits, every identifier whole (${coins === 'both' ? 'an inscription' : 'a long rune name'})`, async ({ page }) => {
+          await visit(page, form.path, { wallet: true, coins });
+          await form.prepare(page);
+          await openDetails(page, form.cost);
+          await page.getByTestId('coin-list-toggle').click();
+          await expect(page.getByTestId('utxo-row')).toHaveCount(2);
+          await expect(page.getByTestId('utxo-row-assets')).toBeVisible();
+          if (coins === 'rune') { await expect(page.getByTestId('utxo-row-assets')).toContainText(LONG_RUNE_NAME); }
+          await expectCoinCardsWhole(page);
+          await expectOneLeftEdge(page, ['[data-testid="coin-list"]', '[data-testid="utxo-row"]']);
+          await expectNoSideScroll(page);
+        });
+      }
+
+      test(`${form.name}: the notice names a long rune name inside its box`, async ({ page }) => {
+        await visit(page, form.path, { wallet: true, coins: 'rune-only' });
         await form.prepare(page);
-        await openDetails(page, form.cost);
-        await page.getByTestId('coin-list-toggle').click();
-        await expect(page.getByTestId('utxo-row')).toHaveCount(2);
-        await expect(page.getByTestId('utxo-row-assets')).toBeVisible();
-        await expectCoinCardsWhole(page);
-        await expectOneLeftEdge(page, ['[data-testid="coin-list"]', '[data-testid="utxo-row"]']);
+        await expect(page.getByTestId('funding-asset-notice')).toBeVisible();
+        await expect(page.getByTestId('funding-notice-assets')).toContainText(LONG_RUNE_NAME);
+        await expectWordsWhole(page, '[data-testid="funding-asset-notice"]', '.mint-notice-assets > li', 'notice');
         await expectNoSideScroll(page);
       });
 

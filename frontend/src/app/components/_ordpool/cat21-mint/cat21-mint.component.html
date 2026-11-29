@@ -66,7 +66,8 @@
                 <div class="mint-ledger-row">
                   <span title="the sats your cat lives on">{{ ledger.newAsset('cat') }}</span><span class="mint-num"><span class="mint-nw">{{ sat(toNumber(sim.amountToRecipient)) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, toNumber(sim.amountToRecipient)) }}</span><span></span>
                 </div>
-                <div class="mint-ledger-row">
+                <!-- Change shows only when some comes back: never a "0 sat" row. -->
+                <div class="mint-ledger-row" *ngIf="toNumber(sim.changeAmount) > 0">
                   <span>{{ ledger.change }}</span><span class="mint-num"><span class="mint-nw">{{ sat(toNumber(sim.changeAmount)) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, toNumber(sim.changeAmount)) }}</span><span></span>
                 </div>
                 <!-- Last row: the coin this pays from, and "Change", the one way into the coin list. -->

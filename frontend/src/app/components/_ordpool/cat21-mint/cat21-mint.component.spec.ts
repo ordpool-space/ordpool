@@ -64,7 +64,7 @@ import {
   calculateRecommendedFundingSats, lookupRuneEtching, UtxoContentScanner, WalletService, singleAddressCaveat,
   type MintSnapshot, type RecommendedFees, type SimulateTransactionResult, type TxnOutput, type UtxoAssetDetail,
   type UtxoClassification, type UtxoScanBucket, type UtxoScanState, type WalletInfo,
-  txFailureFields, coinCardView, shortenIdentifier, coinAssetLines,
+  txFailureFields, coinCardView, shortenIdentifier, coinAssetLines, LEDGER_LABELS,
 } from 'ordpool-sdk';
 import { bitcoinNetwork, cat21Config } from '@app/services/ordinals/sdk-tokens';
 
@@ -1351,6 +1351,30 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     component.mintStatus$ = of({ totalCats: 63_757, proofOfCatWork: 468_395_802 } as never);
     redraw();
     expect(textOf(fixture.nativeElement.querySelector('[data-testid="mint-footnote"]'))).toBe('63 757 cats revealed so far, 468 395 802 sats of proof of cat work. Every cat lives at cat21.space.');
+  });
+
+  // FORM-CONCEPT: a "Change back to you 0 sat" row is never rendered. The row
+  // shows when change comes back, and only then.
+  it('Details shows the change row only when change comes back', async () => {
+    await connectReal(dualAddr());
+    const coin = utxo({ txid: 'd'.repeat(64), value: 50_000 });
+    scanner.setStates([[outpoint(coin), { kind: 'scanned-clean' } as UtxoScanState]]);
+    const labels = (changeAmount: bigint): string[] => {
+      emit({
+        feeRate: 5,
+        simulations: [{ utxo: coin, simulation: simulation({ changeAmount }), insufficient: false }],
+        fundingRecommendation: { status: 'auto', recommended: annotatedCoin(coin), candidates: [annotatedCoin(coin)] },
+        resolvedFundingUtxo: annotatedCoin(coin),
+      });
+      (component as unknown as { cd: { markForCheck(): void } }).cd.markForCheck();
+      fixture.detectChanges();
+      const details = (fixture.nativeElement as HTMLElement).querySelector('[data-testid="mint-cost-details"]') as HTMLDetailsElement;
+      details.open = true;
+      fixture.detectChanges();
+      return Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.mint-ledger > .mint-ledger-row > span:first-child')).map((c) => textOf(c));
+    };
+    expect(labels(49_254n)).toContain(LEDGER_LABELS.change);
+    expect(labels(0n)).not.toContain(LEDGER_LABELS.change);
   });
 
   // SEAM (load-bearing, do not delete as redundant): the SDK's coinCardView

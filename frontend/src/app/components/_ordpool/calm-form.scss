@@ -493,10 +493,14 @@ main:has(.mint-page) {
 }
 
 // The assets the notice names, one per line, on the box's left edge.
+// A rune name's spacers (U+2022) offer no break point, so a long name wraps
+// inside its word, as on the coin card (FORM-CONCEPT 8e5971a); a word that
+// fits its line stays whole.
 .mint-notice-assets {
   list-style: none;
   padding: 0;
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .mint-notice-title {

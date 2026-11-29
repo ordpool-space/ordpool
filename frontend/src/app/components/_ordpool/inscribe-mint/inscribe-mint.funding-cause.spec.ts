@@ -410,6 +410,26 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
     });
   });
 
+  // FORM-CONCEPT: a "0 sat" row is never rendered. With change and leftover
+  // both 0, Details shows neither row. The cost view is the template's one
+  // input for these rows, so the test sets the two fields on the SDK's own
+  // view and leaves every other number as the SDK computed it.
+  describe('no 0 sat row', () => {
+    it('shows neither the change nor the leftover row when both are 0', async () => {
+      await boot(separateAddressLeatherWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      const real = component.costView();
+      if (!real) { throw new Error('no cost view'); }
+      q('[data-testid="inscribe-cost-details"] summary')?.dispatchEvent(new Event('click'));
+      fixture.detectChanges();
+      expect(textOf(q('[data-testid="inscribe-change"]'))).toContain(LEDGER_LABELS.change);
+
+      jest.spyOn(component, 'costView').mockReturnValue({ ...real, changeSats: 0, absorbedSubDustSats: 0 });
+      (component as unknown as { cd: { markForCheck(): void } }).cd.markForCheck();
+      fixture.detectChanges();
+      expect(q('[data-testid="inscribe-change"]')).toBeNull();
+    });
+  });
+
   describe('the card fee is the fee signed', () => {
     let leather: ReturnType<typeof installLeatherSigner>;
     afterEach(() => leather.uninstall());

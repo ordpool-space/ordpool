@@ -2,7 +2,7 @@ import { Page } from '@playwright/test';
 import * as btc from '@scure/btc-signer';
 import { hex } from '@scure/base';
 import { secp256k1 } from '@noble/curves/secp256k1';
-import { cleanOutputFixture, inscribedOutputFixture } from 'ordpool-sdk';
+import { cleanOutputFixture, inscribedOutputFixture, runeOutputFixture } from 'ordpool-sdk';
 import { electrsConfirmedUtxoFixture } from 'ordpool-sdk/testing';
 import type { Recommendedfees } from '../../src/app/interfaces/websocket.interface';
 
@@ -44,12 +44,15 @@ const CONVERSIONS = { time: 1764399600, USD: 90_000, EUR: 78_000 };
 
 const CLEAN = electrsConfirmedUtxoFixture({ txid: 'c1ea'.repeat(16), vout: 0, value: 40_000 });
 const INSCRIBED = electrsConfirmedUtxoFixture({ txid: 'a55e'.repeat(16), vout: 0, value: 20_000 });
+const RUNED = electrsConfirmedUtxoFixture({ txid: 'b0b0'.repeat(16), vout: 0, value: 20_000 });
+/** A long etched rune name: its spacers (U+2022) offer no break point, so a narrow card must wrap it. */
+export const LONG_RUNE_NAME = 'UNCOMMON\u2022GOODS\u2022FOR\u2022EVERY\u2022SINGLE\u2022CAT';
 
 export interface Visit {
   /** A connected Leather wallet, or none. */
   wallet: boolean;
-  /** `clean`: one plain coin; `both`: an inscribed coin and a plain one. */
-  coins?: 'clean' | 'both';
+  /** `clean`: one plain coin; `both`: an inscribed coin and a plain one; `rune`: a coin with a long-named rune and a plain one; `rune-only`: that rune coin alone. */
+  coins?: 'clean' | 'both' | 'rune' | 'rune-only';
   /** A live fiat rate in the websocket frame (default), or none: the forms then show sats alone. */
   rate?: boolean;
 }
@@ -69,10 +72,11 @@ export async function visit(page: Page, path: string, { wallet, coins = 'clean',
     ws.send(JSON.stringify(rate ? { ...frame, conversions: CONVERSIONS } : frame));
   });
   const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
-  await page.route(/\/api\/address\/[^/]+\/utxo$/, (r) => r.fulfill(json(coins === 'both' ? [INSCRIBED, CLEAN] : [CLEAN])));
+  await page.route(/\/api\/address\/[^/]+\/utxo$/, (r) => r.fulfill(json(coins === 'both' ? [INSCRIBED, CLEAN] : coins === 'rune' ? [RUNED, CLEAN] : coins === 'rune-only' ? [RUNED] : [CLEAN])));
   await page.route(/^https:\/\/ord\.(ordpool|cat21)\.space\/output\//, (r) => {
     const url = r.request().url();
-    const fx = url.split('/output/')[1].startsWith('a55e') ? inscribedOutputFixture(INSCRIPTION_ID) : cleanOutputFixture();
+    const outpoint = url.split('/output/')[1];
+    const fx = outpoint.startsWith('a55e') ? inscribedOutputFixture(INSCRIPTION_ID) : outpoint.startsWith('b0b0') ? runeOutputFixture(LONG_RUNE_NAME) : cleanOutputFixture();
     return r.fulfill(json(url.includes('ord.cat21.space') ? fx.cat21Ord : fx.ord));
   });
   await page.goto(path, { waitUntil: 'domcontentloaded' });

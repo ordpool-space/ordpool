@@ -532,11 +532,13 @@
                 <span title="the sats your inscription lives on">{{ ledger.newAsset('inscription') }}</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.postageSats) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, cost.postageSats) }}</span><span></span>
               </div>
               <ng-container *ngIf="x.connectedWallet">
-                <div class="mint-ledger-row" data-testid="inscribe-change" *ngIf="cost.changeSats !== null; else noChange">
+                <!-- Change shows only when some comes back, the leftover only when
+                     there is one: never a "0 sat" row. -->
+                <div class="mint-ledger-row" data-testid="inscribe-change" *ngIf="(cost.changeSats ?? 0) > 0; else noChange">
                   <span>{{ ledger.change }}</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.changeSats) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, cost.changeSats) }}</span><span></span>
                 </div>
                 <ng-template #noChange>
-                  <div class="mint-ledger-row" data-testid="inscribe-change">
+                  <div class="mint-ledger-row" data-testid="inscribe-change" *ngIf="cost.absorbedSubDustSats > 0">
                     <span>{{ ledger.leftoverToMiners }}</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.absorbedSubDustSats) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, cost.absorbedSubDustSats) }}</span><span></span>
                   </div>
                 </ng-template>
