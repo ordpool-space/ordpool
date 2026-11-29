@@ -281,6 +281,38 @@ async function expectPaidFromLayout(page: Page, width: number): Promise<void> {
   }
 }
 
+/**
+ * The open coin list's cards: every word of a card line (what an ordinary
+ * space separates: an identifier, a rune name, a number joined to its unit
+ * by a no-break space) stands whole on one line and inside its card. A line
+ * may break between words, never inside one.
+ */
+async function expectCoinCardsWhole(page: Page): Promise<void> {
+  const bad = await page.locator('[data-testid="utxo-row"]').evaluateAll((cards) => cards.flatMap((card) => {
+    const out: string[] = [];
+    const cardBox = card.getBoundingClientRect();
+    const lines = Array.from(card.querySelectorAll('.mint-coin-line'));
+    for (const line of lines) {
+      const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const text = n.textContent ?? '';
+        const re = /[^ \n\t]+/g;
+        for (let m = re.exec(text); m; m = re.exec(text)) {
+          const range = document.createRange();
+          range.setStart(n, m.index);
+          range.setEnd(n, m.index + m[0].length);
+          const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0);
+          const tops = new Set(rects.map((r) => Math.round((r.top + r.bottom) / 2)));
+          if (tops.size > 1) { out.push(`"${m[0]}" breaks across ${tops.size} lines`); }
+          if (rects.some((r) => r.right > cardBox.right + 0.5)) { out.push(`"${m[0]}" runs past its card`); }
+        }
+      }
+    }
+    return out;
+  }));
+  expect(bad, 'coin card words').toEqual([]);
+}
+
 /** No horizontal scroll: the page, header included, fits the viewport. */
 async function expectNoSideScroll(page: Page): Promise<void> {
   const [scroll, client] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
@@ -431,6 +463,18 @@ for (const width of WIDTHS) {
         await expectPaidFromLayout(page, width);
         await expectChangeBesideOutpoint(page);
         await expectFeeBarFits(page, width);
+        await expectNoSideScroll(page);
+      });
+
+      test(`${form.name}: the open coin list fits, every identifier whole`, async ({ page }) => {
+        await visit(page, form.path, { wallet: true, coins: 'both' });
+        await form.prepare(page);
+        await openDetails(page, form.cost);
+        await page.getByTestId('coin-list-toggle').click();
+        await expect(page.getByTestId('utxo-row')).toHaveCount(2);
+        await expect(page.getByTestId('utxo-row-assets')).toBeVisible();
+        await expectCoinCardsWhole(page);
+        await expectOneLeftEdge(page, ['[data-testid="coin-list"]', '[data-testid="utxo-row"]']);
         await expectNoSideScroll(page);
       });
 

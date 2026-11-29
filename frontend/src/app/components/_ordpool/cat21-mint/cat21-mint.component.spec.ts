@@ -1394,7 +1394,8 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
         { feeRate: 5, recommendation, pickedOutpoint: outpoint(inscribed), fee: { txid: small.txid, vout: small.vout, finalFeeSats: null, vsize: null, absorbedSubDustSats: null } },
       ),
     ];
-    expect(expected[0].contentLines[0].text).toBe(`Inscription ${shortenIdentifier(inscriptionId)}`.replace(' ', '\u00A0'));
+    // An identifier is not a number: it sits on an ordinary space, so a narrow card can break before it.
+    expect(expected[0].contentLines[0].text).toBe(`Inscription ${shortenIdentifier(inscriptionId)}`);
     expect((expected[1].disabledReason ?? '').replace(/\s+/g, ' ')).toBe('Can’t be picked: too small at 5 sat/vB.');
 
     const cards = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="utxo-row"]'));
