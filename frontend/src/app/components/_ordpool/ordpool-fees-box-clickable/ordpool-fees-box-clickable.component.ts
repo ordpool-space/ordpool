@@ -6,6 +6,7 @@ import { feeLevels } from '../../../app.constants';
 import { map, startWith, tap } from 'rxjs/operators';
 import { ThemeService } from '../../../services/theme.service';
 import { shownFeeRate } from '../shown-fee-rate';
+import { FEE_TIER_LABELS, FeeTierLabel } from 'ordpool-sdk';
 
 @Component({
   selector: 'app-ordpool-fees-box-clickable',
@@ -29,17 +30,20 @@ export class OrdpoolFeesBoxClickableComponent implements OnInit, OnDestroy {
     this.feeClicked.emit(shownFeeRate(fee));
   }
 
-  /** The four segments' names, in the order the bar shows them. */
-  readonly labels = ['No priority', 'Low', 'Medium', 'High'];
+  /** The four segments' names, slowest first: the SDK's FEE_TIER_LABELS, the words every family page shows. */
+  readonly labels = FEE_TIER_LABELS.map((tier) => tier.label);
 
-  /** The four segments, slowest first: their name, the rate and what the rate means. */
+  /** What each tier's rate means, by the recommendation it reads. */
+  private static readonly TOOLTIPS: Record<FeeTierLabel['key'], string> = {
+    economyFee: 'Either 2x the minimum, or the Low Priority rate (whichever is lower)',
+    hourFee: 'Usually places your transaction in between the second and third mempool blocks',
+    halfHourFee: 'Usually places your transaction in between the first and second mempool blocks',
+    fastestFee: 'Places your transaction in the first mempool block',
+  };
+
+  /** The four segments, slowest first: their name, the rate its tier's `key` names and what the rate means. */
   segments(fees: Recommendedfees): { label: string; rate: number; tooltip: string }[] {
-    return [
-      { label: this.labels[0], rate: fees.economyFee, tooltip: 'Either 2x the minimum, or the Low Priority rate (whichever is lower)' },
-      { label: this.labels[1], rate: fees.hourFee, tooltip: 'Usually places your transaction in between the second and third mempool blocks' },
-      { label: this.labels[2], rate: fees.halfHourFee, tooltip: 'Usually places your transaction in between the first and second mempool blocks' },
-      { label: this.labels[3], rate: fees.fastestFee, tooltip: 'Places your transaction in the first mempool block' },
-    ];
+    return FEE_TIER_LABELS.map((tier) => ({ label: tier.label, rate: fees[tier.key], tooltip: OrdpoolFeesBoxClickableComponent.TOOLTIPS[tier.key] }));
   }
 
   /**

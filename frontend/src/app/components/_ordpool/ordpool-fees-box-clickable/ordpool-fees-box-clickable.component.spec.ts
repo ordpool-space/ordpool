@@ -1,6 +1,7 @@
 import { NO_ERRORS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
+import { FEE_TIER_LABELS } from 'ordpool-sdk';
 
 import { OrdpoolFeesBoxClickableComponent } from './ordpool-fees-box-clickable.component';
 import { FeeRateComponent } from '../../../shared/components/fee-rate/fee-rate.component';
@@ -13,6 +14,8 @@ import { ThemeService } from '../../../services/theme.service';
  * the fee field and the segment name the same number (HQ FORM-CONCEPT.md, the
  * fee rate). The rates below need rounding to two decimals, as mainnet's do.
  */
+const FEES = { fastestFee: 6.007, halfHourFee: 4.855, hourFee: 3.333, economyFee: 0.2, minimumFee: 0.1 };
+
 describe('OrdpoolFeesBoxClickableComponent', () => {
   let fixture: ComponentFixture<OrdpoolFeesBoxClickableComponent>;
 
@@ -24,7 +27,7 @@ describe('OrdpoolFeesBoxClickableComponent', () => {
         {
           provide: StateService,
           useValue: {
-            recommendedFees$: of({ fastestFee: 6.007, halfHourFee: 4.855, hourFee: 3.333, economyFee: 0.2, minimumFee: 0.1 }),
+            recommendedFees$: of(FEES),
             isLoadingWebSocket$: of(false),
             loadingIndicators$: of({ mempool: 100 }),
             rateUnits$: of('vb'),
@@ -52,6 +55,19 @@ describe('OrdpoolFeesBoxClickableComponent', () => {
     // The fee field renders String(rate) (setFeeRate), so equal strings mean
     // the field reads what the clicked segment reads.
     expect(emitted.map(String)).toEqual(shown);
+  });
+
+  // SEAM (load-bearing): the strip names its tiers with the SDK's
+  // FEE_TIER_LABELS, the same words cat21.space and cubes show, and each
+  // segment shows the recommendation its tier's `key` names.
+  it('names each segment and picks its rate from the SDK\'s FEE_TIER_LABELS', () => {
+    const tiles = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button[data-testid="fee-tile"]'));
+    expect(tiles.map((tile) => tile.querySelector('.mint-fee-strip')?.textContent?.trim())).toEqual(FEE_TIER_LABELS.map((t) => t.label));
+    const emitted: number[] = [];
+    fixture.componentInstance.feeClicked.subscribe((rate: number) => emitted.push(rate));
+    tiles.forEach((tile) => (tile as HTMLButtonElement).click());
+    expect(emitted).toEqual(FEE_TIER_LABELS.map((t) => Math.round(FEES[t.key] * 100) / 100));
+    expect(fixture.componentInstance.labels).toEqual(FEE_TIER_LABELS.map((t) => t.label));
   });
 
   // A click must land on a segment that stays in the DOM: rebuilding the four

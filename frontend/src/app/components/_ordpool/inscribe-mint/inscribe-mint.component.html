@@ -537,7 +537,7 @@
                 </div>
                 <ng-template #noChange>
                   <div class="mint-ledger-row" data-testid="inscribe-change">
-                    <span>Below dust, to the miners</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.absorbedSubDustSats) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, cost.absorbedSubDustSats) }}</span><span></span>
+                    <span>{{ ledger.leftoverToMiners }}</span><span class="mint-num"><span class="mint-nw">{{ sat(cost.absorbedSubDustSats) }}</span></span><span class="mint-num mint-fiat">{{ fiat(x.fiat, cost.absorbedSubDustSats) }}</span><span></span>
                   </div>
                 </ng-template>
               </ng-container>

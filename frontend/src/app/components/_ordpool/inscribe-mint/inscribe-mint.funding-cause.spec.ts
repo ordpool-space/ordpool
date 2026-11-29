@@ -384,6 +384,32 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
     });
   });
 
+  // SEAM (load-bearing): change below the dust floor stays with the miners,
+  // and Details names that row with the SDK's LEDGER_LABELS.leftoverToMiners.
+  // The coin is the SDK's own total for a large coin plus one sat, so its
+  // change cannot clear the dust floor; no amount here is typed in.
+  describe('change below dust', () => {
+    it('shows the leftover row with the SDK\'s label and amount, and no change row', async () => {
+      await boot(separateAddressLeatherWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      const large = component.costView();
+      expect(large?.changeSats).toBeGreaterThan(0);
+      const total = large?.totalSats ?? 0;
+      fixture.destroy();
+      TestBed.resetTestingModule();
+
+      await boot(separateAddressLeatherWallet(), electrsUtxo('f', total + 1), cleanOutputFixture());
+      const cost = component.costView();
+      expect(cost?.changeSats).toBeNull();
+      expect(cost?.absorbedSubDustSats).toBeGreaterThan(0);
+      q('[data-testid="inscribe-cost-details"] summary')?.dispatchEvent(new Event('click'));
+      fixture.detectChanges();
+      const cells = Array.from(q('[data-testid="inscribe-change"]')?.children ?? []).map((c) => textOf(c));
+      expect(cells[0]).toBe(LEDGER_LABELS.leftoverToMiners);
+      expect(cells[0]).toBe('Leftover to the miners');
+      expect(cells[1]).toBe(`${formatSats(cost?.absorbedSubDustSats ?? 0).replace(/\s+/g, ' ')} sat`);
+    });
+  });
+
   describe('the card fee is the fee signed', () => {
     let leather: ReturnType<typeof installLeatherSigner>;
     afterEach(() => leather.uninstall());
