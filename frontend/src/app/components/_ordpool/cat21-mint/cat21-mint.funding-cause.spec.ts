@@ -14,7 +14,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { of } from 'rxjs';
 
-import { catOutputFixture, cleanOutputFixture, ContentScanPort, coinsUnavailableFailure, describeTxFailure, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatFiatAmount, formatSats, LEDGER_LABELS } from 'ordpool-sdk';
+import { catOutputFixture, cleanOutputFixture, ContentScanPort, coinsUnavailableFailure, describeTxFailure, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatFiatAmount, formatSats, LEDGER_LABELS, feeSatsAtRate } from 'ordpool-sdk';
 /** cat21.space's page for a sat and for a cat, where the SDK's card and notice link them. */
 const cat21SatUrl = (sat: number | string): string => `https://cat21.space/sat/${sat}`;
 const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${catNumber}`;
@@ -339,6 +339,45 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
   // A click at a fractional rate reaches the wallet's signature: nothing between
   // the click and mint() touches an input, which would mark the preview stale
   // and make the SDK refuse every click (preview-stale).
+  // A coin whose change would be below dust (ordpool-sdk b41e0d9): the card
+  // names everything the coin does not keep as the cat's postage as the fee,
+  // and that is the fee of the transaction broadcast, which has no change.
+  describe('a coin whose change would be below dust', () => {
+    let leather: ReturnType<typeof installLeatherSigner>;
+    afterEach(() => leather.uninstall());
+
+    it('the card fee is the coin minus the postage, the fee broadcast, and names the leftover over the rate', async () => {
+      leather = installLeatherSigner();
+      await boot(separateAddressLeatherWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      const total = component.totalMintSpendSats() ?? 0;
+      expect(total).toBeGreaterThan(0);
+      fixture.destroy();
+      TestBed.resetTestingModule();
+
+      const coin = electrsUtxo('f', total + 1);
+      await boot(separateAddressLeatherWallet(), coin, cleanOutputFixture());
+      await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'ready');
+      const postage = Number(component.activeSimulationView()?.amountToRecipient ?? 0);
+      expect(postage).toBeGreaterThan(0);
+      component.openCoinList();
+      fixture.detectChanges();
+      // "Fee N sat, including M sat of change too small to send back"
+      const line = textOf(q('[data-testid="utxo-row-fee"]')).match(/^Fee ([\d\s]+) sat, including ([\d\s]+) sat of change too small to send back$/);
+      if (!line) { throw new Error(`fee line: ${textOf(q('[data-testid="utxo-row-fee"]'))}`); }
+      const [cardFee, cardLeftover] = [line[1], line[2]].map((n) => Number(n.replace(/\s/g, '')));
+      expect(cardFee).toBe(coin.value - postage);
+
+      mintButton().click();
+      await settle(() => fixture.detectChanges(), () => net.broadcasts.length > 0 || component.mintCat21Error() !== '');
+      expect(component.mintCat21Error()).toBe('');
+      const minted = btc.Transaction.fromRaw(hex.decode(net.broadcasts[0]));
+      expect(minted.outputsLength).toBe(1);
+      expect(Number(BigInt(coin.value) - (minted.getOutput(0).amount ?? 0n))).toBe(cardFee);
+      // The leftover is what that fee pays beyond the rate at the size built.
+      expect(cardLeftover).toBe(cardFee - feeSatsAtRate(minted.vsize, component.verdictFeeRate() ?? 0));
+    });
+  });
+
   describe('a normal mint at 1.5 sat/vB', () => {
     let leather: ReturnType<typeof installLeatherSigner>;
     afterEach(() => leather.uninstall());

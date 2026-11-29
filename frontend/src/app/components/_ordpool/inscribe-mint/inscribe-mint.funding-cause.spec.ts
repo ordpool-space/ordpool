@@ -13,7 +13,7 @@ import * as path from 'path';
 import { of } from 'rxjs';
 import * as btc from '@scure/btc-signer';
 
-import { catOutputFixture, cleanOutputFixture, ContentScanPort, InscribePreview, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatSats, LEDGER_LABELS } from 'ordpool-sdk';
+import { catOutputFixture, cleanOutputFixture, ContentScanPort, InscribePreview, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatSats, LEDGER_LABELS, feeSatsAtRate } from 'ordpool-sdk';
 /** cat21.space's page for a sat and for a cat, where the SDK's card and notice link them. */
 const cat21SatUrl = (sat: number | string): string => `https://cat21.space/sat/${sat}`;
 const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${catNumber}`;
@@ -407,6 +407,50 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       expect(cells[0]).toBe(LEDGER_LABELS.leftoverToMiners);
       expect(cells[0]).toBe('Leftover to the miners');
       expect(cells[1]).toBe(`${formatSats(cost?.absorbedSubDustSats ?? 0).replace(/\s+/g, ' ')} sat`);
+    });
+
+    // The leftover is what the commit pays beyond the rate at the size built
+    // (ordpool-sdk b41e0d9): the signed commit's fee minus feeSatsAtRate of
+    // its vsize. The card's fee is everything the coin does not keep as
+    // postage, since nothing comes back.
+    describe('against the signed commit', () => {
+      let leather: ReturnType<typeof installLeatherSigner>;
+      afterEach(() => leather.uninstall());
+
+      it('the leftover row and the card are the signed commit fee over the rate, the card fee is the coin minus the postage', async () => {
+        leather = installLeatherSigner();
+        await boot(separateAddressLeatherWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+        const total = component.costView()?.totalSats ?? 0;
+        fixture.destroy();
+        TestBed.resetTestingModule();
+
+        const wallet = separateAddressLeatherWallet();
+        const coin = electrsUtxo('f', total + 1);
+        await boot(wallet, coin, cleanOutputFixture());
+        const cost = component.costView();
+        if (!cost) { throw new Error('no cost view'); }
+        // "Fee N sat, including M sat of change too small to send back"
+        const line = textOf(q('[data-testid="utxo-row-fee"]')).match(/^Fee ([\d\s]+) sat, including ([\d\s]+) sat of change too small to send back$/);
+        if (!line) { throw new Error(`fee line: ${textOf(q('[data-testid="utxo-row-fee"]'))}`); }
+        const [cardFee, cardLeftover] = [line[1], line[2]].map((n) => Number(n.replace(/\s/g, '')));
+        expect(cardFee).toBe(coin.value - cost.postageSats);
+
+        inscribeButton().click();
+        await settle(() => fixture.detectChanges(), () => leather.requests.length > 0);
+        const commit = leather.requests[0].psbt;
+        let outputs = 0n;
+        for (let i = 0; i < commit.outputsLength; i++) {
+          const out = commit.getOutput(i);
+          expect(out.script && btc.Address(btc.NETWORK).encode(btc.OutScript.decode(out.script))).not.toBe(wallet.paymentAddress);
+          outputs += out.amount ?? 0n;
+        }
+        const commitFee = Number(BigInt(coin.value) - outputs);
+        expect(commitFee).toBe(cost.commitFeeSats);
+        const leftover = commitFee - feeSatsAtRate(cost.commitVsize, component.verdictFeeRate() ?? 0);
+        expect(leftover).toBeGreaterThan(0);
+        expect(cost.absorbedSubDustSats).toBe(leftover);
+        expect(cardLeftover).toBe(leftover);
+      });
     });
   });
 
