@@ -696,22 +696,6 @@ export class Cat21MintComponent implements OnInit {
     location.reload();
   }
 
-  /** Hover-tooltip text for each bucket badge. */
-  bucketTooltip(bucket: UtxoScanBucket): string {
-    switch (bucket) {
-      case 'clean':
-        return 'We checked this UTXO against ord and cat21-ord. No inscriptions, runes, or cats — safe to use as a mint input.';
-      case 'assets':
-        return 'This UTXO holds at least one inscription, rune, or CAT-21 cat. Spending it for the mint takes the asset off the coin: depending on where it sits in the coin, it goes to whoever this transaction pays, back to you as change, or to the miners. Use "Use anyway" only if you really mean to.';
-      case 'unscanned':
-        return `Above the auto-scan threshold (${AUTO_SCAN_MAX_VALUE_SAT.toLocaleString()} sat) and very likely a plain payment. Click "Scan" to verify against ord and cat21-ord.`;
-      case 'scanning':
-        return 'Checking ord and cat21-ord for inscriptions, runes, and cats at this UTXO.';
-      case 'failed':
-        return 'One of the asset-detection endpoints (ord.ordpool.space or ord.cat21.space) didn\'t respond. Click "Retry scan" to try again.';
-    }
-  }
-
   toNumber(n: bigint): number {
     return Number(n);
   }
@@ -760,13 +744,6 @@ export class Cat21MintComponent implements OnInit {
   totalMintSpendSats(): number | null {
     const sim = this.activeSimulation();
     return sim ? this.toNumber(sim.finalTransactionFee) + this.toNumber(sim.amountToRecipient) : null;
-  }
-
-  /** The cat's postage output (the sats the freshly minted cat lives on), from
-   *  the active funding source. Shown in the total line beside the miner fee. */
-  catPostageSats(): number | null {
-    const sim = this.activeSimulation();
-    return sim ? this.toNumber(sim.amountToRecipient) : null;
   }
 
   /**

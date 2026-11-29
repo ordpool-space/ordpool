@@ -825,7 +825,6 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
       });
       expect(component.selectedPaymentOutput).toBeUndefined();
       expect(component.totalMintSpendSats()).toBe(746);
-      expect(component.catPostageSats()).toBe(546);
     });
   });
 
@@ -1075,15 +1074,6 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
     it('MATRIX-I20(B): runeNames returns [] for null runes (no crash)', () => {
       const empty = component.runeNames({ outpoint: 'x:0', inscriptionIds: [], runes: null, catIds: [], cats: [], catSat: null, rareSat: null });
       expect(empty).toEqual([]);
-    });
-
-    it('MATRIX-I21(B): bucketTooltip returns a non-empty string for every bucket kind (no undefined flicker)', () => {
-      const buckets = ['clean', 'unscanned', 'assets', 'scanning', 'failed'] as const;
-      for (const b of buckets) {
-        const tip = component.bucketTooltip(b);
-        expect(typeof tip).toBe('string');
-        expect(tip.length).toBeGreaterThan(0);
-      }
     });
   });
 

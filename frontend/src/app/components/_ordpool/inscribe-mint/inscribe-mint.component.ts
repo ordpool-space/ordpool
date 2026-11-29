@@ -1940,21 +1940,6 @@ export class InscribeMintComponent implements OnInit {
   /** A picker row's cats by number, or null to keep the count and the sat page. */
   readonly numberedCats = numberedCats;
 
-  bucketTooltip(bucket: UtxoScanBucket): string {
-    switch (bucket) {
-      case 'clean':
-        return 'We checked this UTXO against ord and cat21-ord. No inscriptions, runes, or cats. Safe to use as a mint input.';
-      case 'assets':
-        return 'This UTXO holds at least one inscription, rune, or CAT-21 cat. Spending it for the inscription takes the asset off the coin: depending on where it sits in the coin, it goes to whoever this transaction pays, back to you as change, or to the miners. Use "Use anyway" only if you really mean to.';
-      case 'unscanned':
-        return `Above the auto-scan threshold (${AUTO_SCAN_MAX_VALUE_SAT.toLocaleString()} sat) and very likely a plain payment. Click "Scan" to verify against ord and cat21-ord.`;
-      case 'scanning':
-        return 'Checking ord and cat21-ord for inscriptions, runes, and cats at this UTXO.';
-      case 'failed':
-        return 'One of the asset-detection endpoints didn\'t respond. Click "Retry scan" to try again.';
-    }
-  }
-
   /**
    * Whether the connected wallet hands out one address for both payments and
    * ordinals. Delegates to the SDK's {@link usesSingleAddress} (single source
