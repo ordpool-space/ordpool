@@ -197,9 +197,32 @@ async function expectFeeBarFits(page: Page, width: number): Promise<void> {
       const last = Math.max(...row.map((r) => r.right));
       if (last > barBox.right + 0.5) { out.push(`a row's last tile ends ${(last - barBox.right).toFixed(1)} px past the bar`); }
     }
-    return { out, rows: Array.from(rows.values()).map((r) => r.length) };
+    // Headroom per segment (FORM-CONCEPT 08bec19): the segment's width minus
+    // its widest unbreakable content, the strip's text plus its padding or
+    // the rate's text, measured on the glyphs.
+    const textWidth = (el: Element): number => {
+      let left = Infinity;
+      let right = -Infinity;
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        if (!(n.textContent ?? '').trim()) { continue; }
+        const range = document.createRange();
+        range.selectNodeContents(n);
+        for (const r of Array.from(range.getClientRects()).filter((x) => x.width > 0)) { left = Math.min(left, r.left); right = Math.max(right, r.right); }
+      }
+      return right - left;
+    };
+    const slack = segs.map((seg) => {
+      const strip = seg.querySelector('.mint-fee-strip') as HTMLElement;
+      const cs = getComputedStyle(strip);
+      const need = Math.max(textWidth(strip) + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight), textWidth(seg.querySelector('.mint-fee-rate') as Element));
+      return Math.round((seg.getBoundingClientRect().width - need) * 10) / 10;
+    });
+    return { out, slack, rows: Array.from(rows.values()).map((r) => r.length) };
   });
+  console.log(`fee bar headroom at ${width} px: ${m.slack.join(' | ')}`);
   expect(m.out, 'fee bar').toEqual([]);
+  expect(Math.min(...m.slack), `fee bar headroom per segment at ${width} px (${m.slack.join(', ')})`).toBeGreaterThanOrEqual(4);
   expect(m.rows, 'fee bar rows').toEqual(width >= 390 ? [4] : [2, 2]);
 }
 
