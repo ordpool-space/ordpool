@@ -1,4 +1,5 @@
 import config from '../../../config';
+import logger from '../../../logger';
 
 /**
  * Normalises an inscription id or bare txid to its leading 64-hex txid.
@@ -33,4 +34,34 @@ export function isHiddenInscription(hidden: readonly string[], inscriptionIdOrTx
  */
 export function isHidden(inscriptionIdOrTxid: string): boolean {
   return isHiddenInscription(config.HIDDEN.INSCRIPTIONS, inscriptionIdOrTxid);
+}
+
+/** A hidden-list entry: a txid, or an inscription id `<txid>i<n>`, any letter case. */
+const HIDDEN_ENTRY = /^[0-9a-f]{64}(i\d+)?$/i;
+
+/**
+ * Positions of the entries that are not a txid or an inscription id. Such an
+ * entry matches nothing, so whatever it was meant to hide stays visible.
+ * Returns null when the list itself is not an array.
+ */
+export function invalidHiddenEntries(hidden: unknown): number[] | null {
+  if (!Array.isArray(hidden)) {
+    return null;
+  }
+  return hidden.flatMap((entry, index) => (typeof entry === 'string' && HIDDEN_ENTRY.test(entry) ? [] : [index]));
+}
+
+/**
+ * Checks the configured hidden list once at boot and logs an error for every
+ * entry that hides nothing. The log names the position only, never the value.
+ */
+export function checkHiddenList(hidden: unknown = config.HIDDEN?.INSCRIPTIONS): void {
+  const invalid = invalidHiddenEntries(hidden);
+  if (invalid === null) {
+    logger.err('HIDDEN.INSCRIPTIONS is not a list; nothing is hidden', 'Ordpool');
+    return;
+  }
+  for (const index of invalid) {
+    logger.err(`HIDDEN.INSCRIPTIONS entry at position ${index} is not a txid or inscription id; it hides nothing`, 'Ordpool');
+  }
 }

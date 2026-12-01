@@ -61,6 +61,7 @@ import ordpoolOtsTxidSet from './api/ordpool-ots-txid-set';
 import ordpoolOtsPoller from './api/ordpool-ots-poller';
 import ordpoolStatsDaily from './api/explorer/_ordpool/ordpool-stats-daily';
 import generalOrdpoolRoutes from './api/explorer/_ordpool/ordpool.routes';
+import { checkHiddenList } from './api/explorer/_ordpool/hidden-content';
 import ordpoolIndexer from './ordpool-indexer';
 
 class Server {
@@ -112,6 +113,9 @@ class Server {
   /** @asyncSafe */
   async startServer(worker = false): Promise<void> {
     logger.notice(`Starting Mempool Server${worker ? ' (worker)' : ''}... (${backendInfo.getShortCommitHash()})`);
+
+    // HACK --- Ordpool: report hidden-list entries that hide nothing
+    checkHiddenList();
 
     // Register cleanup listeners for exit events
     ['SIGHUP', 'SIGINT', 'SIGTERM', 'SIGUSR1', 'SIGUSR2'].forEach(event => {
