@@ -240,10 +240,13 @@ main:has(.mint-page) {
   color: var(--red);
 }
 
-// Identifiers: the text colour in a monospace face, never Bootstrap's pink `code`.
+// Identifiers in a row of their own (a ledger value, a txid in a result
+// list): the text colour in a monospace face at the size of the text around
+// it, never Bootstrap's pink `code`, never a size of its own. An identifier
+// inside a sentence takes the sentence's face instead (`.mint-nw`), because a
+// face change mid-sentence breaks the line.
 .mint-id {
   font-family: SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 0.9em;
   white-space: nowrap;
 }
 
@@ -314,6 +317,9 @@ main:has(.mint-page) {
 // long value never widens the number columns at the labels' expense. When the
 // column cannot hold label and value on one line, the value moves to a second
 // line as one unit, still on the right edge; "Change" never breaks alone.
+// Where even that unit is wider than the column, "Change" moves under the
+// outpoint, both on the right edge: decided by fit (the value's own
+// flex-wrap), not by a breakpoint, so the outpoint keeps its full form.
 .mint-ledger-full {
   grid-column: 1 / -1;
   display: flex;
@@ -329,8 +335,13 @@ main:has(.mint-page) {
 }
 
 .mint-ledger-wide {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: baseline;
+  column-gap: 0.3em;
+  min-width: 0;
   margin-left: auto;
-  text-align: right;
   white-space: nowrap;
 }
 

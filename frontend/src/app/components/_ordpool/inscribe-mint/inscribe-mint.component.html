@@ -72,7 +72,7 @@
         </div>
 
         <div *ngIf="delegatePreviewId as id" class="mint-section" data-testid="inscribe-delegate-preview">
-          <div class="mint-hint">Preview of <span class="mint-id" [title]="id">{{ id | shortenString:16 }}</span></div>
+          <div class="mint-hint">Preview of <span class="mint-nw" data-testid="inscribe-delegate-preview-id" [title]="id">{{ id | shortenString:16 }}</span></div>
           <!-- SECURITY LOCK: do not add allow-same-origin. See safe-url.pipe.ts. -->
           <iframe [src]="'/preview/' + id | safeResourceUrl"
                   sandbox="allow-scripts" scrolling="no" loading="lazy"
@@ -637,13 +637,13 @@
           <ng-container *ngIf="x.connectedWallet">
             <p class="mint-attention" role="alert" data-testid="funding-dropped-selection" *ngIf="droppedSelection() as dropped" [attr.data-reason]="dropped.reason">
               <ng-container [ngSwitch]="dropped.reason">
-                <ng-container *ngSwitchCase="'gone'">The coin you picked, <span class="mint-id" data-testid="funding-dropped-outpoint" [title]="dropped.txid + ':' + dropped.vout">{{ dropped.txid | shortenString:16 }}:{{ dropped.vout }}</span>, is no longer available.</ng-container>
-                <ng-container *ngSwitchCase="'below-requirement'">The coin you picked, <span class="mint-id" data-testid="funding-dropped-outpoint" [title]="dropped.txid + ':' + dropped.vout">{{ dropped.txid | shortenString:16 }}:{{ dropped.vout }}</span>, no longer covers this inscription at {{ cfeeRate.value }} sat/vB.</ng-container>
-                <ng-container *ngSwitchCase="'contents-changed'">The coin you picked, <span class="mint-id" data-testid="funding-dropped-outpoint" [title]="dropped.txid + ':' + dropped.vout">{{ dropped.txid | shortenString:16 }}:{{ dropped.vout }}</span>, now carries something that was not shown when you picked it.</ng-container>
-                <ng-container *ngSwitchDefault>The coin you picked, <span class="mint-id" data-testid="funding-dropped-outpoint" [title]="dropped.txid + ':' + dropped.vout">{{ dropped.txid | shortenString:16 }}:{{ dropped.vout }}</span>, can no longer be spent as picked.</ng-container>
+                <ng-container *ngSwitchCase="'gone'">The coin you picked, <span class="mint-nw" data-testid="funding-dropped-outpoint" [title]="dropped.txid + ':' + dropped.vout">{{ dropped.txid | shortenString:16 }}:{{ dropped.vout }}</span>, is no longer available.</ng-container>
+                <ng-container *ngSwitchCase="'below-requirement'">The coin you picked, <span class="mint-nw" data-testid="funding-dropped-outpoint" [title]="dropped.txid + ':' + dropped.vout">{{ dropped.txid | shortenString:16 }}:{{ dropped.vout }}</span>, no longer covers this inscription at {{ cfeeRate.value }} sat/vB.</ng-container>
+                <ng-container *ngSwitchCase="'contents-changed'">The coin you picked, <span class="mint-nw" data-testid="funding-dropped-outpoint" [title]="dropped.txid + ':' + dropped.vout">{{ dropped.txid | shortenString:16 }}:{{ dropped.vout }}</span>, now carries something that was not shown when you picked it.</ng-container>
+                <ng-container *ngSwitchDefault>The coin you picked, <span class="mint-nw" data-testid="funding-dropped-outpoint" [title]="dropped.txid + ':' + dropped.vout">{{ dropped.txid | shortenString:16 }}:{{ dropped.vout }}</span>, can no longer be spent as picked.</ng-container>
               </ng-container>
               <ng-container *ngIf="resolvedFundingCoin() as coin; else noFundingCoin">
-                The inscription now spends <span class="mint-id" data-testid="funding-resolved-outpoint" [title]="coin.txid + ':' + coin.vout">{{ coin.txid | shortenString:16 }}:{{ coin.vout }}</span> (<span class="mint-nw">{{ sat(coin.value) }}</span>).
+                The inscription now spends <span class="mint-nw" data-testid="funding-resolved-outpoint" [title]="coin.txid + ':' + coin.vout">{{ coin.txid | shortenString:16 }}:{{ coin.vout }}</span> (<span class="mint-nw">{{ sat(coin.value) }}</span>).
               </ng-container>
               <ng-template #noFundingCoin>No other coin funds the inscription right now.</ng-template>
               <button type="button" class="mint-link" (click)="openCoinList()">Choose another coin</button>
@@ -668,7 +668,7 @@
             </div>
 
             <p class="mint-attention" role="alert" *ngIf="fundingReconfirm() as notice" data-testid="inscribe-funding-reconfirm">
-              {{ notice.before }}<span class="mint-id" *ngIf="notice.outpoint as o" data-testid="funding-reconfirm-outpoint" [title]="o.txid + ':' + o.vout">{{ o.txid | shortenString:16 }}:{{ o.vout }}</span>{{ notice.after }} The coin list now shows the coin the next click spends.
+              {{ notice.before }}<span class="mint-nw" *ngIf="notice.outpoint as o" data-testid="funding-reconfirm-outpoint" [title]="o.txid + ':' + o.vout">{{ o.txid | shortenString:16 }}:{{ o.vout }}</span>{{ notice.after }} The coin list now shows the coin the next click spends.
             </p>
 
           </ng-container>

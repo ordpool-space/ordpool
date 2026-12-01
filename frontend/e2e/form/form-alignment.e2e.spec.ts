@@ -266,8 +266,7 @@ async function expectLedgerInColumn(page: Page): Promise<void> {
 /**
  * "Paid from" (HQ FORM-CONCEPT.md): one line where the column holds it, which
  * it does at 390 and up. Otherwise the value (outpoint plus "Change") moves to
- * a second line as one unit: label and value each stay one line, and the value
- * starts below the label.
+ * a second line, starting below the label. The label stays one line.
  */
 async function expectPaidFromLayout(page: Page, width: number): Promise<void> {
   const m = await page.locator('[data-testid="paid-from"]').evaluate((el) => {
@@ -276,10 +275,9 @@ async function expectPaidFromLayout(page: Page, width: number): Promise<void> {
     const value = el.querySelector('.mint-ledger-wide') as HTMLElement;
     const l = label.getBoundingClientRect();
     const v = value.getBoundingClientRect();
-    return { labelLines: lines(label), valueLines: lines(value), sameLine: Math.abs(v.top - l.top) < l.height / 2, below: v.top >= l.bottom - 1 };
+    return { labelLines: lines(label), sameLine: Math.abs(v.top - l.top) < l.height / 2, below: v.top >= l.bottom - 1 };
   });
   expect(m.labelLines, '"Paid from" label is one line').toBe(1);
-  expect(m.valueLines, 'outpoint and "Change" are one line').toBe(1);
   if (width >= 390) {
     expect(m.sameLine, 'Paid from is one line').toBe(true);
   } else {
@@ -438,14 +436,93 @@ async function expectLedgerTextEdge(page: Page, what: string): Promise<void> {
   await page.locator('.mint-ledger').first().evaluate((el: HTMLElement) => { el.style.paddingRight = ''; });
 }
 
-/** "Change" never breaks alone: it stands on the line of the outpoint it changes. */
+interface PaidFromValue {
+  fits: boolean; sameLine: boolean; below: boolean;
+  outpointRight: number; changeRight: number; rowRight: number;
+  outpointLines: number; outpointText: string; outpointSize: string; changeSize: string; labelSize: string;
+}
+
+/** The "Paid from" value as laid out: whether outpoint and "Change" fit side by side in the row, and where each sits. */
+async function paidFromValue(page: Page): Promise<PaidFromValue> {
+  return page.locator('[data-testid="paid-from"]').evaluate((row) => {
+    const outpoint = row.querySelector('[data-testid="paid-from-outpoint"]') as HTMLElement;
+    const change = row.querySelector('[data-testid="coin-list-toggle"]') as HTMLElement;
+    const value = row.querySelector('.mint-ledger-wide') as HTMLElement;
+    const label = row.firstElementChild as HTMLElement;
+    const o = outpoint.getBoundingClientRect();
+    const c = change.getBoundingClientRect();
+    const gap = parseFloat(getComputedStyle(value).columnGap) || 0;
+    const oMid = (o.top + o.bottom) / 2;
+    const cMid = (c.top + c.bottom) / 2;
+    return {
+      fits: o.width + gap + c.width <= row.getBoundingClientRect().width + 0.5,
+      sameLine: cMid > o.top && cMid < o.bottom && oMid > c.top && oMid < c.bottom,
+      below: c.top >= o.bottom - 1,
+      outpointRight: o.right, changeRight: c.right, rowRight: row.getBoundingClientRect().right,
+      outpointLines: new Set(Array.from(outpoint.getClientRects()).filter((r) => r.width > 0).map((r) => Math.round(r.top))).size,
+      outpointText: outpoint.textContent ?? '',
+      outpointSize: getComputedStyle(outpoint).fontSize, changeSize: getComputedStyle(change).fontSize, labelSize: getComputedStyle(label).fontSize,
+    };
+  });
+}
+
+/**
+ * "Change" never breaks alone (HQ FORM-CONCEPT.md, c91a8e4): it stands on the
+ * line of the outpoint it changes wherever the two fit side by side, and only
+ * where they do not, it moves under the outpoint, both flush with the right
+ * edge. The decision follows the fit, not the viewport, so the row is also
+ * narrowed by hand to just the outpoint: the wrapped layout is measured at
+ * every width. The outpoint keeps its full 8…8 form on one line, and the
+ * outpoint and "Change" keep the size of the row's label.
+ */
 async function expectChangeBesideOutpoint(page: Page): Promise<void> {
-  const [outpoint, change] = await Promise.all(['paid-from-outpoint', 'coin-list-toggle'].map((id) => page.getByTestId(id).evaluate((el) => {
-    const r = el.getBoundingClientRect();
-    return { top: r.top, bottom: r.bottom, middle: (r.top + r.bottom) / 2 };
-  })));
-  // One line: each one's vertical middle lies inside the other's box.
-  expect(change.middle > outpoint.top && change.middle < outpoint.bottom && outpoint.middle > change.top && outpoint.middle < change.bottom, `"Change" on the line of the outpoint (${JSON.stringify({ outpoint, change })})`).toBe(true);
+  const check = (v: PaidFromValue, what: string): void => {
+    expect(v.outpointLines, `${what}: the outpoint is one line`).toBe(1);
+    expect(v.outpointText, `${what}: the outpoint keeps its 8…8 form`).toMatch(/^[0-9a-f]{8}\u2026[0-9a-f]{8}:\d+$/);
+    expect(v.outpointSize, `${what}: the outpoint has the row's size`).toBe(v.labelSize);
+    expect(v.changeSize, `${what}: "Change" has the row's size`).toBe(v.labelSize);
+    expect(Math.abs(v.changeRight - v.rowRight), `${what}: "Change" ends on the right edge`).toBeLessThanOrEqual(TOLERANCE);
+    if (v.fits) {
+      expect(v.sameLine, `${what}: "Change" on the line of the outpoint (${JSON.stringify(v)})`).toBe(true);
+    } else {
+      expect(v.below, `${what}: "Change" under the outpoint (${JSON.stringify(v)})`).toBe(true);
+      expect(Math.abs(v.outpointRight - v.rowRight), `${what}: the outpoint ends on the right edge`).toBeLessThanOrEqual(TOLERANCE);
+    }
+  };
+  check(await paidFromValue(page), 'as laid out');
+  const row = page.locator('[data-testid="paid-from"]');
+  await row.evaluate((el: HTMLElement) => {
+    const o = (el.querySelector('[data-testid="paid-from-outpoint"]') as HTMLElement).getBoundingClientRect();
+    const label = (el.firstElementChild as HTMLElement).getBoundingClientRect();
+    el.style.width = `${Math.ceil(Math.max(o.width, label.width)) + 1}px`;
+    el.style.justifySelf = 'end';
+  });
+  const narrowed = await paidFromValue(page);
+  expect(narrowed.fits, 'the narrowed row cannot hold outpoint and "Change" side by side').toBe(false);
+  check(narrowed, 'row narrowed to the outpoint');
+  await row.evaluate((el: HTMLElement) => { el.style.width = ''; el.style.justifySelf = ''; });
+}
+
+/**
+ * HQ FORM-CONCEPT.md, "Identifiers": an identifier inside a sentence keeps the
+ * sentence's face (a face change mid-sentence breaks the line), with the full
+ * value in its `title`; the "Paid from" outpoint, an identifier in a row of
+ * its own, is monospace.
+ */
+async function expectSentenceIdentifier(page: Page, testId: string): Promise<void> {
+  const f = await page.getByTestId(testId).first().evaluate((id) => {
+    const sentence = id.parentElement as HTMLElement;
+    return { id: getComputedStyle(id).fontFamily, sentence: getComputedStyle(sentence).fontFamily, idSize: getComputedStyle(id).fontSize, sentenceSize: getComputedStyle(sentence).fontSize, title: id.getAttribute('title') ?? '', text: id.textContent ?? '' };
+  });
+  expect(f.id, `${testId} is in the sentence's face`).toBe(f.sentence);
+  expect(f.id, `${testId} is not monospace`).not.toMatch(/monospace/);
+  expect(f.idSize, `${testId} has the sentence's size`).toBe(f.sentenceSize);
+  expect(f.title.length, `${testId} carries the full value in its title`).toBeGreaterThan(f.text.length);
+}
+
+async function expectRowIdentifierMonospace(page: Page): Promise<void> {
+  const face = await page.getByTestId('paid-from-outpoint').evaluate((el) => getComputedStyle(el).fontFamily);
+  expect(face, 'the "Paid from" outpoint is monospace').toMatch(/monospace/);
 }
 
 /**
@@ -618,6 +695,24 @@ for (const width of WIDTHS) {
         await form.prepare(page);
         await expect(page.getByTestId('funding-asset-notice')).toBeVisible();
         await expectIdentifierFace(page, '[data-testid="funding-notice-assets"]');
+        await expectNoSideScroll(page);
+      });
+
+      test(`${form.name}: an identifier inside a sentence keeps the sentence's face`, async ({ page }) => {
+        await visit(page, form.path, { wallet: true, coins: 'clean' });
+        await form.prepare(page);
+        await openDetails(page, form.cost);
+        await expectRowIdentifierMonospace(page);
+        if (form.name === 'inscribe, delegate') { await expectSentenceIdentifier(page, 'inscribe-delegate-preview-id'); }
+        // Pick the one coin, then raise the rate until it no longer covers: the
+        // dropped-pick sentence names the coin.
+        await page.getByTestId('coin-list-toggle').first().click();
+        await page.getByTestId('utxo-row').first().click();
+        const fee = page.locator('[data-testid="cat21-fee-rate"], [data-testid="inscribe-fee-rate"]').first();
+        await fee.fill('999');
+        await fee.blur();
+        await expect(page.getByTestId('funding-dropped-outpoint')).toBeVisible();
+        await expectSentenceIdentifier(page, 'funding-dropped-outpoint');
         await expectNoSideScroll(page);
       });
 
