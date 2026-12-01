@@ -514,7 +514,7 @@
             &ngsp;<span class="mint-muted mint-nw" data-testid="cost-size">{{ grouped(cost.vsize) }}&nbsp;vB</span>
           </div>
           <details class="mint-details" data-testid="inscribe-cost-details">
-            <summary>{{ costLine.details }}</summary>
+            <summary [attr.aria-label]="costLine.payDetailsAria">{{ costLine.details }}</summary>
 <div class="mint-details-body">
             <!-- One grid for every row: label, sats, fiat, vB, the numbers right-aligned.
                  The reveal's parts sit indented under the reveal they make up. -->

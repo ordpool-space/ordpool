@@ -56,7 +56,7 @@
               &ngsp;<span class="mint-muted mint-nw" data-testid="cost-size">{{ grouped(sim.vsize) }}&nbsp;vB</span>
             </div>
             <details class="mint-details" data-testid="mint-cost-details">
-              <summary>{{ costLine.details }}</summary>
+              <summary [attr.aria-label]="costLine.payDetailsAria">{{ costLine.details }}</summary>
 <div class="mint-details-body">
               <!-- One grid for every row: label, sats, fiat, vB, the numbers right-aligned. -->
               <div class="mint-ledger" [class.mint-ledger-no-fiat]="!x.fiat">

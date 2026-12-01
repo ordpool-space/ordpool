@@ -446,14 +446,15 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
     });
   });
 
-  // SEAM (load-bearing): the cost line's lead and its Details toggle are the
-  // SDK's COST_LINE_LABELS, the same words cat21.space, cubes and cat21-wallet show.
+  // SEAM (load-bearing): the cost line's lead, its Details toggle and the toggle's
+  // accessible name are the SDK's COST_LINE_LABELS, the same words cat21.space, cubes and cat21-wallet show.
   describe('cost line labels', () => {
-    it('leads the cost line with COST_LINE_LABELS.pay and names the toggle COST_LINE_LABELS.details', async () => {
+    it('leads the cost line with COST_LINE_LABELS.pay and names the toggle COST_LINE_LABELS.details, its accessible name COST_LINE_LABELS.payDetailsAria', async () => {
       await boot(separateAddressWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
       expect(textOf(q('[data-testid="cost-price"] .mint-nw'))?.startsWith(`${COST_LINE_LABELS.pay} `)).toBe(true);
       expect(textOf(q('[data-testid="mint-cost-details"] > summary'))).toBe(COST_LINE_LABELS.details);
-      expect([COST_LINE_LABELS.pay, COST_LINE_LABELS.details]).toEqual(['You pay', 'Details']);
+      expect(q('[data-testid="mint-cost-details"] > summary')?.getAttribute('aria-label')).toBe(COST_LINE_LABELS.payDetailsAria);
+      expect([COST_LINE_LABELS.pay, COST_LINE_LABELS.details, COST_LINE_LABELS.payDetailsAria]).toEqual(['You pay', 'Details', 'Cost details']);
     });
   });
 

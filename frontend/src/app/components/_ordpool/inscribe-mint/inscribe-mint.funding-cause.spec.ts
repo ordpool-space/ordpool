@@ -373,15 +373,16 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
   // wallet signs spends the coin, returns change to the payment address and
   // funds the reveal; whatever is neither change nor the inscription's postage
   // is the network fee of the two transactions together.
-  // SEAM (load-bearing): the cost line's lead and its Details toggle are the
-  // SDK's COST_LINE_LABELS, the same words cat21.space, cubes and cat21-wallet show.
+  // SEAM (load-bearing): the cost line's lead, its Details toggle and the toggle's
+  // accessible name are the SDK's COST_LINE_LABELS, the same words cat21.space, cubes and cat21-wallet show.
   describe('cost line labels', () => {
-    it('leads the cost line with COST_LINE_LABELS.pay and names the toggle COST_LINE_LABELS.details', async () => {
+    it('leads the cost line with COST_LINE_LABELS.pay and names the toggle COST_LINE_LABELS.details, its accessible name COST_LINE_LABELS.payDetailsAria', async () => {
       await boot(separateAddressLeatherWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
       await settle(() => fixture.detectChanges(), () => !component.repricing());
       expect(textOf(q('[data-testid="cost-price"] .mint-nw'))?.startsWith(`${COST_LINE_LABELS.pay} `)).toBe(true);
       expect(textOf(q('[data-testid="inscribe-cost-details"] > summary'))).toBe(COST_LINE_LABELS.details);
-      expect([COST_LINE_LABELS.pay, COST_LINE_LABELS.details]).toEqual(['You pay', 'Details']);
+      expect(q('[data-testid="inscribe-cost-details"] > summary')?.getAttribute('aria-label')).toBe(COST_LINE_LABELS.payDetailsAria);
+      expect([COST_LINE_LABELS.pay, COST_LINE_LABELS.details, COST_LINE_LABELS.payDetailsAria]).toEqual(['You pay', 'Details', 'Cost details']);
     });
   });
 
