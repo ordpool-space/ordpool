@@ -373,8 +373,8 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
   // wallet signs spends the coin, returns change to the payment address and
   // funds the reveal; whatever is neither change nor the inscription's postage
   // is the network fee of the two transactions together.
-  // SEAM (load-bearing): the cost line's lead, its Details toggle and the toggle's
-  // accessible name are the SDK's COST_LINE_LABELS, the same words cat21.space, cubes and cat21-wallet show.
+  // SEAM (load-bearing): the cost line's lead, its Details toggle, the toggle's
+  // accessible name, the Paid from link and the coin list heading are the SDK's COST_LINE_LABELS, the same words cat21.space, cubes and cat21-wallet show.
   describe('cost line labels', () => {
     it('leads the cost line with COST_LINE_LABELS.pay and names the toggle COST_LINE_LABELS.details, its accessible name COST_LINE_LABELS.payDetailsAria', async () => {
       await boot(separateAddressLeatherWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
@@ -383,6 +383,28 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       expect(textOf(q('[data-testid="inscribe-cost-details"] > summary'))).toBe(COST_LINE_LABELS.details);
       expect(q('[data-testid="inscribe-cost-details"] > summary')?.getAttribute('aria-label')).toBe(COST_LINE_LABELS.payDetailsAria);
       expect([COST_LINE_LABELS.pay, COST_LINE_LABELS.details, COST_LINE_LABELS.payDetailsAria]).toEqual(['You pay', 'Details', 'Cost details']);
+    });
+
+    it('names the Paid from link COST_LINE_LABELS.changeCoin and the coin list it opens COST_LINE_LABELS.payFromHeading', async () => {
+      await boot(separateAddressLeatherWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      await settle(() => fixture.detectChanges(), () => !component.repricing());
+      q('[data-testid="inscribe-cost-details"] summary')?.dispatchEvent(new Event('click'));
+      fixture.detectChanges();
+      // boot() leaves the coin list open, so the link first closes it and then reopens it.
+      const link = (): HTMLButtonElement | null => q('[data-testid="coin-list-toggle"]') as HTMLButtonElement | null;
+      const heading = (): HTMLElement | null => q('[data-testid="coin-list-title"]');
+      expect(textOf(heading())).toBe(COST_LINE_LABELS.payFromHeading);
+      expect(textOf(link())).toBe(COST_LINE_LABELS.changeCoin);
+      link()?.click();
+      fixture.detectChanges();
+      expect(heading()).toBeNull();
+      expect(textOf(link())).toBe(COST_LINE_LABELS.changeCoin);
+      link()?.click();
+      await settle(() => fixture.detectChanges(), () => heading() !== null);
+      expect(textOf(heading())).toBe(COST_LINE_LABELS.payFromHeading);
+      // The link keeps its label while the list is open.
+      expect(textOf(link())).toBe(COST_LINE_LABELS.changeCoin);
+      expect([COST_LINE_LABELS.changeCoin, COST_LINE_LABELS.payFromHeading]).toEqual(['Change', 'Pay from']);
     });
   });
 
