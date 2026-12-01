@@ -87,7 +87,7 @@ jobs:
       # build-frontend.yml and the cat21-indexer build pipelines. Server-
       # side ordpool-backend-deploy.sh fetches origin/stage_prod.
       run: |
-        npx angular-cli-ghpages \
+        npx angular-cli-ghpages@3.1.2 \
           --repo=https://github.com/ordpool-space/ordpool-backend-build.git \
           --branch=stage_prod \
           --dir=deploy \

@@ -90,7 +90,7 @@ jobs:
       # stage_prod; the stage_test branch is for a Pages preview/test
       # domain that shares the same api.ordpool.space backend.
       run: |
-        npx angular-cli-ghpages \
+        npx angular-cli-ghpages@3.1.2 \
           --repo=https://github.com/ordpool-space/ordpool-frontend-build.git \
           --branch=${{ github.ref_name }} \
           --dir=dist/mempool/browser \
