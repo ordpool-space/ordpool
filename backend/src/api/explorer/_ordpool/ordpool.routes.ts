@@ -20,6 +20,15 @@ import { Aggregation, ChartType, Interval } from './ordpool-statistics-interface
 import ordpoolStatisticsApi from './ordpool-statistics.api';
 import { getOtsCalendarHosts, getOtsCalendars } from './ots-calendars-config';
 
+/**
+ * Answers 500 without telling the client why: the cause (often a database
+ * error naming tables or columns) goes to the log only.
+ */
+function sendInternalError(res: Response, handler: string, e: unknown): void {
+  logger.err(`${handler} failed: ${e instanceof Error ? e.message : String(e)}`, 'Ordpool');
+  res.status(500).send('Internal server error.');
+}
+
 /** If the indexer hasn't recorded a per-block success in this many minutes,
  *  /api/v1/health/indexer-progress returns 503 and the heartbeat script
  *  (deploy-happyserver/scripts/healthcheck-ping.sh) skips its OK ping,
@@ -66,7 +75,7 @@ class GeneralOrdpoolRoutes {
       res.setHeader('Cache-Control', 'public, max-age=60');
       res.json(stats);
     } catch (e) {
-      res.status(500).send(e instanceof Error ? e.message : String(e));
+      sendInternalError(res, '$getOtsCalendars', e);
     }
   }
 
@@ -80,7 +89,7 @@ class GeneralOrdpoolRoutes {
       res.setHeader('Cache-Control', 'public, max-age=30');
       res.json(rows);
     } catch (e) {
-      res.status(500).send(e instanceof Error ? e.message : String(e));
+      sendInternalError(res, '$getOtsRecent', e);
     }
   }
 
@@ -228,7 +237,7 @@ class GeneralOrdpoolRoutes {
       res.setHeader('Cache-Control', 'public, max-age=300');
       res.json(rows);
     } catch (e) {
-      res.status(500).send(e instanceof Error ? e.message : String(e));
+      sendInternalError(res, '$getOtsBlock', e);
     }
   }
 
@@ -268,7 +277,7 @@ class GeneralOrdpoolRoutes {
       }
       res.json({ found: true, row });
     } catch (e) {
-      res.status(500).send(e instanceof Error ? e.message : String(e));
+      sendInternalError(res, '$getOtsTx', e);
     }
   }
 
@@ -323,7 +332,7 @@ class GeneralOrdpoolRoutes {
         blocksPerMinute: OrdpoolMissingStats.getBlocksPerMinute(),
       });
     } catch (e) {
-      res.status(500).send(e instanceof Error ? e.message : String(e));
+      sendInternalError(res, '$getIndexerProgress', e);
     }
   }
 
@@ -343,9 +352,13 @@ class GeneralOrdpoolRoutes {
   // https://ordpool.space/api/v1/ordpool/statistics/mints/3d/day
   // https://ordpool.space/api/v1/ordpool/statistics/mints/1y/day
   async $getOrdpoolStatistics(req: Request, res: Response): Promise<void> {
+    if (!ordpoolStatisticsApi.isChartType(req.params.type)) {
+      res.status(400).send('Unknown chart type.');
+      return;
+    }
     try {
 
-      const type = req.params.type as ChartType;
+      const type: ChartType = req.params.type;
       const interval = req.params.interval as Interval;
       const aggregation = req.params.aggregation as Aggregation;
 
@@ -356,7 +369,7 @@ class GeneralOrdpoolRoutes {
       res.setHeader('Expires', new Date(Date.now() + 1000 * 60).toUTCString());
       res.json(statistics);
     } catch (e) {
-      res.status(500).send(e instanceof Error ? e.message : e);
+      sendInternalError(res, '$getOrdpoolStatistics', e);
     }
   }
 
@@ -390,7 +403,7 @@ class GeneralOrdpoolRoutes {
         lastError: row.lastError,
       });
     } catch (e) {
-      res.status(500).send(e instanceof Error ? e.message : String(e));
+      sendInternalError(res, '$getAlkaneMetadata', e);
     }
   }
 

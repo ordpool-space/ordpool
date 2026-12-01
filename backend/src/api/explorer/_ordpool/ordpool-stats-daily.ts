@@ -45,7 +45,9 @@ const DOUBLE_COLS = new Set<string>([
  * table shape, the backfill query and the rollup read query are all generated
  * from this, so they cannot drift.
  */
-export const CHART_METRICS: Record<string, ChartMetric[]> = {
+// Built on a null prototype: the chart type comes from the URL, and on a plain
+// object `constructor` or `__proto__` would resolve to Object's members.
+export const CHART_METRICS: Record<string, ChartMetric[]> = Object.assign(Object.create(null) as Record<string, ChartMetric[]>, {
   'mints': [
     { alias: 'cat21Mints', col: 'amounts_cat21_mint', agg: 'SUM' },
     { alias: 'inscriptionMints', col: 'amounts_inscription_mint', agg: 'SUM' },
@@ -123,12 +125,18 @@ export const CHART_METRICS: Record<string, ChartMetric[]> = {
     { alias: 'topMintCount', col: 'runes_top_mint_count', agg: 'MAX' },
     { alias: 'topMintCountNonUncommon', col: 'runes_top_mint_count_non_uncommon', agg: 'MAX' },
   ],
-};
+});
 
 /** True for chart types served by the daily rollup (everything except the
  *  satellite-table charts, which have their own tables + read paths). */
 export function isRollupChart(type: ChartType): boolean {
   return Object.prototype.hasOwnProperty.call(CHART_METRICS, type);
+}
+
+/** True for every chart type the statistics route serves: the rollup charts
+ *  and the satellite-table charts. Anything else from the URL is refused. */
+export function isChartType(type: string): type is ChartType {
+  return isRollupChart(type as ChartType) || SATELLITE_ROLLUPS.some((c) => c.chartType === type);
 }
 
 /** The base MIN/MAX height + time columns every chart response carries. */

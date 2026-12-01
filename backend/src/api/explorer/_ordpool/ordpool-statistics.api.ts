@@ -4,11 +4,16 @@ import config from '../../../config';
 import DB from '../../../database';
 import logger from '../../../logger';
 import { getSqlInterval } from './get-sql-interval';
-import ordpoolStatsDaily, { getLiveSelectClause, getRollupSelectClause, getSatelliteRollupRead, rollupGroupBy, SATELLITE_ROLLUPS } from './ordpool-stats-daily';
+import ordpoolStatsDaily, { getLiveSelectClause, getRollupSelectClause, getSatelliteRollupRead, isChartType, rollupGroupBy, SATELLITE_ROLLUPS } from './ordpool-stats-daily';
 import { Aggregation, ChartType, Interval, OrdpoolStatisticResponse } from './ordpool-statistics-interface';
 
 
 class OrdpoolStatisticsApi {
+
+  /** True for every chart type getOrdpoolStatistics serves; the route refuses anything else from the URL. */
+  public isChartType(type: string): type is ChartType {
+    return isChartType(type);
+  }
 
   public async getOrdpoolStatistics(
     type: ChartType,

@@ -1,0 +1,113 @@
+import { Request, Response } from 'express';
+import logger from '../../../logger';
+import generalOrdpoolRoutes from './ordpool.routes';
+import ordpoolStatisticsApi from './ordpool-statistics.api';
+import { CHART_METRICS, isChartType, SATELLITE_ROLLUPS } from './ordpool-stats-daily';
+
+// What a failing database might put into an error: table and column names.
+const DETAIL = "ER_BAD_FIELD_ERROR: Unknown column 'secret_col' in 'ordpool_stats'";
+
+// Every collaborator a handler reaches rejects with DETAIL, whatever it calls.
+function rejectingModule(): Record<string, jest.Mock> {
+  return new Proxy({}, { get: () => jest.fn().mockRejectedValue(new Error(DETAIL)) }) as Record<string, jest.Mock>;
+}
+
+jest.mock('../../../logger', () => ({ __esModule: true, default: { err: jest.fn(), warn: jest.fn(), info: jest.fn(), debug: jest.fn() } }));
+jest.mock('../../../database', () => ({ __esModule: true, default: { query: jest.fn() } }));
+jest.mock('../../blocks', () => ({ __esModule: true, default: { getCurrentBlockHeight: jest.fn() } }));
+jest.mock('../../ordpool-missing-stats', () => ({ __esModule: true, default: { getLastSuccessAt: jest.fn(), getBlocksPerMinute: jest.fn() } }));
+jest.mock('../../ordpool-alkanes-metadata', () => ({ __esModule: true, default: { $getAlkaneMetadata: jest.fn() } }));
+jest.mock('../../bitcoin/bitcoin-api-factory', () => ({ __esModule: true, default: {} }));
+jest.mock('../../../repositories/OrdpoolBlocksRepository', () => ({ __esModule: true, default: rejectingModule() }));
+jest.mock('../../../repositories/OrdpoolSkippedBlocksRepository', () => ({ __esModule: true, default: rejectingModule() }));
+jest.mock('../../../repositories/OrdpoolOtsRepository', () => ({ __esModule: true, default: rejectingModule() }));
+jest.mock('./ordpool-inscriptions.api', () => ({ __esModule: true, default: {} }));
+jest.mock('./ordpool-stamps.api', () => ({ __esModule: true, default: {} }));
+jest.mock('./ordpool-atomicals.api', () => ({ __esModule: true, default: {} }));
+// The route asks the statistics API which chart types exist; the answer is the
+// real one (isChartType over CHART_METRICS and SATELLITE_ROLLUPS).
+jest.mock('./ordpool-statistics.api', () => ({
+  __esModule: true,
+  default: {
+    getOrdpoolStatistics: jest.fn(),
+    isChartType: (type: string) => jest.requireActual('./ordpool-stats-daily').isChartType(type),
+  },
+}));
+jest.mock('../../../config', () => ({
+  __esModule: true,
+  default: { MEMPOOL: { NETWORK: 'mainnet', API_URL_PREFIX: '/api/v1/' }, HIDDEN: { INSCRIPTIONS: [] } },
+}));
+
+function makeRes() {
+  const res: Partial<Response> = {};
+  res.setHeader = jest.fn();
+  res.header = jest.fn().mockImplementation(() => res);
+  res.status = jest.fn().mockImplementation(() => res);
+  res.json = jest.fn().mockImplementation(() => res);
+  res.send = jest.fn().mockImplementation(() => res);
+  return res as Response & { status: jest.Mock; send: jest.Mock; json: jest.Mock };
+}
+
+const TXID = '6fb976ab49dcec017f1e201e84395983204ae1a7c2abf7ced0a85d692e442799';
+const routes = generalOrdpoolRoutes as unknown as Record<string, (req: Request, res: Response) => Promise<void>>;
+
+describe('a failing handler answers 500 without the cause, which goes to the log', () => {
+  beforeEach(() => {
+    (logger.err as jest.Mock).mockClear();
+    (ordpoolStatisticsApi.getOrdpoolStatistics as jest.Mock).mockRejectedValue(new Error(DETAIL));
+    const alkanes = jest.requireMock('../../ordpool-alkanes-metadata').default;
+    (alkanes.$getAlkaneMetadata as jest.Mock).mockRejectedValue(new Error(DETAIL));
+  });
+
+  it.each([
+    ['$getOtsCalendars', {}, {}],
+    ['$getOtsRecent', {}, { limit: '10' }],
+    ['$getOtsBlock', { height: '840000' }, {}],
+    ['$getOtsTx', { txid: TXID }, {}],
+    ['$getIndexerProgress', {}, {}],
+    ['$getOrdpoolStatistics', { type: 'mints', interval: '24h', aggregation: 'block' }, {}],
+    ['$getAlkaneMetadata', { block: '2', tx: '0' }, {}],
+  ])('%s', async (handler, params, query) => {
+    const res = makeRes();
+    await routes[handler]({ params, query } as unknown as Request, res);
+
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(res.send).toHaveBeenCalledWith('Internal server error.');
+    expect(JSON.stringify([res.send.mock.calls, res.json.mock.calls])).not.toContain('secret_col');
+    expect(logger.err).toHaveBeenCalledWith(`${handler} failed: ${DETAIL}`, 'Ordpool');
+  });
+});
+
+describe('the statistics route and the chart type from the URL', () => {
+  beforeEach(() => (ordpoolStatisticsApi.getOrdpoolStatistics as jest.Mock).mockReset().mockResolvedValue([]));
+
+  it.each(['constructor', '__proto__', 'toString', 'hasOwnProperty', 'no-such-chart', ''])(
+    'answers 400 for %j and queries nothing',
+    async (type) => {
+      const res = makeRes();
+      await routes.$getOrdpoolStatistics({ params: { type, interval: '24h', aggregation: 'block' } } as unknown as Request, res);
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.send).toHaveBeenCalledWith('Unknown chart type.');
+      expect(ordpoolStatisticsApi.getOrdpoolStatistics).not.toHaveBeenCalled();
+    },
+  );
+
+  it('serves every rollup and satellite chart type', async () => {
+    const types = [...Object.keys(CHART_METRICS), ...SATELLITE_ROLLUPS.map((c) => c.chartType)];
+    expect(types).toEqual(expect.arrayContaining(['mints', 'fees', 'rune-activity', 'atomical-ops', 'counterparty-messages', 'ots']));
+    for (const type of types) {
+      const res = makeRes();
+      await routes.$getOrdpoolStatistics({ params: { type, interval: '24h', aggregation: 'block' } } as unknown as Request, res);
+      expect({ type, status: res.status.mock.calls }).toEqual({ type, status: [] });
+      expect(res.json).toHaveBeenCalledWith([]);
+    }
+  });
+});
+
+describe('CHART_METRICS', () => {
+  it('has no prototype, so a key from the URL cannot reach Object members', () => {
+    expect(Object.getPrototypeOf(CHART_METRICS)).toBeNull();
+    expect(CHART_METRICS['constructor']).toBeUndefined();
+    expect(isChartType('constructor')).toBe(false);
+  });
+});
