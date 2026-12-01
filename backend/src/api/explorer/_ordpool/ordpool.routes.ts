@@ -52,7 +52,12 @@ class GeneralOrdpoolRoutes {
       .get(config.MEMPOOL.API_URL_PREFIX + 'ordpool/ots/block/:height', this.$getOtsBlock)
       .get(config.MEMPOOL.API_URL_PREFIX + 'ordpool/ots/upgrade/:calendar/:hash', this.$proxyOtsUpgrade)
       // Route-local express.raw so we receive the digest as a Buffer (not
-      // body-parser-mangled text). 256-byte cap; real OTS digests are 32 bytes.
+      // body-parser-mangled text). Its 256-byte cap (real OTS digests are 32
+      // bytes) holds for application/octet-stream, which the frontend sends.
+      // A JSON, urlencoded, text/plain or application/base64 body is parsed
+      // first by the global parsers in index.ts (10 MB each); express.raw then
+      // leaves it alone and $proxyOtsDigest refuses it with 400, because the
+      // body is not a Buffer.
       .post(
         config.MEMPOOL.API_URL_PREFIX + 'ordpool/ots/digest/:calendar',
         express.raw({ type: '*/*', limit: 256 }),
