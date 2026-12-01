@@ -2,9 +2,14 @@ name: E2E (regtest inscribe dirty-coin matrix)
 
 # Dirty-coin protection matrix for the /inscribe flow, on its OWN lane
 # (its own fresh bitcoind + chain per run), on Bitcoin regtest:
-#   bitcoind + electrs + mariadb (from ordpool-sdk's consumer-environment)
-#   + ordpool-backend (this repo) + ordpool/frontend serving locally
-#   + Xverse extension headed in xvfb
+#   bitcoind + electrs + mariadb + cat21-ord + ord-stock (ordpool-sdk's
+#     consumer-environment)
+#   + ordpool-sdk's fees-electrs-stub, which answers the frontend's /api/v1
+#     fees, prices and WebSocket snapshot and passes the Esplora /api/* paths
+#     through to electrs
+#   + the ordpool frontend built as a static bundle and served locally
+#   + the wallet extensions headed in xvfb (Xverse for the matrix, Leather
+#     for the separate-address notice and rune cells)
 #   + Playwright drives /inscribe once per asset class (rare sat, rune,
 #     cat, inscription), each cell seeding a clean covering coin + one
 #     dirty coin and asserting the dirty coin SURVIVES the inscribe.
@@ -24,7 +29,6 @@ on:
     - cron: '43 3 * * *'   # nightly at 03:43 UTC (offset from the mint lane's 03:17)
   push:
     paths:
-      - 'e2e/docker-compose.ordpool-backend.yml'
       - '.github/workflows/e2e-regtest-inscribe-dirty-matrix.yml'
       # An SDK pin bump changes both the app bundle this page-driven spec
       # boots AND the funding-safety guard + inscribe targets it measures, so

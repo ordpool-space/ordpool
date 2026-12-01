@@ -1,23 +1,20 @@
 name: E2E (regtest mint)
 
 # Full-stack mint round-trip on Bitcoin regtest:
-#   bitcoind + electrs + mariadb (from ordpool-sdk's consumer-environment)
-#   + ordpool-backend (this repo) + ordpool/frontend serving locally
-#   + Xverse extension headed in xvfb
+#   bitcoind + electrs + mariadb + cat21-ord + ord-stock (ordpool-sdk's
+#     consumer-environment)
+#   + ordpool-sdk's fees-electrs-stub, which answers the frontend's /api/v1
+#     fees, prices and WebSocket snapshot and passes the Esplora /api/* paths
+#     through to electrs
+#   + the ordpool frontend built as a static bundle and served locally
+#   + the wallet extensions (Xverse, Unisat, Wizz, Leather, OKX, Alby) headed
+#     in xvfb, plus the watch-only xpub path
 #   + Playwright drives /cat21-mint AND /inscribe end-to-end through to a
 #     real mint / a real single-file inscription (commit + reveal),
-#     reusing the one stack for both specs
+#     reusing the one stack for every spec
 #
-# Iteration ladder (matches PLAN-cat21-mint-port.md):
-#   1. bring the backend stack up, confirm /api/v1/fees/recommended +
-#      /api/v1/blocks/tip/height answer                              [done]
-#   2. add frontend serve + Playwright smoke (page loads, wallet picker
-#      visible)                                                      [done]
-#   3. add Xverse extension + full mint click-through + 1-block mine +
-#      pending feed transition assertion                             [done]
-#
-# Subsequent iterations extend the same workflow file rather than
-# creating new ones — keeps the CI surface stable.
+# New page-driven specs for these two routes go into this workflow as further
+# steps, which keeps the CI surface stable.
 
 on:
   workflow_dispatch:
@@ -25,7 +22,6 @@ on:
     - cron: '17 3 * * *'   # nightly at 03:17 UTC
   push:
     paths:
-      - 'e2e/docker-compose.ordpool-backend.yml'
       - '.github/workflows/e2e-regtest-mint.yml'
       # An SDK pin bump changes the app bundle these page-driven specs
       # boot — exactly the breakage vector that produced the NG0201
