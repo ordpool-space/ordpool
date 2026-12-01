@@ -1,3 +1,7 @@
+<!-- An asset line: the words in the text face, the identifier (where the line
+     has one) in the monospace face at the surrounding size; every other line
+     is its text. -->
+<ng-template #assetLineText let-line><ng-container *ngIf="line.parts?.id; else wholeLineText"><span data-testid="asset-line-label">{{ line.parts.label }}</span>&ngsp;<span class="mint-line-id" data-testid="asset-line-id">{{ line.parts.short }}</span></ng-container><ng-template #wholeLineText>{{ line.text }}</ng-template></ng-template>
 <!-- Layout follows HQ FORM-CONCEPT.md: one column, title and one sentence, fee
      rate, cost line with Details, at most one notice box directly above the
      button, the button naming the amount. The funding states come from the
@@ -106,7 +110,7 @@
               <span class="mint-coin-line mint-muted" data-testid="utxo-row-outpoint" [title]="card.outpointTitle">{{ card.outpointLine }}</span>
               <!-- What the coin carries: the only signal, no chip beside it. -->
               <span class="mint-coin-line" *ngIf="card.contentLines.length" [ngClass]="row.bucket === 'assets' ? 'mint-attention' : 'mint-muted'" [attr.data-testid]="row.bucket === 'assets' ? 'utxo-row-assets' : 'utxo-row-content'">
-                <ng-container *ngFor="let line of card.contentLines; let last = last"><a *ngIf="line.href; else plainLine" [href]="line.href" target="_blank" rel="noopener" [title]="line.title ?? ''" [attr.data-testid]="coinLineTestId(line)">{{ line.text }}</a><ng-template #plainLine><span [title]="line.title ?? ''">{{ line.text }}</span></ng-template><br *ngIf="!last"></ng-container>
+                <ng-container *ngFor="let line of card.contentLines; let last = last"><a *ngIf="line.href; else plainLine" [href]="line.href" target="_blank" rel="noopener" [title]="line.title ?? ''" [attr.data-testid]="coinLineTestId(line)"><ng-container *ngTemplateOutlet="assetLineText; context: { $implicit: line }"></ng-container></a><ng-template #plainLine><span [title]="line.title ?? ''"><ng-container *ngTemplateOutlet="assetLineText; context: { $implicit: line }"></ng-container></span></ng-template><br *ngIf="!last"></ng-container>
               </span>
               <span class="mint-coin-line mint-muted" *ngIf="card.disabledReason" data-testid="utxo-cant-fund">{{ card.disabledReason }}</span>
               <span class="mint-coin-line mint-muted" *ngFor="let note of card.statusNotes" data-testid="utxo-status-note">{{ note }}</span>
@@ -129,7 +133,7 @@
                  stays enabled and the box names the assets before the click. -->
             <div class="mint-notice" role="alert" *ngIf="fundingCta().kind === 'notice' && !droppedSelection() && noticeView(x.connectedWallet) as v" data-testid="funding-asset-notice">
               <strong class="mint-notice-title" data-testid="funding-notice-heading">{{ v.heading }}</strong>&ngsp;
-              <ul class="mint-notice-assets" *ngIf="v.assetLines.length" data-testid="funding-notice-assets"><li *ngFor="let line of v.assetLines"><a *ngIf="line.href; else noticePlainLine" [href]="line.href" target="_blank" rel="noopener" [title]="line.title ?? ''">{{ line.text }}</a><ng-template #noticePlainLine><span [title]="line.title ?? ''">{{ line.text }}</span></ng-template>&ngsp;</li></ul>&ngsp;
+              <ul class="mint-notice-assets" *ngIf="v.assetLines.length" data-testid="funding-notice-assets"><li *ngFor="let line of v.assetLines"><a *ngIf="line.href; else noticePlainLine" [href]="line.href" target="_blank" rel="noopener" [title]="line.title ?? ''"><ng-container *ngTemplateOutlet="assetLineText; context: { $implicit: line }"></ng-container></a><ng-template #noticePlainLine><span [title]="line.title ?? ''"><ng-container *ngTemplateOutlet="assetLineText; context: { $implicit: line }"></ng-container></span></ng-template>&ngsp;</li></ul>&ngsp;
               <p data-testid="funding-notice-sentence">{{ v.sentence }}</p>&ngsp;
               <p class="mint-muted" *ngIf="v.layoutLine as layout" data-testid="funding-notice-layout">{{ layout }}</p>&ngsp;
               <button type="button" class="mint-notice-action" data-testid="notice-choose-coin" (click)="openCoinList()">Choose another coin</button>
@@ -140,7 +144,7 @@
             <div class="mint-notice" role="alert" data-testid="funding-warning" [attr.data-cause]="warningCause()"
               *ngIf="fundingCta().kind === 'warning' && !selectedPaymentOutput && !droppedSelection() && warningView(x.connectedWallet) as v">
               <strong class="mint-notice-title" data-testid="funding-notice-heading">{{ v.heading }}</strong>&ngsp;
-              <ul class="mint-notice-assets" *ngIf="v.assetLines.length" data-testid="funding-warning-assets"><li *ngFor="let line of v.assetLines"><a *ngIf="line.href; else warningPlainLine" [href]="line.href" target="_blank" rel="noopener" [title]="line.title ?? ''">{{ line.text }}</a><ng-template #warningPlainLine><span [title]="line.title ?? ''">{{ line.text }}</span></ng-template>&ngsp;</li></ul>&ngsp;
+              <ul class="mint-notice-assets" *ngIf="v.assetLines.length" data-testid="funding-warning-assets"><li *ngFor="let line of v.assetLines"><a *ngIf="line.href; else warningPlainLine" [href]="line.href" target="_blank" rel="noopener" [title]="line.title ?? ''"><ng-container *ngTemplateOutlet="assetLineText; context: { $implicit: line }"></ng-container></a><ng-template #warningPlainLine><span [title]="line.title ?? ''"><ng-container *ngTemplateOutlet="assetLineText; context: { $implicit: line }"></ng-container></span></ng-template>&ngsp;</li></ul>&ngsp;
               <p data-testid="funding-notice-sentence">{{ v.sentence }}</p>&ngsp;
               <p class="mint-muted" *ngIf="v.layoutLine as layout" data-testid="funding-notice-layout">{{ layout }}</p>&ngsp;
               <button type="button" class="mint-notice-action" *ngIf="warningCause() !== 'named-assets' && warningCause() !== 'unnamed-assets'" data-testid="funding-warning-retry" (click)="retryFundingScan()">Try again</button>&ngsp;

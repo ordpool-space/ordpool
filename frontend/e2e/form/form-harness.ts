@@ -55,8 +55,8 @@ export const LONG_RUNE_NAME = 'UNCOMMON\u2022GOODS\u2022FOR\u2022EVERY\u2022SING
 export interface Visit {
   /** A connected Leather wallet, or none. */
   wallet: boolean;
-  /** `clean`: one plain coin; `both`: an inscribed coin and a plain one; `rune`: a coin with a long-named rune and a plain one; `rune-only`: that rune coin alone; `large`: one plain coin of 100 000 000 sat. */
-  coins?: 'clean' | 'both' | 'rune' | 'rune-only' | 'large';
+  /** `clean`: one plain coin; `both`: an inscribed coin and a plain one; `rune`: a coin with a long-named rune and a plain one; `rune-only`: that rune coin alone; `inscribed-only`: the inscribed coin alone; `large`: one plain coin of 100 000 000 sat. */
+  coins?: 'clean' | 'both' | 'rune' | 'rune-only' | 'inscribed-only' | 'large';
   /** A live fiat rate in the websocket frame (default), a high one, or none: the forms then show sats alone. */
   rate?: boolean | 'high';
 }
@@ -76,7 +76,7 @@ export async function visit(page: Page, path: string, { wallet, coins = 'clean',
     ws.send(JSON.stringify(rate ? { ...frame, conversions: rate === 'high' ? CONVERSIONS_HIGH : CONVERSIONS } : frame));
   });
   const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
-  await page.route(/\/api\/address\/[^/]+\/utxo$/, (r) => r.fulfill(json(coins === 'both' ? [INSCRIBED, CLEAN] : coins === 'rune' ? [RUNED, CLEAN] : coins === 'rune-only' ? [RUNED] : coins === 'large' ? [LARGE] : [CLEAN])));
+  await page.route(/\/api\/address\/[^/]+\/utxo$/, (r) => r.fulfill(json(coins === 'both' ? [INSCRIBED, CLEAN] : coins === 'rune' ? [RUNED, CLEAN] : coins === 'rune-only' ? [RUNED] : coins === 'inscribed-only' ? [INSCRIBED] : coins === 'large' ? [LARGE] : [CLEAN])));
   await page.route(/^https:\/\/ord\.(ordpool|cat21)\.space\/output\//, (r) => {
     const url = r.request().url();
     const outpoint = url.split('/output/')[1];
@@ -107,3 +107,6 @@ export function textFile(name: string): { name: string; mimeType: string; buffer
 }
 
 export const DELEGATE_TARGET = INSCRIPTION_ID;
+
+/** The inscription on the inscribed coin, as the coin card and the notice name it. */
+export const INSCRIBED_COIN_INSCRIPTION = INSCRIPTION_ID;

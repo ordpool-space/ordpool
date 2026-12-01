@@ -1,5 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
-import { DELEGATE_TARGET, LONG_RUNE_NAME, largeTextFile, textFile, visit } from './form-harness';
+import { DELEGATE_TARGET, INSCRIBED_COIN_INSCRIPTION, LONG_RUNE_NAME, largeTextFile, textFile, visit } from './form-harness';
 
 /**
  * HQ FORM-CONCEPT.md, "Spacing, alignment, type": every element of a form
@@ -448,6 +448,39 @@ async function expectChangeBesideOutpoint(page: Page): Promise<void> {
   expect(change.middle > outpoint.top && change.middle < outpoint.bottom && outpoint.middle > change.top && outpoint.middle < change.bottom, `"Change" on the line of the outpoint (${JSON.stringify({ outpoint, change })})`).toBe(true);
 }
 
+/**
+ * HQ FORM-CONCEPT.md, "Identifiers": in an asset line of `scope` the
+ * identifier is in the monospace face at the size of the line around it, the
+ * words before it in the line's own text face, and the line's `title` holds
+ * the full id the identifier shortens.
+ */
+async function expectIdentifierFace(page: Page, scope: string): Promise<void> {
+  const ids = page.locator(`${scope} [data-testid="asset-line-id"]`);
+  expect(await ids.count(), `${scope} names an identifier`).toBeGreaterThan(0);
+  const faces = await ids.evaluateAll((els) => els.map((id) => {
+    const line = id.parentElement;
+    const label = line?.querySelector('[data-testid="asset-line-label"]');
+    const style = (e: Element | null | undefined) => (e ? getComputedStyle(e) : null);
+    return {
+      text: id.textContent,
+      title: line?.getAttribute('title') ?? null,
+      idFace: style(id)?.fontFamily, idSize: style(id)?.fontSize,
+      labelFace: style(label)?.fontFamily, labelSize: style(label)?.fontSize,
+      lineFace: style(line)?.fontFamily, lineSize: style(line)?.fontSize,
+    };
+  }));
+  for (const f of faces) {
+    const what = `${scope}, "${f.text}"`;
+    expect(f.idFace, `${what}: the identifier is monospace`).toMatch(/monospace/);
+    expect(f.labelFace, `${what}: the label is in the text face`).not.toMatch(/monospace/);
+    expect(f.labelFace, `${what}: the label is in the line's face`).toBe(f.lineFace);
+    expect(f.idSize, `${what}: the identifier has the line's size`).toBe(f.lineSize);
+    expect(f.labelSize, `${what}: the label has the line's size`).toBe(f.lineSize);
+    expect(f.title, `${what}: the title holds the full id`).toBe(INSCRIBED_COIN_INSCRIPTION);
+    expect(f.text, `${what}: the shortened id`).toBe(`${INSCRIBED_COIN_INSCRIPTION.slice(0, 8)}\u2026${INSCRIBED_COIN_INSCRIPTION.slice(-8)}`);
+  }
+}
+
 async function openDetails(page: Page, costTestId: string): Promise<void> {
   await expect(page.getByTestId(costTestId)).toBeVisible();
   await page.locator('details[data-testid$="cost-details"] > summary').click();
@@ -539,6 +572,7 @@ for (const width of WIDTHS) {
           await expect(page.getByTestId('utxo-row')).toHaveCount(2);
           await expect(page.getByTestId('utxo-row-assets')).toBeVisible();
           if (coins === 'rune') { await expect(page.getByTestId('utxo-row-assets')).toContainText(LONG_RUNE_NAME); }
+          if (coins === 'both') { await expectIdentifierFace(page, '[data-testid="utxo-row-assets"]'); }
           await expectCoinCardsWhole(page);
           await expectOneLeftEdge(page, ['[data-testid="coin-list"]', '[data-testid="utxo-row"]']);
           await expectNoSideScroll(page);
@@ -576,6 +610,14 @@ for (const width of WIDTHS) {
         await expect(page.getByTestId('funding-asset-notice')).toBeVisible();
         await expect(page.getByTestId('funding-notice-assets')).toContainText(LONG_RUNE_NAME);
         await expectWordsWhole(page, '[data-testid="funding-asset-notice"]', '.mint-notice-assets > li', 'notice');
+        await expectNoSideScroll(page);
+      });
+
+      test(`${form.name}: the notice sets the inscription id in the monospace face`, async ({ page }) => {
+        await visit(page, form.path, { wallet: true, coins: 'inscribed-only' });
+        await form.prepare(page);
+        await expect(page.getByTestId('funding-asset-notice')).toBeVisible();
+        await expectIdentifierFace(page, '[data-testid="funding-notice-assets"]');
         await expectNoSideScroll(page);
       });
 

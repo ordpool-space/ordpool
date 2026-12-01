@@ -247,6 +247,13 @@ main:has(.mint-page) {
   white-space: nowrap;
 }
 
+// The identifier of an asset line (coin card, notice): the monospace face at
+// the size of the line around it, wrapping only as the line's own
+// `overflow-wrap` allows, like the words beside it.
+.mint-line-id {
+  font-family: SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
 // An address to fund: monospace, wrapping between its chunks (the <wbr> after
 // each, which adds no character to a copy) so it never widens the page on a
 // phone; `anywhere` only applies if a single chunk cannot fit.
