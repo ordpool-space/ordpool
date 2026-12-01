@@ -4,7 +4,7 @@ import { AbstractControl, FormControl, FormGroup, Validators } from '@angular/fo
 import { BehaviorSubject, combineLatest, debounceTime, filter, firstValueFrom, interval, map, shareReplay, Subject, take, tap } from 'rxjs';
 
 import { detectMimeType } from 'ordpool-parser';
-import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, esploraInscribeTransport, findRareSatsInOutputs, getMinimumUtxoSize, addressVerificationChunks, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, SatPickerRow, singleAddressCaveat, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, COIN_LIST_TITLE, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, LEDGER_LABELS } from 'ordpool-sdk';
+import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, esploraInscribeTransport, findRareSatsInOutputs, getMinimumUtxoSize, addressVerificationChunks, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, SatPickerRow, singleAddressCaveat, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, COIN_LIST_TITLE, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, LEDGER_LABELS, COST_LINE_LABELS } from 'ordpool-sdk';
 import { shownFeeRate } from '../shown-fee-rate';
 import { FeeSeed } from '../fee-seed';
 import { CoinListState, coinCardOf, coinLineTestId, fiatOf, noticeFor, splitCaveat } from '../calm-form';
@@ -1731,6 +1731,9 @@ export class InscribeMintComponent implements OnInit {
   readonly shortId = (id: string): string => shortenIdentifier(id);
   /** The SDK's row names for the Details ledger, shared by every family form. */
   readonly ledger = LEDGER_LABELS;
+
+  /** The SDK's words for the cost line and its Details toggle, shared by every family form. */
+  readonly costLine = COST_LINE_LABELS;
 
   /** The coin list's title and its accessible label, from the SDK. */
   readonly coinListTitle = COIN_LIST_TITLE;

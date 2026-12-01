@@ -14,7 +14,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { of } from 'rxjs';
 
-import { catOutputFixture, cleanOutputFixture, ContentScanPort, coinsUnavailableFailure, describeTxFailure, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatFiatAmount, formatSats, LEDGER_LABELS, feeSatsAtRate } from 'ordpool-sdk';
+import { catOutputFixture, cleanOutputFixture, ContentScanPort, coinsUnavailableFailure, describeTxFailure, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatFiatAmount, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate } from 'ordpool-sdk';
 /** cat21.space's page for a sat and for a cat, where the SDK's card and notice link them. */
 const cat21SatUrl = (sat: number | string): string => `https://cat21.space/sat/${sat}`;
 const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${catNumber}`;
@@ -443,6 +443,17 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       let outputs = 0n;
       for (let i = 0; i < minted.outputsLength; i++) { outputs += minted.getOutput(i).amount ?? 0n; }
       expect(Number(BigInt(coin.value) - outputs)).toBe(shownFee);
+    });
+  });
+
+  // SEAM (load-bearing): the cost line's lead and its Details toggle are the
+  // SDK's COST_LINE_LABELS, the same words cat21.space, cubes and cat21-wallet show.
+  describe('cost line labels', () => {
+    it('leads the cost line with COST_LINE_LABELS.pay and names the toggle COST_LINE_LABELS.details', async () => {
+      await boot(separateAddressWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      expect(textOf(q('[data-testid="cost-price"] .mint-nw'))?.startsWith(`${COST_LINE_LABELS.pay} `)).toBe(true);
+      expect(textOf(q('[data-testid="mint-cost-details"] > summary'))).toBe(COST_LINE_LABELS.details);
+      expect([COST_LINE_LABELS.pay, COST_LINE_LABELS.details]).toEqual(['You pay', 'Details']);
     });
   });
 

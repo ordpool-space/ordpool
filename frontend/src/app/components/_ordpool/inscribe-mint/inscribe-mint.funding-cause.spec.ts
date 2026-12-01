@@ -13,7 +13,7 @@ import * as path from 'path';
 import { Observable, of, Subject } from 'rxjs';
 import * as btc from '@scure/btc-signer';
 
-import { catOutputFixture, cleanOutputFixture, ContentScanPort, InscribePreview, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatSats, LEDGER_LABELS, feeSatsAtRate, InscribeSnapshot } from 'ordpool-sdk';
+import { catOutputFixture, cleanOutputFixture, ContentScanPort, InscribePreview, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate, InscribeSnapshot } from 'ordpool-sdk';
 /** cat21.space's page for a sat and for a cat, where the SDK's card and notice link them. */
 const cat21SatUrl = (sat: number | string): string => `https://cat21.space/sat/${sat}`;
 const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${catNumber}`;
@@ -373,6 +373,18 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
   // wallet signs spends the coin, returns change to the payment address and
   // funds the reveal; whatever is neither change nor the inscription's postage
   // is the network fee of the two transactions together.
+  // SEAM (load-bearing): the cost line's lead and its Details toggle are the
+  // SDK's COST_LINE_LABELS, the same words cat21.space, cubes and cat21-wallet show.
+  describe('cost line labels', () => {
+    it('leads the cost line with COST_LINE_LABELS.pay and names the toggle COST_LINE_LABELS.details', async () => {
+      await boot(separateAddressLeatherWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      await settle(() => fixture.detectChanges(), () => !component.repricing());
+      expect(textOf(q('[data-testid="cost-price"] .mint-nw'))?.startsWith(`${COST_LINE_LABELS.pay} `)).toBe(true);
+      expect(textOf(q('[data-testid="inscribe-cost-details"] > summary'))).toBe(COST_LINE_LABELS.details);
+      expect([COST_LINE_LABELS.pay, COST_LINE_LABELS.details]).toEqual(['You pay', 'Details']);
+    });
+  });
+
   // SEAM (load-bearing): the Details rows are named by the SDK's LEDGER_LABELS;
   // an inscribe shows its two transactions as Commit and Reveal.
   describe('ledger labels', () => {
