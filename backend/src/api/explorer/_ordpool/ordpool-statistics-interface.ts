@@ -1,11 +1,24 @@
-export type Interval =
-  | '1h' | '2h' | '6h' | '12h' | '24h' // Hours
-  | '1d' | '3d' | '7d'                 // Days
-  | '1w' | '2w' | '3w'                 // Weeks
-  | '1m' | '3m' | '6m'                 // Months
-  | '1y' | '2y' | '3y' | '4y';         // Years
+/** Every interval the statistics route serves; it answers 400 for any other. */
+export const INTERVALS = [
+  '1h', '2h', '6h', '12h', '24h', // Hours
+  '1d', '3d', '7d',               // Days
+  '1w', '2w', '3w',               // Weeks
+  '1m', '3m', '6m',               // Months
+  '1y', '2y', '3y', '4y',         // Years
+] as const;
+export type Interval = typeof INTERVALS[number];
 
-export type Aggregation = 'block' | 'hour' | 'day' | 'week' | 'month' | 'year';
+/** Every aggregation the statistics route serves; it answers 400 for any other. */
+export const AGGREGATIONS = ['block', 'hour', 'day', 'week', 'month', 'year'] as const;
+export type Aggregation = typeof AGGREGATIONS[number];
+
+export function isInterval(value: string): value is Interval {
+  return (INTERVALS as readonly string[]).includes(value);
+}
+
+export function isAggregation(value: string): value is Aggregation {
+  return (AGGREGATIONS as readonly string[]).includes(value);
+}
 export type ChartType =
   | 'mints'
   | 'new-tokens'

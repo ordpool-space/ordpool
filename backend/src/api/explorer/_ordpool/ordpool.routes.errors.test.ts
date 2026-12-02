@@ -104,6 +104,58 @@ describe('the statistics route and the chart type from the URL', () => {
   });
 });
 
+describe('the statistics route and the interval and aggregation from the URL', () => {
+  beforeEach(() => (ordpoolStatisticsApi.getOrdpoolStatistics as jest.Mock).mockReset().mockResolvedValue([]));
+
+  const get = async (interval: string, aggregation: string) => {
+    const res = makeRes();
+    await routes.$getOrdpoolStatistics({ params: { type: 'mints', interval, aggregation } } as unknown as Request, res);
+    return res;
+  };
+
+  // `all` was a 500: getSqlInterval threw "Invalid interval" inside the
+  // handler. `5y` and `9999y` passed its pattern and ran a query.
+  it.each(['all', '5y', '9999y', '0h', '24H', '1h; DROP TABLE x', '', 'constructor'])(
+    'answers 400 for the interval %j and queries nothing',
+    async (interval) => {
+      const res = await get(interval, 'block');
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.send).toHaveBeenCalledWith('Unknown interval.');
+      expect(ordpoolStatisticsApi.getOrdpoolStatistics).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['minute', 'BLOCK', '', 'constructor'])(
+    'answers 400 for the aggregation %j and queries nothing',
+    async (aggregation) => {
+      const res = await get('24h', aggregation);
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.send).toHaveBeenCalledWith('Unknown aggregation.');
+      expect(ordpoolStatisticsApi.getOrdpoolStatistics).not.toHaveBeenCalled();
+    },
+  );
+
+  // What ordpool.space sends (no other site calls this route): the interval
+  // selector of ordpool-stats.component.html, the nav and footer link
+  // (24h/hour), the page's defaults (1h/block) and its aggregation selector.
+  it('serves every interval and aggregation the ordpool.space stats page sends', async () => {
+    for (const interval of ['1h', '24h', '1w', '1m', '3m', '6m', '1y', '2y', '3y', '4y']) {
+      for (const aggregation of ['block', 'hour', 'day']) {
+        const res = await get(interval, aggregation);
+        expect({ interval, aggregation, status: res.status.mock.calls }).toEqual({ interval, aggregation, status: [] });
+        expect(res.json).toHaveBeenCalledWith([]);
+      }
+    }
+  });
+
+  it('serves the declared intervals and aggregations the page does not offer', async () => {
+    for (const [interval, aggregation] of [['2h', 'week'], ['6h', 'month'], ['12h', 'year'], ['1d', 'day'], ['3d', 'block'], ['7d', 'hour'], ['2w', 'day'], ['3w', 'day']]) {
+      const res = await get(interval, aggregation);
+      expect({ interval, aggregation, status: res.status.mock.calls }).toEqual({ interval, aggregation, status: [] });
+    }
+  });
+});
+
 describe('CHART_METRICS', () => {
   it('has no prototype, so a key from the URL cannot reach Object members', () => {
     expect(Object.getPrototypeOf(CHART_METRICS)).toBeNull();

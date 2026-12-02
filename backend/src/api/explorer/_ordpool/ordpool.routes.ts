@@ -16,7 +16,7 @@ import { isHidden } from './hidden-content';
 import ordpoolAtomicalsApi from './ordpool-atomicals.api';
 import ordpoolInscriptionsApi from './ordpool-inscriptions.api';
 import ordpoolStampsApi from './ordpool-stamps.api';
-import { Aggregation, ChartType, Interval } from './ordpool-statistics-interface';
+import { ChartType, isAggregation, isInterval } from './ordpool-statistics-interface';
 import ordpoolStatisticsApi from './ordpool-statistics.api';
 import { getOtsCalendarHosts, getOtsCalendars } from './ots-calendars-config';
 
@@ -361,11 +361,18 @@ class GeneralOrdpoolRoutes {
       res.status(400).send('Unknown chart type.');
       return;
     }
+    const { interval, aggregation } = req.params;
+    if (!isInterval(interval)) {
+      res.status(400).send('Unknown interval.');
+      return;
+    }
+    if (!isAggregation(aggregation)) {
+      res.status(400).send('Unknown aggregation.');
+      return;
+    }
     try {
 
       const type: ChartType = req.params.type;
-      const interval = req.params.interval as Interval;
-      const aggregation = req.params.aggregation as Aggregation;
 
       const statistics = await ordpoolStatisticsApi.getOrdpoolStatistics(type, interval, aggregation);
 
