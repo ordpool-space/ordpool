@@ -1,3 +1,4 @@
+import { getFirstInscriptionHeight } from 'ordpool-parser';
 import OrdpoolStatisticsApi from './ordpool-statistics.api';
 import DB from '../../../database';
 import ordpoolStatsDaily from './ordpool-stats-daily';
@@ -28,6 +29,31 @@ describe('OrdpoolStatisticsApi', () => {
   });
 
   describe('getOrdpoolStatistics', () => {
+    // `all` grows with the chain: its window starts at the first inscription's
+    // block (ordpool-parser), never at a date written into the query.
+    it('all reads from the first inscription block on, with no date bound', async () => {
+      (DB.query as jest.Mock).mockResolvedValueOnce([[]]);
+      await OrdpoolStatisticsApi.getOrdpoolStatistics('mints', 'all', 'day');
+      const sql = (DB.query as jest.Mock).mock.calls[0][0] as string;
+      expect(getFirstInscriptionHeight('mainnet')).toBe(767430);
+      expect(sql).toContain(`b.height >= ${getFirstInscriptionHeight('mainnet')}`);
+      expect(sql).not.toMatch(/DATE_SUB|INTERVAL|\d{4}-\d{2}-\d{2}/);
+    });
+
+    it('all over the rollup reads every day, block and hour coarsened to day as for 1y', async () => {
+      (ordpoolStatsDaily.isReady as jest.Mock).mockResolvedValue(true);
+      for (const aggregation of ['day', 'block', 'hour'] as const) {
+        (DB.query as jest.Mock).mockResolvedValueOnce([[]]);
+        await OrdpoolStatisticsApi.getOrdpoolStatistics('mints', 'all', aggregation);
+      }
+      for (const [sql] of (DB.query as jest.Mock).mock.calls as [string][]) {
+        expect(sql).toContain('FROM ordpool_stats_daily d');
+        expect(sql).toContain('WHERE TRUE');
+        expect(sql).toContain('GROUP BY d.day');
+        expect(sql).not.toMatch(/DATE_SUB|\d{4}-\d{2}-\d{2}/);
+      }
+    });
+
     it('should call the correct query for mints', async () => {
       (DB.query as jest.Mock).mockResolvedValueOnce([[{ cat21Mints: 5, inscriptionMints: 10 }]]);
 

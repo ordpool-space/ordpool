@@ -5,6 +5,7 @@ export const INTERVALS = [
   '1w', '2w', '3w',               // Weeks
   '1m', '3m', '6m',               // Months
   '1y', '2y', '3y', '4y',         // Years
+  'all',                          // Since the first inscription
 ] as const;
 export type Interval = typeof INTERVALS[number];
 

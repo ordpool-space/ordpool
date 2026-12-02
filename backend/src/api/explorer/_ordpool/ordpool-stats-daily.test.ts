@@ -105,7 +105,7 @@ describe('ordpool-stats-daily satellite rollups', () => {
   });
 
   it('breakdown read groups by bucket + discriminator and SUMs the daily counts', () => {
-    const sql = getSatelliteRollupRead('atomical-ops', '1 YEAR', 'day') ?? '';
+    const sql = getSatelliteRollupRead('atomical-ops', '1y', 'day') ?? '';
     expect(sql).toContain('FROM ordpool_stats_atomical_op_daily d');
     expect(sql).toContain('d.operation AS operation');
     expect(sql).toContain('SUM(d.count) AS count');
@@ -113,20 +113,27 @@ describe('ordpool-stats-daily satellite rollups', () => {
   });
 
   it('counterparty read aliases message_type -> messageType and buckets by month', () => {
-    const sql = getSatelliteRollupRead('counterparty-messages', '1 YEAR', 'month') ?? '';
+    const sql = getSatelliteRollupRead('counterparty-messages', '1y', 'month') ?? '';
     expect(sql).toContain('d.message_type AS messageType');
     expect(sql).toContain('GROUP BY YEAR(d.day), MONTH(d.day), d.message_type');
   });
 
   it('total (ots) read has no discriminator', () => {
-    const sql = getSatelliteRollupRead('ots', '1 YEAR', 'day') ?? '';
+    const sql = getSatelliteRollupRead('ots', '1y', 'day') ?? '';
     expect(sql).toContain('FROM ordpool_stats_ots_daily d');
     expect(sql).toContain('SUM(d.count) AS count');
     expect(sql).not.toContain('operation');
     expect(sql).toContain('GROUP BY d.day');
   });
 
+  it('reads a numbered window back from today and `all` without a time bound', () => {
+    expect(getSatelliteRollupRead('ots', '1y', 'day')).toContain('WHERE d.day >= DATE_SUB(CURDATE(), INTERVAL 1 YEAR)');
+    const all = getSatelliteRollupRead('ots', 'all', 'day') ?? '';
+    expect(all).toContain('WHERE TRUE');
+    expect(all).not.toMatch(/DATE_SUB|\d{4}-\d{2}-\d{2}/);
+  });
+
   it('returns null for a non-satellite chart', () => {
-    expect(getSatelliteRollupRead('mints', '1 YEAR', 'day')).toBeNull();
+    expect(getSatelliteRollupRead('mints', '1y', 'day')).toBeNull();
   });
 });

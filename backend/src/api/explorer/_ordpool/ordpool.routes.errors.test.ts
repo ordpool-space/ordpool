@@ -113,9 +113,9 @@ describe('the statistics route and the interval and aggregation from the URL', (
     return res;
   };
 
-  // `all` was a 500: getSqlInterval threw "Invalid interval" inside the
-  // handler. `5y` and `9999y` passed its pattern and ran a query.
-  it.each(['all', '5y', '9999y', '0h', '24H', '1h; DROP TABLE x', '', 'constructor'])(
+  // Unknown values never reach getSqlInterval, which throws for them (a 500)
+  // or, for `5y` and `9999y`, matches its pattern and runs a query.
+  it.each(['ALL', '5y', '9999y', '0h', '24H', '1h; DROP TABLE x', '', 'constructor'])(
     'answers 400 for the interval %j and queries nothing',
     async (interval) => {
       const res = await get(interval, 'block');
@@ -139,7 +139,7 @@ describe('the statistics route and the interval and aggregation from the URL', (
   // selector of ordpool-stats.component.html, the nav and footer link
   // (24h/hour), the page's defaults (1h/block) and its aggregation selector.
   it('serves every interval and aggregation the ordpool.space stats page sends', async () => {
-    for (const interval of ['1h', '24h', '1w', '1m', '3m', '6m', '1y', '2y', '3y', '4y']) {
+    for (const interval of ['1h', '24h', '1w', '1m', '3m', '6m', '1y', '2y', '3y', '4y', 'all']) {
       for (const aggregation of ['block', 'hour', 'day']) {
         const res = await get(interval, aggregation);
         expect({ interval, aggregation, status: res.status.mock.calls }).toEqual({ interval, aggregation, status: [] });

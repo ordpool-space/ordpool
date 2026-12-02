@@ -364,6 +364,12 @@ export function formatChartHeading(chartType: ChartType): string {
 }
 
 /**
+ * The periods the stats page offers, shortest first. `all` is the longest: it
+ * starts at the first inscription's block and grows with the chain.
+ */
+export const STATS_INTERVAL_OPTIONS: readonly Interval[] = ['1h', '24h', '1w', '1m', '3m', '6m', '1y', '2y', '3y', '4y', 'all'];
+
+/**
  * Generates a detailed description of the chart based on its type, interval, and aggregation.
  * @param chartType - The type of data being visualized.
  * @param interval - The time interval being analyzed.
@@ -407,6 +413,7 @@ export function formatChartDescription(chartType: ChartType, interval: Interval,
     '2y': 'the last two years',
     '3y': 'the last three years',
     '4y': 'the last four years',
+    'all': 'the whole history since the first inscription',
   };
 
   const aggregationDescriptions: Record<Aggregation, string> = {

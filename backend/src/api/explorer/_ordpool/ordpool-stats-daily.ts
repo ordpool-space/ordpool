@@ -3,7 +3,8 @@ import { getFirstInscriptionHeight } from 'ordpool-parser';
 import config from '../../../config';
 import DB from '../../../database';
 import logger from '../../../logger';
-import { ChartType } from './ordpool-statistics-interface';
+import { ChartType, Interval } from './ordpool-statistics-interface';
+import { windowCondition } from './get-sql-interval';
 
 /**
  * Daily pre-aggregation for the ordpool-stats charts.
@@ -363,7 +364,7 @@ export function buildSatelliteUpsert(cfg: SatelliteRollup, firstInscriptionHeigh
 
 /** Read a satellite chart from its daily rollup (SUM the daily COUNTs), or null
  *  if `chartType` is not a satellite chart. */
-export function getSatelliteRollupRead(chartType: ChartType, sqlInterval: string, aggregation: string): string | null {
+export function getSatelliteRollupRead(chartType: ChartType, interval: Interval, aggregation: string): string | null {
   const cfg = SATELLITE_ROLLUPS.find((c) => c.chartType === chartType);
   if (!cfg) {
     return null;
@@ -383,7 +384,7 @@ export function getSatelliteRollupRead(chartType: ChartType, sqlInterval: string
   return `
     SELECT ${selectCols.join(',\n      ')}
     FROM ${cfg.rollupTable} d
-    WHERE d.day >= DATE_SUB(CURDATE(), INTERVAL ${sqlInterval})
+    WHERE ${windowCondition(interval, 'd.day', 'CURDATE()')}
     GROUP BY ${groupBy.join(', ')}
     ORDER BY minTime DESC`;
 }

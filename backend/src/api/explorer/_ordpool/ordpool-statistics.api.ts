@@ -3,7 +3,7 @@ import { getFirstInscriptionHeight } from 'ordpool-parser';
 import config from '../../../config';
 import DB from '../../../database';
 import logger from '../../../logger';
-import { getSqlInterval } from './get-sql-interval';
+import { windowCondition } from './get-sql-interval';
 import ordpoolStatsDaily, { getLiveSelectClause, getRollupSelectClause, getSatelliteRollupRead, isChartType, rollupGroupBy, SATELLITE_ROLLUPS } from './ordpool-stats-daily';
 import { Aggregation, ChartType, Interval, OrdpoolStatisticResponse } from './ordpool-statistics-interface';
 
@@ -22,7 +22,6 @@ class OrdpoolStatisticsApi {
   ): Promise<OrdpoolStatisticResponse[]> {
 
     const firstInscriptionHeight = getFirstInscriptionHeight(config.MEMPOOL.NETWORK);
-    const sqlInterval = getSqlInterval(interval);
 
     // Historical day/week/month/year charts read the pre-aggregated daily rollup
     // (milliseconds) instead of re-scanning every block in the window (~27s).
@@ -37,7 +36,7 @@ class OrdpoolStatisticsApi {
     const satellite = SATELLITE_ROLLUPS.find((c) => c.chartType === type);
     if (satellite) {
       const rollupSql = useRollup && await ordpoolStatsDaily.isReady(satellite.rollupTable)
-        ? getSatelliteRollupRead(type, sqlInterval, effectiveAggregation)
+        ? getSatelliteRollupRead(type, interval, effectiveAggregation)
         : null;
       if (rollupSql) {
         try {
@@ -49,21 +48,21 @@ class OrdpoolStatisticsApi {
         }
       }
       if (type === 'atomical-ops') {
-        return this.getSatelliteBreakdown(firstInscriptionHeight, sqlInterval, aggregation,
+        return this.getSatelliteBreakdown(firstInscriptionHeight, interval, aggregation,
           'ordpool_stats_atomical_op', 'sat.operation', 'operation');
       }
       if (type === 'counterparty-messages') {
-        return this.getSatelliteBreakdown(firstInscriptionHeight, sqlInterval, aggregation,
+        return this.getSatelliteBreakdown(firstInscriptionHeight, interval, aggregation,
           'ordpool_stats_counterparty', 'sat.message_type', 'messageType');
       }
       // ordpool_stats_ots only carries confirmed-by-block rows once the poller's
       // confirm step fills in blockhash/blockheight; pending rows (NULL blockhash)
       // are filtered by the INNER JOIN.
-      return this.getSatelliteTotal(firstInscriptionHeight, sqlInterval, aggregation, 'ordpool_stats_ots');
+      return this.getSatelliteTotal(firstInscriptionHeight, interval, aggregation, 'ordpool_stats_ots');
     }
 
     if (useRollup && await ordpoolStatsDaily.isReady()) {
-      return this.getFromRollup(type, sqlInterval, effectiveAggregation);
+      return this.getFromRollup(type, interval, effectiveAggregation);
     }
 
     const query = `
@@ -71,7 +70,7 @@ class OrdpoolStatisticsApi {
       FROM blocks b
       LEFT JOIN ordpool_stats bos ON b.hash = bos.hash
       WHERE b.stale = 0 AND b.height >= ${firstInscriptionHeight}
-        AND b.blockTimestamp >= DATE_SUB(NOW(), INTERVAL ${sqlInterval})
+        AND ${windowCondition(interval, 'b.blockTimestamp', 'NOW()')}
       ${this.getGroupByClause(aggregation)}
       ORDER BY b.blockTimestamp DESC
     `;
@@ -89,13 +88,13 @@ class OrdpoolStatisticsApi {
    *  ~700 immutable daily rows, indexed, no temp-table scan over 100k+ blocks. */
   private async getFromRollup(
     type: ChartType,
-    sqlInterval: string,
+    interval: Interval,
     aggregation: Aggregation,
   ): Promise<OrdpoolStatisticResponse[]> {
     const query = `
       SELECT ${getRollupSelectClause(type)}
       FROM ordpool_stats_daily d
-      WHERE d.day >= DATE_SUB(CURDATE(), INTERVAL ${sqlInterval})
+      WHERE ${windowCondition(interval, 'd.day', 'CURDATE()')}
       ${rollupGroupBy(aggregation)}
       ORDER BY minTime DESC
     `;
@@ -126,6 +125,11 @@ class OrdpoolStatisticsApi {
   }
 
   private intervalToDays(interval: Interval): number {
+    // Since the first inscription: years, past every coarsening budget, so
+    // block and hour become day as they do for 1y.
+    if (interval === 'all') {
+      return Infinity;
+    }
     const m = /^(\d+)([hwdmy])$/.exec(interval);
     if (!m) {
       return 0;
@@ -148,7 +152,7 @@ class OrdpoolStatisticsApi {
    *  INNER JOIN. */
   private async getSatelliteTotal(
     firstInscriptionHeight: number,
-    sqlInterval: string,
+    interval: Interval,
     aggregation: Aggregation,
     satelliteTable: string,
   ): Promise<OrdpoolStatisticResponse[]> {
@@ -163,7 +167,7 @@ class OrdpoolStatisticsApi {
       FROM blocks b
       JOIN ${satelliteTable} sat ON sat.blockhash = b.hash
       WHERE b.stale = 0 AND b.height >= ${firstInscriptionHeight}
-        AND b.blockTimestamp >= DATE_SUB(NOW(), INTERVAL ${sqlInterval})
+        AND ${windowCondition(interval, 'b.blockTimestamp', 'NOW()')}
       GROUP BY ${groupByTime}
       ORDER BY b.blockTimestamp DESC
     `;
@@ -184,7 +188,7 @@ class OrdpoolStatisticsApi {
    *    counterparty-messages → discriminator = sat.message_type   */
   private async getSatelliteBreakdown(
     firstInscriptionHeight: number,
-    sqlInterval: string,
+    interval: Interval,
     aggregation: Aggregation,
     satelliteTable: string,
     discriminatorCol: string,
@@ -203,7 +207,7 @@ class OrdpoolStatisticsApi {
       FROM blocks b
       JOIN ${satelliteTable} sat ON sat.hash = b.hash
       WHERE b.stale = 0 AND b.height >= ${firstInscriptionHeight}
-        AND b.blockTimestamp >= DATE_SUB(NOW(), INTERVAL ${sqlInterval})
+        AND ${windowCondition(interval, 'b.blockTimestamp', 'NOW()')}
       GROUP BY ${groupByTime}, ${discriminatorCol}
       ORDER BY b.blockTimestamp DESC
     `;

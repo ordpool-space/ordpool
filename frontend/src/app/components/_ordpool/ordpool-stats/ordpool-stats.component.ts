@@ -20,6 +20,7 @@ import { SharedModule } from '../../../shared/shared.module';
 import {
   formatChartDescription,
   formatChartHeading,
+  STATS_INTERVAL_OPTIONS,
   getSeriesData,
   getTooltipContent,
 } from './ordpool-stats.component.helper';
@@ -42,6 +43,9 @@ import {
 export class OrdpoolStatsComponent {
   
   loading = false;
+
+  /** The interval selector's options. */
+  readonly intervalOptions = STATS_INTERVAL_OPTIONS;
 
   private route = inject(ActivatedRoute);
   private ordpoolApiService = inject(OrdpoolApiService);

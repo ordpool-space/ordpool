@@ -9,7 +9,7 @@ import {
   ProtocolStatistic,
 } from '../../../../../../backend/src/api/explorer/_ordpool/ordpool-statistics-interface';
 
-import { formatTimestamp, getSeriesData, getTooltipContent }  from './ordpool-stats.component.helper'
+import { formatChartDescription, formatTimestamp, getSeriesData, getTooltipContent, STATS_INTERVAL_OPTIONS }  from './ordpool-stats.component.helper'
 
 describe('getSeriesData', () => {
   const baseStat = {
@@ -327,5 +327,17 @@ describe('formatTimestamp', () => {
     const timestamp = 32503680000; // Year 3000-01-01 00:00:00
     const result = formatTimestamp(timestamp * 1000);
     expect(result).toBe('3000-01-01 00:00:00');
+  });
+});
+describe('the interval selector', () => {
+  it('offers 1h to all, shortest first, all the longest', () => {
+    expect(STATS_INTERVAL_OPTIONS).toEqual(['1h', '24h', '1w', '1m', '3m', '6m', '1y', '2y', '3y', '4y', 'all']);
+  });
+
+  it('describes every period it offers', () => {
+    for (const interval of STATS_INTERVAL_OPTIONS) {
+      expect(formatChartDescription('mints', interval, 'day')).not.toContain('undefined');
+    }
+    expect(formatChartDescription('mints', 'all', 'day')).toContain('over the whole history since the first inscription');
   });
 });
