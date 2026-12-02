@@ -1,7 +1,7 @@
 import express, { Express } from 'express';
 import * as http from 'http';
 import { AddressInfo } from 'net';
-import { createRecursionProxyMiddleware, isRecursionPath } from '../recursion-proxy-middleware';
+import { createRecursionProxyMiddleware, isLoopbackAddress, isRecursionPath, visitorIpToForward } from '../recursion-proxy-middleware';
 
 jest.mock('../logger', () => ({
   __esModule: true,
@@ -45,13 +45,31 @@ describe('isRecursionPath', () => {
   });
 });
 
+describe('the visitor IP passed on to the ord instance', () => {
+  test('loopback peers, IPv4, IPv6 and IPv4-mapped', () => {
+    for (const a of ['127.0.0.1', '127.1.2.3', '::1', '::ffff:127.0.0.1']) { expect(isLoopbackAddress(a)).toBe(true); }
+    for (const a of [undefined, '', '10.0.0.1', '192.168.178.139', '::ffff:10.0.0.1', '2001:db8::1', '128.0.0.1', 'localhost']) { expect(isLoopbackAddress(a)).toBe(false); }
+  });
+
+  test('cf-connecting-ip only from a loopback peer and only as one IP address', () => {
+    expect(visitorIpToForward('127.0.0.1', '203.0.113.7')).toBe('203.0.113.7');
+    expect(visitorIpToForward('::1', ' 2001:db8::7 ')).toBe('2001:db8::7');
+    // A peer that is not the tunnel cannot choose the IP it is counted as.
+    expect(visitorIpToForward('198.51.100.1', '203.0.113.7')).toBeNull();
+    expect(visitorIpToForward(undefined, '203.0.113.7')).toBeNull();
+    for (const bad of [undefined, '', 'unknown', '203.0.113.7, 10.0.0.1', '203.0.113.7:443', ['203.0.113.7']]) {
+      expect(visitorIpToForward('127.0.0.1', bad)).toBeNull();
+    }
+  });
+});
+
 describe('recursion endpoints, answered from the ord instance', () => {
-  type Seen = { method: string, url: string, accept: string | undefined, acceptEncoding: string | undefined };
+  type Seen = { method: string, url: string, accept: string | undefined, acceptEncoding: string | undefined, visitorIp?: string | string[] };
 
   async function startOrd(): Promise<{ server: http.Server, url: string, seen: Seen[] }> {
     const seen: Seen[] = [];
     const ord = await listen((req, res) => {
-      seen.push({ method: req.method || '', url: req.url || '', accept: req.headers.accept, acceptEncoding: req.headers['accept-encoding'] });
+      seen.push({ method: req.method || '', url: req.url || '', accept: req.headers.accept, acceptEncoding: req.headers['accept-encoding'], ...(req.headers['cf-connecting-ip'] !== undefined ? { visitorIp: req.headers['cf-connecting-ip'] } : {}) });
       if (req.url === '/r/blockheight' || req.url === '/blockheight') {
         res.writeHead(200, {
           'content-type': 'text/plain;charset=utf-8', 'cache-control': 'no-store',
@@ -91,6 +109,21 @@ describe('recursion endpoints, answered from the ord instance', () => {
         { method: 'GET', url: '/r/blockheight', accept: '*/*', acceptEncoding: 'identity' },
         { method: 'GET', url: '/blockheight', accept: '*/*', acceptEncoding: 'identity' },
       ]);
+    } finally {
+      await close(app.server);
+      await close(ord.server);
+    }
+  });
+
+  test('the visitor IP from the tunnel goes along; a malformed one and none stay away', async () => {
+    const ord = await startOrd();
+    const app = await startApp(ord.url);
+    try {
+      // The test client connects over loopback, as cloudflared does.
+      await request(`${app.url}/r/blockheight`, { headers: { 'cf-connecting-ip': '203.0.113.7' } });
+      await request(`${app.url}/r/blockheight`, { headers: { 'cf-connecting-ip': 'not-an-ip' } });
+      await request(`${app.url}/r/blockheight`);
+      expect(ord.seen.map((s) => s.visitorIp)).toEqual(['203.0.113.7', undefined, undefined]);
     } finally {
       await close(app.server);
       await close(ord.server);
