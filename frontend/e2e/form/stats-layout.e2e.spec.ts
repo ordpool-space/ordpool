@@ -79,6 +79,12 @@ for (const width of WIDTHS) {
       }
       // Every period, ALL and 4Y included, is offered.
       await expect(page.locator('.btn-group-toggle a')).toHaveText(['1H', '24H', '1W', '1M', '3M', '6M', '1Y', '2Y', '3Y', '4Y', 'ALL']);
+      // From 390 px up the periods stand on one line; they wrap only where
+      // that line does not fit.
+      if (width >= 390) {
+        const tops = await page.locator('.btn-group-toggle a').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
+        expect(new Set(tops).size, `the periods stand on one line (${tops.join(',')})`).toBe(1);
+      }
 
       expect(await pixelsInLeftEdge(page, 4), 'no y-axis label drawn into the chart\'s left margin').toBe(0);
     });

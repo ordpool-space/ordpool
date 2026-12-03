@@ -95,6 +95,14 @@
   // every period, ALL included, stays on screen.
   .btn-group-toggle {
     flex-wrap: wrap;
+    // Narrow side padding below 830 px (where the labels are 9 px), so the
+    // eleven periods fit one line from 390 px up.
+    @media (max-width: 829.98px) {
+      .btn-sm {
+        padding-left: 0.3rem;
+        padding-right: 0.3rem;
+      }
+    }
   }
   .btn-sm {
     font-size: 9px;
