@@ -389,22 +389,28 @@ export function getSatelliteRollupRead(chartType: ChartType, interval: Interval,
     ORDER BY minTime DESC`;
 }
 
-const REFRESH_INTERVAL_MS = 3 * 60 * 1000;
+export const REFRESH_INTERVAL_MS = 3 * 60 * 1000;
 /** Recompute this many trailing days each tick: today's bucket always moves,
  *  and a small window absorbs late-arriving reorged/re-indexed blocks. */
 const REFRESH_TRAILING_DAYS = 3;
 
-class OrdpoolStatsDaily {
+export class OrdpoolStatsDaily {
   private timer: NodeJS.Timeout | null = null;
   private running = false;
   private inFlight = false;
+  /** Tables whose full backfill is complete. */
+  private readonly backfilled = new Set<string>();
+  /** When each table's last refresh (backfill or trailing days) succeeded. */
+  private readonly refreshedAt = new Map<string, number>();
+
+  constructor(private readonly now: () => number = Date.now) {}
 
   start(): void {
     if (this.running) return;
     this.running = true;
-    this.tick().catch((e) => logger.err('ordpool daily rollup first tick failed: ' + errMsg(e), 'Ordpool'));
+    this.refreshAll().catch((e) => logger.err('ordpool daily rollup first tick failed: ' + errMsg(e), 'Ordpool'));
     this.timer = setInterval(() => {
-      this.tick().catch((e) => logger.err('ordpool daily rollup tick failed: ' + errMsg(e), 'Ordpool'));
+      this.refreshAll().catch((e) => logger.err('ordpool daily rollup tick failed: ' + errMsg(e), 'Ordpool'));
     }, REFRESH_INTERVAL_MS);
   }
 
@@ -414,7 +420,8 @@ class OrdpoolStatsDaily {
     this.running = false;
   }
 
-  private async tick(): Promise<void> {
+  /** One refresh of every rollup, the main table first. */
+  async refreshAll(): Promise<void> {
     if (this.inFlight) return;
     this.inFlight = true;
     try {
@@ -436,6 +443,7 @@ class OrdpoolStatsDaily {
     first: number,
   ): Promise<void> {
     if (await this.isEmpty(table)) {
+      this.backfilled.delete(table);
       logger.info(`ordpool daily rollup ${table} empty -> full backfill`, 'Ordpool');
       await DB.query({ sql: build(first, ''), timeout: 3600_000 });
       logger.notice(`ordpool daily rollup ${table} backfill complete`, 'Ordpool');
@@ -443,6 +451,11 @@ class OrdpoolStatsDaily {
       const extraWhere = `\n        AND b.blockTimestamp >= DATE_SUB(CURDATE(), INTERVAL ${REFRESH_TRAILING_DAYS} DAY)`;
       await DB.query({ sql: build(first, extraWhere), timeout: 600_000 });
     }
+    // The backfill is one INSERT ... SELECT, which InnoDB applies whole or not
+    // at all: a table that has rows holds a complete backfill, whether this
+    // process wrote it or an earlier one did.
+    this.backfilled.add(table);
+    this.refreshedAt.set(table, this.now());
   }
 
   private async isEmpty(table: string): Promise<boolean> {
@@ -450,18 +463,18 @@ class OrdpoolStatsDaily {
     return (rows[0]?.c ?? 0) === 0;
   }
 
-  /** A rollup is trustworthy for reads only once backfilled AND kept current
-   *  (its newest day is within the last two days). Otherwise the API falls back
-   *  to the live query. `table` is always an internal constant, never request input. */
+  /**
+   * A rollup is trustworthy for reads once its full backfill is complete AND
+   * its last refresh is recent (within two refresh intervals). Otherwise the
+   * API falls back to the live query. Readiness comes from the refresh, not
+   * from the data: a chart with sparse activity (atomicals, some days without
+   * a single operation) has no row for recent days and is still current.
+   */
   async isReady(table = 'ordpool_stats_daily'): Promise<boolean> {
-    try {
-      const [rows]: any[] = await DB.query(
-        `SELECT MAX(\`day\`) AS maxDay FROM ${table} WHERE \`day\` >= DATE_SUB(CURDATE(), INTERVAL 2 DAY);`,
-      );
-      return rows[0]?.maxDay != null;
-    } catch {
-      return false;
-    }
+    const refreshed = this.refreshedAt.get(table);
+    return this.backfilled.has(table)
+      && refreshed !== undefined
+      && this.now() - refreshed <= 2 * REFRESH_INTERVAL_MS;
   }
 }
 
