@@ -41,11 +41,36 @@ const filled = () => Object.fromEntries(TABLES.map((t) => [t, 500]));
 describe('OrdpoolStatsDaily.isReady', () => {
   beforeEach(() => (DB.query as jest.Mock).mockReset());
 
-  it('is not ready before any refresh, even with a filled table', async () => {
+  it('right after boot a table with rows is ready before its first refresh, one look per table', async () => {
     database(filled());
     const daily = new OrdpoolStatsDaily(clock().now);
-    expect(await daily.isReady(MAIN)).toBe(false);
+    expect(await daily.isReady(MAIN)).toBe(true);
+    expect(await daily.isReady(ATOMICALS)).toBe(true);
+    expect(await daily.isReady(ATOMICALS)).toBe(true);
+    const counts = (DB.query as jest.Mock).mock.calls.filter(([q]) => /COUNT\(\*\)/.test(String(q)));
+    expect(counts).toHaveLength(2);
+  });
+
+  it('right after boot an empty table is not ready', async () => {
+    database({ ...filled(), [ATOMICALS]: 0 });
+    const daily = new OrdpoolStatsDaily(clock().now);
     expect(await daily.isReady(ATOMICALS)).toBe(false);
+  });
+
+  it('without any refresh the boot grace ends two intervals after boot', async () => {
+    const c = clock();
+    database(filled());
+    const daily = new OrdpoolStatsDaily(c.now);
+    c.advance(2 * REFRESH_INTERVAL_MS);
+    expect(await daily.isReady(MAIN)).toBe(true);
+    c.advance(1);
+    expect(await daily.isReady(MAIN)).toBe(false);
+  });
+
+  it('a database that cannot answer at boot means not ready', async () => {
+    (DB.query as jest.Mock).mockRejectedValue(new Error('down'));
+    const daily = new OrdpoolStatsDaily(clock().now);
+    expect(await daily.isReady(MAIN)).toBe(false);
   });
 
   it('a backfilled, freshly refreshed rollup is ready without rows from recent days', async () => {

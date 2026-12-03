@@ -402,8 +402,14 @@ export class OrdpoolStatsDaily {
   private readonly backfilled = new Set<string>();
   /** When each table's last refresh (backfill or trailing days) succeeded. */
   private readonly refreshedAt = new Map<string, number>();
+  /** Tables whose rows were looked for at their first read after boot. */
+  private readonly probed = new Set<string>();
+  /** When this process started: the reference for a table not yet refreshed. */
+  private readonly bootAt: number;
 
-  constructor(private readonly now: () => number = Date.now) {}
+  constructor(private readonly now: () => number = Date.now) {
+    this.bootAt = now();
+  }
 
   start(): void {
     if (this.running) return;
@@ -469,12 +475,26 @@ export class OrdpoolStatsDaily {
    * API falls back to the live query. Readiness comes from the refresh, not
    * from the data: a chart with sparse activity (atomicals, some days without
    * a single operation) has no row for recent days and is still current.
+   *
+   * Right after a restart no refresh has run yet, and the live queries cost up
+   * to ~20 s each, just when a database restart has pulled the backend along.
+   * A table that has rows holds a complete backfill (one atomic INSERT ...
+   * SELECT) whose data is as fresh as before the restart, so it counts as
+   * refreshed at boot: it is read until two intervals after boot, by which
+   * time the first refresh has to have run.
    */
   async isReady(table = 'ordpool_stats_daily'): Promise<boolean> {
-    const refreshed = this.refreshedAt.get(table);
+    if (!this.probed.has(table) && !this.refreshedAt.has(table)) {
+      try {
+        if (!(await this.isEmpty(table))) this.backfilled.add(table);
+        this.probed.add(table);
+      } catch {
+        return false;
+      }
+    }
+    const since = this.refreshedAt.get(table) ?? this.bootAt;
     return this.backfilled.has(table)
-      && refreshed !== undefined
-      && this.now() - refreshed <= 2 * REFRESH_INTERVAL_MS;
+      && this.now() - since <= 2 * REFRESH_INTERVAL_MS;
   }
 }
 
