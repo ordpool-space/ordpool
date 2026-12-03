@@ -25,6 +25,9 @@
 
 .menu {
   flex-grow: 1;
+  // The chart-type tabs wrap onto further lines where they do not fit, so the
+  // page never scrolls sideways.
+  flex-wrap: wrap;
   padding: 0 35px;
   @media (min-width: 576px) {
     max-width: 600px;
@@ -87,6 +90,11 @@
     flex-direction: row;
     float: right;
     margin-top: 0px;
+  }
+  // The period buttons wrap where the row does not fit (a 320 px phone), so
+  // every period, ALL included, stays on screen.
+  .btn-group-toggle {
+    flex-wrap: wrap;
   }
   .btn-sm {
     font-size: 9px;
