@@ -2,6 +2,7 @@ import { DigitalArtifactAnalyserService, InscriptionParserService } from 'ordpoo
 
 import DB from '../../database';
 import logger from '../../logger';
+import { esploraFetch } from './esplora-fetch';
 
 // HACK --- Ordpool: remember every transaction this API broadcast.
 //
@@ -90,7 +91,7 @@ export interface BroadcastLogDeps {
 export function electrsTxFetcher(electrsBaseUrl: string): BroadcastLogDeps['fetchTx'] {
   const base = electrsBaseUrl.replace(/\/+$/, '');
   return async (txid) => {
-    const res = await fetch(`${base}/tx/${txid}`);
+    const res = await esploraFetch(`${base}/tx/${txid}`);
     if (!res.ok) { throw new Error(`electrs /tx/${txid} answered ${res.status}`); }
     return res.json();
   };

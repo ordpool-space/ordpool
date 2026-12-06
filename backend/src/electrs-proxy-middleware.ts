@@ -4,6 +4,7 @@ import logger from './logger';
 import { attachIsOtsCommit } from './api/ordpool-ots-flag';
 import config from './config';
 import { acceptedTxids, BroadcastEndpoint, broadcastLogDeps, recordBroadcast } from './api/_ordpool/ordpool-broadcast-log';
+import { esploraTarget } from './api/_ordpool/esplora-fetch';
 
 // HACK --- Ordpool: cheap nginx replacement.
 // Mempool's upstream production runs nginx in front of backend + electrs to path-route
@@ -68,7 +69,8 @@ export function applyImmutableBlockCacheHeader(reqPath: string, electrsRes: http
 // Upstream can tell internal from external by source address; we cannot,
 // because cloudflared reaches this process over loopback, so every request
 // here is external and the block is unconditional. Our own backend talks to
-// electrs at ESPLORA.REST_API_URL directly and never goes through this proxy.
+// electrs directly (ESPLORA.UNIX_SOCKET_PATH or ESPLORA.REST_API_URL) and
+// never goes through this proxy.
 // Case-insensitive because Express route matching is.
 const INTERNAL_PATH = /^\/(v1\/)?internal(\/|$)/i;
 
@@ -127,13 +129,23 @@ export function broadcastLogObserver(electrsBaseUrl: string): BroadcastObserver 
   };
 }
 
+/**
+ * `socketPath`: when set, the proxy reaches the Esplora server over this unix
+ * socket instead of `electrsBaseUrl`. It defaults to `ESPLORA.UNIX_SOCKET_PATH`,
+ * the setting the rest of the backend follows, because a server such as
+ * rbitcoin listens on either a socket or a TCP port, not both.
+ */
 export function createElectrsProxyMiddleware(
   electrsBaseUrl: string | undefined,
   onBroadcast: BroadcastObserver = broadcastLogObserver(electrsBaseUrl || 'http://127.0.0.1:3000'),
+  socketPath: string | null = esploraTarget().socketPath,
 ): RequestHandler {
   const electrsHost = new URL(electrsBaseUrl || 'http://127.0.0.1:3000');
   const port = electrsHost.port || '80';
-  const hostHeader = `${electrsHost.hostname}:${port}`;
+  const hostHeader = socketPath ? 'localhost' : `${electrsHost.hostname}:${port}`;
+  const upstream: http.RequestOptions = socketPath
+    ? { socketPath }
+    : { host: electrsHost.hostname, port: Number(port) };
 
   return (req: Request, res: Response, next: NextFunction) => {
     // HACK -- Ordpool: answer the browser CORS preflight here, so an OPTIONS
@@ -168,8 +180,7 @@ export function createElectrsProxyMiddleware(
     const broadcastEndpoint = broadcastEndpointOf(req.method, req.path);
     const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
     const proxyReq = http.request({
-      host: electrsHost.hostname,
-      port: Number(port),
+      ...upstream,
       path: stripMaxTxs(req.url),
       method: req.method,
       // A broadcast answer is read by the broadcast log, so it is asked for

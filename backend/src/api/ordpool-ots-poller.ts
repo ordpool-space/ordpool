@@ -4,6 +4,7 @@ import ordpoolOtsTxidSet from './ordpool-ots-txid-set';
 import { OTS_OUTBOUND_USER_AGENT } from './ordpool-ots-user-agent';
 import { getOtsCalendars, OtsCalendar as ConfiguredCalendar } from './explorer/_ordpool/ots-calendars-config';
 import { fetchWithTimeout } from './ordpool-fetch';
+import { esploraFetch } from './_ordpool/esplora-fetch';
 import config from '../config';
 import { extractMerkleRoot, looksLikeCalendarCommit, ElectrsTxLite } from './ordpool-ots-backfill';
 
@@ -104,7 +105,9 @@ class OrdpoolOtsPoller {
   private running = false;
   private intervalMs = DEFAULT_INTERVAL_MS;
   private inFlight = false;          // de-overlap if a poll runs long
-  private fetchImpl: typeof fetch = (...args) => fetch(...args);
+  // Calendar requests go out over the network, electrs requests over its
+  // unix socket when one is configured (`esplora-fetch.ts`).
+  private fetchImpl: typeof fetch = (...args) => esploraFetch(...args);
 
   /** Test-only: swap in a deterministic fetch. */
   setFetch(impl: typeof fetch): void {

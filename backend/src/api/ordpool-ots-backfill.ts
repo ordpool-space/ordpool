@@ -4,6 +4,7 @@ import ordpoolOtsRepository from '../repositories/OrdpoolOtsRepository';
 import ordpoolOtsTxidSet from './ordpool-ots-txid-set';
 import { KNOWN_CALENDARS } from './ordpool-ots-poller';
 import { OTS_OUTBOUND_USER_AGENT } from './ordpool-ots-user-agent';
+import { esploraFetch } from './_ordpool/esplora-fetch';
 
 /**
  * One-shot wallet-graph walker. Backfills historical OTS calendar commits
@@ -79,7 +80,9 @@ export interface BackfillStats {
  */
 export class OrdpoolOtsBackfill {
 
-  private fetchImpl: typeof fetch = (...args) => fetch(...args);
+  // Calendar requests go out over the network, electrs requests over its
+  // unix socket when one is configured (`esplora-fetch.ts`).
+  private fetchImpl: typeof fetch = (...args) => esploraFetch(...args);
   private esploraBase: string;
 
   constructor(esploraBase: string = config.ESPLORA.REST_API_URL) {
