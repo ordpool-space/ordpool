@@ -4,12 +4,16 @@
 
 } @else {
 
-  @if (runeDetails$ | async; as runeDetails) {
+  @if (runeLookup$ | async; as lookup) {
 
-    <a [routerLink]="['/tx/' | relativeUrl, runeDetails.entry.etching]">
-      <strong>{{ runeDetails.entry.symbol }} {{ runeDetails.entry.spaced_rune }}</strong>
-    </a>
-  
+    @if (lookup.rune; as runeDetails) {
+      <a [routerLink]="['/tx/' | relativeUrl, runeDetails.entry.etching]">
+        <strong>{{ runeDetails.entry.symbol }} {{ runeDetails.entry.spaced_rune }}</strong>
+      </a>
+    } @else {
+      <span data-testid="unknown-rune-id">{{ _block }}:{{ _tx }} (no such rune)</span>
+    }
+
   } @else {
     <span class="skeleton-loader"></span>
   }

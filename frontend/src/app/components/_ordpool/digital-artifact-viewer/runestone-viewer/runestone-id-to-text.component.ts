@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, inject, Input } from '@angular/core';
 import { Observable, of } from 'rxjs';
 
-import { OrdApiRune, OrdApiService } from '../../../../services/ordinals/ord-api.service';
+import { OrdApiService, RuneLookup } from '../../../../services/ordinals/ord-api.service';
 
 /* jscpd:ignore-start -- deliberately parallel ordpool artifact-viewer component: the
    rune-id setter and uncommon-goods guard mirror runestone-id-to-link by design (same
@@ -22,7 +22,7 @@ export class RunestoneIdToTextComponent {
   _block: number | bigint;
   _tx: number;
 
-  runeDetails$: Observable<OrdApiRune | undefined> = of(undefined);
+  runeLookup$: Observable<RuneLookup | undefined> = of(undefined);
 
   @Input() showDetails = false;
 
@@ -30,7 +30,7 @@ export class RunestoneIdToTextComponent {
   public set runeId(id : { block: number | bigint, tx: number} | string | undefined) {
 
     if (!id) {
-      this.runeDetails$ = of(undefined);
+      this.runeLookup$ = of(undefined);
       return;
     }
 
@@ -45,11 +45,11 @@ export class RunestoneIdToTextComponent {
     this._tx = tx;
 
     if (this.isUncommonGoods) {
-      this.runeDetails$ = of(undefined);
+      this.runeLookup$ = of(undefined);
       return;
     }
 
-    this.runeDetails$ = this.ordApiService.getRuneDetails(block, tx);
+    this.runeLookup$ = this.ordApiService.getRuneLookup(block, tx);
   }
 
   get isUncommonGoods() {

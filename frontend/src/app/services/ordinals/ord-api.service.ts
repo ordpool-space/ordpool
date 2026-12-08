@@ -1,9 +1,14 @@
-import { HttpClient, HttpHeaders } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse, HttpHeaders } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
-import { catchError, Observable, of, shareReplay, tap, throwError } from 'rxjs';
+import { catchError, map, Observable, of, shareReplay, tap, throwError } from 'rxjs';
 
 import { environment } from '../../../environments/environment';
 import { WalletService } from 'ordpool-sdk';
+
+/** See OrdApiService.getRuneLookup. */
+export interface RuneLookup {
+  rune: OrdApiRune | null;
+}
 
 export interface BlockData {
   hash: string;
@@ -181,6 +186,23 @@ export class OrdApiService {
       this.runeDetailsMap.set(key, runeDetails$);
       return runeDetails$;
     }
+  }
+
+  /**
+   * The rune a rune id names, or `rune: null` when no ord knows it.
+   *
+   * A runestone can mint or transfer an id that was never etched: in block
+   * 840000, tx 0f37c664…d196 mints `8400000:1` (a typo of 840000:1). ord mints
+   * nothing for it and answers 404 on `/rune/<id>`. That 404 is the answer
+   * "no such rune", so it becomes `rune: null`; any other failure still errors.
+   */
+  getRuneLookup(block: number | bigint, tx: number): Observable<RuneLookup> {
+    return this.getRuneDetails(block, tx).pipe(
+      map((rune): RuneLookup => ({ rune })),
+      catchError((e: unknown) => e instanceof HttpErrorResponse && e.status === 404
+        ? of<RuneLookup>({ rune: null })
+        : throwError(() => e)),
+    );
   }
 
   static splitRuneId(id : { block: number | bigint, tx: number} | string) : { 

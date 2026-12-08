@@ -1,0 +1,48 @@
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { TestBed } from '@angular/core/testing';
+import { firstValueFrom, of, throwError } from 'rxjs';
+import { WalletService } from 'ordpool-sdk';
+
+import { OrdApiService } from './ord-api.service';
+
+// Block 840000, tx 0f37c664…d196 mints `8400000:1`, a rune id that was never
+// etched. Every ord answers 404 for it; that must render as "no such rune",
+// not as a skeleton that never resolves plus an unhandled error.
+describe('OrdApiService.getRuneLookup', () => {
+  function serviceAnswering(status: number, body: unknown = null) {
+    const requested: string[] = [];
+    const http = {
+      get: (url: string) => {
+        requested.push(url);
+        return status === 200 ? of(body) : throwError(() => new HttpErrorResponse({ status, url }));
+      },
+    };
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: HttpClient, useValue: http },
+        { provide: WalletService, useValue: { isMainnet: true } },
+      ],
+    });
+    return { service: TestBed.inject(OrdApiService), requested };
+  }
+
+  afterEach(() => TestBed.resetTestingModule());
+
+  it('answers rune: null when every ord says 404', async () => {
+    const { service, requested } = serviceAnswering(404);
+    await expect(firstValueFrom(service.getRuneLookup(8400000, 1))).resolves.toEqual({ rune: null });
+    expect(requested.length).toBeGreaterThan(0);
+    expect(requested.every((u) => u.endsWith('/rune/8400000:1'))).toBe(true);
+  });
+
+  it('passes the rune through when ord knows it', async () => {
+    const rune = { entry: { spaced_rune: 'Z•Z•Z•Z•Z•FEHU•Z•Z•Z•Z•Z', symbol: 'ᚠ', etching: '2bb85f4b004be6da54f766c17c1e855187327112c231ef2ff35ebad0ea67c69e' } };
+    const { service } = serviceAnswering(200, rune);
+    await expect(firstValueFrom(service.getRuneLookup(840000, 1))).resolves.toEqual({ rune });
+  });
+
+  it('still errors on anything other than 404', async () => {
+    const { service } = serviceAnswering(503);
+    await expect(firstValueFrom(service.getRuneLookup(840000, 1))).rejects.toBeInstanceOf(HttpErrorResponse);
+  });
+});

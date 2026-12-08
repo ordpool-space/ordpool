@@ -4,13 +4,17 @@
 
 } @else {
 
-  @if (runeDetails$ | async; as runeDetails) {
+  @if (runeLookup$ | async; as lookup) {
 
-    <strong>
-      {{ runeDetails.entry.symbol }} 
-      {{ runeDetails.entry.spaced_rune.replace(runesSpacer, runesSpacer + zeroWidthSpace) }}
-    </strong>
-  
+    @if (lookup.rune; as runeDetails) {
+      <strong>
+        {{ runeDetails.entry.symbol }} 
+        {{ runeDetails.entry.spaced_rune.replace(runesSpacer, runesSpacer + zeroWidthSpace) }}
+      </strong>
+    } @else {
+      <span data-testid="unknown-rune-id">{{ _block }}:{{ _tx }} (no such rune)</span>
+    }
+
   } @else {
     <span class="skeleton-loader"></span>
   }
