@@ -23,7 +23,8 @@ import { TreasuriesComponent } from '@components/treasuries/treasuries.component
 import { AccelerationFeesGraphComponent } from '@components/acceleration/acceleration-fees-graph/acceleration-fees-graph.component';
 import { AccelerationsListComponent } from '@components/acceleration/accelerations-list/accelerations-list.component';
 import { AddressComponent } from '@components/address/address.component';
-import { WalletComponent } from '@components/wallet/wallet.component';
+// HACK -- Ordpool: wallet route switched off below.
+// import { WalletComponent } from '@components/wallet/wallet.component';
 import { CalculatorComponent } from '@components/calculator/calculator.component';
 
 const browserWindow = window || {};
@@ -107,6 +108,7 @@ const routes: Routes = [
           networkSpecific: true,
         }
       },
+      /* HACK -- Ordpool: the wallet page needs mempool.space's wallet service and the multi-address Esplora join, neither of which we serve.
       {
         path: 'wallet/:wallet',
         children: [],
@@ -116,6 +118,7 @@ const routes: Routes = [
           networkSpecific: true,
         }
       },
+      */
       {
         path: 'graphs',
         data: { networks: ['bitcoin', 'liquid'] },
