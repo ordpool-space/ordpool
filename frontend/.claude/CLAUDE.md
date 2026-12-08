@@ -2,12 +2,12 @@
 
 Frontend for `ordpool-space/ordpool`: a `mempool/mempool` fork (Angular 20 + Bootstrap 5 + Node 26) with Ordinals customizations. Repo-wide rules live in the repo-root `CLAUDE.md`; this file is frontend-specific.
 
-**E2E:** the workspace `E2E_BEST_PRACTICES.md` codifies our Playwright rules. The `cypress/` suite here is legacy upstream mempool code, out of scope for those rules: do not audit or port; touch only when a bug fix genuinely lives there. An ordpool-owned Playwright surface (workspace `ordpool/e2e/`) will land later and follow the doc from day one.
+**E2E:** the workspace `E2E_BEST_PRACTICES.md` codifies our Playwright rules. The ordpool-owned Playwright suite lives in `frontend/e2e/` (`bitmap/`, `form/`, `regtest/`), driven by `playwright.config.ts` and `playwright.regtest.config.ts`, and follows that doc. The `cypress/` suite here is legacy upstream mempool code, out of scope for those rules: do not audit or port; touch only when a bug fix genuinely lives there.
 
 ## HARD RULE: Keep useful comments
 - Don't strip JSDoc or "why" inline comments as "simplification". Trim the text inside; keep the block.
 - Frontend-specific keepers: viewer-component design rationale (alkanes-vs-runes split, ots-viewer tristate semantics, block-protocol-section structure), service caching/dedupe notes.
-Ref: workspace `CLAUDE.md` "Keep useful comments (JSDoc AND inline 'why')".
+Ref: workspace `CLAUDE.md` "Keep JSDoc and "why" comments in every cleanup pass".
 
 ## Node version
 Node.js v26 (`.nvmrc`); CI pins `node-version: 26`.
@@ -16,19 +16,18 @@ Node.js v26 (`.nvmrc`); CI pins `node-version: 26`.
 ```bash
 npm install
 npm run config:defaults:ordpool   # update-config.js sets BASE_MODULE=ordpool, then generate-config.js writes src/resources/config.js; re-run only if config changes
-npm start                          # = generate-config && sync-assets-dev && ng serve -c local-esplora, on http://localhost:4200
+npm start                          # = generate-themes && generate-config && sync-assets-dev && ng serve -c local-esplora, on http://localhost:4200
 ```
-`npm start` needs local services: either an SSH tunnel forwarding 8332 (bitcoind) + 3000 (electrs), or the backend on 8999 + electrs on 3000. The `local-esplora` config proxies via `proxy.conf.local-esplora.js`:
+`npm start` needs local services: either an SSH tunnel forwarding 8332 (bitcoind) + 3000 (electrs), or the backend on 8999 + electrs on 3000. The `local-esplora` config proxies only the same-origin inscription paths via `proxy.conf.local-esplora.js`; it carries no `/api` rule:
 
 | Route | Target | What |
 |---|---|---|
-| `/api/v1/**` | `http://127.0.0.1:8999` | ordpool backend (WebSocket + REST) |
-| `/api/**` | `http://127.0.0.1:3000` | electrs (Esplora API), `/api` stripped |
 | `/content/**`, `/preview/**` | `http://127.0.0.1:8999` | ordpool backend (inscription content/previews) |
+| `/stamp-content/**`, `/atomical-content/**` | `http://127.0.0.1:8999` | ordpool backend (stamp and atomical content) |
 | `/r/**`, `/blockheight`, `/blockhash[/**]`, `/blocktime` | `https://ord.ordpool.space` | recursive inscription endpoints |
 
 ```bash
-npm run build           # generate-config -> ng build --configuration production --localize -> sync-assets-dev -> sync-assets -> build-mempool.js
+npm run build           # generate-themes -> generate-config -> ng build --configuration production -> sync-assets-dev -> sync-assets
 npm test                # Jest unit tests
 npm run cypress:open    # Cypress E2E (interactive, needs dev server on :4200)
 npm run cypress:run     # Cypress E2E (headless)
@@ -69,8 +68,8 @@ Fork of mempool.space; three-tier marking keeps merges clean.
 
 ## Dependency: ordpool-parser
 - Imported by git SHA in `package.json`: `"ordpool-parser": "github:ordpool-space/ordpool-parser#<sha>"`. Its `prepare` script builds on install.
-- Bumping the SHA: edit `package.json`, run `npm install` to regenerate `package-lock.json`, commit BOTH. CI caches `node_modules` by lockfile hash; a SHA-only change restores stale `node_modules` and the build fails with missing types.
-- Local live-dev: `cd ordpool-parser && npm run build && cd dist && npm link`, then `npm link ordpool-parser` in `frontend/`.
+- Bumping the SHA: edit `package.json`, run `npm install` to regenerate `package-lock.json`, commit BOTH. `build-frontend.yml` runs `npm ci`, which fails on a package.json/lockfile mismatch.
+- Local live-dev: `cd ordpool-parser && npm run build && npm link` (its `main`/`module` point into `dist-commonjs/` and `dist/` from the package root), then `npm link ordpool-parser` in `frontend/`.
 
 ## Config modes
 | Command | Sets |
@@ -101,11 +100,9 @@ Two truncation primitives (`shortenString` pipe vs `<app-truncate>` component) a
 | Right-align a numeric column | `class="text-end"` on `<th>` and `<td>` |
 
 Concrete examples (real files):
-- Txid in a list: `src/app/components/_ordpool/block-ots-summary/block-ots-summary.component.html:18-20`
-- Block hash on the block detail page: `src/app/components/block/block.component.html:65`
-- Block height from OTS calendars: `src/app/components/_ordpool/ots-calendars/ots-calendars.component.html:102`
+- Txid in a list: `src/app/components/_ordpool/block-ots-summary/block-ots-summary.component.html:14-15`
+- Block hash on the block detail page: `src/app/components/block/block.component.html:75`
 - Address as truncated chip: `src/app/components/address/address.component.html:5-6`
-- Merkle root: `src/app/components/_ordpool/block-ots-summary/block-ots-summary.component.html:22`
 - Fee in sats: `src/app/components/transaction/transaction-details/transaction-details.component.html:223`
 - Fee rate: `src/app/components/transaction/cpfp-info.component.html:22`
 - Block reward via app-amount: `src/app/components/blocks-list/blocks-list.component.html:65`
@@ -113,8 +110,8 @@ Concrete examples (real files):
 - Confirmations: `src/app/components/transactions-list/transactions-list.component.html:539`
 
 Truncation cheat sheet (`shortenString` keeps `length/2` chars each end with `...` between; `src/app/shared/pipes/shorten-string-pipe/shorten-string.pipe.ts`):
-- `shortenString : 13` for txids, block hashes, asset IDs, merkle roots in tables (dominant): `block.component.html:65`, `block-preview.component.html:23`, `asset.component.html:34`, `assets.component.html:14`, `ots-calendars.component.html:157,160`, `block-ots-summary.component.html:19,22`.
-- `shortenString : 16` only in tooltip overlays (`rbf-timeline-tooltip.component.html:13`, `block-overview-tooltip.component.html:14`).
+- `shortenString : 13` for txids, block hashes, asset IDs, merkle roots in tables (dominant): `block.component.html:75`, `block-preview.component.html:23`, `asset.component.html:35`, `assets.component.html:14`, `block-ots-summary.component.html:15`.
+- `shortenString : 16` only in tooltip overlays (`rbf-timeline-tooltip.component.html:13`, `block-overview-tooltip.component.html:17`).
 - `<app-truncate [lastChars]="12">` for txid hero rows (`transaction.component.html:14`, `transaction-raw.component.html:30`).
 - `<app-truncate [lastChars]="8">` for addresses and asset chips (`address.component.html:5`, `address-text.component.html:15`, `asset.component.html:5`, `address-group.component.html:15`).
 - `<app-truncate [lastChars]="5">` or `="6"` only in ultra-tight widgets (recent-tx, lightning channels); not in regular tables (readers can't disambiguate cats / tx hashes / runes from 5 chars).
@@ -122,9 +119,9 @@ Truncation cheat sheet (`shortenString` keeps `length/2` chars each end with `..
 Prefer `<app-truncate>` when the container width is known (headers, cards): CSS ellipsis, always preserves the last N chars exactly (copy-paste reliable). Use `shortenString : 13` for table cells where you want fixed output independent of column width.
 
 Anti-patterns (do NOT replicate):
-1. Raw fee numbers without `\| number` (renders `123456789` not `123,456,789`): `ots-calendars.component.html:161`, `block-ots-summary.component.html:23`.
-2. Raw fee rate without `<app-fee-rate>` (no unit, no rounding, no sat/vB, misses the user's rate-unit setting sat/vB vs sat/WU): `ots-calendars.component.html:162`.
-3. `text-right` instead of `text-end` (Bootstrap 5 logical classes; codebase has 93 `text-end` vs 10 `text-right` from the Bootstrap 4 era): `ots-calendars.component.html:88-91`.
+1. Raw fee numbers without `\| number` (renders `123456789` not `123,456,789`).
+2. Raw fee rate without `<app-fee-rate>` (no unit, no rounding, no sat/vB, misses the user's rate-unit setting sat/vB vs sat/WU).
+3. `text-right` instead of `text-end` (Bootstrap 5 logical classes; the codebase uses `text-end` almost everywhere).
 4. `shortenString` without an explicit length (default 12, one short of the standard 13). Always pass `: 13` for txids/hashes in tables.
 5. Inventing fee-rate units inline (`{{ rate | number:'1.0-0' }} sat/vB` bypasses the unit toggle and i18n key `shared.sat-vbyte`). Lone exception: the accelerator UI (`accelerate-checkout.component.html`), unit fixed by design.
-6. `block.height` with `\| number` in `blocks-list`-style tables but not elsewhere: pipe through `\| number` in OTS-style tables (matches `ots-calendars`); bare `{{ block.height }}` is fine in tight 6-digit-height columns (`blocks-list`); document the deviation if you copy it.
+6. `block.height` with `\| number` in `blocks-list`-style tables but not elsewhere: pipe through `\| number` in OTS-style tables; bare `{{ block.height }}` is fine in tight 6-digit-height columns (`blocks-list`); document the deviation if you copy it.
