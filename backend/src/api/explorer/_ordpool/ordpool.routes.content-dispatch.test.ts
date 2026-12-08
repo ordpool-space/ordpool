@@ -373,3 +373,52 @@ describe('malformed inscription ids on /content and /preview', () => {
     expect(ordpoolInscriptionsApi.$getInscriptionOrDelegeate).not.toHaveBeenCalled();
   });
 });
+
+describe('content encoding negotiation on /content and direct /preview (mapping FLD-10)', () => {
+  beforeEach(() => jest.resetAllMocks());
+
+  // text/html is a type ord's /preview serves through content_response
+  // (getPreviewIframe in the parser's preview table: renderDirectly)
+  function encoded(encoding: string | undefined): any {
+    return { ...fakeInscription(), contentType: 'text/html;charset=utf-8', contentSize: 3, getContent: async () => '<p>', getDataRaw: () => new Uint8Array([1, 2, 3]), getContentEncoding: () => encoding };
+  }
+
+  async function serve(handler: string, encoding: string | undefined, acceptEncoding: string | undefined) {
+    (ordpoolInscriptionsApi.$getInscriptionOrDelegeate as jest.Mock).mockResolvedValue(encoded(encoding));
+    const headers = acceptEncoding === undefined ? {} : { 'accept-encoding': acceptEncoding };
+    const req = { params: { inscriptionId: `${TXID}i0` }, headers } as unknown as Request;
+    const res = makeRes();
+    await (generalOrdpoolRoutes as any)[handler](req, res);
+    return res;
+  }
+
+  it('answers 406 with ord\'s message for an encoding the request does not accept', async () => {
+    const res = await serve('getInscriptionContent', 'text/plain', 'br, gzip');
+    expect(res.status).toHaveBeenCalledWith(406);
+    expect(res.send).toHaveBeenCalledWith('inscription content encoding `text/plain` is not acceptable. `Accept-Encoding` header: `br, gzip`');
+    expect(res.setHeader).not.toHaveBeenCalledWith('Content-Encoding', expect.anything());
+  });
+
+  it('forwards an accepted encoding with status 200', async () => {
+    const res = await serve('getInscriptionContent', 'br', 'br, gzip');
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.setHeader).toHaveBeenCalledWith('Content-Encoding', 'br');
+  });
+
+  it('answers 406 when the request sends no Accept-Encoding at all', async () => {
+    const res = await serve('getInscriptionContent', 'br', undefined);
+    expect(res.status).toHaveBeenCalledWith(406);
+    expect(res.send).toHaveBeenCalledWith('inscription content encoding `br` is not acceptable. `Accept-Encoding` header not present');
+  });
+
+  it('serves an unencoded inscription with status 200 and no encoding header', async () => {
+    const res = await serve('getInscriptionContent', undefined, 'br, gzip');
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.setHeader).not.toHaveBeenCalledWith('Content-Encoding', expect.anything());
+  });
+
+  it('applies the same rule when /preview renders the content directly', async () => {
+    const res = await serve('getInscriptionPreview', 'text/plain', 'br, gzip');
+    expect(res.status).toHaveBeenCalledWith(406);
+  });
+});

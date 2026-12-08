@@ -14,6 +14,7 @@ import { OTS_OUTBOUND_USER_AGENT } from '../../ordpool-ots-user-agent';
 import ordpoolSkippedBlocksRepository from '../../../repositories/OrdpoolSkippedBlocksRepository';
 import { isHidden } from './hidden-content';
 import ordpoolAtomicalsApi from './ordpool-atomicals.api';
+import { decideContentEncoding, notAcceptableMessage, requestAcceptEncoding } from './ordpool-content-encoding';
 import ordpoolInscriptionsApi from './ordpool-inscriptions.api';
 import ordpoolStampsApi from './ordpool-stamps.api';
 import { ChartType, isAggregation, isInterval } from './ordpool-statistics-interface';
@@ -492,7 +493,7 @@ class GeneralOrdpoolRoutes {
         return;
       }
 
-      sendInscription(res, inscription);
+      sendInscription(res, inscription, requestAcceptEncoding(req.headers?.['accept-encoding']));
 
     } catch (error) {
       // Never leak the upstream error string to a public response body; log it
@@ -546,7 +547,7 @@ class GeneralOrdpoolRoutes {
 
       const previewInstructions = await InscriptionPreviewService.getPreview(inscription);
       if (previewInstructions.renderDirectly) {
-        sendInscription(res, inscription);
+        sendInscription(res, inscription, requestAcceptEncoding(req.headers?.['accept-encoding']));
       } else {
         sendPreview(res, previewInstructions);
       }
@@ -637,7 +638,16 @@ class GeneralOrdpoolRoutes {
 const INSCRIPTION_CONTENT_SECURITY_POLICY =
   "default-src 'self' https://ord.ordpool.space https://ordinals.com 'unsafe-eval' 'unsafe-inline' data: blob:";
 
-function sendInscription(res: Response, inscription: ParsedInscription): void {
+function sendInscription(res: Response, inscription: ParsedInscription, acceptEncoding: string | undefined): void {
+
+  // HACK -- Ordpool: ord's encoding negotiation, 406 for an encoding the
+  // request does not accept (ordpool-content-encoding.ts, mapping FLD-10).
+  // ord decides this before it looks at the body.
+  const encoding = decideContentEncoding(inscription.getContentEncoding(), acceptEncoding);
+  if (encoding.kind === 'not-acceptable') {
+    res.status(406).send(notAcceptableMessage(encoding.encoding, acceptEncoding));
+    return;
+  }
 
   // HACK -- Ordpool: an inscription without a content type still has bytes,
   // and ord serves them. `content_response` in ord sets the header from
@@ -657,9 +667,8 @@ function sendInscription(res: Response, inscription: ParsedInscription): void {
     return;
   }
 
-  const contentEncoding = inscription.getContentEncoding();
-  if (contentEncoding) {
-    res.setHeader('Content-Encoding', contentEncoding);
+  if (encoding.kind === 'forward') {
+    res.setHeader('Content-Encoding', encoding.encoding);
   }
 
   res.setHeader('Content-Length', inscription.contentSize);
