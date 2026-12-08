@@ -1539,6 +1539,13 @@ export class InscribeMintComponent implements OnInit {
     return change < changeMin ? coin.value : funding;
   }
 
+  /**
+   * The price before a wallet connects: the snapshot's `preConnectEstimate`,
+   * the held content simulated by the SDK at the fee rate. Null once a wallet
+   * is set, and for content the SDK cannot build (its message says why).
+   */
+  readonly preConnectEstimate = computed(() => this.snap().preConnectEstimate);
+
   /** The SDK's preview of the coin the inscription WILL spend, or null while nothing funds it. */
   activePreview(): InscribePreview | null {
     const coin = this.snap().resolvedFundingUtxo;

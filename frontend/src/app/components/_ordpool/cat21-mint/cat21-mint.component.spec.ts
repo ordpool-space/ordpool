@@ -33,10 +33,6 @@ jest.mock('ordpool-sdk', () => {
     AUTO_SCAN_MAX_VALUE_SAT: scannerModule.AUTO_SCAN_MAX_VALUE_SAT,
     // The scan content as a card's assets, from the same module.
     toAssetDetail: scannerModule.toAssetDetail,
-    // The price before a wallet connects: the real estimate, from its own module (outside /core).
-    estimateMintBeforeConnect: jest.requireActual(
-      require('path').join(require.resolve('ordpool-sdk/core'), '..', 'cat21-mint', 'mint-pre-connect-estimate.js'),
-    ).estimateMintBeforeConnect,
     // Token-only classes — TestBed replaces them via { provide: X, useValue }.
     Cat21ApiService: class Cat21ApiService {},
     Cat21Service: class Cat21Service {},

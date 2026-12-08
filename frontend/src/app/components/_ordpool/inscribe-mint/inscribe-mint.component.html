@@ -506,12 +506,22 @@
           </div>
         </div>
 
-        <!-- The cost block: the cost line, Details, and the coin list under it.
-             Before a wallet is connected there is no cost line. -->
+        <!-- Before a wallet connects: the price as the SDK estimates it, labelled
+             as an estimate. Details, the coin list and the notices need the
+             wallet's own coins and follow the connect. -->
+        <div class="mint-section" data-form-section="cost" *ngIf="!x.connectedWallet && preConnectEstimate() as est">
+          <div class="mint-cost" data-testid="inscribe-total-cost">
+            <span data-testid="cost-price"><span class="mint-nw">{{ costLine.payEstimate }} <strong>{{ sat(est.totalSats) }}</strong></span><ng-container *ngIf="fiat(x.fiat, est.totalSats) as amount">&ngsp;<span class="mint-nw">({{ amount }})</span></ng-container></span>
+            &ngsp;<span class="mint-muted mint-nw" data-testid="cost-size">{{ grouped(est.simulation.commitVsize + est.simulation.revealVsize) }}&nbsp;vB</span>
+          </div>
+          <div class="mint-muted small" data-testid="cost-estimate">{{ costLine.estimateNote }}</div>
+        </div>
+
+        <!-- The cost block: the cost line, Details, and the coin list under it. -->
         <div class="mint-section" data-form-section="cost" *ngIf="x.connectedWallet">
 
-        <!-- Cost line: price in sats and fiat plus the size, from the SDK (the
-             funding coin's preview, or the simulation before a wallet connects). -->
+        <!-- Cost line: price in sats and fiat plus the size, from the SDK's
+             preview of the funding coin. -->
         <ng-container *ngIf="hasContent && costView() as cost">
           <div class="mint-cost" data-testid="inscribe-total-cost">
             <span data-testid="cost-price"><span class="mint-nw">{{ costLine.pay }} <strong>{{ sat(cost.totalSats) }}</strong></span><ng-container *ngIf="fiat(x.fiat, cost.totalSats) as amount">&ngsp;<span class="mint-nw">({{ amount }})</span></ng-container></span>
