@@ -2,7 +2,7 @@ import express, { Express } from 'express';
 import * as http from 'http';
 import { AddressInfo } from 'net';
 import { ordpoolCors } from '../ordpool-cors-middleware';
-import { applyImmutableBlockCacheHeader, createElectrsProxyMiddleware, isImmutableEsploraBlockPath, MAX_PROXIED_BODY_BYTES, stripMaxTxs } from '../electrs-proxy-middleware';
+import { applyImmutableBlockCacheHeader, createElectrsProxyMiddleware, isImmutableEsploraBlockPath, MAX_PROXIED_BODY_BYTES, publicQuery } from '../electrs-proxy-middleware';
 
 jest.mock('../logger', () => ({
   __esModule: true,
@@ -96,12 +96,12 @@ describe('electrs-proxy-middleware', () => {
 
     const { server, url } = await startServer(app);
     try {
-      const r = await fetchText(`${url}/api/address/bc1q?since=12345`);
+      const r = await fetchText(`${url}/api/address/bc1q/txs?after_txid=${'ab'.repeat(32)}`);
       expect(r.status).toBe(200);
       expect(r.body).toBe('{"address":"bc1q...","balance":42}');
       expect(r.headers['x-electrs-marker']).toBe('fake');
       // electrs sees the path WITHOUT the leading /api (Express strips the mount path).
-      expect(receivedPath).toBe('/address/bc1q?since=12345');
+      expect(receivedPath).toBe(`/address/bc1q/txs?after_txid=${'ab'.repeat(32)}`);
     } finally {
       await close(server);
       await close(electrs.server);
@@ -386,7 +386,7 @@ describe('immutable esplora block cache', () => {
     }
   });
 
-  test('end-to-end: proxy does NOT overwrite Cache-Control for /api/block/<hash>/status (reorg-mutable)', async () => {
+  test('end-to-end: proxy does NOT overwrite Cache-Control for /api/block-height/<h> (reorg-mutable)', async () => {
     const h = '0'.repeat(64);
     const electrs = await startFakeElectrs((_req, res) => {
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'public, max-age=10' });
@@ -396,7 +396,7 @@ describe('immutable esplora block cache', () => {
     app.use('/api', createElectrsProxyMiddleware(electrs.url));
     const { server, url } = await startServer(app);
     try {
-      const r = await fetchText(`${url}/api/block/${h}/status`);
+      const r = await fetchText(`${url}/api/block-height/800000`);
       expect(r.status).toBe(200);
       expect(r.headers['cache-control']).toBe('public, max-age=10'); // electrs's own, preserved
     } finally {
@@ -466,10 +466,10 @@ describe('upstream nginx access rules', () => {
       expect((await fetchText(`${url}/api/v1/internal/blocks/definition/current`)).status).toBe(403);
       expect((await fetchText(`${url}/API/V1/Internal/blocks/definition/current`)).status).toBe(403);
       // Allowed neighbours, to prove the block is not a blanket one.
-      expect((await fetchText(`${url}/api/internalized/x`)).status).toBe(200);
+      expect((await fetchText(`${url}/api/block-height/1`)).status).toBe(200);
       expect((await fetchText(`${url}/api/v1/blocks/tip/height`)).status).toBe(200);
 
-      expect(electrs.seen.map(s => s.url)).toEqual(['/internalized/x']);
+      expect(electrs.seen.map(s => s.url)).toEqual(['/block-height/1']);
       expect(v1Hits).toEqual(['/api/v1/blocks/tip/height']);
     } finally {
       await close(server);
@@ -477,13 +477,14 @@ describe('upstream nginx access rules', () => {
     }
   });
 
-  test('stripMaxTxs removes max_txs, including a percent-encoded key, and leaves every other URL byte-identical', () => {
-    expect(stripMaxTxs('/address/bc1q/txs?max_txs=100000000&after_txid=ab')).toBe('/address/bc1q/txs?after_txid=ab');
-    expect(stripMaxTxs('/address/bc1q/txs?max_txs=100000000')).toBe('/address/bc1q/txs');
-    expect(stripMaxTxs('/addresses/txs?max%5Ftxs=9&x=1')).toBe('/addresses/txs?x=1');
-    expect(stripMaxTxs('/address/bc1q?since=12345')).toBe('/address/bc1q?since=12345');
-    expect(stripMaxTxs('/q?a=b%20c&d=e+f')).toBe('/q?a=b%20c&d=e+f');
-    expect(stripMaxTxs('/blocks/tip/height')).toBe('/blocks/tip/height');
+  test('publicQuery keeps after_txid, txids and maxfeerate byte-identical and drops every other key, also percent-encoded', () => {
+    expect(publicQuery('/address/bc1q/txs?max_txs=100000000&after_txid=ab')).toBe('/address/bc1q/txs?after_txid=ab');
+    expect(publicQuery('/address/bc1q/txs?max_txs=100000000')).toBe('/address/bc1q/txs');
+    expect(publicQuery('/address/bc1q/txs?max%5Ftxs=9&after_txid=ab')).toBe('/address/bc1q/txs?after_txid=ab');
+    expect(publicQuery('/address/bc1q/txs?asof=5')).toBe('/address/bc1q/txs');
+    expect(publicQuery('/txs/outspends?txids=a%2Cb')).toBe('/txs/outspends?txids=a%2Cb');
+    expect(publicQuery('/txs/test?maxfeerate=0.1')).toBe('/txs/test?maxfeerate=0.1');
+    expect(publicQuery('/block-height/1')).toBe('/block-height/1');
   });
 
   test('electrs receives the history request without max_txs', async () => {
@@ -550,5 +551,88 @@ describe('client headers sent on to Esplora', () => {
       await close(server);
       await close(electrs.server);
     }
+  });
+});
+
+// Only the Esplora routes our own apps call are public. Each allowed sample
+// below names a real call site; the refused ones are Esplora routes no app of
+// ours uses, and they must never reach the server behind the proxy.
+describe('public Esplora route allowlist', () => {
+  const T = 'ab'.repeat(32);
+  const allowed: Array<[string, string]> = [
+    ['GET', `/tx/${T}`],                       // ordpool-fe electrs-api.service getTransaction$
+    ['GET', `/tx/${T}/hex`],                   // ordpool-sdk Cat21Service.getUtxos
+    ['GET', `/tx/${T}/status`],                // ordpool-fe api.service getTransactionStatus$
+    ['GET', `/tx/${T}/outspend/3`],            // cat21-indexer backend electrs-client
+    ['GET', `/txs/outspends?txids=${T}`],      // ordpool-fe cachedGetOutspends$
+    ['POST', '/tx'],                           // push-tx, SDK postTransaction
+    ['POST', '/txs/test'],                     // SDK inscribe transport testPackage
+    ['POST', '/txs/package'],                  // SDK inscribe transport submitPackage
+    ['GET', '/address/bc1qxyz'],
+    ['GET', '/address/bc1qxyz/txs'],
+    ['GET', '/address/bc1qxyz/txs/summary'],
+    ['GET', '/address/bc1qxyz/txs/mempool'],   // SDK pendingMints$
+    ['GET', '/address/bc1qxyz/utxo'],          // SDK getUtxos, watch-only probe
+    ['GET', `/scripthash/${T}`],
+    ['GET', `/scripthash/${T}/txs`],
+    ['GET', `/scripthash/${T}/txs/summary`],
+    ['GET', `/scripthash/${T}/utxo`],
+    ['GET', '/address-prefix/bc1qx'],          // search-form autocomplete
+    ['GET', `/block/${T}`],
+    ['GET', `/block/${T}/txs/25`],
+    ['GET', `/block/${T}/txid/0`],
+    ['GET', `/block/${T}/header`],
+    ['GET', '/block-height/840000'],
+  ];
+  const refused: Array<[string, string]> = [
+    ['GET', '/blocks/tip/height'],
+    ['GET', '/mempool'],
+    ['GET', '/mempool/txids'],
+    ['GET', `/tx/${T}/raw`],
+    ['GET', `/tx/${T}/merkle-proof`],
+    ['GET', `/tx/${T}/outspends`],
+    ['GET', `/block/${T}/raw`],
+    ['GET', `/block/${T}/status`],
+    ['GET', `/address/bc1qxyz/txs/chain/${T}`],
+    ['POST', '/addresses/txs'],
+    ['POST', '/scripthashes/txs/summary'],
+    ['GET', '/asset/abc'],
+    ['GET', '/tx'],
+    ['DELETE', `/tx/${T}`],
+  ];
+
+  async function run(cases: Array<[string, string]>) {
+    const seen: string[] = [];
+    const electrs = await startFakeElectrs((req, res) => {
+      seen.push(`${req.method} ${req.url}`);
+      req.resume();
+      req.on('end', () => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('ok'); });
+    });
+    const app = express();
+    app.use('/api', createElectrsProxyMiddleware(electrs.url, () => undefined, null));
+    const { server, url } = await startServer(app);
+    try {
+      const statuses: string[] = [];
+      for (const [method, path] of cases) {
+        const r = await fetchText(`${url}/api${path}`, { method });
+        statuses.push(`${method} ${path} ${r.status}`);
+      }
+      return { statuses, seen };
+    } finally {
+      await close(server);
+      await close(electrs.server);
+    }
+  }
+
+  test('every route our apps call reaches the server unchanged', async () => {
+    const { statuses, seen } = await run(allowed);
+    expect(statuses).toEqual(allowed.map(([m, p]) => `${m} ${p} 200`));
+    expect(seen).toEqual(allowed.map(([m, p]) => `${m} ${p}`));
+  });
+
+  test('every other Esplora route answers 404 and never reaches the server', async () => {
+    const { statuses, seen } = await run(refused);
+    expect(statuses).toEqual(refused.map(([m, p]) => `${m} ${p} 404`));
+    expect(seen).toEqual([]);
   });
 });

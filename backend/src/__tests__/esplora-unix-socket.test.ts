@@ -66,9 +66,9 @@ describe('electrs proxy over a unix socket', () => {
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
     const { port } = server.address() as AddressInfo;
     try {
-      const r = await get(`http://127.0.0.1:${port}/api/blocks/tip/height`);
+      const r = await get(`http://127.0.0.1:${port}/api/block-height/113`);
       expect(r).toEqual({ status: 200, body: '113' });
-      expect(esplora.seen).toEqual([{ method: 'GET', url: '/blocks/tip/height', host: 'localhost', body: '' }]);
+      expect(esplora.seen).toEqual([{ method: 'GET', url: '/block-height/113', host: 'localhost', body: '' }]);
     } finally {
       await close(server);
       await close(esplora.server, esplora.dir);

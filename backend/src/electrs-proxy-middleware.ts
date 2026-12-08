@@ -79,18 +79,46 @@ const INTERNAL_PATH = /^\/(v1\/)?internal(\/|$)/i;
 // routing it.
 export const MAX_PROXIED_BODY_BYTES = 10 * 1024 * 1024;
 
+// HACK -- Ordpool: only the Esplora routes our own apps call are public
+// (ordpool.space, cat21.space, cubes, ordpool-sdk). This is not a public
+// Esplora API: every other route answers 404 here and never reaches electrs
+// or rbitcoin. Adding a route means a consumer of ours calls it; name the call
+// site in the commit.
+const HEX64 = '[0-9a-fA-F]{64}';
+const PUBLIC_ESPLORA_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
+  ['GET', new RegExp(`^/tx/${HEX64}(/hex|/status|/outspend/\\d+)?$`)],
+  ['GET', /^\/txs\/outspends$/],
+  ['POST', /^\/tx$/],
+  ['POST', /^\/txs\/(test|package)$/],
+  ['GET', /^\/address\/[^/]+(\/txs|\/txs\/summary|\/txs\/mempool|\/utxo)?$/],
+  ['GET', new RegExp(`^/scripthash/${HEX64}(/txs|/txs/summary|/utxo)?$`)],
+  ['GET', /^\/address-prefix\/[^/]+$/],
+  ['GET', new RegExp(`^/block/${HEX64}(/header|/txs/\\d+|/txid/\\d+)?$`)],
+  ['GET', /^\/block-height\/\d+$/],
+];
+
+/** Whether `reqPath` (mount-stripped, no query) is a public Esplora route for `method`. */
+export function isPublicEsploraRoute(method: string, reqPath: string): boolean {
+  return PUBLIC_ESPLORA_ROUTES.some(([m, re]) => m === method && re.test(reqPath));
+}
+
+// The query parameters our apps send: `after_txid` (history paging), `txids`
+// (/txs/outspends), `maxfeerate` (/txs/test). Everything else is dropped, so a
+// visitor cannot set the server's own knobs (`max_txs`, rbitcoin's `asof`).
+const PUBLIC_QUERY_KEYS = new Set(['after_txid', 'txids', 'maxfeerate']);
+
 /**
- * Drop `max_txs` from the query string, so electrs always applies its own
- * configured page size on the history routes. No consumer of this API sets it.
- * URLSearchParams decodes keys, which matters because electrs decodes them too
- * (`max%5Ftxs` is `max_txs` to it).
+ * Keep only the query parameters in PUBLIC_QUERY_KEYS. URLSearchParams decodes
+ * keys, which matters because the server decodes them too (`max%5Ftxs` is
+ * `max_txs` to it). A URL whose parameters are all kept stays byte-identical.
  */
-export function stripMaxTxs(url: string): string {
+export function publicQuery(url: string): string {
   const q = url.indexOf('?');
   if (q === -1) { return url; }
   const params = new URLSearchParams(url.slice(q + 1));
-  if (!params.has('max_txs')) { return url; }
-  params.delete('max_txs');
+  const dropped = [...params.keys()].filter((k) => !PUBLIC_QUERY_KEYS.has(k));
+  if (!dropped.length) { return url; }
+  for (const k of dropped) { params.delete(k); }
   const rest = params.toString();
   return rest ? `${url.slice(0, q)}?${rest}` : url.slice(0, q);
 }
@@ -185,6 +213,10 @@ export function createElectrsProxyMiddleware(
     if (req.path === '/v1' || req.path.startsWith('/v1/')) {
       return next();
     }
+    if (!isPublicEsploraRoute(req.method, req.path)) {
+      res.status(404).end();
+      return;
+    }
     const declaredLength = Number(req.headers['content-length']);
     if (Number.isFinite(declaredLength) && declaredLength > MAX_PROXIED_BODY_BYTES) {
       res.status(413).end();
@@ -195,7 +227,7 @@ export function createElectrsProxyMiddleware(
     const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
     const proxyReq = http.request({
       ...upstream,
-      path: stripMaxTxs(req.url),
+      path: publicQuery(req.url),
       method: req.method,
       // A broadcast answer is read by the broadcast log, so it is asked for
       // uncompressed.
