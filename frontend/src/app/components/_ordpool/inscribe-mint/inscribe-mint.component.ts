@@ -4,7 +4,7 @@ import { AbstractControl, FormControl, FormGroup, Validators } from '@angular/fo
 import { BehaviorSubject, combineLatest, debounceTime, filter, firstValueFrom, interval, map, shareReplay, Subject, take, tap } from 'rxjs';
 
 import { detectMimeType } from 'ordpool-parser';
-import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, esploraInscribeTransport, findRareSatsInOutputs, getMinimumUtxoSize, addressVerificationChunks, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, SatPickerRow, singleAddressCaveat, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, LEDGER_LABELS, COST_LINE_LABELS } from 'ordpool-sdk';
+import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, esploraInscribeTransport, findRareSatsInOutputs, getMinimumUtxoSize, addressVerificationChunks, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, SatPickerRow, singleAddressCaveat, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE } from 'ordpool-sdk';
 import { shownFeeRate } from '../shown-fee-rate';
 import { FeeSeed } from '../fee-seed';
 import { CoinListState, coinCardOf, coinLineTestId, fiatOf, noticeFor, splitCaveat } from '../calm-form';
@@ -504,7 +504,7 @@ export class InscribeMintComponent implements OnInit {
       // matches the SDK gate's maxFeeRatePerVbyte and rejects a non-finite
       // Infinity (from a `1e999` input) so the form goes invalid and the mint
       // button disables instead of estimating "Infinity".
-      validators: [Validators.required, Validators.min(BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE), Validators.max(1000)],
+      validators: [Validators.required, Validators.min(BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE), Validators.max(FEE_RATE_INPUT_MAX_SAT_PER_VBYTE)],
     }),
     // Prefilled watermark so we can measure how many inscriptions came
     // through ordpool; the user can clear it. Empty → no note tag.
@@ -525,7 +525,7 @@ export class InscribeMintComponent implements OnInit {
     // The commit tx's own fee rate (ord's --commit-fee-rate). Null → the commit
     // pays the same rate as the reveal (the fee-rate field). Same relay floor.
     commitFeeRate: new FormControl<number | null>(null, {
-      validators: [Validators.min(BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE), Validators.max(1000)],
+      validators: [Validators.min(BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE), Validators.max(FEE_RATE_INPUT_MAX_SAT_PER_VBYTE)],
     }),
   });
   cfeeRate = this.form.controls.feeRate;
@@ -1648,17 +1648,21 @@ export class InscribeMintComponent implements OnInit {
     this.feeRateDisplay = String(feeRate);
   }
 
+  /** The message under the fee field, the SDK's words for every family page; null while the rate is usable. */
+  feeRateError(): string | null {
+    return feeRateInputError(this.cfeeRate.value);
+  }
+
   /**
    * Fee input handler. Keeps the raw keystrokes in {@link feeRateDisplay} (so
-   * typing is never snapped) and coerces them to the numeric control: a comma
-   * decimal is normalised to a dot, and empty or non-numeric input clears the
+   * typing is never snapped) and reads them with the SDK's `parseFeeRateInput`:
+   * a comma is the decimal point, and empty or non-numeric input clears the
    * control to null so `required` fires (never a NaN that would pass min/max).
    */
   onFeeRateInput(raw: string): void {
     this.feeSeed.userSet();
     this.feeRateDisplay = raw;
-    const n = parseFloat(raw.replace(',', '.').trim());
-    this.cfeeRate.setValue(Number.isFinite(n) ? n : null);
+    this.cfeeRate.setValue(parseFeeRateInput(raw));
   }
 
   /** A row that can't fund the inscription at the current rate is unpickable:
@@ -1833,7 +1837,7 @@ export class InscribeMintComponent implements OnInit {
     const gate = validateInscribeOperation({
       config: {
         network: this.network,
-        maxFeeRatePerVbyte: 1000,
+        maxFeeRatePerVbyte: FEE_RATE_INPUT_MAX_SAT_PER_VBYTE,
         maxContentBytes: MAX_CONTENT_BYTES,
         blockedContentTypes: BLOCKED_CONTENT_TYPES,
         // Skip the self-send guard for single-address wallets
@@ -1891,7 +1895,7 @@ export class InscribeMintComponent implements OnInit {
     const batchGate = validateInscribeOperation({
       config: {
         network: this.network,
-        maxFeeRatePerVbyte: 1000,
+        maxFeeRatePerVbyte: FEE_RATE_INPUT_MAX_SAT_PER_VBYTE,
         maxContentBytes: MAX_CONTENT_BYTES,
         blockedContentTypes: BLOCKED_CONTENT_TYPES,
         ownPaymentAddress: wallet.paymentAddress === wallet.ordinalsAddress ? undefined : wallet.paymentAddress,

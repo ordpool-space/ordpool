@@ -500,10 +500,7 @@
                 (ngModelChange)="onFeeRateInput($event)" (focus)="feeSeed.focus()" (blur)="feeSeed.blur()">
               <span class="input-group-text">sat/vB</span>
             </div>
-          <div class="feedback-error" role="alert" *ngIf="cfeeRate.invalid">
-            <div *ngIf="cfeeRate.hasError('required')">Enter a fee rate.</div>
-            <div *ngIf="cfeeRate.hasError('min')">Enter at least 0.1 sat/vB; lower rates do not relay.</div>
-          </div>
+          <div class="feedback-error" role="alert" *ngIf="feeRateError() as message">{{ message }}</div>
         </div>
 
         <!-- Before a wallet connects: the price as the SDK estimates it, labelled

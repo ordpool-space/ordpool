@@ -3,7 +3,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, Validators } from '@angular/forms';
 import { BehaviorSubject, catchError, combineLatest, filter, firstValueFrom, interval, map, of, shareReplay, take, tap } from 'rxjs';
 
-import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, addressVerificationChunks, bucketOf, calculateRecommendedFundingSats, expertRequiredCause, isFundingSelectionChangedError, outpointKey, singleAddressCaveat, usesSingleAddress, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, LEDGER_LABELS, COST_LINE_LABELS } from 'ordpool-sdk';
+import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, addressVerificationChunks, bucketOf, calculateRecommendedFundingSats, expertRequiredCause, isFundingSelectionChangedError, outpointKey, singleAddressCaveat, usesSingleAddress, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE } from 'ordpool-sdk';
 import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
 import { fiatRate$ } from '../fiat-available';
 import { shownFeeRate } from '../shown-fee-rate';
@@ -464,7 +464,7 @@ export class Cat21MintComponent implements OnInit {
       // Cap at the SDK gate's 1000 sat/vB ceiling and reject non-finite rates
       // (Infinity from a `1e999` input, NaN) before they reach the funding calc
       // or the orchestrator. Mirrors inscribe-mint.
-      validators: [Validators.required, Validators.min(BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE), Validators.max(1000)],
+      validators: [Validators.required, Validators.min(BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE), Validators.max(FEE_RATE_INPUT_MAX_SAT_PER_VBYTE)],
     }),
   });
   cfeeRate = this.form.controls.feeRate;
@@ -550,17 +550,21 @@ export class Cat21MintComponent implements OnInit {
     this.feeRateDisplay = String(feeRate);
   }
 
+  /** The message under the fee field, the SDK's words for every family page; null while the rate is usable. */
+  feeRateError(): string | null {
+    return feeRateInputError(this.cfeeRate.value);
+  }
+
   /**
    * Fee input handler. Keeps the raw keystrokes in {@link feeRateDisplay} (so
-   * typing is never snapped) and coerces them to the numeric control: a comma
-   * decimal is normalised to a dot, and empty or non-numeric input clears the
+   * typing is never snapped) and reads them with the SDK's `parseFeeRateInput`:
+   * a comma is the decimal point, and empty or non-numeric input clears the
    * control to null so `required` fires (never a NaN that would pass min/max).
    */
   onFeeRateInput(raw: string): void {
     this.feeSeed.userSet();
     this.feeRateDisplay = raw;
-    const n = parseFloat(raw.replace(',', '.').trim());
-    this.cfeeRate.setValue(Number.isFinite(n) ? n : null);
+    this.cfeeRate.setValue(parseFeeRateInput(raw));
   }
 
   /** Template handler: user clicked "Use this UTXO" on an expert-mode row. A row
