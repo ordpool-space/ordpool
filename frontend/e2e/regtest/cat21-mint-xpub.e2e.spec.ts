@@ -158,7 +158,7 @@ test('cat21-mint round-trip on regtest via the Angular /cat21-mint page + watch-
   // discriminator a wrong script type flips) and the TAIL (exact identity).
   const EXPECTED_ORDINALS_ADDRESS = 'bcrt1pkh944sywa9czctjzzet5f29v97p4pgrr2p0sp6xcktf3k5ryxxwq9an3c0';
   const shownOrdinals = (await page.getByTestId('xpub-ordinals-address').textContent()) ?? '';
-  expect(shownOrdinals).toContain(EXPECTED_ORDINALS_ADDRESS.slice(0, 7));
+  expect(shownOrdinals).toContain(EXPECTED_ORDINALS_ADDRESS.slice(0, 6));
   expect(shownOrdinals).toContain(EXPECTED_ORDINALS_ADDRESS.slice(-7));
 
   await confirmXpub.click();

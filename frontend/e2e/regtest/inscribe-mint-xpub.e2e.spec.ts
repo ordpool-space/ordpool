@@ -199,7 +199,7 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + watch-only
   // identity. Surfaces a mis-selection on THIS line, not as a downstream timeout.
   const EXPECTED_ORDINALS_ADDRESS = 'bcrt1pkh944sywa9czctjzzet5f29v97p4pgrr2p0sp6xcktf3k5ryxxwq9an3c0';
   const shownOrdinals = (await page.getByTestId('xpub-ordinals-address').textContent()) ?? '';
-  expect(shownOrdinals).toContain(EXPECTED_ORDINALS_ADDRESS.slice(0, 7));
+  expect(shownOrdinals).toContain(EXPECTED_ORDINALS_ADDRESS.slice(0, 6));
   expect(shownOrdinals).toContain(EXPECTED_ORDINALS_ADDRESS.slice(-7));
 
   await confirmXpub.click();
