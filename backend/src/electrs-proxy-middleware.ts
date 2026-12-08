@@ -129,6 +129,20 @@ export function broadcastLogObserver(electrsBaseUrl: string): BroadcastObserver 
   };
 }
 
+// rbitcoin's Esplora trusts `x-rbitcoin-client` on its unix listener and
+// keys a per-client join cache on it (`JoinClient`,
+// `crates/rbitcoin-esplora/src/server.rs`). A visitor who sets it could fill
+// that cache with random ids, so the proxy never forwards it.
+const DROPPED_CLIENT_HEADERS = ['x-rbitcoin-client'];
+
+/** The visitor's request headers as sent on to Esplora. */
+export function upstreamHeaders(reqHeaders: http.IncomingHttpHeaders, host: string, identityEncoding: boolean): http.OutgoingHttpHeaders {
+  const headers: http.OutgoingHttpHeaders = { ...reqHeaders, host };
+  for (const name of DROPPED_CLIENT_HEADERS) { delete headers[name]; }
+  if (identityEncoding) { headers['accept-encoding'] = 'identity'; }
+  return headers;
+}
+
 /**
  * `socketPath`: when set, the proxy reaches the Esplora server over this unix
  * socket instead of `electrsBaseUrl`. It defaults to `ESPLORA.UNIX_SOCKET_PATH`,
@@ -185,9 +199,7 @@ export function createElectrsProxyMiddleware(
       method: req.method,
       // A broadcast answer is read by the broadcast log, so it is asked for
       // uncompressed.
-      headers: broadcastEndpoint
-        ? { ...req.headers, host: hostHeader, 'accept-encoding': 'identity' }
-        : { ...req.headers, host: hostHeader },
+      headers: upstreamHeaders(req.headers, hostHeader, broadcastEndpoint !== null),
     }, (electrsRes) => {
       applyImmutableBlockCacheHeader(req.path, electrsRes);
       if (!injectOtsCommit) {

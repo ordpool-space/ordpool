@@ -525,3 +525,30 @@ describe('upstream nginx access rules', () => {
     }
   });
 });
+
+// rbitcoin's Esplora keys a per-client join cache on `x-rbitcoin-client`; a
+// visitor must not be able to choose that key through the public proxy.
+describe('client headers sent on to Esplora', () => {
+  test('drops x-rbitcoin-client and forwards the other client headers', async () => {
+    let received: http.IncomingHttpHeaders | undefined;
+    const electrs = await startFakeElectrs((req, res) => {
+      received = req.headers;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('[]');
+    });
+    const app = express();
+    app.use('/api', createElectrsProxyMiddleware(electrs.url, () => undefined, null));
+    const { server, url } = await startServer(app);
+    try {
+      const r = await fetchText(`${url}/api/address/bc1q/txs`, {
+        headers: { 'x-rbitcoin-client': 'attacker-chosen-id', 'x-visitor-marker': 'kept' },
+      });
+      expect(r.status).toBe(200);
+      expect(received?.['x-visitor-marker']).toBe('kept');
+      expect(received?.['x-rbitcoin-client']).toBeUndefined();
+    } finally {
+      await close(server);
+      await close(electrs.server);
+    }
+  });
+});
