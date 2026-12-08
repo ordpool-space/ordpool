@@ -1,9 +1,9 @@
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, Validators } from '@angular/forms';
 import { BehaviorSubject, catchError, combineLatest, filter, firstValueFrom, interval, map, of, shareReplay, take, tap } from 'rxjs';
 
-import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, addressVerificationChunks, bucketOf, calculateRecommendedFundingSats, expertRequiredCause, isFundingSelectionChangedError, outpointKey, singleAddressCaveat, usesSingleAddress, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, LEDGER_LABELS, COST_LINE_LABELS } from 'ordpool-sdk';
+import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, addressVerificationChunks, bucketOf, calculateRecommendedFundingSats, expertRequiredCause, isFundingSelectionChangedError, outpointKey, singleAddressCaveat, usesSingleAddress, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, LEDGER_LABELS, COST_LINE_LABELS, estimateMintBeforeConnect, MintBeforeConnectEstimate } from 'ordpool-sdk';
 import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
 import { fiatRate$ } from '../fiat-available';
 import { shownFeeRate } from '../shown-fee-rate';
@@ -472,6 +472,25 @@ export class Cat21MintComponent implements OnInit {
    * numeric control value.
    */
   feeRateDisplay = '1';
+
+  /** The fee field's value as a signal, for the price before a wallet connects. */
+  private readonly feeRateValue = toSignal(this.cfeeRate.valueChanges, { initialValue: this.cfeeRate.value });
+
+  /**
+   * The price before a wallet connects: the SDK's estimate for its pre-connect
+   * wallet (a native segwit payer) at the fee field's rate. Null while the
+   * field holds no valid rate, so no number shows for a rate the form refuses.
+   * Once a wallet connects, the cost line shows the price of its own coin.
+   */
+  readonly preConnectEstimate = computed((): MintBeforeConnectEstimate | null => {
+    const rate = this.feeRateValue();
+    return rate !== null && Number.isFinite(rate) && rate >= BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE && rate <= 1000
+      ? estimateMintBeforeConnect({ feeRatePerVbyte: rate, network: this.network })
+      : null;
+  });
+
+  /** The label under the estimate: what it assumes, and that connecting makes it exact. */
+  readonly estimateLabel = 'Estimate for a native segwit wallet; the exact price follows once your wallet is connected.';
 
   ngOnInit(): void {
     // The first recommendation offers the fee field its first value (feeSeed).
