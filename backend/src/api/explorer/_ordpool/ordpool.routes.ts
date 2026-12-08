@@ -14,7 +14,9 @@ import { OTS_OUTBOUND_USER_AGENT } from '../../ordpool-ots-user-agent';
 import ordpoolSkippedBlocksRepository from '../../../repositories/OrdpoolSkippedBlocksRepository';
 import { isHidden } from './hidden-content';
 import ordpoolAtomicalsApi from './ordpool-atomicals.api';
-import { decideContentEncoding, notAcceptableMessage, requestAcceptEncoding } from './ordpool-content-encoding';
+import {
+  contentNotFoundMessage, contentTypeHeader, decideContentEncoding, notAcceptableMessage, requestAcceptEncoding,
+} from './ordpool-content-encoding';
 import ordpoolInscriptionsApi from './ordpool-inscriptions.api';
 import ordpoolStampsApi from './ordpool-stamps.api';
 import { ChartType, isAggregation, isInterval } from './ordpool-statistics-interface';
@@ -493,7 +495,7 @@ class GeneralOrdpoolRoutes {
         return;
       }
 
-      sendInscription(res, inscription, requestAcceptEncoding(req.headers?.['accept-encoding']));
+      sendInscription(res, inscription, inscriptionId, requestAcceptEncoding(req.headers?.['accept-encoding']));
 
     } catch (error) {
       // Never leak the upstream error string to a public response body; log it
@@ -547,7 +549,7 @@ class GeneralOrdpoolRoutes {
 
       const previewInstructions = await InscriptionPreviewService.getPreview(inscription);
       if (previewInstructions.renderDirectly) {
-        sendInscription(res, inscription, requestAcceptEncoding(req.headers?.['accept-encoding']));
+        sendInscription(res, inscription, inscriptionId, requestAcceptEncoding(req.headers?.['accept-encoding']));
       } else {
         sendPreview(res, previewInstructions);
       }
@@ -638,7 +640,7 @@ class GeneralOrdpoolRoutes {
 const INSCRIPTION_CONTENT_SECURITY_POLICY =
   "default-src 'self' https://ord.ordpool.space https://ordinals.com 'unsafe-eval' 'unsafe-inline' data: blob:";
 
-function sendInscription(res: Response, inscription: ParsedInscription, acceptEncoding: string | undefined): void {
+function sendInscription(res: Response, inscription: ParsedInscription, requestedId: string, acceptEncoding: string | undefined): void {
 
   // HACK -- Ordpool: ord's encoding negotiation, 406 for an encoding the
   // request does not accept (ordpool-content-encoding.ts, mapping FLD-10).
@@ -649,23 +651,19 @@ function sendInscription(res: Response, inscription: ParsedInscription, acceptEn
     return;
   }
 
-  // HACK -- Ordpool: an inscription without a content type still has bytes,
-  // and ord serves them. `content_response` in ord sets the header from
-  // `inscription.content_type().and_then(..).unwrap_or("application/octet-stream")`
-  // (cat21-ord/src/subcommand/server/r.rs), so a missing content type picks a
-  // fallback header, it does not refuse the content. Real case:
-  // 4b9a822a..7553i0 is 35 bytes that ord returns 200 for and we returned 400.
-  // Only a body-less inscription still refuses here; ord answers 404 for that
-  // one, which is a separate difference (see TODOS P13).
-  const contentType = inscription.contentType;
-  if (contentType) {
-    res.setHeader('Content-Type', contentType);
-  } else if (inscription.contentSize > 0) {
-    res.setHeader('Content-Type', 'application/octet-stream');
-  } else {
-    res.status(400).send('No content type available. Can\'t display inscription.');
+  // HACK -- Ordpool: ord answers 404 (no-store) when the envelope has no body
+  // at all, whatever its content type, and serves an empty body with 200 when
+  // the body is present but empty (r.rs:333-335; mapping FLD-02, FLD-26).
+  if (!inscription.hasBody) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(404).send(contentNotFoundMessage(requestedId));
     return;
   }
+
+  // HACK -- Ordpool: a missing or unusable content type falls back to
+  // application/octet-stream, as in ord (r.rs:302-308). Real case:
+  // 4b9a822a..7553i0 is 35 bytes without a content type that ord serves.
+  res.setHeader('Content-Type', contentTypeHeader(inscription.contentType));
 
   if (encoding.kind === 'forward') {
     res.setHeader('Content-Encoding', encoding.encoding);

@@ -20,10 +20,14 @@ jest.mock('../../mempool', () => ({
 // Synthetic ParsedInscription shape — only the fields the API code under
 // test reads. Tests for $getFirstImageInscription install
 // jest.spyOn(InscriptionParserService, 'parse') and hand-craft these.
-function fakeInscription(overrides: { contentType?: string; delegates?: string[] } = {}): any {
+// `delegate` is what the parser's getDelegate() answers (ord's first delegate
+// field, undefined when it is malformed); `delegates` every decodable one.
+function fakeInscription(overrides: { contentType?: string; delegates?: string[]; delegate?: string | null } = {}): any {
   return {
     contentType: overrides.contentType,
+    hasBody: true,
     getDelegates: () => overrides.delegates || [],
+    getDelegate: () => (overrides.delegate === null ? undefined : overrides.delegate ?? (overrides.delegates || [])[0]),
     contentSize: 0,
     getContentEncoding: () => undefined,
     getDataRaw: () => new Uint8Array(),
@@ -283,6 +287,23 @@ describe('OrdpoolInscriptionsApi.$getFirstImageInscription', () => {
     expect(byIdSpy).toHaveBeenCalledTimes(2);
     expect(byIdSpy).not.toHaveBeenCalledWith(DELEGATE_B);
 
+    byIdSpy.mockRestore();
+  });
+
+  it('serves the inscription itself when its FIRST delegate field is malformed, like ord (mapping FLD-08)', async () => {
+    // ord reads only the first delegate field (tag.rs:77-90); a malformed one
+    // means no delegate, and the valid second field is never read.
+    const LATER_VALID = 'dddd4444dddd4444dddd4444dddd4444dddd4444dddd4444dddd4444dddd4444i0';
+    const requested = fakeInscription({ contentType: 'image/png', delegates: [LATER_VALID], delegate: null });
+    const byIdSpy = jest
+      .spyOn(ordpoolInscriptionsApi as any, '$getInscriptionById')
+      .mockResolvedValue(requested);
+
+    const result = await ordpoolInscriptionsApi.$getInscriptionOrDelegeate(VALID_TXID + 'i0');
+
+    expect(result).toBe(requested);
+    expect(byIdSpy).toHaveBeenCalledTimes(1);
+    expect(byIdSpy).not.toHaveBeenCalledWith(LATER_VALID);
     byIdSpy.mockRestore();
   });
 

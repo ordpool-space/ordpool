@@ -48,6 +48,8 @@ function fakeInscription(): any {
     getContentEncoding: () => undefined,
     getDataRaw: () => new Uint8Array(),
     getDelegates: () => [],
+    getDelegate: () => undefined,
+    hasBody: true,
   };
 }
 
@@ -420,5 +422,62 @@ describe('content encoding negotiation on /content and direct /preview (mapping 
   it('applies the same rule when /preview renders the content directly', async () => {
     const res = await serve('getInscriptionPreview', 'text/plain', 'br, gzip');
     expect(res.status).toHaveBeenCalledWith(406);
+  });
+});
+
+describe('body and content type on /content, as ord r.rs:302-308 and :333-335 (mapping FLD-02, FLD-26)', () => {
+  beforeEach(() => jest.resetAllMocks());
+
+  async function serve(fields: { contentType?: string; hasBody: boolean; bytes?: number[] }) {
+    const bytes = new Uint8Array(fields.bytes ?? []);
+    (ordpoolInscriptionsApi.$getInscriptionOrDelegeate as jest.Mock).mockResolvedValue({
+      ...fakeInscription(), contentType: fields.contentType, hasBody: fields.hasBody, contentSize: bytes.length, getDataRaw: () => bytes,
+    });
+    const req = { params: { inscriptionId: `${TXID}i0` }, headers: { 'accept-encoding': 'br, gzip' } } as unknown as Request;
+    const res = makeRes();
+    await (generalOrdpoolRoutes as any).getInscriptionContent(req, res);
+    return res;
+  }
+
+  it('content type, no body: 404 no-store (live 60d10f6b..492ai0, model/gltf-binary)', async () => {
+    const res = await serve({ contentType: 'model/gltf-binary', hasBody: false });
+    expect(res.status).toHaveBeenCalledWith(404);
+    expect(res.send).toHaveBeenCalledWith(`inscription ${TXID}i0 content not found`);
+    expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+  });
+
+  it('no content type, no body: 404 (live 16a230cb..e448i0)', async () => {
+    const res = await serve({ hasBody: false });
+    expect(res.status).toHaveBeenCalledWith(404);
+  });
+
+  it('no content type, empty body: 200 application/octet-stream with no bytes', async () => {
+    const res = await serve({ hasBody: true });
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.setHeader).toHaveBeenCalledWith('Content-Type', 'application/octet-stream');
+    expect(res.setHeader).toHaveBeenCalledWith('Content-Length', 0);
+  });
+
+  it('content type, empty body: 200 with that type', async () => {
+    const res = await serve({ contentType: 'text/plain', hasBody: true });
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.setHeader).toHaveBeenCalledWith('Content-Type', 'text/plain');
+  });
+
+  it('no content type with bytes: 200 application/octet-stream (live 4b9a822a..7553i0)', async () => {
+    const res = await serve({ hasBody: true, bytes: [1, 2, 3] });
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.setHeader).toHaveBeenCalledWith('Content-Type', 'application/octet-stream');
+  });
+
+  it('a content type that is no header value falls back to application/octet-stream', async () => {
+    const res = await serve({ contentType: 'text/plain\n', hasBody: true, bytes: [1] });
+    expect(res.setHeader).toHaveBeenCalledWith('Content-Type', 'application/octet-stream');
+  });
+
+  it('a non-ASCII content type goes out as its UTF-8 bytes', async () => {
+    const res = await serve({ contentType: 'text/ü', hasBody: true, bytes: [1] });
+    const sent = (res.setHeader as jest.Mock).mock.calls.find(([name]) => name === 'Content-Type')[1] as string;
+    expect(Buffer.from(sent, 'latin1')).toEqual(Buffer.from('text/ü', 'utf8'));
   });
 });

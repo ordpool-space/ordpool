@@ -86,3 +86,22 @@ export function notAcceptableMessage(encoding: string, acceptEncoding: string | 
 export function requestAcceptEncoding(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value.join(', ') : value;
 }
+
+/**
+ * HACK -- Ordpool: ord's `/content` Content-Type (r.rs:302-308):
+ * `content_type().and_then(|ct| ct.parse().ok()).unwrap_or("application/octet-stream")`.
+ * A type that is no valid header value falls back. Node writes a header
+ * string as latin1, so the UTF-8 bytes of a non-ASCII type are handed over one
+ * byte per character, which puts ord's exact bytes on the wire.
+ */
+export function contentTypeHeader(contentType: string | undefined): string {
+  if (contentType === undefined || !isHeaderValue(contentType)) {
+    return 'application/octet-stream';
+  }
+  return Buffer.from(contentType, 'utf8').toString('latin1');
+}
+
+/** ord's 404 for a body-less inscription: `ok_or_not_found(|| format!("inscription {id} content"))`. */
+export function contentNotFoundMessage(inscriptionId: string): string {
+  return `inscription ${inscriptionId} content not found`;
+}

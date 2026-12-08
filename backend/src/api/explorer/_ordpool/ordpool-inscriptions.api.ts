@@ -34,9 +34,9 @@ class OrdpoolInscriptionsApi {
       return undefined;
     }
 
-    // ord takes the FIRST delegate field; getDelegates() has already dropped
-    // malformed ones, which ord treats as no delegate at all
-    const delegate = inscription.getDelegates()[0];
+    // ord reads only the FIRST delegate field; a malformed one means no
+    // delegate, and a later field is never read (getDelegate(), mapping FLD-08)
+    const delegate = inscription.getDelegate();
     if (!delegate) {
       return inscription;
     }
@@ -78,7 +78,7 @@ class OrdpoolInscriptionsApi {
       return undefined;
     }
 
-    const delegate = first.getDelegates()[0];
+    const delegate = first.getDelegate();
     if (delegate) {
       // delegate ids are inscription-shaped (txid + iN); resolve via the same
       // one-hop path as direct content lookups
