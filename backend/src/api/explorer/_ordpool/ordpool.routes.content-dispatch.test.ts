@@ -350,3 +350,26 @@ describe('served content carries the ord-compatible Content-Security-Policy', ()
     expect(res.setHeader).toHaveBeenCalledWith('Content-Security-Policy', CSP);
   });
 });
+
+// A malformed id is a client error: 400 before any lookup, so it never reaches
+// the 500 branch that writes to the error log.
+describe('malformed inscription ids on /content and /preview', () => {
+  beforeEach(() => jest.resetAllMocks());
+
+  it.each(['not-an-id', `${TXID}x0`, `${TXID}i`, TXID.slice(1)])('/content answers 400 for %j', async (inscriptionId) => {
+    const res = makeRes();
+    await (generalOrdpoolRoutes as any).getInscriptionContent({ params: { inscriptionId } } as unknown as Request, res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.send).toHaveBeenCalledWith('Invalid inscription ID.');
+    expect(ordpoolInscriptionsApi.$getInscriptionOrDelegeate).not.toHaveBeenCalled();
+    expect(ordpoolInscriptionsApi.$getFirstImageInscription).not.toHaveBeenCalled();
+  });
+
+  it.each(['not-an-id', TXID, `${TXID}i`])('/preview answers 400 for %j', async (inscriptionId) => {
+    const res = makeRes();
+    await (generalOrdpoolRoutes as any).getInscriptionPreview({ params: { inscriptionId } } as unknown as Request, res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.send).toHaveBeenCalledWith('Invalid inscription ID.');
+    expect(ordpoolInscriptionsApi.$getInscriptionOrDelegeate).not.toHaveBeenCalled();
+  });
+});

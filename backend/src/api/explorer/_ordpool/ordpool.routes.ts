@@ -1,5 +1,5 @@
 import express, { Application, Request, Response } from 'express';
-import { AtomicalFile, getFirstInscriptionHeight, InscriptionPreviewService, isValidTxid, logTxSize, ParsedInscription, ParsedStamp, PreviewInstructions } from 'ordpool-parser';
+import { AtomicalFile, getFirstInscriptionHeight, InscriptionPreviewService, isValidInscriptionId, isValidTxid, logTxSize, ParsedInscription, ParsedStamp, PreviewInstructions } from 'ordpool-parser';
 
 import config from '../../../config';
 import logger from '../../../logger';
@@ -472,6 +472,12 @@ class GeneralOrdpoolRoutes {
       return;
     }
 
+    // A malformed id is the caller's mistake: 400, and nothing in the error log.
+    if (!isValidTxid(inscriptionId) && !isValidInscriptionId(inscriptionId)) {
+      res.status(400).send('Invalid inscription ID.');
+      return;
+    }
+
     try {
 
       // A bare 64-hex txid (no `iN` suffix) means: return the first image-bearing
@@ -520,6 +526,12 @@ class GeneralOrdpoolRoutes {
     // HACK -- Ordpool: hidden inscriptions are refused before decoding the witness.
     if (isHidden(inscriptionId)) {
       res.status(451).send('This content is unavailable.');
+      return;
+    }
+
+    // A malformed id is the caller's mistake: 400, and nothing in the error log.
+    if (!isValidInscriptionId(inscriptionId)) {
+      res.status(400).send('Invalid inscription ID.');
       return;
     }
 

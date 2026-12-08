@@ -103,6 +103,7 @@ class Logger {
     }
     const network = this.network ? ' <' + this.network + '>' : '';
     prionum = Logger.priorities[priority] || Logger.priorities.info;
+    const journalPriority = Logger.priorities[priority] ?? Logger.priorities.info;
     consolemsg = `${this.ts()} [${process.pid}] ${priority.toUpperCase()}:${network} ${tag ? '[' + tag + '] ' : ''}${msg}`;
 
     if (config.SYSLOG.ENABLED && Logger.priorities[priority] <= Logger.priorities[config.SYSLOG.MIN_PRIORITY]) {
@@ -121,7 +122,11 @@ class Logger {
     if (priority === 'err') {
       priority = 'error';
     }
-    return (console[priority] || console.error)(consolemsg);
+    // HACK -- Ordpool: under systemd (JOURNAL_STREAM is set) the line starts with `<N>`, the logger's
+    // syslog priority, which journald reads as the entry's priority (SyslogLevelPrefix). Without it every
+    // line lands as info, and journald-err-watch, which filters on err, never sees an ERR.
+    const journalPrefix = process.env.JOURNAL_STREAM ? `<${journalPriority}>` : '';
+    return (console[priority] || console.error)(journalPrefix + consolemsg);
   }
 
   private syslog(msg) {
