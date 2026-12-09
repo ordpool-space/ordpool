@@ -566,16 +566,6 @@ jobs:
         working-directory: frontend
         run: npx playwright install --with-deps chromium
 
-      # The start page redirect (logo click from another page), no wallet.
-      - name: Run the start-page redirect spec
-        if: always()
-        working-directory: frontend
-        run: |
-          xvfb-run --auto-servernum --server-args='-screen 0 1280x900x24' \
-            npx playwright test e2e/regtest/start-page-redirect.e2e.spec.ts \
-            --config=playwright.regtest.config.ts \
-            --output=test-results/start-page-redirect
-
       - name: Run the page-driven cat21-mint regtest spec
         working-directory: frontend
         env:
@@ -588,6 +578,16 @@ jobs:
             npx playwright test e2e/regtest/cat21-mint.e2e.spec.ts \
             --config=playwright.regtest.config.ts \
             --output=test-results/cat21-mint
+
+      # The start page redirect (logo click from another page), no wallet.
+      - name: Run the start-page redirect spec
+        if: always()
+        working-directory: frontend
+        run: |
+          xvfb-run --auto-servernum --server-args='-screen 0 1280x900x24' \
+            npx playwright test e2e/regtest/start-page-redirect.e2e.spec.ts \
+            --config=playwright.regtest.config.ts \
+            --output=test-results/start-page-redirect
 
       # THE funding-safety guard proof. The only funding candidate is a REAL
       # inscribed coin (seedInscribedCoin, 2M sat so it's a covering candidate).
