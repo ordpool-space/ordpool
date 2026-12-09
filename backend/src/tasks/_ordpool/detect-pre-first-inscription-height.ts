@@ -11,12 +11,19 @@
  *
  * It fetches each block over Bitcoin RPC (verbosity 2, the shape the indexer
  * reads) and runs every transaction through InscriptionParserService.parse.
- * Running it against production RPC competes with the live indexer, so where
- * and when it runs is the maintainer's call. Check it first on 767430, the
- * positive control (ord's first inscriptions are there), then run the range:
- *   START=767430 END=767430 node dist/tasks/_ordpool/detect-pre-first-inscription-height.js
- *   START=709632 END=767429 node dist/tasks/_ordpool/detect-pre-first-inscription-height.js
- * START and END are required, never defaulted.
+ * It reads only: no database, no file, no write of any kind. Progress goes to
+ * the backend logger; the result is ONE line on stdout, `x15-scan-result `
+ * followed by JSON ({ start, end, scanned, found: [...] }), for the operator
+ * to redirect. DELAY_MS pauses between blocks so the scan yields to the live
+ * indexer on the same bitcoind.
+ *
+ * Running it against production RPC is the maintainer's call. Check it first
+ * on 767430, the positive control (ord's first inscriptions are there), then
+ * run the range, from the deployed backend's directory so it reads the
+ * backend's own RPC settings:
+ *   START=767430 END=767430 DELAY_MS=0 node dist/tasks/_ordpool/detect-pre-first-inscription-height.js
+ *   START=709632 END=767429 DELAY_MS=200 node dist/tasks/_ordpool/detect-pre-first-inscription-height.js
+ * START, END and DELAY_MS are required, never defaulted.
  */
 import { convertVerboseBlockToSimplePlus, InscriptionParserService, TransactionSimplePlus } from 'ordpool-parser';
 
@@ -42,10 +49,13 @@ export function findInscriptions(height: number, transactions: TransactionSimple
   return found;
 }
 
-export async function scan(startHeight: number, endHeight: number): Promise<FoundInscription[]> {
+export async function scan(startHeight: number, endHeight: number, delayMs: number): Promise<FoundInscription[]> {
   const all: FoundInscription[] = [];
   const t0 = Date.now();
   for (let height = startHeight; height <= endHeight; height++) {
+    if (delayMs > 0 && height > startHeight) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
     const hash: string = await bitcoinCore.getBlockHash(height);
     const block = await bitcoinCore.getBlock(hash, 2);
     const found = findInscriptions(height, convertVerboseBlockToSimplePlus(block));
@@ -60,9 +70,17 @@ export async function scan(startHeight: number, endHeight: number): Promise<Foun
     }
   }
   logger.info(`x15-scan: DONE ${startHeight}..${endHeight}: ${all.length} inscriptions in ${new Set(all.map((f) => f.height)).size} blocks, ${((Date.now() - t0) / 60000).toFixed(1)}min`, 'Ordpool');
+  // eslint-disable-next-line no-console
+  console.log('x15-scan-result ' + JSON.stringify({ start: startHeight, end: endHeight, scanned: endHeight - startHeight + 1, found: all }));
   return all;
 }
 
 if (require.main === module) {
-  runHeightRangeScan('x15-scan', 'START=<height> END=<height> node detect-pre-first-inscription-height.js', scan);
+  const delayMs = Number(process.env.DELAY_MS);
+  if (process.env.DELAY_MS === undefined || !Number.isInteger(delayMs) || delayMs < 0) {
+    // eslint-disable-next-line no-console
+    console.error('Usage: START=<height> END=<height> DELAY_MS=<ms between blocks> node detect-pre-first-inscription-height.js');
+    process.exit(1);
+  }
+  runHeightRangeScan('x15-scan', 'START=<height> END=<height> DELAY_MS=<ms> node detect-pre-first-inscription-height.js', (start, end) => scan(start, end, delayMs));
 }
