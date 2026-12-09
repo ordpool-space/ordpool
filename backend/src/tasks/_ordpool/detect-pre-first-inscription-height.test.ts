@@ -1,3 +1,5 @@
+import { getFirstInscriptionHeight } from 'ordpool-parser';
+
 import { findInscriptions, rpcFromEnv, scan } from './detect-pre-first-inscription-height';
 
 const hex = (s: string): string => Buffer.from(s, 'utf8').toString('hex');
@@ -84,5 +86,15 @@ describe('x15 scan: its own RPC settings', () => {
   it('refuses to start without host, port or credentials', () => {
     expect(() => rpcFromEnv({ X15_RPC_PORT: '8332', X15_RPC_COOKIE: '/c' })).toThrow('X15_RPC_HOST and X15_RPC_PORT are required');
     expect(() => rpcFromEnv({ X15_RPC_HOST: 'h', X15_RPC_PORT: '8332', X15_RPC_USER: 'x15' })).toThrow('either X15_RPC_USER with X15_RPC_PASSWORD or X15_RPC_COOKIE is required');
+  });
+});
+
+// Mapping X-15: ord indexes no inscription below 767430 on mainnet (chain.rs:46-54).
+// ordpool's parser checks no height; the scan of 709632..767429 on 2026-12-09
+// found no envelope there (positive control 767430: 6fb976ab..i0), so both
+// agree on mainnet. The block statistics start at the same height.
+describe('first inscription height (mapping X-15)', () => {
+  it('X-15: the statistics gate starts where ord starts, 767430 on mainnet', () => {
+    expect(getFirstInscriptionHeight('mainnet')).toBe(767430);
   });
 });

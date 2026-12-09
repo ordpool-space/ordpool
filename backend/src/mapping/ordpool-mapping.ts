@@ -14,6 +14,7 @@ export const BACKEND_MAPPING: readonly MappingArea[] = [
       { id: 'FLD-10', value: '406 if not accepted', status: 'match', ref: 'B-01, C-01', test: 'backend/src/api/explorer/_ordpool/ordpool-content-encoding.test.ts' },
       { id: 'FLD-10b', value: '406 on /preview too', status: 'match', ref: 'B-01', test: CONTENT_DISPATCH },
       { id: 'FLD-26', value: 'octet-stream fallback', status: 'match', ref: 'B-02', test: CONTENT_DISPATCH },
+      { id: 'X-15', value: 'first inscription 767430', status: 'match', ref: 'X-15', test: 'backend/src/tasks/_ordpool/detect-pre-first-inscription-height.test.ts' },
     ],
   },
   { name: 'runes', doc: 'docs/runes-mapping.md', rows: [] },
