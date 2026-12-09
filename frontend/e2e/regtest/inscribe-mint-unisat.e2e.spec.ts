@@ -257,13 +257,15 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + Unisat', a
   expect(decoded.equals(EXPECTED_BODY)).toBe(true);          // clean decode to original
 
   // ─── 9. One sat, several assets ────────────────────────────────
-  const multi = await readMultiAssetSat(commitTxId, revealTxId);
+  const multi = await readMultiAssetSat(commitTxId, revealTxId, 'unisat');
   console.log(`[inscribe-unisat] sat=${multi.sat} inscription=${multi.inscriptionId} cats=${multi.catNumbers.join(',')}`);
 
-  // ─── 10. The coin list names every asset on that coin ──────────
-  // Unisat uses one address for everything, so the new inscription's coin
-  // is a funding candidate on the next inscribe. Its card must name the
-  // inscription AND the cats, each linked.
+  // ─── 10. The coin cannot fund an inscribe, so it is never at risk ─
+  // Unisat uses one address for everything, so the new 546-sat coin shows in
+  // the funding list. It cannot pay for an inscribe: the card says so and
+  // offers no check (the SDK's `coinCardView` gives a coin that cannot be
+  // picked no scan action). That its assets are named once scanned is pinned
+  // by the jsdom spec on the answers captured below.
   const knownPagesBeforeRecheck = new Set(context.pages());
   await page.goto(`${FRONTEND_URL}${MINT_PATH}`, { waitUntil: 'domcontentloaded' });
   await approveUnisatConnect(knownPagesBeforeRecheck, { reloadedPage: page });
@@ -271,16 +273,7 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + Unisat', a
   await page.setInputFiles('[data-testid="inscribe-file-input"]', FIXTURE_PATH);
   await openCoinList(page);
   const card = coinCard(page, `${revealTxId}:0`);
-  // The page scans the coins it would use; this 546-sat coin is not one of
-  // them, so its card offers the check a person clicks (run 48246355340
-  // showed it as "unscanned").
-  await expect(card).toHaveAttribute('data-bucket', 'unscanned');
-  await card.getByTestId('utxo-row-scan').click();
-  await expect(card).toHaveAttribute('data-bucket', 'assets');
-  const assets = card.getByTestId('utxo-row-assets');
-  await expect(assets.locator(`a[href*="${multi.inscriptionId}"]`)).toBeVisible();
-  for (const n of multi.catNumbers) {
-    await expect(assets.getByTestId('utxo-cat-link').filter({ hasText: new RegExp(`^Cat #${n}$`) })).toBeVisible();
-  }
-  await shot(page, '07-coin-names-inscription-and-cats');
+  await expect(card.getByTestId('utxo-cant-fund')).toHaveText(/^Can’t be picked: /);
+  await expect(card.getByTestId('utxo-row-scan')).toHaveCount(0);
+  await shot(page, '07-asset-coin-cannot-fund');
 });
