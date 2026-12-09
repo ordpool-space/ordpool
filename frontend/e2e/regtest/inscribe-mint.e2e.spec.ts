@@ -2,7 +2,7 @@
  * @test-kind e2e
  * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, Xverse 2.3.2 (.crx, vault seeded by the SDK global-setup)
  * Faked:  Xverse's vendor backend -> installXverseOfflineRoutes (ordpool-sdk, captured); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs)
- * Proves: the /inscribe page inscribes an SVG through Xverse: commit and reveal confirm with locktime 21 and the on-chain body is br/gzip-compressed and decodes byte-identical to the fixture; the inscription (stock ord) and both cats (cat21-ord) sit on the same sat of the reveal's first output, and ordpool's transaction page shows the inscription and the cat
+ * Proves: the /inscribe page inscribes an SVG through Xverse: commit and reveal confirm with locktime 21 and the on-chain body is br/gzip-compressed and decodes byte-identical to the fixture; the inscription (stock ord) and both cats (cat21-ord) sit on the same sat of the reveal's first output
  */
 /* eslint-disable no-console */
 import { test, expect, BrowserContext, Page } from '@playwright/test';
@@ -31,7 +31,7 @@ import {
   regtestServiceUrls,
 } from 'ordpool-sdk/e2e';
 import { connectedWalletButton, readPaymentAddress } from './payment-address';
-import { artifactKindsOnTxPage, readMultiAssetSat } from './multi-asset-sat';
+import { readMultiAssetSat } from './multi-asset-sat';
 
 /**
  * E2E (regtest inscribe) - ordpool /inscribe
@@ -406,9 +406,14 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + Xverse', a
   const multi = await readMultiAssetSat(commitTxId, revealTxId);
   console.log(`[inscribe-page] sat=${multi.sat} inscription=${multi.inscriptionId} cats=${multi.catNumbers.join(',')}`);
 
-  // ─── 11. ordpool's transaction page shows the inscription and the cat ─
-  const txPage = await context.newPage();
-  expect(await artifactKindsOnTxPage(txPage, FRONTEND_URL, revealTxId)).toEqual(['cat21', 'inscription']);
-  await shot(txPage, '09-tx-page');
-  await txPage.close();
+  // ─── 11. Capture the reveal as electrs serves it ────────────────
+  // ordpool's transaction page needs the full backend (blocks, cpfp, rbf,
+  // mining pools), which this lane's stub does not serve. The page's artifact
+  // list is DigitalArtifactsParserService.parse(tx) rendered by the artifact
+  // viewers, so this real reveal, written next to the screenshots, is the
+  // fixture for that jsdom test.
+  fs.writeFileSync(
+    path.resolve(RESULTS_DIR, 'inscribe-multi-asset-reveal.json'),
+    JSON.stringify({ capturedAt: new Date().toISOString(), source: 'regtest electrs /api/tx/<reveal>', sat: multi.sat, cats: multi.catNumbers, tx: revealFull }, null, 2),
+  );
 });
