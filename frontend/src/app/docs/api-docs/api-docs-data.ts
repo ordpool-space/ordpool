@@ -2946,6 +2946,7 @@ export const restApiDocsData = [
       }
     }
   },
+  /* HACK -- Ordpool: not served by api.ordpool.space (404).
   {
     type: 'endpoint',
     category: 'addresses',
@@ -3099,6 +3100,7 @@ export const restApiDocsData = [
       }
     }
   },
+  */
   {
     type: 'endpoint',
     category: 'addresses',
@@ -4340,6 +4342,7 @@ export const restApiDocsData = [
       }
     }
   },
+  /* HACK -- Ordpool: not served by api.ordpool.space (404).
   {
     type: 'endpoint',
     category: 'blocks',
@@ -4405,6 +4408,8 @@ export const restApiDocsData = [
       }
     }
   },
+  */
+  /* HACK -- Ordpool: not served by api.ordpool.space (404).
   {
     type: 'endpoint',
     category: 'blocks',
@@ -4490,6 +4495,8 @@ export const restApiDocsData = [
       }
     }
   },
+  */
+  /* HACK -- Ordpool: not served by api.ordpool.space (404).
   {
     type: 'endpoint',
     category: 'blocks',
@@ -4553,6 +4560,8 @@ export const restApiDocsData = [
       }
     }
   },
+  */
+  /* HACK -- Ordpool: not served by api.ordpool.space (404).
   {
     type: 'endpoint',
     category: 'blocks',
@@ -4616,6 +4625,7 @@ export const restApiDocsData = [
       }
     }
   },
+  */
   {
     type: 'endpoint',
     category: 'blocks',
@@ -4681,6 +4691,7 @@ export const restApiDocsData = [
       }
     }
   },
+  /* HACK -- Ordpool: not served by api.ordpool.space (404).
   {
     type: 'endpoint',
     category: 'blocks',
@@ -4775,6 +4786,8 @@ export const restApiDocsData = [
       }
     }
   },
+  */
+  /* HACK -- Ordpool: not served by api.ordpool.space (404).
   {
     type: 'endpoint',
     category: 'blocks',
@@ -4930,6 +4943,8 @@ export const restApiDocsData = [
       }
     }
   },
+  */
+  /* HACK -- Ordpool: not served by api.ordpool.space (404).
   {
     options: { electrsOnly: true },
     type: 'endpoint',
@@ -5080,6 +5095,7 @@ export const restApiDocsData = [
       }
     }
   },
+  */
   {
     type: 'endpoint',
     category: 'blocks',
@@ -5304,6 +5320,7 @@ export const restApiDocsData = [
       }
     }
   },
+  /* HACK -- Ordpool: not served by api.ordpool.space (404).
   {
     type: 'endpoint',
     category: 'blocks',
@@ -5516,6 +5533,7 @@ export const restApiDocsData = [
       }
     }
   },
+  */
   {
     type: 'endpoint',
     category: 'blocks',
@@ -5820,6 +5838,7 @@ export const restApiDocsData = [
       }
     }
   },
+  /* HACK -- Ordpool: mining pool details are off on ordpool ([] for every pool).
   {
     type: 'endpoint',
     category: 'mining',
@@ -5912,6 +5931,7 @@ export const restApiDocsData = [
       }
     }
   },
+  */
   {
     type: 'endpoint',
     category: 'mining',
@@ -6018,6 +6038,7 @@ export const restApiDocsData = [
       }
     }
   },
+  /* HACK -- Ordpool: mining pool details are off on ordpool ([] for every pool).
   {
     type: 'endpoint',
     category: 'mining',
@@ -6138,6 +6159,8 @@ export const restApiDocsData = [
       }
     }
   },
+  */
+  /* HACK -- Ordpool: mining pool details are off on ordpool ([] for every pool).
   {
     type: 'endpoint',
     category: 'mining',
@@ -6347,6 +6370,7 @@ export const restApiDocsData = [
       }
     }
   },
+  */
   {
     type: 'endpoint',
     category: 'mining',
@@ -7080,6 +7104,7 @@ export const restApiDocsData = [
       }
     }
   },
+  /* HACK -- Ordpool: block audits are off on ordpool (404, null or [] for every block).
   {
     type: 'endpoint',
     category: 'mining',
@@ -7188,6 +7213,8 @@ export const restApiDocsData = [
       }
     }
   },
+  */
+  /* HACK -- Ordpool: block audits are off on ordpool (404, null or [] for every block).
   {
     type: 'endpoint',
     category: 'mining',
@@ -7245,6 +7272,8 @@ export const restApiDocsData = [
       }
     }
   },
+  */
+  /* HACK -- Ordpool: block audits are off on ordpool (404, null or [] for every block).
   {
     type: 'endpoint',
     category: 'mining',
@@ -7329,6 +7358,8 @@ export const restApiDocsData = [
       }
     }
   },
+  */
+  /* HACK -- Ordpool: block audits are off on ordpool (404, null or [] for every block).
   {
     type: 'endpoint',
     category: 'mining',
@@ -7477,6 +7508,7 @@ export const restApiDocsData = [
       }
     }
   },
+  */
   {
     type: 'category',
     category: 'fees',
@@ -7819,6 +7851,7 @@ export const restApiDocsData = [
     title: 'Mempool',
     showConditions: bitcoinNetworks.concat(liquidNetworks)
   },
+  /* HACK -- Ordpool: not served by api.ordpool.space (404).
   {
     type: 'endpoint',
     category: 'mempool',
@@ -7922,6 +7955,8 @@ export const restApiDocsData = [
       }
     }
   },
+  */
+  /* HACK -- Ordpool: not served by api.ordpool.space (404).
   {
     type: 'endpoint',
     category: 'mempool',
@@ -8008,6 +8043,8 @@ export const restApiDocsData = [
       }
     }
   },
+  */
+  /* HACK -- Ordpool: not served by api.ordpool.space (404).
   {
     type: 'endpoint',
     category: 'mempool',
@@ -8114,6 +8151,7 @@ export const restApiDocsData = [
       }
     }
   },
+  */
   {
     type: 'endpoint',
     category: 'mempool',
@@ -8650,6 +8688,7 @@ export const restApiDocsData = [
       }
     },
   },
+  /* HACK -- Ordpool: not served by api.ordpool.space (404).
   {
     type: 'endpoint',
     category: 'transactions',
@@ -8705,6 +8744,8 @@ export const restApiDocsData = [
       }
     }
   },
+  */
+  /* HACK -- Ordpool: not served by api.ordpool.space (404).
   {
     type: 'endpoint',
     category: 'transactions',
@@ -8822,6 +8863,7 @@ export const restApiDocsData = [
       }
     }
   },
+  */
   {
     type: 'endpoint',
     category: 'transactions',
@@ -8943,6 +8985,7 @@ export const restApiDocsData = [
       }
     }
   },
+  /* HACK -- Ordpool: not served by api.ordpool.space (404).
   {
     type: 'endpoint',
     category: 'transactions',
@@ -9079,6 +9122,8 @@ export const restApiDocsData = [
       }
     }
   },
+  */
+  /* HACK -- Ordpool: not served by api.ordpool.space (404).
   {
     type: 'endpoint',
     category: 'transactions',
@@ -9144,6 +9189,7 @@ export const restApiDocsData = [
       }
     }
   },
+  */
   {
     type: 'endpoint',
     category: 'transactions',
@@ -9481,6 +9527,7 @@ export const restApiDocsData = [
       }
     }
   },
+  /* HACK -- Ordpool: lightning is off on ordpool (every endpoint 404).
   {
     type: 'category',
     category: 'lightning',
@@ -11949,6 +11996,7 @@ export const restApiDocsData = [
       }
     }
   },
+  */
 
   // ACCELERATOR PUBLIC
   {
