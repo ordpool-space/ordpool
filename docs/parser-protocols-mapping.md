@@ -15,6 +15,10 @@ Each table row is mirrored in a code table and checked by a sync spec: `backend/
 
 Principle: a calendar's own JSON names its transactions; everything recorded about one (Merkle root, fee, fee rate) is read from the transaction itself via our electrs. Bitmap validity (the first non-cursed claim of a number) is index state, and ordpool runs no bitmap index, so the view shows a claim and never calls it valid.
 
+## Block statistics across parser versions
+
+The per-block statistics (`ordpool_stats`) are computed once, when a block is indexed, with the parser pinned at that time. From the first block indexed after ordpool-parser `35221f7ba6fabd4b4767c7501b91e50122ba309c` was deployed, Stamps and SRC-20/101/721 follow stampchain, Counterparty follows counterparty-core's output parser, BRC-20 follows OPI from height 779832, Atomicals start at 808080, Alkanes at 880000 and Labitbu at 908070. Older blocks keep the counts of the parser that indexed them; they are not recomputed, so the time series have a break at that block. A recomputation is a separate job and the maintainer's call. The activation heights reach the parser through `tx.status.block_height` on every indexing path, pinned by `backend/src/api/ordpool-parser-height-seam.test.ts`.
+
 ## Rows
 
 | ID | Source (citation) | Value | Our code | Variants | Status | Ref | Test |

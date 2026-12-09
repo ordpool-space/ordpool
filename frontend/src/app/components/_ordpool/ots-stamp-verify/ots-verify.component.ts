@@ -194,13 +194,12 @@ export class OtsVerifyComponent {
           await this.verifyOts(cat.ots[0].bytes);
         } catch (e) {
           const msg = errString(e);
-          // Specific mismatch: the receipt uses an op we don't implement
-          // (typically KECCAK256, which is Ethereum-side only). Educate the
-          // user instead of dumping the raw error.
+          // Specific mismatch: the receipt uses an op the parser cannot
+          // evaluate. Educate the user instead of dumping the raw error.
           if (/not yet implemented|KECCAK256|RIPEMD160/i.test(msg)) {
             this.status = {
               kind: 'error',
-              message: 'This receipt uses cryptographic ops only valid for non-Bitcoin chains (Ethereum / Litecoin) which ordpool does not verify. Bitcoin-only receipts work fine; for multi-chain receipts use the official `ots` CLI.',
+              message: 'This receipt uses ops ordpool cannot evaluate. For such a receipt use the official `ots` CLI.',
             };
             this.cdr.markForCheck();
             return;

@@ -51,9 +51,8 @@ const HELLO_WORLD_OTS_B64 =
 const INCOMPLETE_FILE_B64 =
   'VGhlIHRpbWVzdGFtcCBvbiB0aGlzIGZpbGUgaXMgaW5jb21wbGV0ZSwgYW5kIGNhbiBiZSB1cGdyYWRlZC4K';
 
-/** ots_different-blockchains.txt.ots: multi-chain receipt with KECCAK256 ops (Ethereum).
- *  Parser throws when it hits the unimplemented op; component must catch and surface
- *  the educational error message. */
+/** ots_different-blockchains.txt.ots: multi-chain receipt with KECCAK256 ops (Ethereum)
+ *  next to a Bitcoin attestation. */
 const MULTICHAIN_OTS_B64 =
   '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';
 
@@ -200,15 +199,18 @@ describe('OtsVerifyComponent — state machine', () => {
     }
   });
 
-  it('idle -> error: multi-chain receipt (Ethereum / Litecoin ops)', async () => {
+  it('idle -> verified: multi-chain receipt (Ethereum ops): its Bitcoin attestation counts, the Ethereum one is listed apart', async () => {
+    // The parser evaluates keccak256 like python-opentimestamps (mapping
+    // B-61), so this receipt parses. Values read from the parser's result.
     const { comp } = makeComponent();
     const ots = makeFile('multi.ots', b64ToUint8Array(MULTICHAIN_OTS_B64));
     await (comp as unknown as { handleFiles(f: File[]): Promise<void> }).handleFiles([ots]);
-    expect(comp.status.kind).toBe('error');
-    if (comp.status.kind === 'error') {
-      // The component rewrites parser's KECCAK256 / RIPEMD160 / "not yet
-      // implemented" raw error into a user-facing educational message.
-      expect(comp.status.message.toLowerCase()).toContain('ethereum');
+    expect(comp.status.kind).toBe('verified');
+    if (comp.status.kind === 'verified') {
+      expect(comp.status.receipt.bitcoinAttestations.map((a) => [a.blockheight, a.expectedMerkleRoot]))
+        .toEqual([[455605, '2a19192cf00fb1baeea516b69b3a62195849589b4caafeb6ad6ebba58b9ae69a']]);
+      expect(comp.status.receipt.ethereumHeights).toEqual([3283713]);
+      expect(comp.status.receipt.litecoinHeights).toEqual([]);
     }
   });
 
