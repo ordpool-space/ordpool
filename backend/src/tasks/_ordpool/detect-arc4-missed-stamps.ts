@@ -41,6 +41,7 @@ import { convertVerboseBlockToSimplePlus, DigitalArtifactAnalyserService } from 
 import bitcoinCore from '../../api/bitcoin/bitcoin-client';
 import DB from '../../database';
 import logger from '../../logger';
+import { runHeightRangeScan } from './height-range-cli';
 
 /** The ARC4-governed per-block counts the length-prefix bug could suppress.
  *  Compared field-wise, never summed: `stamp` is the STAMP total while the
@@ -115,14 +116,5 @@ export async function detectMissedStamps(startHeight: number, endHeight: number)
 }
 
 if (require.main === module) {
-  const start = Number(process.env.START);
-  const end = Number(process.env.END);
-  if (!Number.isInteger(start) || !Number.isInteger(end) || start > end) {
-    // eslint-disable-next-line no-console
-    console.error('Usage: START=<firstStampHeight> END=<height> node detect-arc4-missed-stamps.js');
-    process.exit(1);
-  }
-  detectMissedStamps(start, end)
-    .then(() => process.exit(0))
-    .catch((e) => { logger.err(`detect-arc4 failed: ${e instanceof Error ? e.message : e}`, 'Ordpool'); process.exit(1); });
+  runHeightRangeScan('detect-arc4', 'START=<firstStampHeight> END=<height> node detect-arc4-missed-stamps.js', detectMissedStamps);
 }

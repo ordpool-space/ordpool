@@ -14,6 +14,7 @@ const config: Config.InitialOptions = {
     'src/tasks/_ordpool/detect-arc4-missed-stamps\\.ts$',
     'src/tasks/_ordpool/backfill-arc4-missed-stamps\\.ts$',
     'src/tasks/_ordpool/detect-pre-first-inscription-height\\.ts$',
+    'src/tasks/_ordpool/height-range-cli\\.ts$',
   ],
   coverageProvider: 'v8',
   coverageThreshold: {

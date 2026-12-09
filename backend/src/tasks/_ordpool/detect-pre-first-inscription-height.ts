@@ -22,6 +22,7 @@ import { convertVerboseBlockToSimplePlus, InscriptionParserService, TransactionS
 
 import bitcoinCore from '../../api/bitcoin/bitcoin-client';
 import logger from '../../logger';
+import { runHeightRangeScan } from './height-range-cli';
 
 export interface FoundInscription {
   height: number;
@@ -63,14 +64,5 @@ export async function scan(startHeight: number, endHeight: number): Promise<Foun
 }
 
 if (require.main === module) {
-  const start = Number(process.env.START);
-  const end = Number(process.env.END);
-  if (!Number.isInteger(start) || !Number.isInteger(end) || start > end) {
-    // eslint-disable-next-line no-console
-    console.error('Usage: START=<height> END=<height> node detect-pre-first-inscription-height.js');
-    process.exit(1);
-  }
-  scan(start, end)
-    .then(() => process.exit(0))
-    .catch((e) => { logger.err(`x15-scan failed: ${e instanceof Error ? e.message : e}`, 'Ordpool'); process.exit(1); });
+  runHeightRangeScan('x15-scan', 'START=<height> END=<height> node detect-pre-first-inscription-height.js', scan);
 }
