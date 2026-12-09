@@ -12750,6 +12750,7 @@ export const faqData = [
     fragment: 'looking-up-fee-estimates',
     title: 'How can I look up fee estimates?',
   },
+  /* HACK -- Ordpool: the answer points at the mempool statistics graph, which has no data here (STATISTICS.ENABLED false).
   {
     type: 'endpoint',
     category: 'how-to',
@@ -12757,6 +12758,7 @@ export const faqData = [
     fragment: 'looking-up-historical-trends',
     title: 'How can I explore historical trends?',
   },
+  */
   {
     type: 'category',
     category: 'advanced',

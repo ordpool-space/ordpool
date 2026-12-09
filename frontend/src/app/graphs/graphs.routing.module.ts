@@ -124,11 +124,19 @@ const routes: Routes = [
         data: { networks: ['bitcoin', 'liquid'] },
         component: GraphsComponent,
         children: [
+          // HACK -- Ordpool: the backend runs with STATISTICS.ENABLED false, so the
+          // mempool statistics graph has no data. Its URL lands on the next block.
+          {
+            path: 'mempool',
+            redirectTo: '/mempool-block/0',
+          },
+          /* HACK -- Ordpool: original mempool route, preserved for merge clarity.
           {
             path: 'mempool',
             data: { networks: ['bitcoin', 'liquid'] },
             component: StatisticsComponent,
           },
+          */
           {
             path: 'mining/hashrate-difficulty',
             data: { networks: ['bitcoin'] },
@@ -179,11 +187,20 @@ const routes: Routes = [
             data: { preload: true, networks: ['bitcoin'] },
             loadChildren: () => import ('@app/graphs/lightning-graphs.module').then(m => m.LightningGraphsModule),
           },
+          // HACK -- Ordpool: /graphs defaults to the mempool statistics upstream,
+          // which have no data here (see 'mempool' above).
+          {
+            path: '',
+            pathMatch: 'full',
+            redirectTo: '/mempool-block/0',
+          },
+          /* HACK -- Ordpool: original default, preserved for merge clarity.
           {
             path: '',
             pathMatch: 'full',
             redirectTo: 'mempool',
           },
+          */
           {
             path: 'mining/block-health',
             data: { networks: ['bitcoin'] },
