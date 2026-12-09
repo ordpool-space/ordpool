@@ -6,7 +6,7 @@ import { getOtsCalendars, OtsCalendar as ConfiguredCalendar } from './explorer/_
 import { fetchWithTimeout } from './ordpool-fetch';
 import { esploraFetch } from './_ordpool/esplora-fetch';
 import config from '../config';
-import { extractMerkleRoot, looksLikeCalendarCommit, ElectrsTxLite } from './ordpool-ots-backfill';
+import { commitFee, extractMerkleRoot, looksLikeCalendarCommit, ElectrsTxLite } from './ordpool-ots-backfill';
 
 /**
  * One known OTS calendar -- loaded from ots-calendars.json via the shared
@@ -51,7 +51,7 @@ export const KNOWN_CALENDARS = new Proxy([] as OtsCalendar[], {
  * server filters server-side to confirmations > 0 so every entry here is
  * confirmed; mempool/pending data lives in `most_recent_tx` on the parent
  * response (see CalendarResponse below). See opentimestamps-server's
- * `otsserver/rpc.py:225-227` for the source-of-truth shape.
+ * `otsserver/rpc.py:247-277` (1e955ea3) for the source-of-truth shape.
  */
 export interface CalendarTransaction {
   txid: string;
@@ -59,7 +59,8 @@ export interface CalendarTransaction {
   blockheight?: number;
   blocktime?: number;
   confirmations: number;
-  fee: number;            // negative sats in the raw JSON; we normalise to positive on insert
+  /** Not read: the fee comes from the transaction (catallaxy reports 0 here). */
+  fee: number;
   feerate?: string | number;
 }
 
@@ -99,6 +100,12 @@ export interface PollResult {
  */
 const DEFAULT_INTERVAL_MS = 10 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 12 * 1000;
+
+/**
+ * Rows the fee repair rereads per tick. Each costs one electrs lookup over the
+ * local socket; once no row is left at fee 0 the pass is a single empty query.
+ */
+const FEE_REPAIR_BATCH = 50;
 
 class OrdpoolOtsPoller {
   private timer: NodeJS.Timeout | null = null;
@@ -149,6 +156,7 @@ class OrdpoolOtsPoller {
       if (out.length > 0 && out.every(r => !r.ok)) {
         logger.warn(`OTS poll: no calendar responded (${out.length} tried)`, 'Ordpool');
       }
+      await this.repairZeroFees();
       return out;
     } finally {
       this.inFlight = false;
@@ -165,60 +173,40 @@ class OrdpoolOtsPoller {
       return { calendar: cal.nickname, ok: false, errorMessage: message, newConfirmed: 0, newPending: 0, upgraded: 0, totalSeen: 0 };
     }
 
-    // The calendar's tip is the canonical 32-byte merkle root we'll attach to
-    // every newly-seen tx in this poll cycle. Pre-existing rows already have a
-    // merkle_root from when they were first inserted.
-    const tipHex = body.tip && body.tip !== 'None' ? body.tip : null;
-
     let newConfirmed = 0;
     let newPending = 0;
     let upgraded = 0;
     const txList = Array.isArray(body.transactions) ? body.transactions : [];
 
-    // Confirmed-only batch (server filters confirmations > 0).
+    // The calendar names its txs; everything recorded about one (its Merkle
+    // root, fee and fee rate) is read from the tx itself via electrs. A tx
+    // electrs cannot give us is skipped and retried on the next poll, so no
+    // row is written with a stand-in value (mapping OTSAPI-05, OTSAPI-06).
     for (const tx of txList) {
       if (!tx.txid) continue;
+      if (tx.blockheight === undefined || tx.blockhash === undefined || tx.blocktime === undefined) continue;
       const inSet = ordpoolOtsTxidSet.has(tx.txid);
+      const existing = inSet ? await ordpoolOtsRepository.getByTxid(tx.txid) : null;
+      // Already in our set and confirmed: nothing to do.
+      if (inSet && (!existing || existing.confirmedAt)) continue;
 
-      if (!inSet) {
-        // Newly-seen tx that's already confirmed at the calendar.
-        if (tx.blockheight !== undefined && tx.blockhash !== undefined && tx.blocktime !== undefined) {
-          // Read the tx's OWN committed root from its OP_RETURN; the calendar
-          // tip is only the LATEST root, so it is a best-effort fallback used
-          // only when the electrs fetch fails.
-          const merkleRoot = await this.resolveMerkleRoot(tx.txid, tipHex ?? tx.txid);
-          await ordpoolOtsRepository.upsertConfirmed({
-            txid: tx.txid,
-            calendar: cal.nickname,
-            merkleRoot,
-            blockhash: tx.blockhash,
-            blockheight: tx.blockheight,
-            blocktime: tx.blocktime,
-            fee: Math.abs(typeof tx.fee === 'number' ? tx.fee : 0),  // normalise calendar-served negative fees
-            feerate: typeof tx.feerate === 'string' ? tx.feerate : (tx.feerate !== undefined ? String(tx.feerate) : '0'),
-          });
-          ordpoolOtsTxidSet.add(tx.txid);
-          newConfirmed++;
-        }
+      const commit = await this.fetchCommit(tx.txid);
+      if (!commit) continue;
+      await ordpoolOtsRepository.upsertConfirmed({
+        txid: tx.txid,
+        calendar: cal.nickname,
+        merkleRoot: commit.merkleRoot,
+        blockhash: tx.blockhash,
+        blockheight: tx.blockheight,
+        blocktime: tx.blocktime,
+        fee: commit.fee,
+        feerate: commit.feerate,
+      });
+      if (inSet) {
+        upgraded++;
       } else {
-        // Already in our set. If the row is still pending in the DB but the
-        // calendar now reports confirmation data, upgrade it.
-        if (tx.blockheight !== undefined && tx.blockhash !== undefined && tx.blocktime !== undefined) {
-          const existing = await ordpoolOtsRepository.getByTxid(tx.txid);
-          if (existing && !existing.confirmedAt) {
-            await ordpoolOtsRepository.upsertConfirmed({
-              txid: tx.txid,
-              calendar: cal.nickname,
-              merkleRoot: existing.merkleRoot,
-              blockhash: tx.blockhash,
-              blockheight: tx.blockheight,
-              blocktime: tx.blocktime,
-              fee: Math.abs(typeof tx.fee === 'number' ? tx.fee : 0),
-              feerate: typeof tx.feerate === 'string' ? tx.feerate : (tx.feerate !== undefined ? String(tx.feerate) : '0'),
-            });
-            upgraded++;
-          }
-        }
+        ordpoolOtsTxidSet.add(tx.txid);
+        newConfirmed++;
       }
     }
 
@@ -228,10 +216,12 @@ class OrdpoolOtsPoller {
     // DEFAULT_INTERVAL_MS for why that is an accepted loss.
     const mr = body.most_recent_tx;
     if (mr && mr !== 'None' && !ordpoolOtsTxidSet.has(mr)) {
-      const merkleRoot = await this.resolveMerkleRoot(mr, tipHex ?? mr);
-      await ordpoolOtsRepository.upsertPending({ txid: mr, calendar: cal.nickname, merkleRoot });
-      ordpoolOtsTxidSet.add(mr);
-      newPending++;
+      const commit = await this.fetchCommit(mr);
+      if (commit) {
+        await ordpoolOtsRepository.upsertPending({ txid: mr, calendar: cal.nickname, merkleRoot: commit.merkleRoot });
+        ordpoolOtsTxidSet.add(mr);
+        newPending++;
+      }
     }
 
     return { calendar: cal.nickname, ok: true, newConfirmed, newPending, upgraded, totalSeen: txList.length };
@@ -252,24 +242,53 @@ class OrdpoolOtsPoller {
   }
 
   /**
-   * The 32-byte Merkle root a calendar tx commits lives in its OWN OP_RETURN
-   * (vout[1]), not in the calendar's current `tip` -- the tip is only the
-   * latest root, so stamping every newly-seen tx with it is wrong for any tx
-   * that is not the newest. Fetch the tx from electrs and read its real root,
-   * matching the backfill (extractMerkleRoot). On a fetch / shape failure fall
-   * back to `fallback` so the tx is still recorded this cycle.
+   * Repair pass for rows stored with fee 0, which the poller once copied from
+   * a calendar's JSON (catallaxy reports 0 for txs that paid; mapping
+   * OTSAPI-06). Each is reread from its transaction via electrs; a row electrs
+   * cannot give is left at 0 and retried on the next tick, never given a
+   * stand-in value. Runs on every tick and is a single empty query once
+   * nothing is left. A failure is logged, it never stops the poll.
    */
-  private async resolveMerkleRoot(txid: string, fallback: string): Promise<string> {
+  async repairZeroFees(limit: number = FEE_REPAIR_BATCH): Promise<{ repaired: number; skipped: number }> {
+    const result = { repaired: 0, skipped: 0 };
+    try {
+      for (const txid of await ordpoolOtsRepository.getConfirmedTxidsWithZeroFee(limit)) {
+        const commit = await this.fetchCommit(txid);
+        if (commit && await ordpoolOtsRepository.repairFee(txid, commit.fee, commit.feerate)) {
+          result.repaired++;
+        } else {
+          result.skipped++;
+        }
+      }
+      if (result.repaired || result.skipped) {
+        logger.info(`OTS fee repair: repaired ${result.repaired}, skipped ${result.skipped}`, 'Ordpool');
+      }
+    } catch (e) {
+      logger.warn('OTS fee repair failed: ' + (e instanceof Error ? e.message : e), 'Ordpool');
+    }
+    return result;
+  }
+
+  /**
+   * A calendar tx as electrs has it: its Merkle root (its OWN OP_RETURN, not
+   * the calendar's current `tip`, which is only the latest root) and the fee
+   * it paid. `null` when electrs does not answer, the tx is not a calendar
+   * commit, or electrs gives no fee; the caller then retries next poll.
+   */
+  private async fetchCommit(txid: string): Promise<{ merkleRoot: string; fee: number; feerate: string } | null> {
     try {
       const base = config.ESPLORA.REST_API_URL.replace(/\/$/, '');
       const res = await fetchWithTimeout(`${base}/tx/${txid}`, {
         headers: { 'Accept': 'application/json' },
       }, FETCH_TIMEOUT_MS, this.fetchImpl);
-      if (!res.ok) return fallback;
+      if (!res.ok) return null;
       const tx = await res.json() as ElectrsTxLite;
-      return looksLikeCalendarCommit(tx) ? extractMerkleRoot(tx) : fallback;
+      if (!looksLikeCalendarCommit(tx)) return null;
+      const paid = commitFee(tx);
+      if (!paid) return null;
+      return { merkleRoot: extractMerkleRoot(tx), ...paid };
     } catch {
-      return fallback;
+      return null;
     }
   }
 }

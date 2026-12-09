@@ -10,6 +10,8 @@ jest.mock('../repositories/OrdpoolOtsRepository', () => ({
     upsertConfirmed: jest.fn().mockResolvedValue(undefined),
     getByTxid: jest.fn().mockResolvedValue(null),
     getAllTxids: jest.fn().mockResolvedValue([]),
+    getConfirmedTxidsWithZeroFee: jest.fn().mockResolvedValue([]),
+    repairFee: jest.fn().mockResolvedValue(true),
   },
 }));
 
@@ -45,9 +47,12 @@ const electrsTxUrl = (txid: string): string => `${ELECTRS_BASE}/tx/${txid}`;
  * `root`. No `status` field on purpose: resolveMerkleRoot reads only vin/vout,
  * and a `status` key would collide with stubFetch's { status } error marker.
  */
-function calendarCommitTx(txid: string, root: string): any {
+function calendarCommitTx(txid: string, root: string, fee = 159, weight = 935): any {
   return {
     txid,
+    // electrs reports what the tx paid; 159 sats over 935 WU (233.75 vB) is 0.68 sat/vB
+    fee,
+    weight,
     vin: [{ txid: 'prev'.padEnd(64, '0') }],
     vout: [
       { value: 546, scriptpubkey: '0014' + '0'.repeat(40) },   // P2WPKH change
@@ -118,31 +123,6 @@ describe('OrdpoolOtsPoller.tick()', () => {
     expect(alice.newPending).toBe(0);
   });
 
-  it('falls back to the calendar tip when the electrs fetch for the confirmed tx fails', async () => {
-    ordpoolOtsPoller.setFetch(stubFetch({
-      [ALICE.url]: {
-        tip: TIP,
-        transactions: [{
-          txid: TXID_CONF, confirmations: 3,
-          blockhash: '0'.repeat(64), blockheight: 948192, blocktime: 1778100000,
-          fee: -159, feerate: '0.68',
-        }],
-        most_recent_tx: 'None',
-      },
-      [BOB.url]: emptyResponse(),
-      [FINNEY.url]: emptyResponse(),
-      [CATALLAXY.url]: emptyResponse(),
-      [electrsTxUrl(TXID_CONF)]: { status: 500 },   // electrs down -> best-effort fallback to tip
-    }));
-
-    await ordpoolOtsPoller.tick();
-
-    expect(repoMock.upsertConfirmed).toHaveBeenCalledWith(expect.objectContaining({
-      txid: TXID_CONF,
-      merkleRoot: TIP,
-    }));
-  });
-
   it('records most_recent_tx as a pending row', async () => {
     ordpoolOtsPoller.setFetch(stubFetch({
       [ALICE.url]: { tip: TIP, transactions: [], most_recent_tx: TXID_PENDING },
@@ -196,6 +176,8 @@ describe('OrdpoolOtsPoller.tick()', () => {
       [BOB.url]: emptyResponse(),
       [FINNEY.url]: emptyResponse(),
       [CATALLAXY.url]: emptyResponse(),
+      // the upgrade reads the tx's fee from electrs too
+      [electrsTxUrl(TXID_PENDING)]: calendarCommitTx(TXID_PENDING, REAL_ROOT_PENDING, 212, 935),
     }));
 
     const results = await ordpoolOtsPoller.tick();
@@ -294,6 +276,7 @@ describe('OrdpoolOtsPoller.tick()', () => {
       },
       [FINNEY.url]: emptyResponse(),
       [CATALLAXY.url]: emptyResponse(),
+      [electrsTxUrl(TXID_OTHER)]: calendarCommitTx(TXID_OTHER, REAL_ROOT_CONF, 75, 935),
     }));
 
     const results = await ordpoolOtsPoller.tick();
@@ -326,27 +309,107 @@ describe('OrdpoolOtsPoller.tick()', () => {
     await first;
   });
 
-  it('feerate as number is stringified before insert', async () => {
+  // Mapping OTSAPI-06: catallaxy's JSON reports fee 0 for txs that paid a real
+  // fee (live 161a45be..6c3a: calendar 0, electrs 182 sats over 609 WU).
+  it('OTSAPI-06b: takes fee and fee rate from the tx itself, not from the calendar JSON', async () => {
     ordpoolOtsPoller.setFetch(stubFetch({
-      [ALICE.url]: {
+      [ALICE.url]: emptyResponse(),
+      [BOB.url]: emptyResponse(),
+      [FINNEY.url]: emptyResponse(),
+      [CATALLAXY.url]: {
         tip: TIP,
         transactions: [{
-          txid: TXID_CONF,
-          confirmations: 3,
-          blockhash: '0'.repeat(64),
-          blockheight: 948192,
-          blocktime: 1778100000,
-          fee: -159,
-          feerate: 1.42,                    // numeric, not string
+          txid: TXID_CONF, confirmations: 3,
+          blockhash: '0'.repeat(64), blockheight: 948192, blocktime: 1778100000,
+          fee: 0, feerate: '0.00',
         }],
         most_recent_tx: 'None',
       },
-      [BOB.url]: emptyResponse(),
-      [FINNEY.url]: emptyResponse(),
-      [CATALLAXY.url]: emptyResponse(),
+      [electrsTxUrl(TXID_CONF)]: calendarCommitTx(TXID_CONF, REAL_ROOT_CONF, 182, 609),
     }));
 
     await ordpoolOtsPoller.tick();
-    expect(repoMock.upsertConfirmed).toHaveBeenCalledWith(expect.objectContaining({ feerate: '1.42' }));
+
+    expect(repoMock.upsertConfirmed).toHaveBeenCalledWith(expect.objectContaining({
+      txid: TXID_CONF, calendar: 'catallaxy', fee: 182, feerate: '1.20',
+    }));
+  });
+
+  // Mapping OTSAPI-05: no stand-in root or fee is ever written; the tx is
+  // recorded on a later poll once electrs answers.
+  it('skips a tx electrs cannot give and records it on the next poll', async () => {
+    const calendarBody = {
+      tip: TIP,
+      transactions: [{
+        txid: TXID_CONF, confirmations: 3,
+        blockhash: '0'.repeat(64), blockheight: 948192, blocktime: 1778100000,
+        fee: -159, feerate: '0.68',
+      }],
+      most_recent_tx: 'None',
+    };
+    const base = { [ALICE.url]: calendarBody, [BOB.url]: emptyResponse(), [FINNEY.url]: emptyResponse(), [CATALLAXY.url]: emptyResponse() };
+
+    ordpoolOtsPoller.setFetch(stubFetch({ ...base, [electrsTxUrl(TXID_CONF)]: { status: 500 } }));
+    await ordpoolOtsPoller.tick();
+    expect(repoMock.upsertConfirmed).not.toHaveBeenCalled();
+    expect(ordpoolOtsTxidSet.has(TXID_CONF)).toBe(false);
+
+    ordpoolOtsPoller.setFetch(stubFetch({ ...base, [electrsTxUrl(TXID_CONF)]: calendarCommitTx(TXID_CONF, REAL_ROOT_CONF) }));
+    await ordpoolOtsPoller.tick();
+    expect(repoMock.upsertConfirmed).toHaveBeenCalledWith(expect.objectContaining({ txid: TXID_CONF, merkleRoot: REAL_ROOT_CONF, fee: 159 }));
+  });
+
+  // Mapping OTSAPI-05: a commit whose change would be dust has only the
+  // OP_RETURN output (stamper.py:257-264); its root is still its own.
+  it('reads the root of a commit without a change output', async () => {
+    const oneOutput = { txid: TXID_PENDING, fee: 300, weight: 600, vin: [{ txid: 'prev'.padEnd(64, '0') }], vout: [{ value: 0, scriptpubkey: '6a20' + REAL_ROOT_PENDING }] };
+    ordpoolOtsPoller.setFetch(stubFetch({
+      [ALICE.url]: { tip: TIP, transactions: [], most_recent_tx: TXID_PENDING },
+      [BOB.url]: emptyResponse(), [FINNEY.url]: emptyResponse(), [CATALLAXY.url]: emptyResponse(),
+      [electrsTxUrl(TXID_PENDING)]: oneOutput,
+    }));
+    await ordpoolOtsPoller.tick();
+    expect(repoMock.upsertPending).toHaveBeenCalledWith({ txid: TXID_PENDING, calendar: 'alice', merkleRoot: REAL_ROOT_PENDING });
+  });
+
+  // Maintainer decision on B-55: rows stored with fee 0 are reread from the
+  // transaction by the backend itself; a row electrs cannot give is retried
+  // on the next tick, never given a stand-in.
+  describe('fee repair (mapping OTSAPI-06)', () => {
+    const LIVE_TXID = '161a45be13beaa055378bd5c11a384aed392b7294ff5739a8ab8c4ba89786c3a';
+
+    beforeEach(() => {
+      // jest.clearAllMocks keeps implementations; reset the two this block drives
+      repoMock.getConfirmedTxidsWithZeroFee.mockResolvedValue([]);
+      repoMock.repairFee.mockResolvedValue(true);
+    });
+
+    it('rereads a fee-0 row from its tx (live 161a45be..6c3a paid 182 sats over 609 WU)', async () => {
+      repoMock.getConfirmedTxidsWithZeroFee.mockResolvedValueOnce([LIVE_TXID]);
+      ordpoolOtsPoller.setFetch(stubFetch({ [electrsTxUrl(LIVE_TXID)]: calendarCommitTx(LIVE_TXID, REAL_ROOT_CONF, 182, 609) }));
+
+      await expect(ordpoolOtsPoller.repairZeroFees()).resolves.toEqual({ repaired: 1, skipped: 0 });
+      expect(repoMock.repairFee).toHaveBeenCalledWith(LIVE_TXID, 182, '1.20');
+    });
+
+    it('skips a row electrs cannot give and repairs it on a later run', async () => {
+      repoMock.getConfirmedTxidsWithZeroFee.mockResolvedValue([LIVE_TXID]);
+      ordpoolOtsPoller.setFetch(stubFetch({ [electrsTxUrl(LIVE_TXID)]: { status: 500 } }));
+      await expect(ordpoolOtsPoller.repairZeroFees()).resolves.toEqual({ repaired: 0, skipped: 1 });
+      expect(repoMock.repairFee).not.toHaveBeenCalled();
+
+      ordpoolOtsPoller.setFetch(stubFetch({ [electrsTxUrl(LIVE_TXID)]: calendarCommitTx(LIVE_TXID, REAL_ROOT_CONF, 182, 609) }));
+      await expect(ordpoolOtsPoller.repairZeroFees()).resolves.toEqual({ repaired: 1, skipped: 0 });
+    });
+
+    it('runs on every tick', async () => {
+      await ordpoolOtsPoller.tick();
+      expect(repoMock.getConfirmedTxidsWithZeroFee).toHaveBeenCalled();
+    });
+
+    it('a failing repair query never stops the poll', async () => {
+      repoMock.getConfirmedTxidsWithZeroFee.mockRejectedValueOnce(new Error('db down'));
+      await expect(ordpoolOtsPoller.tick()).resolves.toHaveLength(KNOWN_CALENDARS.length);
+    });
   });
 });
