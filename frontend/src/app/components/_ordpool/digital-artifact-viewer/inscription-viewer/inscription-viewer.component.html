@@ -70,6 +70,9 @@
       </div>
       @if (showBitmap && bitmapHeight !== null) {
         <div class="col-md-6 mt-3 mt-md-0">
+          <div class="smaller-text text-muted mb-2" data-testid="bitmap-claim">
+            Claims bitmap {{ bitmapHeight }}. Whether it is the valid bitmap {{ bitmapHeight }} (the first non-cursed claim) is unknown: ordpool runs no bitmap index.
+          </div>
           <app-bitmap-viewer [height]="bitmapHeight"/>
         </div>
       }

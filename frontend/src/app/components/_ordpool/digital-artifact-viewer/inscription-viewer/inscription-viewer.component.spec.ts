@@ -22,8 +22,9 @@ const TARGET = '4c83f2e1d12d6f71e9f69159aff48f7946ce04c5ffcc3a3feee4080bac343722
  * ord's delegate (tag.rs); its value is the txid in internal byte order plus
  * the index, trimmed.
  */
-function inscriptionWith(fields: string, bodyPart: string): ParsedInscription {
-  const script = '0063' + '03' + hex('ord') + '0101' + '0a' + hex('text/plain') + fields + bodyPart + '68';
+function inscriptionWith(fields: string, bodyPart: string, contentType = 'text/plain'): ParsedInscription {
+  const ct = hex(contentType);
+  const script = '0063' + '03' + hex('ord') + '0101' + (ct.length / 2).toString(16).padStart(2, '0') + ct + fields + bodyPart + '68';
   const tx = { txid: 'ab'.repeat(32), vin: [{ witness: [script, 'c0' + '11'.repeat(32)] }], vout: [] } as never;
   return InscriptionParserService.parse(tx)[0];
 }
@@ -31,10 +32,12 @@ const MALFORMED_DELEGATE = '010b' + '05' + '0102030405';
 const VALID_DELEGATE = '010b' + '20' + Buffer.from(TARGET, 'hex').reverse().toString('hex');
 const BODY = '00' + '02' + hex('hi');
 
-function render(inscription: ParsedInscription): HTMLElement {
+function render(inscription: ParsedInscription, blockHeight = 900000): HTMLElement {
   TestBed.configureTestingModule({
     declarations: [InscriptionViewerComponent, RelativeUrlStubPipe, BytesStubPipe, PropertiesStubPipe],
-    providers: [{ provide: ElectrsApiService, useValue: { getTransaction$: () => of({ vin: [], vout: [] }) } }],
+    providers: [{ provide: ElectrsApiService, useValue: {
+      getTransaction$: () => of({ vin: [], vout: [], status: { confirmed: true, block_height: blockHeight } }),
+    } }],
     schemas: [NO_ERRORS_SCHEMA],
   });
   const fixture = TestBed.createComponent(InscriptionViewerComponent);
@@ -70,5 +73,26 @@ describe('InscriptionViewerComponent content size (mapping FLD-02)', () => {
   it('shows the size of a present body', () => {
     const root = render(inscriptionWith('', BODY));
     expect(root.querySelector('[data-testid="inscription-content-size"]')?.innerHTML).toContain('2 B');
+  });
+});
+
+describe('InscriptionViewerComponent bitmap claims (mapping B-60, BMP-04)', () => {
+  const body = (text: string): string => '00' + (text.length).toString(16).padStart(2, '0') + hex(text);
+
+  it('shows a claim as a claim, never as the valid bitmap', () => {
+    const root = render(inscriptionWith('', body('840000.bitmap')), 900000);
+    expect(root.querySelector('[data-testid="bitmap-claim"]')?.textContent?.replace(/\s+/g, ' ').trim())
+      .toBe('Claims bitmap 840000. Whether it is the valid bitmap 840000 (the first non-cursed claim) is unknown: ordpool runs no bitmap index.');
+    expect(root.querySelector('app-bitmap-viewer')).not.toBeNull();
+  });
+
+  it('shows no bitmap for a number above the block that inscribes it', () => {
+    const root = render(inscriptionWith('', body('900001.bitmap')), 900000);
+    expect(root.querySelector('app-bitmap-viewer')).toBeNull();
+  });
+
+  it('shows no bitmap for a .bitmap text that is not text/plain', () => {
+    const root = render(inscriptionWith('', body('840000.bitmap'), 'text/html'), 900000);
+    expect(root.querySelector('app-bitmap-viewer')).toBeNull();
   });
 });

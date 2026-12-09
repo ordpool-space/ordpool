@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, inject, Input } from '@angular/core';
-import { bytesToHex, DecodeFailureReason, InscriptionParserService, InscriptionPreviewService, InscriptionProperties, parseBitmapHeight, ParsedInscription } from 'ordpool-parser';
-import { catchError, from, map, Observable, of, shareReplay } from 'rxjs';
+import { bytesToHex, DecodeFailureReason, InscriptionParserService, InscriptionPreviewService, InscriptionProperties, ParsedInscription } from 'ordpool-parser';
+import { bitmapClaimFitsHeight, bitmapClaimNumber } from './bitmap-claim';
+import { catchError, map, Observable, of, shareReplay } from 'rxjs';
 
 import { ElectrsApiService } from '../../../../services/electrs-api.service';
 
@@ -100,11 +101,15 @@ export class InscriptionViewerComponent {
       return;
     }
 
-    this.bitmapHeight$ = from(inscription.getContent()).pipe(
-      map(content => parseBitmapHeight(content ?? '')),
-      catchError(() => of(null)),
-      shareReplay({ bufferSize: 1, refCount: false }),
-    );
+    const claim = bitmapClaimNumber(inscription.contentType, inscription.getDataRaw());
+    this.bitmapHeight$ = claim === null
+      ? of(null)
+      : this.electrsApiService.getTransaction$(inscription.transactionId).pipe(
+        map(tx => (tx.status?.confirmed ? tx.status.block_height : 'unconfirmed' as const)),
+        catchError(() => of(null)),
+        map(height => (bitmapClaimFitsHeight(claim, height) ? claim : null)),
+        shareReplay({ bufferSize: 1, refCount: false }),
+      );
 
     this.note = inscription.getNote();
 
