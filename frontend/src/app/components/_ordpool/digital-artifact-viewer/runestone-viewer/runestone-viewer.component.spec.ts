@@ -2,6 +2,7 @@
 // dependency-free subpath with the real formatRunePile (see rune-label.helper.spec.ts).
 jest.mock('ordpool-sdk', () => ({
   formatRunePile: jest.requireActual('ordpool-sdk/rune').formatRunePile,
+  parseOrdJson: jest.requireActual('ordpool-sdk/rune').parseOrdJson,
   formatRuneAmount: jest.requireActual('ordpool-sdk/rune').formatRuneAmount,
 }));
 

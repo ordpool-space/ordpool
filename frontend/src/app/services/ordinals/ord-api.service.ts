@@ -3,7 +3,7 @@ import { inject, Injectable } from '@angular/core';
 import { catchError, map, Observable, of, shareReplay, tap, throwError } from 'rxjs';
 
 import { environment } from '../../../environments/environment';
-import { WalletService } from 'ordpool-sdk';
+import { parseOrdJson, WalletService } from 'ordpool-sdk';
 
 /** See OrdApiService.getRuneLookup. */
 export interface RuneLookup {
@@ -19,11 +19,10 @@ export interface BlockData {
 }
 
 /**
- * ord's `/rune/<id>` JSON as it arrives through `HttpClient` (ord 0.27.0,
- * src/index/entry.rs, crates/ordinals/src/terms.rs). ord writes every u128 as
- * a bare JSON number, so `JSON.parse` hands over a `number` that is rounded
- * above `Number.MAX_SAFE_INTEGER`; `bigint` is listed for a lossless parser.
- * `Option` fields arrive as `null`. Mapping GEN-03, RUN-01.
+ * ord's `/rune/<id>` JSON (ord 0.27.0, src/index/entry.rs,
+ * crates/ordinals/src/terms.rs), read with the SDK's parseOrdJson: an integer
+ * above `Number.MAX_SAFE_INTEGER` arrives as an exact `bigint`, a smaller one
+ * as `number`. `Option` fields arrive as `null`. Mapping GEN-03, RUN-01.
  */
 export interface RuneEntryTerms {
   amount: number | bigint | null; // Option<u128>
@@ -99,20 +98,26 @@ export class OrdApiService {
    *
    * See audit findings M7 + companion rule in workspace CLAUDE.md.
    */
-  private getOrdJson<T>(path: string, options: { trusted?: boolean } = {}): Observable<T> {
+  private getOrdJson<T>(path: string, options: { trusted?: boolean; lossless?: boolean } = {}): Observable<T> {
     const headers = new HttpHeaders().set('Accept', 'application/json');
     const [first, ...rest] = this.upstreams;
     if (!first) {
       return throwError(() => new Error('No ord upstreams configured'));
     }
+    // `lossless`: ord writes u128 as bare JSON numbers, which JSON.parse rounds
+    // above Number.MAX_SAFE_INTEGER; the SDK's parseOrdJson keeps them exact as
+    // bigint (mapping GEN-03, PIL-05).
+    const get = (base: string): Observable<T> => options.lossless
+      ? this.http.get(`${base}${path}`, { headers, responseType: 'text' }).pipe(map((text) => parseOrdJson(text) as T))
+      : this.http.get<T>(`${base}${path}`, { headers });
     const trusted = options.trusted === true;
-    let chain: Observable<T> = this.http.get<T>(`${first}${path}`, { headers });
+    let chain: Observable<T> = get(first);
     if (trusted) {
       // Hard-fail on primary; no fallback walk.
       return chain;
     }
     for (const base of rest) {
-      chain = chain.pipe(catchError(() => this.http.get<T>(`${base}${path}`, { headers })));
+      chain = chain.pipe(catchError(() => get(base)));
     }
     return chain;
   }
@@ -158,7 +163,7 @@ export class OrdApiService {
     }
 
     // Fetch data from the API and cache it
-    return this.getOrdJson<OrdApiRune>(`/rune/${blockHeight}:${transactionNumber}`).pipe(
+    return this.getOrdJson<OrdApiRune>(`/rune/${blockHeight}:${transactionNumber}`, { lossless: true }).pipe(
       tap(rune => {
         this.runeCache.set(cacheKey, { timestamp: now, rune });
       })

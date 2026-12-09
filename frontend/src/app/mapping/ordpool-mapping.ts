@@ -34,7 +34,7 @@ export const FRONTEND_MAPPING: readonly MappingArea[] = [
       { id: 'FE-04', value: 'missing cap = 0', status: 'match', ref: 'B-11', test: RUNESTONE_VIEWER },
       { id: 'FE-05', value: 'creates a rune only per ord', status: 'match', ref: 'B-08', test: RUNESTONE_VIEWER },
       { id: 'PIL-04', value: 'formatRunePile', status: 'match', ref: 'B-12', test: RUNESTONE_EFFECTS },
-      { id: 'PIL-05', value: 'u128 exact or not shown', status: 'deliberate', ref: 'B-10', test: RUNESTONE_EFFECTS },
+      { id: 'PIL-05', value: 'u128 exact', status: 'match', ref: 'B-10', test: ORD_JSON },
       { id: 'NET-03', value: 'no testnet upstream', status: 'deliberate', ref: 'X-01', test: ORD_NETWORK },
       { id: 'NET-04', value: 'isMainnet constant', status: 'deliberate', ref: 'X-01', test: ORD_NETWORK },
       { id: 'CEN-01', value: 'all flaws listed', status: 'deliberate', ref: 'D-06', test: RUNESTONE_VIEWER },
@@ -51,7 +51,7 @@ export const FRONTEND_MAPPING: readonly MappingArea[] = [
     doc: 'docs/ord-json-api-mapping.md',
     rows: [
       { id: 'GEN-01', value: 'Accept: application/json', status: 'match', ref: '-', test: ORD_JSON },
-      { id: 'GEN-03', value: 'number until parseOrdJson', status: 'deliberate', ref: 'D-17, B-10', test: ORD_JSON },
+      { id: 'GEN-03', value: 'parseOrdJson', status: 'match', ref: 'D-17, B-10', test: ORD_JSON },
       { id: 'RUN-01', value: 'terms and symbol nullable', status: 'match', ref: 'D-17', test: ORD_JSON },
       { id: 'BLK-03', value: 'unused, 8 on ord-proxy', status: 'deliberate', ref: 'D-15', test: ORD_JSON },
     ],

@@ -19,10 +19,11 @@ Each table row is mirrored in the code table `frontend/src/app/mapping/` and che
 | ID | Source (citation) | Value | Our code | Variants | Status | Ref | Test |
 |---|---|---|---|---|---|---|---|
 | GEN-01 | JSON only with `Accept: application/json`; cat21-ord with `--disable-html` requires the header to equal it (api.md:4-6; server.rs:780) | `Accept: application/json` | `getOrdJson` sets exactly that header | all | match | - | `frontend/src/app/services/ordinals/ord-json-api.contract.spec.ts` |
-| GEN-03 | u128 fields are bare JSON numbers (pile.rs:5; entry.rs:45,48,50; terms.rs:5-6) | `number until parseOrdJson` | `HttpClient` parses them as `number`, rounded above 2^53; the types say so (`number \| bigint`), and the viewer does not show a rounded figure | all | deliberate | D-17, B-10 | `frontend/src/app/services/ordinals/ord-json-api.contract.spec.ts` |
+| GEN-03 | u128 fields are bare JSON numbers (pile.rs:5; entry.rs:45,48,50; terms.rs:5-6) | `parseOrdJson` | `getOrdJson` with `lossless` reads `/rune` as text and parses it with the SDK's `parseOrdJson`: integers above 2^53 arrive as exact bigints, the types say `number \| bigint` | all | match | D-17, B-10 | `frontend/src/app/services/ordinals/ord-json-api.contract.spec.ts` |
 | RUN-01 | `terms: Option<Terms>` and `symbol: Option<char>` arrive as `null` (entry.rs) | `terms and symbol nullable` | `RuneEntry.terms` and `.symbol` are typed nullable; `toRuneEntryFacts` keeps the nulls | all | match | D-17 | `frontend/src/app/services/ordinals/ord-json-api.contract.spec.ts` |
 | BLK-03 | `inscriptions` lists all inscriptions of the block (server.rs:1729) | `unused, 8 on ord-proxy` | `getBlockData` reads `/block/<h>`, where ord-proxy lists the 8 featured ones (server.rs:1740); nothing calls it | all | deliberate | D-15 | `frontend/src/app/services/ordinals/ord-json-api.contract.spec.ts` |
 
 ## Open
 
-- GEN-03 becomes `match` when the frontend pins the SDK's `parseOrdJson`.
+None.
+

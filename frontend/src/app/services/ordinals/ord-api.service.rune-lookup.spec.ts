@@ -12,9 +12,12 @@ describe('OrdApiService.getRuneLookup', () => {
   function serviceAnswering(status: number, body: unknown = null) {
     const requested: string[] = [];
     const http = {
-      get: (url: string) => {
+      // `/rune` is read as text (responseType 'text') and parsed losslessly,
+      // so a 200 hands over the JSON text, as HttpClient does
+      get: (url: string, opts?: { responseType?: string }) => {
         requested.push(url);
-        return status === 200 ? of(body) : throwError(() => new HttpErrorResponse({ status, url }));
+        const payload = opts?.responseType === 'text' ? JSON.stringify(body) : body;
+        return status === 200 ? of(payload) : throwError(() => new HttpErrorResponse({ status, url }));
       },
     };
     TestBed.configureTestingModule({

@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Observable, of, throwError } from 'rxjs';
 
-jest.mock('ordpool-sdk', () => ({}));
+jest.mock('ordpool-sdk', () => ({ parseOrdJson: jest.requireActual('ordpool-sdk/rune').parseOrdJson }));
 
 import { RunestoneIdToLinkComponent } from './runestone-id-to-link.component';
 import { OrdApiService, RuneLookup } from '../../../../services/ordinals/ord-api.service';

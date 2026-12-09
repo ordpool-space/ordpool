@@ -2,6 +2,7 @@
 // SDK barrel; `/rune` is its dependency-free subpath (see rune-label.helper.spec.ts).
 jest.mock('ordpool-sdk', () => ({
   formatRunePile: jest.requireActual('ordpool-sdk/rune').formatRunePile,
+  parseOrdJson: jest.requireActual('ordpool-sdk/rune').parseOrdJson,
   formatRuneAmount: jest.requireActual('ordpool-sdk/rune').formatRuneAmount,
   WalletService: class {},
 }));
@@ -13,7 +14,7 @@ import { WalletService } from 'ordpool-sdk';
 
 import { OrdApiService, RuneEntry } from './ord-api.service';
 import { toRuneEntryFacts } from '../../components/_ordpool/digital-artifact-viewer/runestone-viewer/runestone-viewer.component';
-import { mintEffect } from '../../components/_ordpool/digital-artifact-viewer/runestone-viewer/runestone-effects';
+import { mintEffect, runeAmountText } from '../../components/_ordpool/digital-artifact-viewer/runestone-viewer/runestone-effects';
 
 /**
  * Contract rows of docs/ord-json-api-mapping.md that run through ordpool's
@@ -42,7 +43,7 @@ describe('ord JSON API, as ordpool reads it', () => {
     expect(toRuneEntryFacts(entry)).toEqual({ block: 840000, mints: 0, divisibility: 0, symbol: null, terms: null });
   });
 
-  it('GEN-03: a u128 that JSON.parse already rounded is never shown as a figure', () => {
+  it('a u128 that JSON.parse already rounded is never shown as a figure', () => {
     // what HttpClient makes of 340282366920938463463374607431768211455
     const rounded = JSON.parse('340282366920938463463374607431768211455') as number;
     const entry = {
@@ -64,5 +65,32 @@ describe('ord JSON API, as ordpool reads it', () => {
     });
     await firstValueFrom(TestBed.inject(OrdApiService).getBlockData(840000));
     expect(requested).toEqual(['https://ord.ordpool.space/block/840000']);
+  });
+
+  // live https://ord.ordpool.space/rune/1:0, 2026-12-09: the cap is u128::MAX as a bare number
+  const RUNE_1_0 = '{"entry":{"block":1,"burned":0,"divisibility":0,"etching":"0000000000000000000000000000000000000000000000000000000000000000",'
+    + '"mints":0,"number":0,"premine":0,"spaced_rune":"UNCOMMON•GOODS","symbol":"⧉","terms":{"amount":1,'
+    + '"cap":340282366920938463463374607431768211455,"height":[840000,1050000],"offset":[null,null]},"timestamp":0,"turbo":true},'
+    + '"id":"1:0","mintable":true,"parent":null}';
+
+  function ordAnswering(text: string) {
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: HttpClient, useValue: { get: (_url: string, opts: { responseType?: string }) => of(opts.responseType === 'text' ? text : JSON.parse(text)) } },
+        { provide: WalletService, useValue: { isMainnet: true } },
+      ],
+    });
+    return TestBed.inject(OrdApiService);
+  }
+
+  it('GEN-03: a u128 from /rune arrives exact, through the SDK\'s parseOrdJson', async () => {
+    const { rune } = await firstValueFrom(ordAnswering(RUNE_1_0).getRuneLookup(1, 0));
+    expect(rune?.entry.terms?.cap).toBe(340282366920938463463374607431768211455n);
+  });
+
+  it('PIL-05: the u128 cap of /rune/1:0 renders with every digit', async () => {
+    const { rune } = await firstValueFrom(ordAnswering(RUNE_1_0).getRuneLookup(1, 0));
+    const cap = rune?.entry.terms?.cap ?? 0;
+    expect(runeAmountText(cap, 0, rune?.entry.symbol)).toBe('340282366920938463463374607431768211455\u00A0⧉');
   });
 });

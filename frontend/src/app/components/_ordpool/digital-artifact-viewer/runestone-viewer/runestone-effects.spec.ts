@@ -127,7 +127,7 @@ describe('runeAmountText renders like ord (FAMILY_UX: formatRunePile)', () => {
     expect(runeAmountText(340282366920938463463374607431768211455n, 0, 'X')).toBe(`340282366920938463463374607431768211455${NBSP}X`);
   });
 
-  it('PIL-05: refuses a JSON number that JSON.parse has already rounded', () => {
+  it('refuses a JSON number that JSON.parse has already rounded', () => {
     expect(runeAmountText(2 ** 60, 0, 'X')).toBeNull();
   });
 });
