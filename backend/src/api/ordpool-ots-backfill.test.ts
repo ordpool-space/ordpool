@@ -1,4 +1,4 @@
-import { ElectrsTxLite, OrdpoolOtsBackfill, extractMerkleRoot, looksLikeCalendarCommit } from './ordpool-ots-backfill';
+import { ElectrsTxLite, OrdpoolOtsBackfill, commitFee, extractMerkleRoot, looksLikeCalendarCommit } from './ordpool-ots-backfill';
 import ordpoolOtsRepository from '../repositories/OrdpoolOtsRepository';
 import ordpoolOtsTxidSet from './ordpool-ots-txid-set';
 
@@ -91,6 +91,39 @@ describe('extractMerkleRoot', () => {
 
   it('strips the OP_RETURN+OP_PUSHBYTES_32 prefix', () => {
     expect(extractMerkleRoot(makeCalendarTx())).toBe(MERKLE_A);
+  });
+});
+
+// opentimestamps-server stamper.py:257-264 (1e955ea3): when change minus the
+// fee is at or below DUST (330) the commit has ONLY the OP_RETURN output.
+// Mapping OTSAPI-05.
+describe('a calendar commit without change', () => {
+  const oneOutput = (): ElectrsTxLite => makeCalendarTx({
+    vout: [{ value: 0, scriptpubkey: '6a20' + MERKLE_A, scriptpubkey_type: 'op_return' }],
+  });
+
+  it('is recognised', () => {
+    expect(looksLikeCalendarCommit(oneOutput())).toBe(true);
+  });
+
+  it('yields its own root', () => {
+    expect(extractMerkleRoot(oneOutput())).toBe(MERKLE_A);
+  });
+
+  it('a single output that is not the OP_RETURN is no commit', () => {
+    expect(looksLikeCalendarCommit(makeCalendarTx({
+      vout: [{ value: 50000, scriptpubkey: '0014' + '0'.repeat(40), scriptpubkey_type: 'v0_p2wpkh' }],
+    }))).toBe(false);
+  });
+});
+
+describe('commitFee reads what the tx paid (mapping OTSAPI-06)', () => {
+  it('fee from electrs, rate in sat/vB with two decimals (live 161a45be..6c3a: 182 sats, 609 WU)', () => {
+    expect(commitFee(makeCalendarTx({ fee: 182, weight: 609 }))).toEqual({ fee: 182, feerate: '1.20' });
+  });
+
+  it('null when electrs gave no fee, so no stand-in 0 is stored', () => {
+    expect(commitFee(makeCalendarTx({ fee: undefined }))).toBeNull();
   });
 });
 

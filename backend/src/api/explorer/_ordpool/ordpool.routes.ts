@@ -140,6 +140,7 @@ class GeneralOrdpoolRoutes {
       // Always return HTTP 200 and distinguish via Content-Type:
       //   200 + application/vnd.opentimestamps.v1 + binary body  -> upgraded
       //   200 + application/json + {"status":"pending"}          -> not yet published
+      //   200 + application/json + {"status":"not-found"}        -> the calendar does not hold it
       // This avoids Chrome auto-logging "Failed to load resource: 404"
       // every minute for every still-pending stamp -- the response IS
       // expected and successful from our perspective.
@@ -150,9 +151,14 @@ class GeneralOrdpoolRoutes {
         res.setHeader('Content-Type', 'application/vnd.opentimestamps.v1');
         res.status(200).end(body);
       } else if (upstream.status === 404) {
+        // The calendar answers 404 both for a commitment it holds as pending
+        // (body: the pending reason) and for one it does not hold at all
+        // (body: exactly "Not found"); opentimestamps-server 1e955ea3,
+        // otsserver/rpc.py:158-190. Mapping OTSAPI-01 / X-14.
+        const reason = (await upstream.text()).trim();
         res.setHeader('Cache-Control', 'public, max-age=60');
         res.setHeader('Content-Type', 'application/json');
-        res.status(200).end('{"status":"pending"}');
+        res.status(200).end(reason === 'Not found' ? '{"status":"not-found"}' : '{"status":"pending"}');
       } else {
         res.setHeader('Cache-Control', 'no-store');
         res.status(502).send(`upstream returned ${upstream.status}`);

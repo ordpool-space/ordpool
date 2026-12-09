@@ -61,6 +61,7 @@ export class OtsPendingQueueComponent implements OnInit, OnDestroy {
     if (c.upgradedBase64) return 'published';
     if (c.lastResult === 'never-checked') return 'queued';
     if (c.lastResult === 'pending') return 'still pending';
+    if (c.lastResult === 'not-found') return 'not found at this calendar';
     if (c.lastResult === 'error') return c.errorMessage ?? 'error';
     return 'queued';
   }

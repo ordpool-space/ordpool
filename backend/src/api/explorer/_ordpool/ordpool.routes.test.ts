@@ -360,3 +360,55 @@ describe('$proxyOtsDigest route handler (privacy shield for stamp submissions)',
     expect(res.send).toHaveBeenCalledWith('upstream error');
   });
 });
+
+describe('$proxyOtsUpgrade route handler (mapping OTSAPI-01, X-14)', () => {
+
+  let fetchSpy: jest.SpyInstance;
+  const HASH = 'ab'.repeat(32);
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    const cfg = require('./ots-calendars-config');
+    (cfg.getOtsCalendarHosts as jest.Mock).mockReturnValue(new Set(['alice.btc.calendar.opentimestamps.org']));
+    fetchSpy = jest.spyOn(globalThis, 'fetch' as any);
+  });
+
+  afterEach(() => {
+    fetchSpy.mockRestore();
+  });
+
+  async function upgrade(upstream: { status: number; text?: string }) {
+    fetchSpy.mockResolvedValueOnce({
+      status: upstream.status,
+      text: async () => upstream.text ?? '',
+      arrayBuffer: async () => new ArrayBuffer(3),
+    } as any);
+    const res = makeRes();
+    res.end = jest.fn().mockImplementation(() => res);
+    await generalOrdpoolRoutes.$proxyOtsUpgrade(
+      { params: { calendar: 'alice.btc.calendar.opentimestamps.org', hash: HASH } } as unknown as Request,
+      res,
+    );
+    return res as Response & { status: jest.Mock; setHeader: jest.Mock; end: jest.Mock };
+  }
+
+  // opentimestamps-server rpc.py:158-190: 404 with the pending reason as body
+  it('reports pending for a 404 that carries the pending reason', async () => {
+    const res = await upgrade({ status: 404, text: 'Pending confirmation in Bitcoin blockchain' });
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.end).toHaveBeenCalledWith('{"status":"pending"}');
+  });
+
+  // rpc.py: 404 with body exactly "Not found" when the calendar does not hold the commitment
+  it('reports not-found for a 404 whose body is "Not found"', async () => {
+    const res = await upgrade({ status: 404, text: 'Not found' });
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.end).toHaveBeenCalledWith('{"status":"not-found"}');
+    expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'public, max-age=60');
+  });
+
+  it('passes an upgraded timestamp through as bytes', async () => {
+    const res = await upgrade({ status: 200 });
+    expect(res.setHeader).toHaveBeenCalledWith('Content-Type', 'application/vnd.opentimestamps.v1');
+  });
+});
