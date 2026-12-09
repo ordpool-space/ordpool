@@ -63,6 +63,9 @@ on:
       - 'frontend/e2e/regtest/funding-guard-warning-block-unisat.e2e.spec.ts'
       - 'frontend/e2e/regtest/cat21-mint-dirty-matrix.e2e.spec.ts'
       - 'frontend/e2e/regtest/inscribe-mint.e2e.spec.ts'
+      - 'frontend/e2e/regtest/start-page-redirect.e2e.spec.ts'
+      - 'frontend/src/app/app-routing.module.ts'
+      - 'frontend/src/app/bitcoin-graphs.module.ts'
       - 'frontend/e2e/regtest/inscribe-mint-unisat.e2e.spec.ts'
       - 'frontend/e2e/regtest/inscribe-mint-wizz.e2e.spec.ts'
       - 'frontend/e2e/regtest/cat21-mint-wizz.e2e.spec.ts'
@@ -562,6 +565,16 @@ jobs:
         if: always()
         working-directory: frontend
         run: npx playwright install --with-deps chromium
+
+      # The start page redirect (logo click from another page), no wallet.
+      - name: Run the start-page redirect spec
+        if: always()
+        working-directory: frontend
+        run: |
+          xvfb-run --auto-servernum --server-args='-screen 0 1280x900x24' \
+            npx playwright test e2e/regtest/start-page-redirect.e2e.spec.ts \
+            --config=playwright.regtest.config.ts \
+            --output=test-results/start-page-redirect
 
       - name: Run the page-driven cat21-mint regtest spec
         working-directory: frontend
