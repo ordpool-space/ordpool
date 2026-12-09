@@ -10,7 +10,8 @@ export async function openCoinList(page: Page): Promise<void> {
   if (await list.isVisible()) { return; }
   const toggle = page.getByTestId('coin-list-toggle').first();
   if (!(await toggle.isVisible())) {
-    await page.getByTestId('mint-cost-details').locator('summary').click();
+    // /cat21-mint calls its details `mint-cost-details`, /inscribe `inscribe-cost-details`
+    await page.locator('[data-testid="mint-cost-details"], [data-testid="inscribe-cost-details"]').first().locator('summary').click();
   }
   await toggle.click();
   await expect(list).toBeVisible();
