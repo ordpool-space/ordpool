@@ -37,7 +37,7 @@ describe('decideContentEncoding follows ord content_response', () => {
     expect(decideContentEncoding('br', 'br, gzip')).toEqual({ kind: 'forward', encoding: 'br' });
   });
 
-  it('answers 406 for an encoding the request does not accept (live case 4e70e93b..2030i8, encoding text/plain)', () => {
+  it('FLD-10: answers 406 for an encoding the request does not accept (live case 4e70e93b..2030i8, encoding text/plain)', () => {
     expect(decideContentEncoding('text/plain', 'br, gzip')).toEqual({ kind: 'not-acceptable', encoding: 'text/plain' });
   });
 

@@ -400,7 +400,7 @@ describe('$proxyOtsUpgrade route handler (mapping OTSAPI-01, X-14)', () => {
   });
 
   // rpc.py: 404 with body exactly "Not found" when the calendar does not hold the commitment
-  it('reports not-found for a 404 whose body is "Not found"', async () => {
+  it('OTSAPI-01: reports not-found for a 404 whose body is "Not found"', async () => {
     const res = await upgrade({ status: 404, text: 'Not found' });
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.end).toHaveBeenCalledWith('{"status":"not-found"}');

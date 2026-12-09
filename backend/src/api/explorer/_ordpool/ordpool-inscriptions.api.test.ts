@@ -290,7 +290,7 @@ describe('OrdpoolInscriptionsApi.$getFirstImageInscription', () => {
     byIdSpy.mockRestore();
   });
 
-  it('serves the inscription itself when its FIRST delegate field is malformed, like ord (mapping FLD-08)', async () => {
+  it('FLD-08: serves the inscription itself when its FIRST delegate field is malformed, like ord (mapping FLD-08)', async () => {
     // ord reads only the first delegate field (tag.rs:77-90); a malformed one
     // means no delegate, and the valid second field is never read.
     const LATER_VALID = 'dddd4444dddd4444dddd4444dddd4444dddd4444dddd4444dddd4444dddd4444i0';

@@ -27,7 +27,7 @@ describe('OrdDataComponent delegate link, as ord (mapping B-03, FLD-08)', () => 
     expect(delegateShown(inscriptionWith('010b20' + reversedTarget))).toBe(TARGET);
   });
 
-  it('links nothing when the first delegate field is malformed, even with a valid later one', () => {
+  it('FLD-08c: links nothing when the first delegate field is malformed, even with a valid later one', () => {
     expect(delegateShown(inscriptionWith('010b05' + '0102030405' + '010b20' + reversedTarget))).toBeUndefined();
   });
 });

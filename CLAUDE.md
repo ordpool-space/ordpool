@@ -8,6 +8,15 @@ Repo-level guidance for `ordpool-space/ordpool` (a `mempool/mempool` fork). `bac
 Why: JSDoc and "why" comments carry intent the type system can't.
 Ref: workspace `CLAUDE.md` "Keep JSDoc and "why" comments in every cleanup pass"; rollback `6a880bfd3`.
 
+## HARD RULE: Mappings of foreign sources of truth
+- These mappings are binding. Code follows them. Deviations and changes only with the maintainer's explicit yes. Read the mapping before any change in its area.
+- [`docs/ord-envelope-mapping.md`](docs/ord-envelope-mapping.md): `/content` and `/preview` against ord, delegates and body in the inscription views.
+- [`docs/runes-mapping.md`](docs/runes-mapping.md): the runestone viewer against ord (etchings, mints, edicts, cenotaphs, amounts).
+- [`docs/ord-json-api-mapping.md`](docs/ord-json-api-mapping.md): the frontend's ord client against ord's JSON API.
+- [`docs/parser-protocols-mapping.md`](docs/parser-protocols-mapping.md): OpenTimestamps calendars (poller, backfill, upgrade proxy, stamp queue) and the bitmap view against OPI.
+- Each doc row lives in a code table (`backend/src/mapping/`, `frontend/src/app/mapping/`) and has a test titled with its row id that runs the production code; `mapping-doc-sync` in each package fails CI when doc and table differ.
+Why: a rule taken from someone else's code drifts silently unless the code, the doc and a test name the same row.
+
 ## HARD RULE: Dependabot is BANNED
 - Dependabot stays off in this repo. No exceptions. Do not restore it for "just security alerts" or "just version-update PRs".
 - Current state: `.github/dependabot.yml` deleted; repo `vulnerability-alerts` + `automated-security-fixes` OFF via GitHub API.

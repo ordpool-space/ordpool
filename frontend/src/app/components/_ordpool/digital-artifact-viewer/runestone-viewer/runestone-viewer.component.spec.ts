@@ -86,7 +86,7 @@ const text = (root: HTMLElement, testid: string): string =>
   Array.from(root.querySelectorAll(`[data-testid="${testid}"]`)).map((e) => (e.textContent ?? '').replace(/[ \t\r\n]+/g, ' ').trim()).join(' | ');
 
 describe('RunestoneViewerComponent: etchings (mapping B-08, B-11, B-12, B-15)', () => {
-  it('says the runestone creates the rune only when ord names it', () => {
+  it('FE-05: says the runestone creates the rune only when ord names it', () => {
     const root = render({ etching: { runeName: 'COOK•THE•MEMPOOL', divisibility: 0, terms: { amount: 210n, cap: 100000000n } } } as never, null,
       { height: 840000, ordEtching: 'COOK•THE•MEMPOOL' });
     expect(text(root, 'rune-etching-outcome')).toBe('This runestone creates the Rune COOK•THE•MEMPOOL with the following properties:');
@@ -103,12 +103,12 @@ describe('RunestoneViewerComponent: etchings (mapping B-08, B-11, B-12, B-15)', 
     expect(text(root, 'rune-etching-outcome')).toBe('Whether this etching creates a Rune is unknown until the transaction confirms. Its properties:');
   });
 
-  it('shows the reserved name ord assigned to an unnamed etching', () => {
+  it('RUN-08: shows the reserved name ord assigned to an unnamed etching', () => {
     const root = render({ etching: { divisibility: 0 } } as never, null, { height: 840000, ordEtching: 'AAAAAAAAAAAAAAAAAAAAAAAAABCD' });
     expect(text(root, 'rune-etching-name')).toBe('AAAAAAAAAAAAAAAAAAAAAAAAABCD (reserved name)');
   });
 
-  it('shows a missing cap as 0, a missing premine as 0, and amounts the way ord renders them', () => {
+  it('FE-04: shows a missing cap as 0, a missing premine as 0, and amounts the way ord renders them', () => {
     const root = render({ etching: { runeName: 'R', divisibility: 2, symbol: '🧿', terms: { amount: 150n } } } as never, null,
       { height: 840000, ordEtching: 'R' });
     expect(text(root, 'rune-etching-cap')).toBe('0');
@@ -125,7 +125,7 @@ describe('RunestoneViewerComponent: mints (mapping B-05, B-07, B-09)', () => {
     expect(text(root, 'rune-mint-effect')).toBe('210');
   });
 
-  it('a rune without terms: no effect, and no TypeError (live /rune/840000:28)', () => {
+  it('FE-02: a rune without terms: no effect, and no TypeError (live /rune/840000:28)', () => {
     const root = render(mint, null, { height: 845000, runes: { '840000:65': rune({ terms: null }) } });
     expect(text(root, 'rune-mint-effect')).toBe('No effect: has no open mint.');
   });
@@ -150,7 +150,7 @@ describe('RunestoneViewerComponent: mints (mapping B-05, B-07, B-09)', () => {
 });
 
 describe('RunestoneViewerComponent: edicts (mapping B-06)', () => {
-  it('0:0 names the etched rune, amount 0 is all remaining, output == outputs is every output', () => {
+  it('IDX-12: 0:0 names the etched rune, amount 0 is all remaining, output == outputs is every output', () => {
     const root = render({
       etching: { runeName: 'R', divisibility: 1, symbol: 'Z' },
       edicts: [{ id: { block: 0n, tx: 0 }, amount: 0n, output: 2 }, { id: { block: 0n, tx: 0 }, amount: 25n, output: 1 }],
@@ -173,14 +173,14 @@ describe('RunestoneViewerComponent: edicts (mapping B-06)', () => {
 });
 
 describe('RunestoneViewerComponent: cenotaphs and empty runestones (mapping B-13, B-14)', () => {
-  it('shows the rune a cenotaph still etches and the mint it burns', () => {
+  it('IDX-17: shows the rune a cenotaph still etches and the mint it burns', () => {
     const root = render(null, { flaws: ['unrecognized_even_tag'], etching: 'NAME', mint: { block: 840000n, tx: 65 } } as never,
       { height: 845000, ordEtching: 'NAME', runes: { '840000:65': rune({}) } });
     expect(text(root, 'rune-cenotaph-etching')).toBe('It still etches the Rune NAME, with no supply.');
     expect(text(root, 'rune-cenotaph-mint')).toBe(`Its mint of counts against the cap, and the 210 it mints are burned.`);
   });
 
-  it('shows a valid runestone without instructions', () => {
+  it('ENV-12: shows a valid runestone without instructions', () => {
     const root = render({} as never, null, { height: 840000 });
     expect(text(root, 'rune-empty-runestone')).toContain('Runestone without instructions');
   });

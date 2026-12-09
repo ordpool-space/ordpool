@@ -102,7 +102,7 @@ describe('a calendar commit without change', () => {
     vout: [{ value: 0, scriptpubkey: '6a20' + MERKLE_A, scriptpubkey_type: 'op_return' }],
   });
 
-  it('is recognised', () => {
+  it('OTSAPI-05: is recognised', () => {
     expect(looksLikeCalendarCommit(oneOutput())).toBe(true);
   });
 
@@ -118,7 +118,7 @@ describe('a calendar commit without change', () => {
 });
 
 describe('commitFee reads what the tx paid (mapping OTSAPI-06)', () => {
-  it('fee from electrs, rate in sat/vB with two decimals (live 161a45be..6c3a: 182 sats, 609 WU)', () => {
+  it('OTSAPI-06: fee from electrs, rate in sat/vB with two decimals (live 161a45be..6c3a: 182 sats, 609 WU)', () => {
     expect(commitFee(makeCalendarTx({ fee: 182, weight: 609 }))).toEqual({ fee: 182, feerate: '1.20' });
   });
 

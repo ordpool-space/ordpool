@@ -18,24 +18,31 @@ export interface BlockData {
   inscriptions: string[];
 }
 
+/**
+ * ord's `/rune/<id>` JSON as it arrives through `HttpClient` (ord 0.27.0,
+ * src/index/entry.rs, crates/ordinals/src/terms.rs). ord writes every u128 as
+ * a bare JSON number, so `JSON.parse` hands over a `number` that is rounded
+ * above `Number.MAX_SAFE_INTEGER`; `bigint` is listed for a lossless parser.
+ * `Option` fields arrive as `null`. Mapping GEN-03, RUN-01.
+ */
 export interface RuneEntryTerms {
-  amount: bigint; // u128
-  cap: bigint;    // u128
-  height: [number | null, number | null]; // runestone-lib uses bigint here?!
-  offset: [number | null, number | null]; // runestone-lib uses bigint here?!
+  amount: number | bigint | null; // Option<u128>
+  cap: number | bigint | null;    // Option<u128>
+  height: [number | null, number | null]; // (Option<u64>, Option<u64>)
+  offset: [number | null, number | null]; // (Option<u64>, Option<u64>)
 }
 
 export interface RuneEntry {
-  block: number; // runestone-lib uses bigint here?!
-  burned: bigint; // u182
+  block: number; // u64
+  burned: number | bigint; // u128
   divisibility: number; // u8
   etching: string;
-  mints: number;
-  number: number;  // ???
-  premine: bigint; // u182
+  mints: number; // u128, a count that stays far below 2^53
+  number: number; // u64
+  premine: number | bigint; // u128
   spaced_rune: string;
-  symbol: string;
-  terms: RuneEntryTerms;
+  symbol: string | null; // Option<char>
+  terms: RuneEntryTerms | null; // Option<Terms>
   timestamp: number;
   turbo: boolean;
 }

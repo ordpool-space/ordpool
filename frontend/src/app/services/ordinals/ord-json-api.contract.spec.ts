@@ -1,0 +1,54 @@
+// The runestone viewer module imports formatRunePile/formatRuneAmount from the
+// SDK barrel; `/rune` is its dependency-free subpath (see rune-label.helper.spec.ts).
+jest.mock('ordpool-sdk', () => ({
+  formatRunePile: jest.requireActual('ordpool-sdk/rune').formatRunePile,
+  formatRuneAmount: jest.requireActual('ordpool-sdk/rune').formatRuneAmount,
+  WalletService: class {},
+}));
+
+import { HttpClient, HttpHeaders } from '@angular/common/http';
+import { TestBed } from '@angular/core/testing';
+import { firstValueFrom, of } from 'rxjs';
+import { WalletService } from 'ordpool-sdk';
+
+import { OrdApiService, RuneEntry } from './ord-api.service';
+import { toRuneEntryFacts } from '../../components/_ordpool/digital-artifact-viewer/runestone-viewer/runestone-viewer.component';
+import { mintEffect } from '../../components/_ordpool/digital-artifact-viewer/runestone-viewer/runestone-effects';
+
+/**
+ * Contract rows of docs/ord-json-api-mapping.md that run through ordpool's
+ * own ord client. Shapes from https://ord.ordpool.space, 2026-12-09:
+ * `/rune/840000:28` has `"terms": null`; `/rune/1:0` has
+ * `"cap": 340282366920938463463374607431768211455` as a bare number.
+ */
+describe('ord JSON API, as ordpool reads it', () => {
+
+  afterEach(() => TestBed.resetTestingModule());
+
+  it('GEN-01: every ord read asks for exactly application/json', async () => {
+    const accepts: (string | null)[] = [];
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: HttpClient, useValue: { get: (_url: string, opts: { headers: HttpHeaders }) => { accepts.push(opts.headers.get('Accept')); return of({ etching: null }); } } },
+        { provide: WalletService, useValue: { isMainnet: true } },
+      ],
+    });
+    await firstValueFrom(TestBed.inject(OrdApiService).getTxEtching('ab'.repeat(32)));
+    expect(accepts).toEqual(['application/json']);
+  });
+
+  it('RUN-01: a rune entry with terms null and symbol null keeps both null', () => {
+    const entry = { block: 840000, mints: 0, divisibility: 0, symbol: null, terms: null } as unknown as RuneEntry;
+    expect(toRuneEntryFacts(entry)).toEqual({ block: 840000, mints: 0, divisibility: 0, symbol: null, terms: null });
+  });
+
+  it('GEN-03: a u128 that JSON.parse already rounded is never shown as a figure', () => {
+    // what HttpClient makes of 340282366920938463463374607431768211455
+    const rounded = JSON.parse('340282366920938463463374607431768211455') as number;
+    const entry = {
+      block: 1, mints: 0, divisibility: 0, symbol: '⧉',
+      terms: { amount: rounded, cap: rounded, height: [840000, 1050000], offset: [null, null] },
+    } as unknown as RuneEntry;
+    expect(mintEffect(toRuneEntryFacts(entry), { height: 900000, ordHeight: 979000 })).toEqual({ kind: 'credited', amountText: null });
+  });
+});

@@ -4,7 +4,7 @@ const bytes = (s: string): Uint8Array => new TextEncoder().encode(s);
 
 // OPI crates/opi-bitmap/src/rules.rs:13-28 and :79 (mapping BMP-04)
 describe('bitmapClaimNumber follows OPI bitmap_number and is_valid_bitmap', () => {
-  it('reads <digits>.bitmap from a text/plain body', () => {
+  it('BMP-04: reads <digits>.bitmap from a text/plain body', () => {
     expect(bitmapClaimNumber('text/plain;charset=utf-8', bytes('840000.bitmap'))).toBe(840000);
     expect(bitmapClaimNumber('text/plain', bytes('0.bitmap'))).toBe(0);
   });

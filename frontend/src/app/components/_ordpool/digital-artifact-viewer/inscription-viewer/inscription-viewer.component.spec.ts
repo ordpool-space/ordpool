@@ -48,7 +48,7 @@ function render(inscription: ParsedInscription, blockHeight = 900000): HTMLEleme
 }
 
 describe('InscriptionViewerComponent delegates, as ord (mapping B-03, FLD-08)', () => {
-  it('shows no delegate when the FIRST delegate field is malformed, even with a valid later one', () => {
+  it('FLD-08b: shows no delegate when the FIRST delegate field is malformed, even with a valid later one', () => {
     const inscription = inscriptionWith(MALFORMED_DELEGATE + VALID_DELEGATE, BODY);
     expect(inscription.getDelegates()).toEqual([`${TARGET}i0`]);
     const root = render(inscription);
@@ -65,7 +65,7 @@ describe('InscriptionViewerComponent delegates, as ord (mapping B-03, FLD-08)', 
 });
 
 describe('InscriptionViewerComponent content size (mapping FLD-02)', () => {
-  it('says "No body" for an envelope without a body, where ord\'s content_length is null', () => {
+  it('FLD-02b: says "No body" for an envelope without a body, where ord\'s content_length is null', () => {
     const root = render(inscriptionWith('', ''));
     expect(root.querySelector('[data-testid="inscription-content-size"]')?.textContent?.trim()).toBe('No body');
   });
@@ -79,7 +79,7 @@ describe('InscriptionViewerComponent content size (mapping FLD-02)', () => {
 describe('InscriptionViewerComponent bitmap claims (mapping B-60, BMP-04)', () => {
   const body = (text: string): string => '00' + (text.length).toString(16).padStart(2, '0') + hex(text);
 
-  it('shows a claim as a claim, never as the valid bitmap', () => {
+  it('BMP-04b: shows a claim as a claim, never as the valid bitmap', () => {
     const root = render(inscriptionWith('', body('840000.bitmap')), 900000);
     expect(root.querySelector('[data-testid="bitmap-claim"]')?.textContent?.replace(/\s+/g, ' ').trim())
       .toBe('Claims bitmap 840000. Whether it is the valid bitmap 840000 (the first non-cursed claim) is unknown: ordpool runs no bitmap index.');

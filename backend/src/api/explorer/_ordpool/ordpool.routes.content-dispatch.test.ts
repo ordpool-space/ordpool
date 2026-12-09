@@ -439,7 +439,7 @@ describe('body and content type on /content, as ord r.rs:302-308 and :333-335 (m
     return res;
   }
 
-  it('content type, no body: 404 no-store (live 60d10f6b..492ai0, model/gltf-binary)', async () => {
+  it('FLD-02: content type, no body: 404 no-store (live 60d10f6b..492ai0, model/gltf-binary)', async () => {
     const res = await serve({ contentType: 'model/gltf-binary', hasBody: false });
     expect(res.status).toHaveBeenCalledWith(404);
     expect(res.send).toHaveBeenCalledWith(`inscription ${TXID}i0 content not found`);
@@ -464,7 +464,7 @@ describe('body and content type on /content, as ord r.rs:302-308 and :333-335 (m
     expect(res.setHeader).toHaveBeenCalledWith('Content-Type', 'text/plain');
   });
 
-  it('no content type with bytes: 200 application/octet-stream (live 4b9a822a..7553i0)', async () => {
+  it('FLD-26: no content type with bytes: 200 application/octet-stream (live 4b9a822a..7553i0)', async () => {
     const res = await serve({ hasBody: true, bytes: [1, 2, 3] });
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.setHeader).toHaveBeenCalledWith('Content-Type', 'application/octet-stream');

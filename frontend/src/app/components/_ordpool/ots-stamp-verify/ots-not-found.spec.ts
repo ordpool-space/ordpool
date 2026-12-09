@@ -20,7 +20,7 @@ describe('calendarResultFromProxy', () => {
     expect(calendarResultFromProxy('not-found', submittedAt, submittedAt + NOT_FOUND_GRACE_MS - 1)).toBe('pending');
   });
 
-  it('"not-found" after the grace period is reported as not found', () => {
+  it('OTSAPI-01b: "not-found" after the grace period is reported as not found', () => {
     expect(calendarResultFromProxy('not-found', submittedAt, submittedAt + NOT_FOUND_GRACE_MS)).toBe('not-found');
   });
 });

@@ -34,11 +34,11 @@ describe('OrdApiService upstreams by network (mapping X-01)', () => {
     expect(requested[0]).toBe(`https://ord.ordpool.space/tx/${'ab'.repeat(32)}`);
   });
 
-  it('the production build has no testnet ord upstream', () => {
+  it('NET-03: the production build has no testnet ord upstream', () => {
     expect(prod.ordBaseUrlsTestnet).toEqual([]);
   });
 
-  it('the testnet arm fails fast with no upstream, which no shipped build reaches', async () => {
+  it('NET-04: the testnet arm fails fast with no upstream, which no shipped build reaches', async () => {
     const { ord } = service(false);
     await expect(firstValueFrom(ord.getTxEtching('ab'.repeat(32)))).rejects.toThrow('No ord upstreams configured');
   });

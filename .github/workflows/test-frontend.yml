@@ -6,6 +6,8 @@ on:
     paths:
       - 'frontend/**'
       - '.github/workflows/test-frontend.yml'
+      # the binding mapping docs; frontend/src/**/mapping-doc-sync checks them against the code table
+      - 'docs/*-mapping.md'
 
 # Harden installs against transient registry blips like ECONNRESET: retry more
 # times over a longer backoff window than npm's default of 2. npm and pnpm both

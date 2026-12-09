@@ -6,7 +6,7 @@ jest.mock('ordpool-sdk', () => ({
 }));
 
 import {
-  edictDestination, etchingOutcome, isEtchedRuneRef, mintEffect, mintEnd, mintStart, runeAmountText, RuneEntryFacts, TxPosition,
+  edictAmountText, edictDestination, etchingOutcome, isEtchedRuneRef, mintEffect, mintEnd, mintStart, runeAmountText, RuneEntryFacts, TxPosition,
 } from './runestone-effects';
 
 const NBSP = ' ';
@@ -24,7 +24,7 @@ function entry(terms: Partial<NonNullable<RuneEntryFacts['terms']>> | null, mint
 const at = (height: number): TxPosition => ({ height, ordHeight: 979000 });
 
 describe('mint window, ord RuneEntry::start and ::end (entry.rs)', () => {
-  it('takes the later start and the earlier end of offset and height', () => {
+  it('IDX-11: takes the later start and the earlier end of offset and height', () => {
     const e = entry({ offset: [10, 100], height: [840005, 840050] });
     expect(mintStart(e)).toBe(840010);
     expect(mintEnd(e)).toBe(840050);
@@ -60,7 +60,7 @@ describe('mintEffect follows ord RuneEntry::mintable at the tx height', () => {
     expect(mintEffect(goods, { height: 1050000, ordHeight: 1050000 })).toEqual({ kind: 'closed', end: 1050000 });
   });
 
-  it('a cap reached today says nothing about the tx height: unknown, never "credited"', () => {
+  it('IDX-10: a cap reached today says nothing about the tx height: unknown, never "credited"', () => {
     expect(mintEffect(entry({ cap: 10 }, 10), at(840001))).toEqual({ kind: 'unknown', reason: 'cap-reached-since' });
   });
 
@@ -98,10 +98,16 @@ describe('etchingOutcome reads ord /tx etching', () => {
 });
 
 describe('edicts (rune_updater.rs)', () => {
-  it('output == number of outputs splits across every output', () => {
+  it('IDX-14: output == number of outputs splits across every output', () => {
     expect(edictDestination(3, 3)).toEqual({ kind: 'all-outputs' });
     expect(edictDestination(1, 3)).toEqual({ kind: 'output', vout: 1 });
     expect(edictDestination(1, null)).toEqual({ kind: 'unknown' });
+  });
+
+  it('IDX-13: amount 0 moves all that remains, any other amount is capped at what remains', () => {
+    expect(edictAmountText(0n, { divisibility: 1, symbol: 'Z' })).toBe('All remaining');
+    expect(edictAmountText(25n, { divisibility: 1, symbol: 'Z' })).toBe(`Up to 2.5${NBSP}Z`);
+    expect(edictAmountText(25n, null)).toBe('Up to 25 base units');
   });
 
   it('id 0:0 is the rune etched in this transaction', () => {
@@ -112,7 +118,7 @@ describe('edicts (rune_updater.rs)', () => {
 });
 
 describe('runeAmountText renders like ord (FAMILY_UX: formatRunePile)', () => {
-  it('no grouping, trailing zeros stripped, symbol after a non-breaking space', () => {
+  it('PIL-04: no grouping, trailing zeros stripped, symbol after a non-breaking space', () => {
     expect(runeAmountText(123456789n, 2, '🧿')).toBe(`1234567.89${NBSP}🧿`);
     expect(runeAmountText(150, 2, null)).toBe(`1.5${NBSP}¤`);
   });
@@ -121,7 +127,7 @@ describe('runeAmountText renders like ord (FAMILY_UX: formatRunePile)', () => {
     expect(runeAmountText(340282366920938463463374607431768211455n, 0, 'X')).toBe(`340282366920938463463374607431768211455${NBSP}X`);
   });
 
-  it('refuses a JSON number that JSON.parse has already rounded', () => {
+  it('PIL-05: refuses a JSON number that JSON.parse has already rounded', () => {
     expect(runeAmountText(2 ** 60, 0, 'X')).toBeNull();
   });
 });
