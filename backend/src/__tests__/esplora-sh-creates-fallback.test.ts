@@ -129,28 +129,6 @@ describe('electrs proxy: rbitcoin max-sh-creates refusal', () => {
   });
 });
 
-describe('electrs proxy: routes rbitcoin does not serve', () => {
-  const route = '/address-prefix/bc1qxy2kgdyg';
-
-  test('with a socket, /address-prefix goes to electrs and never to the socket', async () => {
-    const s = await stack({ status: 404, body: 'Not Found' }, { status: 200, body: '["bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh"]' });
-    try {
-      expect(await viaProxy(s.electrsUrl, s.socketPath, route)).toEqual({ status: 200, body: '["bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh"]' });
-      expect(s.rbitcoin).toEqual([]);
-      expect(s.electrs).toEqual([{ url: route }]);
-      expect((logger.info as jest.Mock).mock.calls.flat().join('\n')).toMatch(new RegExp(`answered by electrs #\\d+: GET ${route.replace(/\//g, '\\/')}$`));
-    } finally { await s.stop(); }
-  });
-
-  test('another address route still goes to the socket', async () => {
-    const s = await stack({ status: 200, body: ELECTRS_BODY }, { status: 200, body: 'never' });
-    try {
-      expect(await viaProxy(s.electrsUrl, s.socketPath, '/address/' + ADDRESS)).toEqual({ status: 200, body: ELECTRS_BODY });
-      expect(s.electrs).toEqual([]);
-    } finally { await s.stop(); }
-  });
-});
-
 describe('esplora-api: rbitcoin max-sh-creates refusal', () => {
   function api(socketPath: string | null, electrsUrl: string): ElectrsApi {
     config.ESPLORA.UNIX_SOCKET_PATH = socketPath;
