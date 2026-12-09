@@ -29,6 +29,8 @@ import {
   regtestServiceUrls,
 } from 'ordpool-sdk/e2e';
 import { connectedWalletButton, readPaymentAddress } from './payment-address';
+import { readMultiAssetSat } from './multi-asset-sat';
+import { coinCard, openCoinList } from './coin-list';
 
 /**
  * E2E (regtest inscribe) - ordpool /inscribe via Unisat.
@@ -253,4 +255,27 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + Unisat', a
   expect(onChain.length).toBeLessThan(EXPECTED_BODY.length); // actually compressed
   const decoded = Buffer.from(await parsed[0].getData(), 'base64');
   expect(decoded.equals(EXPECTED_BODY)).toBe(true);          // clean decode to original
+
+  // ─── 9. One sat, several assets ────────────────────────────────
+  const multi = await readMultiAssetSat(commitTxId, revealTxId);
+  console.log(`[inscribe-unisat] sat=${multi.sat} inscription=${multi.inscriptionId} cats=${multi.catNumbers.join(',')}`);
+
+  // ─── 10. The coin list names every asset on that coin ──────────
+  // Unisat uses one address for everything, so the new inscription's coin
+  // is a funding candidate on the next inscribe. Its card must name the
+  // inscription AND the cats, each linked.
+  const knownPagesBeforeRecheck = new Set(context.pages());
+  await page.goto(`${FRONTEND_URL}${MINT_PATH}`, { waitUntil: 'domcontentloaded' });
+  await approveUnisatConnect(knownPagesBeforeRecheck, { reloadedPage: page });
+  await page.bringToFront();
+  await page.setInputFiles('[data-testid="inscribe-file-input"]', FIXTURE_PATH);
+  await openCoinList(page);
+  const card = coinCard(page, `${revealTxId}:0`);
+  await expect(card).toHaveAttribute('data-bucket', 'assets');
+  const assets = card.getByTestId('utxo-row-assets');
+  await expect(assets.locator(`a[href*="${multi.inscriptionId}"]`)).toBeVisible();
+  for (const n of multi.catNumbers) {
+    await expect(assets.getByTestId('utxo-cat-link').filter({ hasText: new RegExp(`^Cat #${n}$`) })).toBeVisible();
+  }
+  await shot(page, '07-coin-names-inscription-and-cats');
 });
