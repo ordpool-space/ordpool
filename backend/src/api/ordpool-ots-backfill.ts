@@ -72,10 +72,12 @@ export function extractMerkleRoot(tx: ElectrsTxLite): string {
  * The fee a calendar commit paid and its rate in sat/vB with two decimals,
  * read from the transaction itself (electrs `fee` and `weight`). The
  * calendar's own JSON is not used for this: catallaxy reports 0 for txs that
- * paid a real fee (mapping OTSAPI-06). `null` when electrs gave no fee.
+ * paid a real fee (mapping OTSAPI-06). `null` when electrs gave no fee or a
+ * fee of 0: a calendar commit always pays one, so 0 is never a value to
+ * store.
  */
 export function commitFee(tx: ElectrsTxLite): { fee: number; feerate: string } | null {
-  if (typeof tx.fee !== 'number' || typeof tx.weight !== 'number' || tx.weight <= 0) return null;
+  if (typeof tx.fee !== 'number' || tx.fee <= 0 || typeof tx.weight !== 'number' || tx.weight <= 0) return null;
   return { fee: tx.fee, feerate: (tx.fee / (tx.weight / 4)).toFixed(2) };
 }
 

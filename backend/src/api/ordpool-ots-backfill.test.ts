@@ -122,6 +122,10 @@ describe('commitFee reads what the tx paid (mapping OTSAPI-06)', () => {
     expect(commitFee(makeCalendarTx({ fee: 182, weight: 609 }))).toEqual({ fee: 182, feerate: '1.20' });
   });
 
+  it('null for a fee of 0: a calendar commit always pays one', () => {
+    expect(commitFee(makeCalendarTx({ fee: 0 }))).toBeNull();
+  });
+
   it('null when electrs gave no fee, so no stand-in 0 is stored', () => {
     expect(commitFee(makeCalendarTx({ fee: undefined }))).toBeNull();
   });

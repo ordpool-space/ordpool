@@ -2,6 +2,7 @@ import ordpoolOtsPoller, { CalendarResponse, KNOWN_CALENDARS } from './ordpool-o
 import ordpoolOtsTxidSet from './ordpool-ots-txid-set';
 import ordpoolOtsRepository from '../repositories/OrdpoolOtsRepository';
 import config from '../config';
+import logger from '../logger';
 
 jest.mock('../repositories/OrdpoolOtsRepository', () => ({
   __esModule: true,
@@ -400,6 +401,17 @@ describe('OrdpoolOtsPoller.tick()', () => {
 
       ordpoolOtsPoller.setFetch(stubFetch({ [electrsTxUrl(LIVE_TXID)]: calendarCommitTx(LIVE_TXID, REAL_ROOT_CONF, 182, 609) }));
       await expect(ordpoolOtsPoller.repairZeroFees()).resolves.toEqual({ repaired: 1, skipped: 0 });
+    });
+
+    it('never counts or writes a fee of 0: a commit electrs reports with fee 0 is skipped', async () => {
+      const ZERO = 'ee'.repeat(32);
+      repoMock.getConfirmedZeroFeeRows.mockResolvedValueOnce([{ blockheight: 979000, txid: ZERO }]);
+      ordpoolOtsPoller.setFetch(stubFetch({ [electrsTxUrl(ZERO)]: calendarCommitTx(ZERO, REAL_ROOT_CONF, 0, 609) }));
+
+      await expect(ordpoolOtsPoller.repairZeroFees()).resolves.toEqual({ repaired: 0, skipped: 1 });
+      expect(repoMock.repairFee).not.toHaveBeenCalled();
+      // the log names the first skipped row, so a commit electrs reports with fee 0 shows up
+      expect(logger.info).toHaveBeenCalledWith(`OTS fee repair: repaired 0, skipped 1 (first skipped ${ZERO})`, 'Ordpool');
     });
 
     it('walks on past rows it cannot repair, and starts over after the newest', async () => {

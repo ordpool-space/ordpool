@@ -255,6 +255,7 @@ class OrdpoolOtsPoller {
    */
   async repairZeroFees(limit: number = FEE_REPAIR_BATCH): Promise<{ repaired: number; skipped: number }> {
     const result = { repaired: 0, skipped: 0 };
+    let firstSkipped: string | null = null;
     try {
       const rows = await ordpoolOtsRepository.getConfirmedZeroFeeRows(limit, this.repairCursor ?? undefined);
       for (const row of rows) {
@@ -263,11 +264,14 @@ class OrdpoolOtsPoller {
           result.repaired++;
         } else {
           result.skipped++;
+          firstSkipped ??= row.txid;
         }
       }
       this.repairCursor = rows.length === limit ? rows[rows.length - 1] : null;
       if (result.repaired || result.skipped) {
-        logger.info(`OTS fee repair: repaired ${result.repaired}, skipped ${result.skipped}`, 'Ordpool');
+        // the first skipped txid makes a row electrs cannot give visible
+        logger.info(`OTS fee repair: repaired ${result.repaired}, skipped ${result.skipped}`
+          + (firstSkipped ? ` (first skipped ${firstSkipped})` : ''), 'Ordpool');
       }
     } catch (e) {
       logger.warn('OTS fee repair failed: ' + (e instanceof Error ? e.message : e), 'Ordpool');
