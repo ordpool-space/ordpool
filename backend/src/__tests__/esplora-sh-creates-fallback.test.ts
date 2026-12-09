@@ -1,0 +1,173 @@
+import express from 'express';
+import * as fs from 'fs';
+import * as http from 'http';
+import * as os from 'os';
+import * as path from 'path';
+import { AddressInfo } from 'net';
+
+jest.mock('../logger', () => ({
+  __esModule: true,
+  default: { warn: jest.fn(), info: jest.fn(), err: jest.fn(), debug: jest.fn(), notice: jest.fn() },
+}));
+jest.mock('../api/ordpool-ots-flag', () => ({ __esModule: true, attachIsOtsCommit: jest.fn((tx: unknown) => tx) }));
+jest.mock('../api/bitcoin/bitcoin-api-factory', () => ({ __esModule: true, default: {}, bitcoinCoreApi: {} }));
+
+import config from '../config';
+import logger from '../logger';
+import { createElectrsProxyMiddleware } from '../electrs-proxy-middleware';
+import ElectrsApi from '../api/bitcoin/esplora-api';
+
+/**
+ * rbitcoin's refusal of an unpaged scripthash join above `--max-sh-creates`.
+ * Source: rbitcoin `ordpool-patched` ef5cb3d, `crates/rbitcoin-store/src/error.rs:103-106`
+ * (Display of `StoreError::ShCreatesCap`), answered as 503 text/plain by
+ * `store_err` in `crates/rbitcoin-esplora/src/server.rs:2398-2400`. The counts
+ * are the ones measured for 1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa over the
+ * rbitcoin socket on 2026-12-09.
+ */
+const CAP_REFUSAL = 'scripthash join exceeds --max-sh-creates (67803 creates, cap 10000)';
+/** rbitcoin's 503 while a reorg holds the pool (`esplora_http_journey.rs:1923`). */
+const OTHER_503 = 'chain view moved';
+const ADDRESS = '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa';
+const ELECTRS_BODY = JSON.stringify({ address: ADDRESS, chain_stats: { tx_count: 1 } });
+
+type Seen = { url: string };
+type Answer = { status: number, body: string };
+
+function listen(server: http.Server, where: string | number): Promise<void> {
+  return new Promise((r) => typeof where === 'string' ? server.listen(where, () => r()) : server.listen(where, '127.0.0.1', () => r()));
+}
+
+function esplora(answer: Answer): { server: http.Server, seen: Seen[] } {
+  const seen: Seen[] = [];
+  const server = http.createServer((req, res) => {
+    seen.push({ url: req.url || '' });
+    res.writeHead(answer.status, { 'content-type': answer.status === 200 ? 'application/json' : 'text/plain; charset=utf-8' });
+    res.end(answer.body);
+  });
+  return { server, seen };
+}
+
+function close(server: http.Server): Promise<void> {
+  return new Promise((r) => server.close(() => r()));
+}
+
+function get(url: string): Promise<Answer> {
+  return new Promise((resolve, reject) => {
+    http.get(url, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode || 0, body: Buffer.concat(chunks).toString('utf8') }));
+    }).on('error', reject);
+  });
+}
+
+/** rbitcoin on a unix socket and electrs on TCP, each with a fixed answer. */
+async function stack(socketAnswer: Answer, electrsAnswer: Answer): Promise<{ socketPath: string, electrsUrl: string, rbitcoin: Seen[], electrs: Seen[], stop: () => Promise<void> }> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sh-cap-'));
+  const socketPath = path.join(dir, 'esplora.sock');
+  const rb = esplora(socketAnswer);
+  const el = esplora(electrsAnswer);
+  await listen(rb.server, socketPath);
+  await listen(el.server, 0);
+  const electrsUrl = `http://127.0.0.1:${(el.server.address() as AddressInfo).port}`;
+  return {
+    socketPath, electrsUrl, rbitcoin: rb.seen, electrs: el.seen,
+    stop: async () => { await close(rb.server); await close(el.server); fs.rmSync(dir, { recursive: true, force: true }); },
+  };
+}
+
+async function viaProxy(electrsUrl: string, socketPath: string | null, route: string): Promise<Answer> {
+  const app = express();
+  app.use('/api', createElectrsProxyMiddleware(electrsUrl, () => undefined, socketPath));
+  const server = http.createServer(app);
+  await listen(server, 0);
+  try {
+    return await get(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api${route}`);
+  } finally {
+    await close(server);
+  }
+}
+
+beforeEach(() => (logger.warn as jest.Mock).mockClear());
+
+describe('electrs proxy: rbitcoin max-sh-creates refusal', () => {
+  test.each(['/address/' + ADDRESS, '/address/' + ADDRESS + '/utxo', '/address/' + ADDRESS + '/txs'])('%s refused by the socket is answered by electrs', async (route) => {
+    const s = await stack({ status: 503, body: CAP_REFUSAL }, { status: 200, body: ELECTRS_BODY });
+    try {
+      expect(await viaProxy(s.electrsUrl, s.socketPath, route)).toEqual({ status: 200, body: ELECTRS_BODY });
+      expect(s.rbitcoin).toEqual([{ url: route }]);
+      expect(s.electrs).toEqual([{ url: route }]);
+      expect((logger.warn as jest.Mock).mock.calls.flat().join('\n')).toMatch(new RegExp(`answered by electrs \\(proxy\\) #\\d+: GET ${route.replace(/\//g, '\\/')}$`));
+    } finally { await s.stop(); }
+  });
+
+  test('another 503 from the socket passes through and electrs is not asked', async () => {
+    const s = await stack({ status: 503, body: OTHER_503 }, { status: 200, body: ELECTRS_BODY });
+    try {
+      expect(await viaProxy(s.electrsUrl, s.socketPath, '/address/' + ADDRESS)).toEqual({ status: 503, body: OTHER_503 });
+      expect(s.electrs).toEqual([]);
+    } finally { await s.stop(); }
+  });
+
+  test('a refusal on a non-address route passes through', async () => {
+    const s = await stack({ status: 503, body: CAP_REFUSAL }, { status: 200, body: ELECTRS_BODY });
+    const route = '/tx/' + 'a'.repeat(64);
+    try {
+      expect(await viaProxy(s.electrsUrl, s.socketPath, route)).toEqual({ status: 503, body: CAP_REFUSAL });
+      expect(s.electrs).toEqual([]);
+    } finally { await s.stop(); }
+  });
+
+  test('without a socket nothing falls back: the TCP answer is final', async () => {
+    const s = await stack({ status: 200, body: 'never' }, { status: 503, body: CAP_REFUSAL });
+    try {
+      expect(await viaProxy(s.electrsUrl, null, '/address/' + ADDRESS)).toEqual({ status: 503, body: CAP_REFUSAL });
+      expect(s.electrs).toEqual([{ url: '/address/' + ADDRESS }]);
+      expect(s.rbitcoin).toEqual([]);
+    } finally { await s.stop(); }
+  });
+});
+
+describe('esplora-api: rbitcoin max-sh-creates refusal', () => {
+  function api(socketPath: string | null, electrsUrl: string): ElectrsApi {
+    config.ESPLORA.UNIX_SOCKET_PATH = socketPath;
+    config.ESPLORA.REST_API_URL = electrsUrl;
+    config.ESPLORA.FALLBACK = [];
+    return new ElectrsApi();
+  }
+  const failures = (a: ElectrsApi): number => (a as unknown as { failoverRouter: { activeHost: { failures: number } } }).failoverRouter.activeHost.failures;
+
+  test('$getAddress refused by the socket is answered by electrs, and is no host failure', async () => {
+    const s = await stack({ status: 503, body: CAP_REFUSAL }, { status: 200, body: ELECTRS_BODY });
+    try {
+      const a = api(s.socketPath, s.electrsUrl);
+      expect(await a.$getAddress(ADDRESS)).toEqual(JSON.parse(ELECTRS_BODY));
+      expect(s.electrs).toEqual([{ url: '/address/' + ADDRESS }]);
+      expect(failures(a)).toBe(0);
+      const warnings = (logger.warn as jest.Mock).mock.calls.flat().join('\n');
+      expect(warnings).toMatch(new RegExp(`answered by electrs \\(esplora-api\\) #\\d+: GET /address/${ADDRESS}$`));
+      expect(warnings).not.toContain('esplora request failed');
+    } finally { await s.stop(); }
+  });
+
+  test('another 503 from the socket is thrown and counted as a failure, electrs is not asked', async () => {
+    const s = await stack({ status: 503, body: OTHER_503 }, { status: 200, body: ELECTRS_BODY });
+    try {
+      const a = api(s.socketPath, s.electrsUrl);
+      await expect(a.$getAddressUtxos(ADDRESS)).rejects.toMatchObject({ response: { status: 503, data: OTHER_503 } });
+      expect(s.electrs).toEqual([]);
+      expect(failures(a)).toBe(1);
+    } finally { await s.stop(); }
+  });
+
+  test('without a socket the refusal from TCP is thrown, nothing falls back', async () => {
+    const s = await stack({ status: 200, body: 'never' }, { status: 503, body: CAP_REFUSAL });
+    try {
+      const a = api(null, s.electrsUrl);
+      await expect(a.$getAddress(ADDRESS)).rejects.toMatchObject({ response: { status: 503, data: CAP_REFUSAL } });
+      expect(s.electrs).toEqual([{ url: '/address/' + ADDRESS }]);
+      expect(s.rbitcoin).toEqual([]);
+    } finally { await s.stop(); }
+  });
+});

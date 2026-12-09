@@ -1,5 +1,6 @@
 import config from '../../config';
 import axios, { isAxiosError } from 'axios';
+import { isAddressRoute, isShCreatesCapRefusal, logShCreatesFallback } from '../_ordpool/sh-creates-fallback';
 import http from 'http';
 import https from 'https';
 import { AbstractBitcoinApi, HealthCheckHost } from './bitcoin-api-abstract-factory';
@@ -428,6 +429,14 @@ class FailoverRouter {
         : this.requestConnection.get<T>(url, axiosConfig)
     ).then((response) => { host.failures = Math.max(0, host.failures - 1); return response.data; })
       .catch((e) => {
+        // HACK -- Ordpool: rbitcoin's `--max-sh-creates` refusal is not a host
+        // failure. That one request goes to electrs over TCP
+        // (`ESPLORA.REST_API_URL`), see `sh-creates-fallback.ts`.
+        if (host.socket && method === 'get' && isAddressRoute(path) && isShCreatesCapRefusal(e?.response?.status, e?.response?.data)) {
+          logShCreatesFallback('esplora-api', path);
+          return this.requestConnection.get<T>(config.ESPLORA.REST_API_URL + path, { ...axiosConfig, socketPath: undefined })
+            .then((response) => response.data);
+        }
         let fallbackHost = this.fallbackHost;
         if (e?.response?.status !== 404) {
           logger.warn(`esplora request failed ${e?.response?.status} ${host.host}${path}`);
