@@ -34,10 +34,12 @@ const routes: Routes = [
         children: [],
         component: TransactionPreviewComponent
       },
+      /* HACK -- Ordpool: the pool detail API is switched off (410 Gone), so the pool preview has no data.
       {
         path: 'mining/pool/:slug',
         component: PoolPreviewComponent
       },
+      */
       {
         path: 'lightning',
         loadChildren: () => import('@app/lightning/lightning-previews.module').then(m => m.LightningPreviewsModule),

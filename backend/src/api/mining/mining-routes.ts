@@ -44,13 +44,10 @@ class MiningRoutes {
     app
       .get(config.MEMPOOL.API_URL_PREFIX + 'mining/pools', this.$listPools)
       .get(config.MEMPOOL.API_URL_PREFIX + 'mining/pools/:interval', this.$getPools)
-      // HACK -- Ordpool: pool detail endpoints disabled. The underlying
-      // queries (per-pool block list + historical hashrate) are heavy and
-      // routinely time out on api.ordpool.space, while the frontend pool
-      // detail page itself is now a redirect (see graphs.routing.module).
-      // Return 410 Gone with a 1-day cache so clients back off. The
-      // pools-LIST routes (`mining/pools`, `mining/pools/:interval`) stay
-      // alive — they're cheap and still feed the mining dashboard.
+      // HACK -- Ordpool: the per-pool detail endpoints are switched off and
+      // answer 410 Gone ($poolDetailDisabled); the frontend pool page
+      // redirects to the block list (graphs.routing.module). The pools-LIST
+      // routes (`mining/pools`, `mining/pools/:interval`) stay on.
       .get(config.MEMPOOL.API_URL_PREFIX + 'mining/pool/:slug/hashrate', this.$poolDetailDisabled)
       .get(config.MEMPOOL.API_URL_PREFIX + 'mining/pool/:slug/blocks', this.$poolDetailDisabled)
       .get(config.MEMPOOL.API_URL_PREFIX + 'mining/pool/:slug/blocks/:height', this.$poolDetailDisabled)
@@ -88,14 +85,12 @@ class MiningRoutes {
     ;
   }
 
-  // HACK -- Ordpool: empty-200 stub for the disabled pool detail
-  // endpoints. See initRoutes for the rationale. We avoid 4xx so this
-  // doesn't show up as a red row in any browser DevTools / console for
-  // direct callers; Cache-Control: 1d still encourages well-behaved
-  // clients to back off.
+  // HACK -- Ordpool: answers the switched-off pool detail endpoints with
+  // 410 Gone and a one-day cache, so a client reads "not offered" rather
+  // than an empty pool. No frontend page of ours calls them.
   private $poolDetailDisabled(req: Request, res: Response): void {
     res.setHeader('Cache-Control', 'public, max-age=86400');
-    res.status(200).json([]);
+    res.status(410).type('text/plain').send('Pool details are not available on this server.');
   }
 
   private async $getHistoricalPrice(req: Request, res: Response): Promise<void> {
