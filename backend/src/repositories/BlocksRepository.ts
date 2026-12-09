@@ -453,7 +453,9 @@ class BlocksRepository {
     const query = `
       SELECT AVG(blocks_audits.match_rate) AS avg_match_rate
       FROM blocks
-      JOIN blocks_audits ON blocks.height = blocks_audits.height
+      /* HACK -- Ordpool: blocks_audits is keyed by hash; an audited stale block at the same height counted twice
+      JOIN blocks_audits ON blocks.height = blocks_audits.height */
+      JOIN blocks_audits ON blocks.hash = blocks_audits.hash
       WHERE blocks.pool_id = ? AND stale = 0
     `;
     params.push(poolId);
