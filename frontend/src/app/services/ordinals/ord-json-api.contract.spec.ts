@@ -51,4 +51,18 @@ describe('ord JSON API, as ordpool reads it', () => {
     } as unknown as RuneEntry;
     expect(mintEffect(toRuneEntryFacts(entry), { height: 900000, ordHeight: 979000 })).toEqual({ kind: 'credited', amountText: null });
   });
+
+  // D-15, deliberate: ord-proxy's /block lists 8 featured inscriptions where
+  // ord lists all; nothing in the frontend calls getBlockData.
+  it('BLK-03: getBlockData reads /block/<height> and has no caller', async () => {
+    const requested: string[] = [];
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: HttpClient, useValue: { get: (url: string) => { requested.push(url); return of({ inscriptions: [] }); } } },
+        { provide: WalletService, useValue: { isMainnet: true } },
+      ],
+    });
+    await firstValueFrom(TestBed.inject(OrdApiService).getBlockData(840000));
+    expect(requested).toEqual(['https://ord.ordpool.space/block/840000']);
+  });
 });

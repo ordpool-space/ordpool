@@ -37,6 +37,13 @@ export const FRONTEND_MAPPING: readonly MappingArea[] = [
       { id: 'PIL-05', value: 'u128 exact or not shown', status: 'deliberate', ref: 'B-10', test: RUNESTONE_EFFECTS },
       { id: 'NET-03', value: 'no testnet upstream', status: 'deliberate', ref: 'X-01', test: ORD_NETWORK },
       { id: 'NET-04', value: 'isMainnet constant', status: 'deliberate', ref: 'X-01', test: ORD_NETWORK },
+      { id: 'CEN-01', value: 'all flaws listed', status: 'deliberate', ref: 'D-06', test: RUNESTONE_VIEWER },
+      { id: 'CEN-03', value: 'flaw id in words', status: 'deliberate', ref: 'D-06', test: RUNESTONE_VIEWER },
+      { id: 'IDX-11b', value: 'offset shown relative', status: 'deliberate', ref: 'D-06', test: RUNESTONE_VIEWER },
+      { id: 'IDX-18', value: 'missing symbol = None', status: 'deliberate', ref: 'D-06', test: RUNESTONE_VIEWER },
+      { id: 'FE-01', value: 'break after first spacer', status: 'deliberate', ref: 'D-06', test: `${VIEWERS}/runestone-viewer/runestone-id-to-text.component.spec.ts` },
+      { id: 'FE-03', value: 'unisat display fallback', status: 'deliberate', ref: 'D-06', test: ORD_NETWORK },
+      { id: 'PIL-07', value: 'pile then name', status: 'deliberate', ref: 'D-06', test: 'frontend/src/app/components/_ordpool/rune-label.helper.spec.ts' },
     ],
   },
   {
@@ -46,6 +53,7 @@ export const FRONTEND_MAPPING: readonly MappingArea[] = [
       { id: 'GEN-01', value: 'Accept: application/json', status: 'match', ref: '-', test: ORD_JSON },
       { id: 'GEN-03', value: 'number until parseOrdJson', status: 'deliberate', ref: 'D-17, B-10', test: ORD_JSON },
       { id: 'RUN-01', value: 'terms and symbol nullable', status: 'match', ref: 'D-17', test: ORD_JSON },
+      { id: 'BLK-03', value: 'unused, 8 on ord-proxy', status: 'deliberate', ref: 'D-15', test: ORD_JSON },
     ],
   },
   {

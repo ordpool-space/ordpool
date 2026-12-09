@@ -185,3 +185,28 @@ describe('RunestoneViewerComponent: cenotaphs and empty runestones (mapping B-13
     expect(text(root, 'rune-empty-runestone')).toContain('Runestone without instructions');
   });
 });
+
+// D-06: cosmetic differences to ord, recorded as deliberate; these pin today's rendering.
+describe('RunestoneViewerComponent: deliberate cosmetic differences (mapping D-06)', () => {
+  it('CEN-01: lists every flaw, where ord keeps the first', () => {
+    const root = render(null, { flaws: ['truncated_field', 'unrecognized_even_tag'] } as never, { height: 840000 });
+    expect(Array.from(root.querySelectorAll('li')).map((li) => li.textContent?.trim())).toEqual(['truncated field', 'unrecognized even tag']);
+  });
+
+  it('CEN-03: names a flaw by its id in words, not by ord\'s Display text', () => {
+    const root = render(null, { flaws: ['truncated_field'] } as never, { height: 840000 });
+    expect(root.querySelector('li')?.textContent?.trim()).toBe('truncated field');
+  });
+
+  it('IDX-11b: shows offset terms relative to the etching block, not as one combined window', () => {
+    const root = render({ etching: { runeName: 'R', divisibility: 0, terms: { amount: 1n, cap: 1n, offset: { start: 4032n, end: 8064n } } } } as never, null,
+      { height: 840000, ordEtching: 'R' });
+    expect(root.textContent).toContain('Etching block + 4032');
+    expect(root.textContent).toContain('Etching block + 8064');
+  });
+
+  it('IDX-18: shows a missing symbol as "None", where ord shows ¤', () => {
+    const root = render({ etching: { runeName: 'R', divisibility: 0 } } as never, null, { height: 840000, ordEtching: 'R' });
+    expect(root.textContent?.replace(/[ \t\r\n]+/g, ' ')).toContain('Symbol None');
+  });
+});
