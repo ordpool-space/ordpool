@@ -481,3 +481,39 @@ describe('body and content type on /content, as ord r.rs:302-308 and :333-335 (m
     expect(Buffer.from(sent, 'latin1')).toEqual(Buffer.from('text/ü', 'utf8'));
   });
 });
+
+// ord's /preview serves an iframe type (html, svg with a body) through
+// content_response, so the encoding rule decides before anything is decoded
+// (mapping FLD-10; ordpool-parser rendersDirectly, d8caafa). A real envelope
+// through the real parser: text/html, content-encoding br, a body that is no
+// brotli stream.
+describe('/preview of a directly rendered type with an encoding (mapping FLD-10)', () => {
+  const { InscriptionParserService } = jest.requireActual('ordpool-parser');
+  const hex = (s: string): string => Buffer.from(s, 'utf8').toString('hex');
+  const push = (h: string): string => (h.length / 2).toString(16).padStart(2, '0') + h;
+  const script = '0063' + push(hex('ord')) + '0101' + push(hex('text/html')) + '0109' + push(hex('br')) + '00' + push('deadbeef') + '68';
+  const inscription = InscriptionParserService.parse({ txid: TXID, vin: [{ witness: [script, 'c0' + '11'.repeat(32)] }], vout: [] })[0];
+
+  beforeEach(() => jest.resetAllMocks());
+
+  async function preview(acceptEncoding: string) {
+    (ordpoolInscriptionsApi.$getInscriptionOrDelegeate as jest.Mock).mockResolvedValue(inscription);
+    const req = { params: { inscriptionId: `${TXID}i0` }, headers: { 'accept-encoding': acceptEncoding } } as unknown as Request;
+    const res = makeRes();
+    await (generalOrdpoolRoutes as any).getInscriptionPreview(req, res);
+    return res;
+  }
+
+  it('FLD-10b: answers 406 when the request does not accept the encoding, instead of a decode-failure page', async () => {
+    const res = await preview('gzip');
+    expect(res.status).toHaveBeenCalledWith(406);
+    expect(res.send).toHaveBeenCalledWith('inscription content encoding `br` is not acceptable. `Accept-Encoding` header: `gzip`');
+  });
+
+  it('forwards the raw body with its encoding when the request accepts it', async () => {
+    const res = await preview('br, gzip');
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.setHeader).toHaveBeenCalledWith('Content-Encoding', 'br');
+    expect(res.setHeader).toHaveBeenCalledWith('Content-Type', 'text/html');
+  });
+});

@@ -61,6 +61,7 @@ export const FRONTEND_MAPPING: readonly MappingArea[] = [
     doc: 'docs/parser-protocols-mapping.md',
     rows: [
       { id: 'OTSAPI-01b', value: 'not-found after 5 poll intervals', status: 'match', ref: 'X-14', test: 'frontend/src/app/components/_ordpool/ots-stamp-verify/ots-not-found.spec.ts' },
+      { id: 'STAMP-19', value: 'classification from the tx, else unknown', status: 'match', ref: 'B-50', test: `${VIEWERS}/stamp-viewer/stamp-viewer.component.spec.ts` },
       { id: 'BMP-04', value: 'text/plain raw body, n <= own height', status: 'match', ref: 'B-60', test: `${VIEWERS}/inscription-viewer/bitmap-claim.spec.ts` },
       { id: 'BMP-04b', value: 'validity unknown, no bitmap index', status: 'deliberate', ref: 'B-60', test: INSCRIPTION_VIEWER },
     ],

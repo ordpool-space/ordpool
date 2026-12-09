@@ -22,6 +22,20 @@
           <td>File size</td>
           <td>{{ fileSize | number }} bytes</td>
         </tr>
+        <tr>
+          <td>File suffix</td>
+          <td data-testid="stamp-file-suffix">{{ _parsed.fileSuffix }}</td>
+        </tr>
+        <tr>
+          <td>Counterparty asset</td>
+          <td data-testid="stamp-cpid">{{ _parsed.cpid ?? 'invalid asset id' }}</td>
+        </tr>
+        <tr>
+          <!-- stampchain's numbering, decided from the transaction alone; whether
+               Counterparty accepted the issuance is index state (mapping B-50) -->
+          <td>Classification</td>
+          <td data-testid="stamp-classification">{{ _parsed.classification ?? 'unknown' }}</td>
+        </tr>
       </tbody>
     </table>
   }

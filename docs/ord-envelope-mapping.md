@@ -12,7 +12,7 @@ Each table row is mirrored in a code table and checked by a sync spec: `backend/
 |---|---|
 | ord as built for our regtest and our ord instance | cat21-ord `f11b60730ce32461ac40ece116a29b84b618a10f` (0.27.0-27); the files below carry no fork changes |
 | Files | `src/subcommand/server/r.rs` (`content_response`), `src/subcommand/server/accept_encoding.rs`, `src/subcommand/server/error.rs`, `src/inscriptions/inscription.rs`, `src/inscriptions/envelope.rs`, `src/inscriptions/tag.rs` |
-| Parser | `ordpool-parser` `0c6fab365e68b9ea96b54e488bca1b83ba0bfa00` (`hasBody`, `getDelegate()`, invalid-UTF-8 encoding as `""`) |
+| Parser | `ordpool-parser` `d8caafa548ef7cedc0ac22c814cc932c6e78d90f` (`hasBody`, `getDelegate()`, invalid-UTF-8 encoding as `""`, `rendersDirectly` ahead of decoding) |
 
 Variants: ordpool v2 is mainnet-only. Behind Cloudflare the backend sees Cloudflare's own `accept-encoding: br, gzip` on every request (Cloudflare compression docs), not the visitor's, so `br` and `gzip` are always acceptable on api.ordpool.space and every other encoding gets 406.
 
@@ -26,11 +26,11 @@ Variants: ordpool v2 is mainnet-only. Behind Cloudflare the backend sees Cloudfl
 | FLD-08b | as FLD-08 | `first delegate field only` | the inscription viewer shows `getDelegate()` only | all | match | B-03 | `frontend/src/app/components/_ordpool/digital-artifact-viewer/inscription-viewer/inscription-viewer.component.spec.ts` |
 | FLD-08c | as FLD-08 | `first delegate field only` | ord-data links `getDelegate()` (frontend/src/app/components/ord-data, upstream file, HACK-marked) | all | match | B-03 | `frontend/src/app/components/ord-data/ord-data.component.delegate.spec.ts` |
 | FLD-10 | The encoding is forwarded only when the request's `Accept-Encoding` lists it (split on `,`, q-value dropped, trimmed, case-sensitive; a missing header is `""`), else 406 "inscription content encoding `X` is not acceptable." (accept_encoding.rs:27-38; r.rs:310-331; error.rs:30-44). An encoding with a control character is no header value and counts as absent; invalid UTF-8 is `""` (inscription.rs:263-265) | `406 if not accepted` | `decideContentEncoding`, decided before the body (backend/src/api/explorer/_ordpool/ordpool-content-encoding.ts) | all | match | B-01, C-01 | `backend/src/api/explorer/_ordpool/ordpool-content-encoding.test.ts` |
+| FLD-10b | `/preview` serves an iframe type (`Media::Iframe`: html, svg with a body) through `content_response`, so the encoding rule applies before anything is decoded (server.rs preview; r.rs:310-331) | `406 on /preview too` | `getInscriptionPreview` sends a directly rendered type through `sendInscription`; the parser decides `rendersDirectly` before decoding (ordpool-parser d8caafa) | all | match | B-01 | `backend/src/api/explorer/_ordpool/ordpool.routes.content-dispatch.test.ts` |
 | FLD-26 | Content-Type is the inscription's content type if it parses as a header value, else `application/octet-stream` (r.rs:302-308) | `octet-stream fallback` | `contentTypeHeader`; a non-ASCII type goes out as its UTF-8 bytes (backend/src/api/explorer/_ordpool/ordpool-content-encoding.ts) | all | match | B-02 | `backend/src/api/explorer/_ordpool/ordpool.routes.content-dispatch.test.ts` |
 
 ## Open
 
-- FLD-10, `/preview`: for a type ord renders directly (iframe types) with an encoding the client does not accept, ord answers 406; ours shows the parser's decode-failure page, because the parser decides that before the route sees the encoding. Needs a parser query "renders directly" ahead of decoding; reported to the parser round.
 - FLD-26, content type `""`: ord sends an empty `Content-Type`; Express replaces an empty header with `application/octet-stream` when it sends a Buffer. Not yet decided.
 - X-15: ord indexes no inscription below height 767430 (chain.rs:46-54, updater.rs:434-435); the parser and the routes check no height. Whether such envelopes exist on mainnet waits for the scan in DISPUTED-verdicts-parser X-15; the maintainer decides after it.
 
