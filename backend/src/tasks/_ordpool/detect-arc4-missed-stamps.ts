@@ -26,8 +26,10 @@
  *
  * Running it against production RPC competes with the live indexer, so that is
  * the maintainer's call. Size it on a subrange first: the per-block timing print
- * extrapolates to the full era. Invoke deliberately, e.g.
- *   START=793068 END=<tip> node dist/tasks/_ordpool/detect-arc4-missed-stamps.js
+ * extrapolates to the full era. Invoke deliberately from the build root
+ * (on happysrv /srv/ordpool-backend/app, which has no dist/ folder; locally
+ * backend/dist), e.g.
+ *   START=793068 END=<tip> node tasks/_ordpool/detect-arc4-missed-stamps.js
  * START must be the ARC4-path start height -- the parser's documented ARC4 /
  * Counterparty-multisig boundary, 793068 (the parser session measured the first
  * actually-decoded ARC4 stamp at 793487, so the documented constant sits
