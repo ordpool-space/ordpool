@@ -35,3 +35,22 @@ export function logShCreatesFallback(source: 'proxy' | 'esplora-api', path: stri
   logger.warn(`rbitcoin max-sh-creates refusal, answered by electrs (${source}) #${fallbackCount}: GET ${path}`);
   return fallbackCount;
 }
+
+/**
+ * Routes rbitcoin does not serve (non-goal in its COMPAT.md: address prefix
+ * search). With a socket configured they go to electrs over TCP directly.
+ */
+const ELECTRS_ONLY_ROUTE = /^\/address-prefix\//;
+
+export function isElectrsOnlyRoute(path: string): boolean {
+  return ELECTRS_ONLY_ROUTE.test(path);
+}
+
+let electrsOnlyCount = 0;
+
+/** Logs one request sent to electrs because rbitcoin lacks the route, with its running count. */
+export function logElectrsOnlyRoute(path: string): number {
+  electrsOnlyCount++;
+  logger.info(`route not served by rbitcoin, answered by electrs #${electrsOnlyCount}: GET ${path}`);
+  return electrsOnlyCount;
+}

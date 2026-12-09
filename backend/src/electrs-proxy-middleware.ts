@@ -1,6 +1,6 @@
 import { NextFunction, Request, RequestHandler, Response } from 'express';
 import * as http from 'http';
-import { isAddressRoute, isShCreatesCapRefusal, logShCreatesFallback } from './api/_ordpool/sh-creates-fallback';
+import { isAddressRoute, isElectrsOnlyRoute, isShCreatesCapRefusal, logElectrsOnlyRoute, logShCreatesFallback } from './api/_ordpool/sh-creates-fallback';
 import logger from './logger';
 import { attachIsOtsCommit } from './api/ordpool-ots-flag';
 import config from './config';
@@ -230,13 +230,17 @@ export function createElectrsProxyMiddleware(
     // (`electrsBaseUrl`), see `sh-creates-fallback.ts`. Only with a socket
     // configured; electrs on TCP alone has no such refusal.
     const shFallback = socketPath !== null && req.method === 'GET' && isAddressRoute(req.path);
+    // HACK -- Ordpool: a route the socket server does not serve goes to
+    // electrs over TCP (`isElectrsOnlyRoute`).
+    const electrsOnly = socketPath !== null && req.method === 'GET' && isElectrsOnlyRoute(req.path);
+    if (electrsOnly) { logElectrsOnlyRoute(req.url); }
     const proxyReq = http.request({
-      ...upstream,
+      ...(electrsOnly ? tcpUpstream : upstream),
       path: publicQuery(req.url),
       method: req.method,
       // A broadcast answer is read by the broadcast log, and a refusal is
       // read for its reason, so both are asked for uncompressed.
-      headers: upstreamHeaders(req.headers, hostHeader, broadcastEndpoint !== null || shFallback),
+      headers: upstreamHeaders(req.headers, electrsOnly ? `${electrsHost.hostname}:${port}` : hostHeader, broadcastEndpoint !== null || shFallback),
     }, (electrsRes) => {
       applyImmutableBlockCacheHeader(req.path, electrsRes);
       if (shFallback && electrsRes.statusCode === 503) {
