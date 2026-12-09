@@ -91,20 +91,27 @@ class OrdpoolOtsRepository {
   }
 
   /**
-   * Confirmed rows stored with fee 0, oldest first. A calendar commit always
-   * pays a fee, so 0 is the stand-in the poller once took from a calendar's
-   * JSON (catallaxy reports 0; mapping OTSAPI-06). The repair pass rereads
-   * these from the transaction.
+   * Confirmed rows stored with fee 0, in (blockheight, txid) order, starting
+   * after `after` when given. A calendar commit always pays a fee, so 0 is the
+   * stand-in the poller once took from a calendar's JSON (catallaxy reports 0;
+   * mapping OTSAPI-06). The repair pass rereads these from the transaction and
+   * walks on with `after`, so rows it cannot repair never block the rest.
    */
-  async getConfirmedTxidsWithZeroFee(limit: number): Promise<string[]> {
+  async getConfirmedZeroFeeRows(limit: number, after?: { blockheight: number; txid: string }): Promise<{ blockheight: number; txid: string }[]> {
     const [rows] = await DB.query(
-      `SELECT txid FROM ordpool_stats_ots
-        WHERE confirmed_at IS NOT NULL AND fee = 0
-        ORDER BY blockheight ASC, txid ASC
-        LIMIT ?`,
-      [limit],
+      after
+        ? `SELECT blockheight, txid FROM ordpool_stats_ots
+            WHERE confirmed_at IS NOT NULL AND fee = 0
+              AND (blockheight > ? OR (blockheight = ? AND txid > ?))
+            ORDER BY blockheight ASC, txid ASC
+            LIMIT ?`
+        : `SELECT blockheight, txid FROM ordpool_stats_ots
+            WHERE confirmed_at IS NOT NULL AND fee = 0
+            ORDER BY blockheight ASC, txid ASC
+            LIMIT ?`,
+      after ? [after.blockheight, after.blockheight, after.txid, limit] : [limit],
     ) as any;
-    return (rows as Array<{ txid: string }>).map(r => r.txid);
+    return (rows as Array<{ blockheight: number; txid: string }>).map(r => ({ blockheight: r.blockheight, txid: r.txid }));
   }
 
   /**

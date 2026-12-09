@@ -10,7 +10,7 @@ jest.mock('../repositories/OrdpoolOtsRepository', () => ({
     upsertConfirmed: jest.fn().mockResolvedValue(undefined),
     getByTxid: jest.fn().mockResolvedValue(null),
     getAllTxids: jest.fn().mockResolvedValue([]),
-    getConfirmedTxidsWithZeroFee: jest.fn().mockResolvedValue([]),
+    getConfirmedZeroFeeRows: jest.fn().mockResolvedValue([]),
     repairFee: jest.fn().mockResolvedValue(true),
   },
 }));
@@ -380,12 +380,12 @@ describe('OrdpoolOtsPoller.tick()', () => {
 
     beforeEach(() => {
       // jest.clearAllMocks keeps implementations; reset the two this block drives
-      repoMock.getConfirmedTxidsWithZeroFee.mockResolvedValue([]);
+      repoMock.getConfirmedZeroFeeRows.mockResolvedValue([]);
       repoMock.repairFee.mockResolvedValue(true);
     });
 
     it('rereads a fee-0 row from its tx (live 161a45be..6c3a paid 182 sats over 609 WU)', async () => {
-      repoMock.getConfirmedTxidsWithZeroFee.mockResolvedValueOnce([LIVE_TXID]);
+      repoMock.getConfirmedZeroFeeRows.mockResolvedValueOnce([{ blockheight: 979320, txid: LIVE_TXID }]);
       ordpoolOtsPoller.setFetch(stubFetch({ [electrsTxUrl(LIVE_TXID)]: calendarCommitTx(LIVE_TXID, REAL_ROOT_CONF, 182, 609) }));
 
       await expect(ordpoolOtsPoller.repairZeroFees()).resolves.toEqual({ repaired: 1, skipped: 0 });
@@ -393,7 +393,7 @@ describe('OrdpoolOtsPoller.tick()', () => {
     });
 
     it('skips a row electrs cannot give and repairs it on a later run', async () => {
-      repoMock.getConfirmedTxidsWithZeroFee.mockResolvedValue([LIVE_TXID]);
+      repoMock.getConfirmedZeroFeeRows.mockResolvedValue([{ blockheight: 979320, txid: LIVE_TXID }]);
       ordpoolOtsPoller.setFetch(stubFetch({ [electrsTxUrl(LIVE_TXID)]: { status: 500 } }));
       await expect(ordpoolOtsPoller.repairZeroFees()).resolves.toEqual({ repaired: 0, skipped: 1 });
       expect(repoMock.repairFee).not.toHaveBeenCalled();
@@ -402,13 +402,35 @@ describe('OrdpoolOtsPoller.tick()', () => {
       await expect(ordpoolOtsPoller.repairZeroFees()).resolves.toEqual({ repaired: 1, skipped: 0 });
     });
 
+    it('walks on past rows it cannot repair, and starts over after the newest', async () => {
+      const A = { blockheight: 100, txid: 'aa'.repeat(32) };
+      const B = { blockheight: 101, txid: 'bb'.repeat(32) };
+      const C = { blockheight: 102, txid: 'cc'.repeat(32) };
+      repoMock.getConfirmedZeroFeeRows
+        .mockResolvedValueOnce([A, B])   // full batch: electrs cannot give either
+        .mockResolvedValueOnce([C])      // the rest, after B
+        .mockResolvedValueOnce([A, B]);  // next round from the oldest again
+      ordpoolOtsPoller.setFetch(stubFetch({
+        [electrsTxUrl(A.txid)]: { status: 500 },
+        [electrsTxUrl(B.txid)]: { status: 500 },
+        [electrsTxUrl(C.txid)]: calendarCommitTx(C.txid, REAL_ROOT_CONF, 182, 609),
+      }));
+
+      await expect(ordpoolOtsPoller.repairZeroFees(2)).resolves.toEqual({ repaired: 0, skipped: 2 });
+      await expect(ordpoolOtsPoller.repairZeroFees(2)).resolves.toEqual({ repaired: 1, skipped: 0 });
+      await ordpoolOtsPoller.repairZeroFees(2);
+
+      expect(repoMock.getConfirmedZeroFeeRows.mock.calls).toEqual([[2, undefined], [2, B], [2, undefined]]);
+      expect(repoMock.repairFee).toHaveBeenCalledWith(C.txid, 182, '1.20');
+    });
+
     it('runs on every tick', async () => {
       await ordpoolOtsPoller.tick();
-      expect(repoMock.getConfirmedTxidsWithZeroFee).toHaveBeenCalled();
+      expect(repoMock.getConfirmedZeroFeeRows).toHaveBeenCalled();
     });
 
     it('a failing repair query never stops the poll', async () => {
-      repoMock.getConfirmedTxidsWithZeroFee.mockRejectedValueOnce(new Error('db down'));
+      repoMock.getConfirmedZeroFeeRows.mockRejectedValueOnce(new Error('db down'));
       await expect(ordpoolOtsPoller.tick()).resolves.toHaveLength(KNOWN_CALENDARS.length);
     });
   });

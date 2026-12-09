@@ -115,6 +115,8 @@ class OrdpoolOtsPoller {
   // Calendar requests go out over the network, electrs requests over its
   // unix socket when one is configured (`esplora-fetch.ts`).
   private fetchImpl: typeof fetch = (...args) => esploraFetch(...args);
+  /** Where the fee repair continues; null starts again at the oldest row. */
+  private repairCursor: { blockheight: number; txid: string } | null = null;
 
   /** Test-only: swap in a deterministic fetch. */
   setFetch(impl: typeof fetch): void {
@@ -245,21 +247,25 @@ class OrdpoolOtsPoller {
    * Repair pass for rows stored with fee 0, which the poller once copied from
    * a calendar's JSON (catallaxy reports 0 for txs that paid; mapping
    * OTSAPI-06). Each is reread from its transaction via electrs; a row electrs
-   * cannot give is left at 0 and retried on the next tick, never given a
-   * stand-in value. Runs on every tick and is a single empty query once
+   * cannot give is left at 0, never given a stand-in value. The pass walks on
+   * from where the last tick stopped, so rows it cannot repair never block the
+   * others; after the newest row it starts again at the oldest, which retries
+   * the skipped ones. Runs on every tick and is a single empty query once
    * nothing is left. A failure is logged, it never stops the poll.
    */
   async repairZeroFees(limit: number = FEE_REPAIR_BATCH): Promise<{ repaired: number; skipped: number }> {
     const result = { repaired: 0, skipped: 0 };
     try {
-      for (const txid of await ordpoolOtsRepository.getConfirmedTxidsWithZeroFee(limit)) {
-        const commit = await this.fetchCommit(txid);
-        if (commit && await ordpoolOtsRepository.repairFee(txid, commit.fee, commit.feerate)) {
+      const rows = await ordpoolOtsRepository.getConfirmedZeroFeeRows(limit, this.repairCursor ?? undefined);
+      for (const row of rows) {
+        const commit = await this.fetchCommit(row.txid);
+        if (commit && await ordpoolOtsRepository.repairFee(row.txid, commit.fee, commit.feerate)) {
           result.repaired++;
         } else {
           result.skipped++;
         }
       }
+      this.repairCursor = rows.length === limit ? rows[rows.length - 1] : null;
       if (result.repaired || result.skipped) {
         logger.info(`OTS fee repair: repaired ${result.repaired}, skipped ${result.skipped}`, 'Ordpool');
       }
