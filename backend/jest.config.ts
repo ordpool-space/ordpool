@@ -13,6 +13,7 @@ const config: Config.InitialOptions = {
   coveragePathIgnorePatterns: [
     'src/tasks/_ordpool/detect-arc4-missed-stamps\\.ts$',
     'src/tasks/_ordpool/backfill-arc4-missed-stamps\\.ts$',
+    'src/tasks/_ordpool/detect-pre-first-inscription-height\\.ts$',
   ],
   coverageProvider: 'v8',
   coverageThreshold: {
