@@ -1,4 +1,4 @@
-import { expect, Page } from '@playwright/test';
+import { expect } from '@playwright/test';
 import {
   catInscriptionId,
   getOrdInscription,
@@ -67,28 +67,4 @@ export async function readMultiAssetSat(commitTxId: string, revealTxId: string):
     catIds: catOutput.cats,
     catNumbers: [commitCat.number, revealCat.number].sort((a, b) => a - b),
   };
-}
-
-/**
- * The kinds of digital artifact ordpool's transaction page shows for `txid`,
- * walking its artifact pagination: `inscription`, `cat21`, ...
- */
-export async function artifactKindsOnTxPage(page: Page, appUrl: string, txid: string): Promise<string[]> {
-  await page.goto(`${appUrl}/tx/${txid}`, { waitUntil: 'domcontentloaded' });
-  const viewer = page.locator('app-digital-artifact-viewer').first();
-  await expect(viewer).toBeVisible();
-  const kindOf = async (): Promise<string> => {
-    const inner = viewer.locator('> *').first();
-    await expect(inner).toBeVisible();
-    return (await inner.evaluate((el) => el.tagName.toLowerCase())).replace(/^app-/, '').replace(/-viewer$/, '');
-  };
-  const kinds = [await kindOf()];
-  const pages = page.locator('ngb-pagination li.page-item:not(.disabled) a.page-link').filter({ hasText: /^\s*\d+\s*$/ });
-  const count = await pages.count();
-  for (let i = 1; i < count; i++) {
-    await pages.nth(i).click();
-    await expect(page.locator('ngb-pagination li.page-item.active')).toContainText(String(i + 1));
-    kinds.push(await kindOf());
-  }
-  return kinds.sort();
 }

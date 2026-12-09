@@ -76,13 +76,10 @@ on:
       - 'frontend/e2e/regtest/fixtures/**'
       - 'frontend/e2e/regtest/payment-address.ts'
       - 'frontend/e2e/regtest/coin-list.ts'
-      # One sat, several assets: the inscribe specs read both ords and open
-      # ordpool's transaction page, whose artifact viewers and coin-card
-      # strings these paths hold.
+      # One sat, several assets: the inscribe specs read both ords; the
+      # Unisat one checks the coin card, whose strings calm-form.ts holds.
       - 'frontend/e2e/regtest/multi-asset-sat.ts'
-      - 'frontend/src/app/components/_ordpool/digital-artifact-viewer/**'
       - 'frontend/src/app/components/_ordpool/calm-form.ts'
-      - 'frontend/src/app/components/transaction/**'
 
 permissions:
   contents: read
