@@ -16,7 +16,7 @@ import BlocksAuditsRepository from './BlocksAuditsRepository';
 import transactionUtils from '../api/transaction-utils';
 import { parseDATUMTemplateCreator } from '../utils/bitcoin-script';
 import poolsUpdater from '../tasks/pools-updater';
-import OrdpoolBlocksRepository, { OrdpoolDatabaseBlock, ORDPOOL_BLOCK_DB_FIELDS } from '../repositories/OrdpoolBlocksRepository';
+import OrdpoolBlocksRepository, { OrdpoolDatabaseBlock, ORDPOOL_ACTIVITY_DB_FIELDS, ORDPOOL_BLOCK_DB_FIELDS } from '../repositories/OrdpoolBlocksRepository';
 
 interface DatabaseBlock extends OrdpoolDatabaseBlock {
   index_version: number;
@@ -532,23 +532,12 @@ class BlocksRepository {
 
     const params: any[] = [];
     let query = `
-      SELECT ${BLOCK_DB_FIELDS}
+      SELECT ${BLOCK_DB_FIELDS}, ${ORDPOOL_ACTIVITY_DB_FIELDS} -- HACK -- Ordpool activity lists
       FROM blocks
       JOIN pools ON blocks.pool_id = pools.id
 
       -- HACK -- Ordpool Stats
       LEFT JOIN ordpool_stats ON blocks.hash = ordpool_stats.hash
-
-      -- HACK -- Ordpool Stats Mint Activity Tables
-      LEFT JOIN ordpool_stats_rune_mint    rune_mint    ON rune_mint.hash  = blocks.hash
-      LEFT JOIN ordpool_stats_brc20_mint   brc20_mint   ON brc20_mint.hash = blocks.hash
-      LEFT JOIN ordpool_stats_src20_mint   src20_mint   ON src20_mint.hash = blocks.hash
-      LEFT JOIN ordpool_stats_cat21_mint   cat21_mint   ON cat21_mint.hash = blocks.hash
-
-      -- HACK -- Ordpool Stats Etch/Deploy Tables
-      LEFT JOIN ordpool_stats_rune_etch    rune_etch    ON rune_etch.hash    = blocks.hash
-      LEFT JOIN ordpool_stats_brc20_deploy brc20_deploy ON brc20_deploy.hash = blocks.hash
-      LEFT JOIN ordpool_stats_src20_deploy src20_deploy ON src20_deploy.hash = blocks.hash
 
       WHERE pool_id = ? AND stale = 0`;
     params.push(pool.id);
@@ -558,8 +547,7 @@ class BlocksRepository {
       params.push(startHeight);
     }
 
-    query += ` GROUP BY blocks.hash -- HACK: combine ordpool activity rows
-      ORDER BY height DESC
+    query += ` ORDER BY height DESC
       LIMIT 100`;
 
     try {
@@ -579,31 +567,22 @@ class BlocksRepository {
 
   /**
    * Get one block by height
+   * @param ordpoolActivity HACK -- Ordpool: false skips the seven activity lists
+   *   (the block then carries no ordpool stats), for callers that read only
+   *   ids, heights, the pool or the fee fields.
    * @asyncSafe
    */
-  public async $getBlockByHeight(height: number): Promise<BlockExtended | null> {
+  public async $getBlockByHeight(height: number, ordpoolActivity = true): Promise<BlockExtended | null> {
     try {
       const [rows]: any[] = await DB.query(`
-        SELECT ${BLOCK_DB_FIELDS}
+        SELECT ${BLOCK_DB_FIELDS}${ordpoolActivity ? `, ${ORDPOOL_ACTIVITY_DB_FIELDS}` : ''} -- HACK -- Ordpool activity lists, only where a block is shown
         FROM blocks
         JOIN pools ON blocks.pool_id = pools.id
 
         -- HACK -- Ordpool Stats
         LEFT JOIN ordpool_stats ON blocks.hash = ordpool_stats.hash
 
-        -- HACK -- Ordpool Stats Mint Activity Tables
-        LEFT JOIN ordpool_stats_rune_mint    rune_mint    ON rune_mint.hash  = blocks.hash
-        LEFT JOIN ordpool_stats_brc20_mint   brc20_mint   ON brc20_mint.hash = blocks.hash
-        LEFT JOIN ordpool_stats_src20_mint   src20_mint   ON src20_mint.hash = blocks.hash
-        LEFT JOIN ordpool_stats_cat21_mint   cat21_mint   ON cat21_mint.hash = blocks.hash
-
-        -- HACK -- Ordpool Stats Etch/Deploy Tables
-        LEFT JOIN ordpool_stats_rune_etch    rune_etch    ON rune_etch.hash    = blocks.hash
-        LEFT JOIN ordpool_stats_brc20_deploy brc20_deploy ON brc20_deploy.hash = blocks.hash
-        LEFT JOIN ordpool_stats_src20_deploy src20_deploy ON src20_deploy.hash = blocks.hash
-
-        WHERE blocks.height = ? AND stale = 0
-        GROUP BY blocks.hash -- HACK: combine ordpool activity rows`,
+        WHERE blocks.height = ? AND stale = 0`,
         [height]
       );
 
@@ -620,30 +599,21 @@ class BlocksRepository {
 
   /**
    * Get one block by hash
+   * @param ordpoolActivity HACK -- Ordpool: false skips the seven activity lists
+   *   (the block then carries no ordpool stats), for callers that read only
+   *   ids, heights, the pool or the fee fields.
    */
-  public async $getBlockByHash(hash: string): Promise<BlockExtended | null> {
+  public async $getBlockByHash(hash: string, ordpoolActivity = true): Promise<BlockExtended | null> {
     try {
       const [rows]: any[] = await DB.query(`
-        SELECT ${BLOCK_DB_FIELDS}
+        SELECT ${BLOCK_DB_FIELDS}${ordpoolActivity ? `, ${ORDPOOL_ACTIVITY_DB_FIELDS}` : ''} -- HACK -- Ordpool activity lists, only where a block is shown
         FROM blocks
         JOIN pools ON blocks.pool_id = pools.id
 
         -- HACK -- Ordpool Stats
         LEFT JOIN ordpool_stats ON blocks.hash = ordpool_stats.hash
 
-        -- HACK -- Ordpool Stats Mint Activity Tables
-        LEFT JOIN ordpool_stats_rune_mint    rune_mint    ON rune_mint.hash  = blocks.hash
-        LEFT JOIN ordpool_stats_brc20_mint   brc20_mint   ON brc20_mint.hash = blocks.hash
-        LEFT JOIN ordpool_stats_src20_mint   src20_mint   ON src20_mint.hash = blocks.hash
-        LEFT JOIN ordpool_stats_cat21_mint   cat21_mint   ON cat21_mint.hash = blocks.hash
-
-        -- HACK -- Ordpool Stats Etch/Deploy Tables
-        LEFT JOIN ordpool_stats_rune_etch    rune_etch    ON rune_etch.hash    = blocks.hash
-        LEFT JOIN ordpool_stats_brc20_deploy brc20_deploy ON brc20_deploy.hash = blocks.hash
-        LEFT JOIN ordpool_stats_src20_deploy src20_deploy ON src20_deploy.hash = blocks.hash
-
-        WHERE blocks.hash = ?
-        GROUP BY blocks.hash -- HACK: combine ordpool activity rows`,
+        WHERE blocks.hash = ?`,
         [hash]
       );
 

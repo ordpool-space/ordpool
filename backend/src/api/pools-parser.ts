@@ -136,7 +136,7 @@ class PoolsParser {
       diskCache.setIgnoreBlocksCache();
       redisCache.setIgnoreBlocksCache();
       for (const block of blocks.getBlocks()) {
-        const reindexedBlock = await blocks.$indexBlock(block.id);
+        const reindexedBlock = await blocks.$indexBlock(block.id, undefined, false, false); // HACK -- Ordpool: only extras.pool is read
         block.extras.pool = reindexedBlock.extras.pool;
       }
       // update persistent cache with the reindexed data

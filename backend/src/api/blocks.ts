@@ -1394,9 +1394,9 @@ class Blocks {
    * Index a block if it's missing from the database. Returns the block after indexing
    * @asyncUnsafe
    */
-  public async $indexBlockByHeight(height: number, skipDb = false): Promise<BlockExtended> {
+  public async $indexBlockByHeight(height: number, skipDb = false, ordpoolActivity = true): Promise<BlockExtended> { // HACK -- Ordpool: ordpoolActivity, see BlocksRepository.$getBlockByHeight
     if (Common.indexingEnabled() && !skipDb) {
-      const dbBlock = await blocksRepository.$getBlockByHeight(height);
+      const dbBlock = await blocksRepository.$getBlockByHeight(height, ordpoolActivity);
       if (dbBlock !== null) {
         return dbBlock;
       }
@@ -1409,7 +1409,7 @@ class Blocks {
   /** @asyncUnsafe */
   private async $handleReorgs(blockExtended: BlockExtended, timer: any): Promise<void> {
     let forkTail = blockExtended;
-    let currentlyIndexed = await blocksRepository.$getBlockByHeight(forkTail.height - 1);
+    let currentlyIndexed = await blocksRepository.$getBlockByHeight(forkTail.height - 1, false); // HACK -- Ordpool: only .id is read
     this.updateTimerProgress(timer, `got block by height at previous tip ${forkTail.height - 1}`);
 
     // previous blockhash is not what we expected: there has been a reorg
@@ -1432,7 +1432,7 @@ class Blocks {
         this.updateTimerProgress(timer, `reindexed block summary`);
 
         forkTail = newBlock;
-        currentlyIndexed = await blocksRepository.$getBlockByHeight(forkTail.height - 1);
+        currentlyIndexed = await blocksRepository.$getBlockByHeight(forkTail.height - 1, false); // HACK -- Ordpool: only .id is read
         this.updateTimerProgress(timer, `got block by height for ${forkTail.height - 1}`);
       }
 
@@ -1481,9 +1481,9 @@ class Blocks {
    *
    * @asyncUnsafe
    */
-  public async $indexBlock(hash: string, block?: IEsploraApi.Block, skipDb = false): Promise<BlockExtended> {
+  public async $indexBlock(hash: string, block?: IEsploraApi.Block, skipDb = false, ordpoolActivity = true): Promise<BlockExtended> { // HACK -- Ordpool: ordpoolActivity, see BlocksRepository.$getBlockByHash
     if (Common.indexingEnabled() && !skipDb) {
-      const dbBlock = await blocksRepository.$getBlockByHash(hash);
+      const dbBlock = await blocksRepository.$getBlockByHash(hash, ordpoolActivity);
       if (dbBlock !== null) {
         return dbBlock;
       }

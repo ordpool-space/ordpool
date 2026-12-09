@@ -257,23 +257,36 @@ export const ORDPOOL_BLOCK_DB_FIELDS = `
   ordpool_stats.brc20_most_active_mint                       AS brc20MostActiveMint,
   ordpool_stats.src20_most_active_mint                       AS src20MostActiveMint,
 
-  ordpool_stats.analyser_version                             AS analyserVersion,
+  ordpool_stats.analyser_version                             AS analyserVersion
+`;
 
-  -- Mint Activities
-  GROUP_CONCAT(DISTINCT CONCAT(rune_mint.identifier, ',',  rune_mint.count)  ORDER BY rune_mint.count DESC) AS runeMintActivity,
-  GROUP_CONCAT(DISTINCT CONCAT(brc20_mint.identifier, ',', brc20_mint.count) ORDER BY brc20_mint.count DESC) AS brc20MintActivity,
-  GROUP_CONCAT(DISTINCT CONCAT(src20_mint.identifier, ',', src20_mint.count) ORDER BY src20_mint.count DESC) AS src20MintActivity,
+/**
+ * A block's seven activity lists, read only where a block is shown: each is
+ * aggregated on its own table, correlated on `blocks.hash`. A row selected
+ * without them carries no ordpool stats (`formatDbBlockIntoOrdpoolStats`).
+ */
+export const ORDPOOL_ACTIVITY_DB_FIELDS = `
+  -- Mint Activities and Etch/Deploy Attempts
+  -- Each list is aggregated on its own table, correlated on the block hash
+  -- (index on \`hash\`). Joining all seven 1:n tables before one GROUP BY would
+  -- multiply their rows per block (tens of millions for a busy block).
+  -- Ties are ordered by identifier, rows without a count by insertion order.
+  (SELECT GROUP_CONCAT(DISTINCT CONCAT(rune_mint.identifier, ',',  rune_mint.count)  ORDER BY rune_mint.count DESC, rune_mint.identifier ASC)
+     FROM ordpool_stats_rune_mint rune_mint WHERE rune_mint.hash = blocks.hash) AS runeMintActivity,
+  (SELECT GROUP_CONCAT(DISTINCT CONCAT(brc20_mint.identifier, ',', brc20_mint.count) ORDER BY brc20_mint.count DESC, brc20_mint.identifier ASC)
+     FROM ordpool_stats_brc20_mint brc20_mint WHERE brc20_mint.hash = blocks.hash) AS brc20MintActivity,
+  (SELECT GROUP_CONCAT(DISTINCT CONCAT(src20_mint.identifier, ',', src20_mint.count) ORDER BY src20_mint.count DESC, src20_mint.identifier ASC)
+     FROM ordpool_stats_src20_mint src20_mint WHERE src20_mint.hash = blocks.hash) AS src20MintActivity,
 
-  GROUP_CONCAT(
+  (SELECT GROUP_CONCAT(
     DISTINCT CONCAT(
       cat21_mint.txid, '|',
       cat21_mint.fee, '|',
       cat21_mint.weight
-    ) SEPARATOR ','
-  ) AS cat21MintActivity,
+    ) ORDER BY cat21_mint.id ASC SEPARATOR ','
+  ) FROM ordpool_stats_cat21_mint cat21_mint WHERE cat21_mint.hash = blocks.hash) AS cat21MintActivity,
 
-  -- Etch/Deploy Attempts
-  GROUP_CONCAT(
+  (SELECT GROUP_CONCAT(
     DISTINCT CONCAT(
       rune_etch.txid,                       '|', --  1
       rune_etch.rune_id,                    '|', --  2
@@ -288,28 +301,28 @@ export const ORDPOOL_BLOCK_DB_FIELDS = `
       COALESCE(rune_etch.height_start, ''), '|', -- 11
       COALESCE(rune_etch.height_end, ''),   '|', -- 12
       IF(rune_etch.turbo, '1', '')               -- 13
-    )
-  ) AS runeEtchAttempts,
+    ) ORDER BY rune_etch.id ASC
+  ) FROM ordpool_stats_rune_etch rune_etch WHERE rune_etch.hash = blocks.hash) AS runeEtchAttempts,
 
-  GROUP_CONCAT(
+  (SELECT GROUP_CONCAT(
     DISTINCT CONCAT(
       COALESCE(brc20_deploy.txid, ''),       '|',
       COALESCE(brc20_deploy.ticker, ''),     '|',
       COALESCE(brc20_deploy.max_supply, ''), '|',
       COALESCE(brc20_deploy.mint_limit, ''), '|',
       COALESCE(brc20_deploy.decimals, '')
-    )
-  ) AS brc20DeployAttempts,
+    ) ORDER BY brc20_deploy.id ASC
+  ) FROM ordpool_stats_brc20_deploy brc20_deploy WHERE brc20_deploy.hash = blocks.hash) AS brc20DeployAttempts,
 
-  GROUP_CONCAT(
+  (SELECT GROUP_CONCAT(
     DISTINCT CONCAT(
       COALESCE(src20_deploy.txid, ''),       '|',
       COALESCE(src20_deploy.ticker, ''),     '|',
       COALESCE(src20_deploy.max_supply, ''), '|',
       COALESCE(src20_deploy.mint_limit, ''), '|',
       COALESCE(src20_deploy.decimals, '')
-    )
-  ) AS src20DeployAttempts
+    ) ORDER BY src20_deploy.id ASC
+  ) FROM ordpool_stats_src20_deploy src20_deploy WHERE src20_deploy.hash = blocks.hash) AS src20DeployAttempts
 `;
 
 
@@ -505,6 +518,11 @@ class OrdpoolBlocksRepository {
   public formatDbBlockIntoOrdpoolStats(dbBlk: OrdpoolDatabaseBlock): OrdpoolStats | undefined {
 
     if (!dbBlk.analyserVersion) {
+      return undefined;
+    }
+    // A row read without ORDPOOL_ACTIVITY_DB_FIELDS knows nothing about the
+    // block's activity lists; empty lists would claim there was none.
+    if (!('runeMintActivity' in dbBlk)) {
       return undefined;
     }
 
