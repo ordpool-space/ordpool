@@ -403,7 +403,7 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + Xverse', a
   // nLockTime=21 on commit and reveal: the sat that carries the inscription
   // also carries both cats from its first block on. Checked at both ords by
   // sat number, not only by output.
-  const multi = await readMultiAssetSat(commitTxId, revealTxId);
+  const multi = await readMultiAssetSat(commitTxId, revealTxId, 'xverse');
   console.log(`[inscribe-page] sat=${multi.sat} inscription=${multi.inscriptionId} cats=${multi.catNumbers.join(',')}`);
 
   // ─── 11. Capture the reveal as electrs serves it ────────────────

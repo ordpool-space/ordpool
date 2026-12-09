@@ -1,4 +1,6 @@
 import { expect } from '@playwright/test';
+import * as fs from 'fs';
+import * as path from 'path';
 import {
   catInscriptionId,
   getOrdInscription,
@@ -31,7 +33,36 @@ async function ordJson<T>(base: string, path: string): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export async function readMultiAssetSat(commitTxId: string, revealTxId: string): Promise<MultiAssetSat> {
+async function ordText(base: string, p: string): Promise<string> {
+  const res = await fetch(`${base}${p}`, { headers: { Accept: 'application/json' } });
+  if (!res.ok) throw new Error(`${base}${p} answered ${res.status}: ${await res.text()}`);
+  return res.text();
+}
+
+/**
+ * Writes the raw answers the page's coin scanner (`UtxoContentScanner`) reads
+ * for `<reveal>:0`: ord's and cat21-ord's `/output`, and cat21-ord's
+ * `/inscription/<cat>` for each cat number. A jsdom spec of the coin card
+ * replays them, so its input is what the real indexers answered.
+ */
+async function captureScanAnswers(label: string, revealTxId: string, catIds: string[]): Promise<void> {
+  const { ordStock, ord } = regtestServiceUrls();
+  const outpoint = `${revealTxId}:0`;
+  const capture = {
+    source: `ordpool frontend/e2e/regtest/multi-asset-sat.ts, ${label} spec`,
+    run: process.env.GITHUB_RUN_ID ?? null,
+    capturedAt: new Date().toISOString(),
+    outpoint,
+    ordOutput: await ordText(ordStock, `/output/${outpoint}`),
+    cat21OrdOutput: await ordText(ord, `/output/${outpoint}`),
+    cat21OrdInscriptions: Object.fromEntries(await Promise.all(catIds.map(async (id) => [id, await ordText(ord, `/inscription/${id}`)] as const))),
+  };
+  const dir = path.resolve(__dirname, '../../test-results/multi-asset-sat');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${label}-scan-answers.json`), JSON.stringify(capture, null, 2));
+}
+
+export async function readMultiAssetSat(commitTxId: string, revealTxId: string, captureLabel?: string): Promise<MultiAssetSat> {
   const tip = Number(rpc('getblockcount').trim());
   await waitForOrdStockSync(tip);
   await waitForOrdSync(tip);
@@ -60,6 +91,8 @@ export async function readMultiAssetSat(commitTxId: string, revealTxId: string):
   expect(stockOutput.inscriptions).toEqual([inscriptionId]);
   const catOutput = await ordJson<{ cats: string[] }>(ord, `/output/${revealTxId}:0`);
   expect([...catOutput.cats].sort()).toEqual([catInscriptionId(commitTxId), catInscriptionId(revealTxId)].sort());
+
+  if (captureLabel) { await captureScanAnswers(captureLabel, revealTxId, catOutput.cats); }
 
   return {
     sat,
