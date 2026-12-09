@@ -271,6 +271,11 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + Unisat', a
   await page.setInputFiles('[data-testid="inscribe-file-input"]', FIXTURE_PATH);
   await openCoinList(page);
   const card = coinCard(page, `${revealTxId}:0`);
+  // The page scans the coins it would use; this 546-sat coin is not one of
+  // them, so its card offers the check a person clicks (run 48246355340
+  // showed it as "unscanned").
+  await expect(card).toHaveAttribute('data-bucket', 'unscanned');
+  await card.getByTestId('utxo-row-scan').click();
   await expect(card).toHaveAttribute('data-bucket', 'assets');
   const assets = card.getByTestId('utxo-row-assets');
   await expect(assets.locator(`a[href*="${multi.inscriptionId}"]`)).toBeVisible();
