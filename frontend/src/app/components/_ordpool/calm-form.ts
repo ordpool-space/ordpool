@@ -81,7 +81,6 @@ export function coinCardOf(row: CoinRow, snap: CoinCardSnapshot, fee: CandidateF
  */
 export function coinLineTestId(line: CoinCardContentLine): string {
   const href = line.href ?? '';
-  if (href.includes('/cat/')) return 'utxo-cat-link';
   if (href.includes('/sat/')) return line.text.startsWith('Cat') ? 'utxo-cat-sat-link' : 'utxo-rare-sat-link';
   return 'utxo-content-line';
 }
