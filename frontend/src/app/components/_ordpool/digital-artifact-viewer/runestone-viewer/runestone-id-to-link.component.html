@@ -10,8 +10,10 @@
       <a [routerLink]="['/tx/' | relativeUrl, runeDetails.entry.etching]">
         <strong>{{ runeDetails.entry.symbol }} {{ runeDetails.entry.spaced_rune }}</strong>
       </a>
-    } @else {
+    } @else if (lookup.rune === null) {
       <span data-testid="unknown-rune-id">{{ _block }}:{{ _tx }} (no such rune)</span>
+    } @else {
+      <span data-testid="unanswered-rune-id">{{ _block }}:{{ _tx }}</span>
     }
 
   } @else {

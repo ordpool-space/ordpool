@@ -181,7 +181,12 @@
         </tr>
         <tr>
           <td>Content size</td>
-          <td [innerHTML]="'&lrm;' + (_parsedInscription.contentSize | bytes: 2)"></td>
+          @if (_parsedInscription.hasBody) {
+            <td data-testid="inscription-content-size" [innerHTML]="'&lrm;' + (_parsedInscription.contentSize | bytes: 2)"></td>
+          } @else {
+            <!-- ord: no body is content_length null, which is not 0 bytes (mapping FLD-02) -->
+            <td data-testid="inscription-content-size">No body</td>
+          }
         </tr>
         <tr>
           <td>Envelope size</td>

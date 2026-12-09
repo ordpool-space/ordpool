@@ -1,0 +1,187 @@
+// ordpool-sdk's barrel drags browser-only deps into jest; `/rune` is the
+// dependency-free subpath with the real formatRunePile (see rune-label.helper.spec.ts).
+jest.mock('ordpool-sdk', () => ({
+  formatRunePile: jest.requireActual('ordpool-sdk/rune').formatRunePile,
+  formatRuneAmount: jest.requireActual('ordpool-sdk/rune').formatRuneAmount,
+}));
+
+import { NO_ERRORS_SCHEMA, Pipe, PipeTransform } from '@angular/core';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { HttpErrorResponse } from '@angular/common/http';
+import { Observable, of, throwError } from 'rxjs';
+import { DigitalArtifactType, ParsedRunestone } from 'ordpool-parser';
+
+import { RunestoneViewerComponent } from './runestone-viewer.component';
+import { BigIntFormatterPipe } from './big-int-formatter.pipe';
+import { OrdApiService, OrdApiRune, RuneLookup } from '../../../../services/ordinals/ord-api.service';
+import { ElectrsApiService } from '../../../../services/electrs-api.service';
+
+@Pipe({ name: 'relativeUrl', standalone: false })
+class RelativeUrlStubPipe implements PipeTransform { transform(v: string): string { return v; } }
+@Pipe({ name: 'numberSuffix', standalone: false })
+class NumberSuffixStubPipe implements PipeTransform { transform(v: unknown): string { return String(v); } }
+
+const NBSP = ' ';
+const TXID = '9327998a4aee68a6792db8b00540976ebf81b32ef3c0fd52a43d4ce1e3c5cf11';
+
+// Shapes captured from https://ord.ordpool.space (Accept: application/json),
+// 2026-12-09: `/tx/<txid>` carries `etching` (spaced name or null);
+// `/rune/<id>` carries `entry` with `terms` null for a rune without a mint.
+function rune(entry: Partial<OrdApiRune['entry']>): OrdApiRune {
+  return {
+    id: '840000:65', mintable: false, parent: null,
+    entry: {
+      block: 840000, burned: 0n, divisibility: 0, etching: TXID, mints: 5, number: 1, premine: 0n,
+      spaced_rune: 'COOK•THE•MEMPOOL', symbol: '🍳', timestamp: 0, turbo: false,
+      terms: { amount: 210n, cap: 100000000n, height: [844032, 848064], offset: [null, null] },
+      ...entry,
+    } as OrdApiRune['entry'],
+  };
+}
+
+interface World {
+  height: number | 'unconfirmed';
+  outputs?: number;
+  ordEtching?: string | null;
+  runes?: Record<string, OrdApiRune | null>;
+}
+
+function render(runestone: ParsedRunestone['runestone'], cenotaph: ParsedRunestone['cenotaph'], world: World): HTMLElement {
+  const ordApi = {
+    getIndexedHeight: () => of(979348),
+    getTxEtching: () => (world.ordEtching === undefined ? throwError(() => new Error('down')) : of(world.ordEtching)),
+    getRuneLookup: (block: number | bigint, tx: number): Observable<RuneLookup> => {
+      const found = world.runes?.[`${block}:${tx}`];
+      return found === undefined
+        ? throwError(() => new HttpErrorResponse({ status: 503 }))
+        : of({ rune: found });
+    },
+  };
+  const electrs = {
+    getTransaction$: () => of({
+      status: world.height === 'unconfirmed' ? { confirmed: false } : { confirmed: true, block_height: world.height },
+      vout: new Array(world.outputs ?? 3).fill({}),
+    }),
+  };
+  TestBed.configureTestingModule({
+    declarations: [RunestoneViewerComponent, BigIntFormatterPipe, RelativeUrlStubPipe, NumberSuffixStubPipe],
+    providers: [
+      { provide: OrdApiService, useValue: ordApi },
+      { provide: ElectrsApiService, useValue: electrs },
+    ],
+    schemas: [NO_ERRORS_SCHEMA],
+  });
+  const fixture: ComponentFixture<RunestoneViewerComponent> = TestBed.createComponent(RunestoneViewerComponent);
+  fixture.componentInstance.showDetails = true;
+  fixture.componentInstance.parsedRunestone = {
+    type: DigitalArtifactType.Runestone, uniqueId: `runestone-${TXID}`, transactionId: TXID, runestone, cenotaph,
+  } as ParsedRunestone;
+  fixture.detectChanges();
+  fixture.detectChanges();
+  return fixture.nativeElement as HTMLElement;
+}
+
+// Collapses only ASCII whitespace: `\s` would also eat the U+00A0 ord puts before a symbol.
+const text = (root: HTMLElement, testid: string): string =>
+  Array.from(root.querySelectorAll(`[data-testid="${testid}"]`)).map((e) => (e.textContent ?? '').replace(/[ \t\r\n]+/g, ' ').trim()).join(' | ');
+
+describe('RunestoneViewerComponent: etchings (mapping B-08, B-11, B-12, B-15)', () => {
+  it('says the runestone creates the rune only when ord names it', () => {
+    const root = render({ etching: { runeName: 'COOK•THE•MEMPOOL', divisibility: 0, terms: { amount: 210n, cap: 100000000n } } } as never, null,
+      { height: 840000, ordEtching: 'COOK•THE•MEMPOOL' });
+    expect(text(root, 'rune-etching-outcome')).toBe('This runestone creates the Rune COOK•THE•MEMPOOL with the following properties:');
+  });
+
+  it('says a rejected etching creates no rune', () => {
+    const root = render({ etching: { runeName: 'A', divisibility: 0 } } as never, null, { height: 840000, ordEtching: null });
+    expect(text(root, 'rune-etching-outcome')).toContain('the protocol rejected the etching: it creates no rune');
+    expect(text(root, 'rune-etching-outcome')).not.toContain('creates the Rune');
+  });
+
+  it('claims nothing for an unconfirmed etching', () => {
+    const root = render({ etching: { runeName: 'A', divisibility: 0 } } as never, null, { height: 'unconfirmed', ordEtching: null });
+    expect(text(root, 'rune-etching-outcome')).toBe('Whether this etching creates a Rune is unknown until the transaction confirms. Its properties:');
+  });
+
+  it('shows the reserved name ord assigned to an unnamed etching', () => {
+    const root = render({ etching: { divisibility: 0 } } as never, null, { height: 840000, ordEtching: 'AAAAAAAAAAAAAAAAAAAAAAAAABCD' });
+    expect(text(root, 'rune-etching-name')).toBe('AAAAAAAAAAAAAAAAAAAAAAAAABCD (reserved name)');
+  });
+
+  it('shows a missing cap as 0, a missing premine as 0, and amounts the way ord renders them', () => {
+    const root = render({ etching: { runeName: 'R', divisibility: 2, symbol: '🧿', terms: { amount: 150n } } } as never, null,
+      { height: 840000, ordEtching: 'R' });
+    expect(text(root, 'rune-etching-cap')).toBe('0');
+    expect(text(root, 'rune-etching-premine')).toBe(`0${NBSP}🧿`);
+    expect(text(root, 'rune-etching-amount')).toBe(`1.5${NBSP}🧿`);
+  });
+});
+
+describe('RunestoneViewerComponent: mints (mapping B-05, B-07, B-09)', () => {
+  const mint = { mint: { block: 840000n, tx: 65 } } as never;
+
+  it('shows the minted amount when ord shows the mint was open and below its cap', () => {
+    const root = render(mint, null, { height: 845000, runes: { '840000:65': rune({}) } });
+    expect(text(root, 'rune-mint-effect')).toBe('210');
+  });
+
+  it('a rune without terms: no effect, and no TypeError (live /rune/840000:28)', () => {
+    const root = render(mint, null, { height: 845000, runes: { '840000:65': rune({ terms: null }) } });
+    expect(text(root, 'rune-mint-effect')).toBe('No effect: has no open mint.');
+  });
+
+  it('a mint after the window closed has no effect', () => {
+    const root = render(mint, null, { height: 848064, runes: { '840000:65': rune({}) } });
+    expect(text(root, 'rune-mint-effect')).toBe('No effect: the mint of closed at block 848064.');
+  });
+
+  it('a mint of an id no rune has: no effect, no endless skeleton (live 8400000:1)', () => {
+    const root = render(mint, null, { height: 845000, runes: { '840000:65': null } });
+    expect(text(root, 'rune-mint-effect')).toBe('No effect: no rune has the id 840000:65.');
+    expect(root.querySelector('[data-testid="rune-mint-effect"] .skeleton-loader')).toBeNull();
+  });
+
+  it('unknown, not a guess, when ord does not answer or the tx is unconfirmed', () => {
+    expect(text(render(mint, null, { height: 845000 }), 'rune-mint-effect')).toBe('Mint of , effect unknown.');
+    TestBed.resetTestingModule();
+    expect(text(render(mint, null, { height: 'unconfirmed', runes: { '840000:65': rune({}) } }), 'rune-mint-effect'))
+      .toBe('Mint of , effect unknown until the transaction confirms.');
+  });
+});
+
+describe('RunestoneViewerComponent: edicts (mapping B-06)', () => {
+  it('0:0 names the etched rune, amount 0 is all remaining, output == outputs is every output', () => {
+    const root = render({
+      etching: { runeName: 'R', divisibility: 1, symbol: 'Z' },
+      edicts: [{ id: { block: 0n, tx: 0 }, amount: 0n, output: 2 }, { id: { block: 0n, tx: 0 }, amount: 25n, output: 1 }],
+    } as never, null, { height: 840000, outputs: 2, ordEtching: 'R' });
+    expect(text(root, 'rune-edict-amount')).toBe(`All remaining | Up to 2.5${NBSP}Z`);
+    expect(text(root, 'rune-edict-output')).toBe('Every output except OP_RETURN | 1');
+    expect(root.textContent).not.toContain('no such rune');
+  });
+
+  it('an edict for an id no rune has is ignored, with no endless skeleton', () => {
+    const root = render({ edicts: [{ id: { block: 840000n, tx: 65 }, amount: 5n, output: 1 }] } as never, null,
+      { height: 840000, runes: { '840000:65': null } });
+    expect(text(root, 'rune-edict-amount')).toBe('Ignored: no such rune');
+  });
+
+  it('0:0 without an etching is ignored, as ord skips it', () => {
+    const root = render({ edicts: [{ id: { block: 0n, tx: 0 }, amount: 5n, output: 1 }] } as never, null, { height: 840000 });
+    expect(text(root, 'rune-edict-amount')).toBe('Ignored: no rune is etched here');
+  });
+});
+
+describe('RunestoneViewerComponent: cenotaphs and empty runestones (mapping B-13, B-14)', () => {
+  it('shows the rune a cenotaph still etches and the mint it burns', () => {
+    const root = render(null, { flaws: ['unrecognized_even_tag'], etching: 'NAME', mint: { block: 840000n, tx: 65 } } as never,
+      { height: 845000, ordEtching: 'NAME', runes: { '840000:65': rune({}) } });
+    expect(text(root, 'rune-cenotaph-etching')).toBe('It still etches the Rune NAME, with no supply.');
+    expect(text(root, 'rune-cenotaph-mint')).toBe(`Its mint of counts against the cap, and the 210 it mints are burned.`);
+  });
+
+  it('shows a valid runestone without instructions', () => {
+    const root = render({} as never, null, { height: 840000 });
+    expect(text(root, 'rune-empty-runestone')).toContain('Runestone without instructions');
+  });
+});

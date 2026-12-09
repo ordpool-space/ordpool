@@ -65,7 +65,8 @@ export class OrdDataComponent implements OnChanges {
 
           // the template links the delegate to /tx, so it wants the txid half
           // of the inscription id
-          const delegate = inscription.getDelegates()[0];
+          // HACK -- Ordpool: ord reads only the first delegate field (mapping FLD-08)
+          const delegate = inscription.getDelegate();
           if (delegate && !this.inscriptionsData[key].delegate) {
             this.inscriptionsData[key].delegate = delegate.split('i')[0];
           }

@@ -205,6 +205,30 @@ export class OrdApiService {
     );
   }
 
+  private txEtchingMap = new Map<string, Observable<string | null>>();
+
+  /**
+   * The rune a transaction etched, as ord's `/tx/<txid>` names it, or `null`
+   * when it etched none. Display read: ord decides whether an etching was
+   * accepted, and for an unnamed etching this is the reserved name it got.
+   */
+  getTxEtching(txid: string): Observable<string | null> {
+    let etching$ = this.txEtchingMap.get(txid);
+    if (!etching$) {
+      etching$ = this.getOrdJson<{ etching: string | null }>(`/tx/${txid}`).pipe(
+        map((tx) => tx.etching ?? null),
+        shareReplay({ refCount: false, bufferSize: 1 }),
+      );
+      this.txEtchingMap.set(txid, etching$);
+    }
+    return etching$;
+  }
+
+  /** The height ord has indexed (`/blockheight`). Display read. */
+  getIndexedHeight(): Observable<number> {
+    return this.getOrdJson<number>('/blockheight');
+  }
+
   static splitRuneId(id : { block: number | bigint, tx: number} | string) : { 
     block: number | bigint;
     tx: number;

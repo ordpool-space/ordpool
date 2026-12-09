@@ -5,9 +5,20 @@
     <strong>▣ Rune Etching</strong><br>
     <br *ngIf="showDetails">
 
-    <ng-container *ngIf="showDetails">
-      This runestone creates a new Rune with the following properties:<br>
-    </ng-container>
+    @let etchingFacts = facts$ | async;
+    @let outcome = etchingFacts ? effects.etchingOutcome(etchingFacts.ordEtching, etchingFacts.position) : undefined;
+    <span *ngIf="showDetails" data-testid="rune-etching-outcome">
+      @if (outcome) {
+        @switch (outcome.kind) {
+          @case ('created') { This runestone creates the Rune {{ outcome.spacedRune }} with the following properties: }
+          @case ('rejected') { This runestone tries to etch a Rune, but the protocol rejected the etching: it creates no rune. Its properties: }
+          @case ('unknown') { Whether this etching creates a Rune is unknown{{ outcome.reason === 'unconfirmed' ? ' until the transaction confirms' : '' }}. Its properties: }
+        }
+      } @else {
+        <span class="skeleton-loader"></span>
+      }
+      <br>
+    </span>
 
     <div class="row mt-4">
       <div class="col-sm">
@@ -22,7 +33,17 @@
                   Names consist of the letters A through Z and are between one and twenty-six letters long."></fa-icon>
                 Name
               </td>
-              <td>{{ etching.runeName === undefined ? 'None' : etching.runeName }}</td>
+              <td data-testid="rune-etching-name">
+                @if (etching.runeName !== undefined) {
+                  {{ etching.runeName }}
+                } @else if (effects.createdRuneName(outcome); as reservedName) {
+                  {{ reservedName }} (reserved name)
+                } @else if (outcome) {
+                  A reserved name, assigned when the etching is confirmed
+                } @else {
+                  <span class="skeleton-loader"></span>
+                }
+              </td>
             </tr>
 
             <tr>
@@ -31,8 +52,7 @@
                   This allocation is called a premine."></fa-icon>
                 Premined
               </td>
-              <td [ngClass]="{ 'text-danger': etching.premine !== undefined }">{{ etching.premine === undefined ? 'None'
-                : etching.premine | divisibility:etching.divisibility }}</td>
+              <td [ngClass]="{ 'text-danger': etching.premine !== undefined }" data-testid="rune-etching-premine">{{ effects.etchingAmountText(etching.premine, etching.divisibility, etching.symbol) }}</td>
             </tr>
 
             <tr>
@@ -65,7 +85,7 @@
                           ngbTooltip="Cap: The number of times a rune may be minted is its cap. A mint is closed once the cap is reached."></fa-icon>
                         Max mints
                       </td>
-                      <td>{{ terms.cap === undefined ? 'None' : terms.cap | bigIntFormatter }}</td>
+                      <td data-testid="rune-etching-cap">{{ effects.capOrZero(terms.cap) | bigIntFormatter }}</td>
                     </tr>
 
                     <tr>
@@ -74,8 +94,7 @@
                           ngbTooltip="Amount: Each mint transaction creates this exact fixed amount of new units of a rune."></fa-icon>
                         Runes per tx
                       </td>
-                      <td>{{ terms.amount === undefined ? 'None' : terms.amount | divisibility:etching.divisibility }}
-                      </td>
+                      <td data-testid="rune-etching-amount">{{ effects.etchingAmountText(terms.amount, etching.divisibility, etching.symbol) }}</td>
                     </tr>
 
                     <!-- Height: This section contains the mint's starting and ending absolute block heights, respectively. -->
@@ -168,37 +187,41 @@
     <strong>▣ Rune Mint</strong><br>
     <br *ngIf="showDetails">
 
-    <ng-container *ngIf="isUncommonGoods" class="mb-4">
-
-      <ng-container *ngIf="showDetails">
-        This runestone mints <strong>one unit</strong> of the hardcoded Rune #0.<br>
-      </ng-container>
-
-      <strong class="bitcoin">1x ⧉ UNCOMMON•GOODS</strong>
-
-    </ng-container>
-
-    <ng-container *ngIf="!isUncommonGoods" class="mb-4">
-
-      <ng-container *ngIf="showDetails">
-        This runestone mints new units of Rune
+    <ng-container *ngIf="showDetails">
+      @if (isUncommonGoods) {
+        This runestone mints the hardcoded Rune #0, UNCOMMON•GOODS.<br>
+      } @else {
+        This runestone mints Rune
         <fa-icon [icon]="['fas', 'info-circle']" [fixedWidth]="true"
           ngbTooltip="Runes are identified by IDs, which consist of the block in which a rune was etched and the index of the etching transaction within that block, represented in text as BLOCK:TX . 
           This rune was etched in the {{ mint.tx | numberSuffix }} transaction of the {{ mint.block | numberSuffix }} block, so the ID is {{ mint.block }}:{{ mint.tx }}"></fa-icon>
         {{ mint.block }}:{{ mint.tx }}.<br>
-      </ng-container>
+      }
+    </ng-container>
 
-      @if (getRuneDetails(mint.block, mint.tx) | async; as runeDetails) {
-
-        {{ runeDetails.entry.terms.amount | divisibility:runeDetails.entry.divisibility }}x
-        <strong>
-          <app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/>
-        </strong>
-
+    <span data-testid="rune-mint-effect">
+      @let mintEntry = runeEntry(mint.block, mint.tx) | async;
+      @let mintFacts = facts$ | async;
+      @if (mintEntry && mintFacts) {
+        @let effect = effects.mintEffect(mintEntry.answer, mintFacts.position);
+        @switch (effect.kind) {
+          @case ('credited') {
+            {{ effect.amountText ?? 'An amount too large to show exactly of' }}
+            <strong><app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/></strong>
+          }
+          @case ('no-such-rune') { No effect: no rune has the id {{ mint.block }}:{{ mint.tx }}. }
+          @case ('not-mintable') { No effect: <strong><app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/></strong> has no open mint. }
+          @case ('not-open-yet') { No effect: the mint of <strong><app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/></strong> opens at block {{ effect.start }}. }
+          @case ('closed') { No effect: the mint of <strong><app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/></strong> closed at block {{ effect.end }}. }
+          @case ('cap-zero') { No effect: <strong><app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/></strong> allows no mints. }
+          @case ('unknown') {
+            Mint of <strong><app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/></strong>, effect unknown{{ effect.reason === 'unconfirmed' ? ' until the transaction confirms' : '' }}.
+          }
+        }
       } @else {
         <span class="skeleton-loader"></span>
       }
-    </ng-container>
+    </span>
   </div>
 
   <div *ngIf="runestone.edicts as edicts" class="mb-4">
@@ -237,27 +260,50 @@
 
             </tr>
 
-            <tr *ngFor="let edict of edicts">
-              <td>
-                @if (getRuneDetails(edict.id.block, edict.id.tx) | async; as runeDetails) {
-
-                  {{ edict.amount| divisibility:runeDetails.entry.divisibility }}
-
+            <tr *ngFor="let edict of edicts" data-testid="rune-edict">
+              @let etchedRef = effects.isEtchedRuneRef(edict.id);
+              @let edictFacts = facts$ | async;
+              <td data-testid="rune-edict-amount">
+                @if (etchedRef) {
+                  @if (etchedPile; as pile) {
+                    {{ effects.edictAmountText(edict.amount, pile) }}
+                  } @else {
+                    Ignored: no rune is etched here
+                  }
                 } @else {
-                <span class="skeleton-loader"></span>
+                  @if (runeEntry(edict.id.block, edict.id.tx) | async; as entry) {
+                    @if (entry.answer; as rune) {
+                      {{ effects.edictAmountText(edict.amount, rune) }}
+                    } @else if (entry.answer === null) {
+                      Ignored: no such rune
+                    } @else {
+                      {{ effects.edictAmountText(edict.amount, null) }}
+                    }
+                  } @else {
+                    <span class="skeleton-loader"></span>
+                  }
                 }
               </td>
               <td>
-                <app-runestone-id-to-link [runeId]="{ block: edict.id.block, tx: edict.id.tx }"/>
+                @if (etchedRef) {
+                  @let etchOutcome = edictFacts ? effects.etchingOutcome(edictFacts.ordEtching, edictFacts.position) : undefined;
+                  {{ effects.createdRuneName(etchOutcome) ?? runestone.etching?.runeName ?? 'The rune etched in this transaction' }}
+                } @else {
+                  <app-runestone-id-to-link [runeId]="{ block: edict.id.block, tx: edict.id.tx }"/>
+                }
               </td>
               <td *ngIf="showDetails">{{ edict.id.block }}:{{ edict.id.tx }}</td>
-              <td *ngIf="showDetails">
-                <a [routerLink]="['/tx/' | relativeUrl, transactionId]" fragment="flow=&vout={{ edict.output }}">
-                  {{ edict.output }}
-                </a>
+              <td *ngIf="showDetails" data-testid="rune-edict-output">
+                @let destination = effects.edictDestination(edict.output, edictFacts?.outputCount ?? null);
+                @switch (destination.kind) {
+                  @case ('output') {
+                    <a [routerLink]="['/tx/' | relativeUrl, transactionId]" fragment="flow=&vout={{ destination.vout }}">{{ destination.vout }}</a>
+                  }
+                  @case ('all-outputs') { Every output except OP_RETURN }
+                  @default { {{ edict.output }} }
+                }
               </td>
             </tr>
-
 
           </tbody>
         </table>
@@ -266,6 +312,17 @@
     </div>
 
   </div>
+
+  @if (!runestone.etching && !runestone.mint && !runestone.edicts?.length && runestone.pointer === undefined) {
+    <div class="mb-4" data-testid="rune-empty-runestone">
+      <strong>▣ Runestone without instructions</strong><br>
+      <ng-container *ngIf="showDetails">
+        <br>
+        This runestone is valid but carries no etching, mint, edict or pointer.
+        Runes in the inputs move to the first output that is not an OP_RETURN, as if there were no runestone.<br>
+      </ng-container>
+    </div>
+  }
 
   @if (runestone.pointer !== undefined) {
     <div class="mb-4">
@@ -296,6 +353,37 @@
     All Runes in this transaction are burned!<br>
     <br>
   </ng-container>
+
+  @let cenotaphFacts = facts$ | async;
+  @if (cenotaph.etching) {
+    @let cenotaphEtching = cenotaphFacts ? effects.etchingOutcome(cenotaphFacts.ordEtching, cenotaphFacts.position) : undefined;
+    <div class="mb-2" data-testid="rune-cenotaph-etching">
+      @if (cenotaphEtching) {
+        @switch (cenotaphEtching.kind) {
+          @case ('created') { It still etches the Rune {{ cenotaphEtching.spacedRune }}, with no supply. }
+          @case ('rejected') { Its etching of {{ cenotaph.etching }} creates no rune. }
+          @case ('unknown') { It names the Rune {{ cenotaph.etching }}; whether that rune is created is unknown{{ cenotaphEtching.reason === 'unconfirmed' ? ' until the transaction confirms' : '' }}. }
+        }
+      } @else {
+        <span class="skeleton-loader"></span>
+      }
+    </div>
+  }
+  @if (cenotaph.mint; as mint) {
+    @let cenotaphMintEntry = runeEntry(mint.block, mint.tx) | async;
+    <div class="mb-2" data-testid="rune-cenotaph-mint">
+      @if (cenotaphMintEntry && cenotaphFacts) {
+        @let cenotaphMint = effects.mintEffect(cenotaphMintEntry.answer, cenotaphFacts.position);
+        @switch (cenotaphMint.kind) {
+          @case ('credited') { Its mint of <app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/> counts against the cap, and the {{ cenotaphMint.amountText ?? 'units' }} it mints are burned. }
+          @case ('unknown') { It mints {{ mint.block }}:{{ mint.tx }}; whether that counts against the cap is unknown{{ cenotaphMint.reason === 'unconfirmed' ? ' until the transaction confirms' : '' }}. Anything minted is burned. }
+          @default { Its mint of {{ mint.block }}:{{ mint.tx }} has no effect. }
+        }
+      } @else {
+        <span class="skeleton-loader"></span>
+      }
+    </div>
+  }
 
   <strong>Flaws:</strong>
   <ol class="pb-2 mt-2">

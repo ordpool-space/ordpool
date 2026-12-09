@@ -1,7 +1,40 @@
 import { ChangeDetectionStrategy, Component, Input, inject } from '@angular/core';
 import { Cenotaph, ParsedRunestone, RunestoneSpec } from 'ordpool-parser';
-import { OrdApiRune, OrdApiService } from '../../../../services/ordinals/ord-api.service';
-import { Observable, shareReplay } from 'rxjs';
+import { OrdApiService, RuneEntry } from '../../../../services/ordinals/ord-api.service';
+import { ElectrsApiService } from '../../../../services/electrs-api.service';
+import { catchError, combineLatest, map, Observable, of, shareReplay, startWith } from 'rxjs';
+import {
+  capOrZero, createdRuneName, edictAmountText, edictDestination, etchingAmountText, etchingOutcome, isEtchedRuneRef, mintEffect, runeAmountText,
+  RuneEntryFacts, TxPosition,
+} from './runestone-effects';
+
+/** What the viewer knows about the transaction and our ord instance. `undefined` while loading. */
+export interface RunestoneTxFacts {
+  position: TxPosition;
+  outputCount: number | null;
+  /** ord's `/tx` etching; `undefined` when ord did not answer */
+  ordEtching: string | null | undefined;
+}
+
+/** ord's `/rune/<id>` entry as the effect rules read it; `null` no such rune, `undefined` no answer. */
+export type RuneEntryAnswer = RuneEntryFacts | null | undefined;
+
+export function toRuneEntryFacts(entry: RuneEntry): RuneEntryFacts {
+  return {
+    block: entry.block,
+    mints: entry.mints,
+    divisibility: entry.divisibility,
+    symbol: entry.symbol ?? null,
+    terms: entry.terms
+      ? {
+        amount: entry.terms.amount ?? null,
+        cap: entry.terms.cap ?? null,
+        height: entry.terms.height ?? [null, null],
+        offset: entry.terms.offset ?? [null, null],
+      }
+      : null,
+  };
+}
 
 /**
  * Test cases:
@@ -42,6 +75,14 @@ import { Observable, shareReplay } from 'rxjs';
 export class RunestoneViewerComponent {
 
   ordApiService = inject(OrdApiService);
+  private electrsApiService = inject(ElectrsApiService);
+
+  /** Loaded once per transaction; the effect rules need the height, the outputs and ord's verdict. */
+  facts$: Observable<RunestoneTxFacts | undefined> = of(undefined);
+
+  private entryCache = new Map<string, Observable<{ answer: RuneEntryAnswer } | undefined>>();
+
+  readonly effects = { createdRuneName, mintEffect, etchingOutcome, edictDestination, isEtchedRuneRef, runeAmountText, capOrZero, etchingAmountText, edictAmountText };
 
   private _runestone: ParsedRunestone | undefined;
   runestone: RunestoneSpec | undefined = undefined;
@@ -64,21 +105,70 @@ export class RunestoneViewerComponent {
       this.runestone = parsedRunestone.runestone;
       this.cenotaph = parsedRunestone.cenotaph;
       this.transactionId = parsedRunestone.transactionId;
+      this.facts$ = this.loadFacts(parsedRunestone);
       return;
     }
 
     this.runestone = undefined;
     this.cenotaph = undefined;
     this.transactionId = undefined;
+    this.facts$ = of(undefined);
+  }
+
+  private loadFacts(parsed: ParsedRunestone): Observable<RunestoneTxFacts | undefined> {
+    const etches = !!parsed.runestone?.etching || !!parsed.cenotaph?.etching;
+    const tx$ = this.electrsApiService.getTransaction$(parsed.transactionId).pipe(
+      map((tx) => ({
+        height: tx.status?.confirmed ? tx.status.block_height : 'unconfirmed' as const,
+        outputCount: tx.vout.length,
+      })),
+      catchError(() => of({ height: null, outputCount: null })),
+    );
+    const ordHeight$ = this.ordApiService.getIndexedHeight().pipe(catchError(() => of(null)));
+    const ordEtching$: Observable<string | null | undefined> = etches
+      ? this.ordApiService.getTxEtching(parsed.transactionId).pipe(catchError(() => of(undefined)))
+      : of(undefined);
+    return combineLatest([tx$, ordHeight$, ordEtching$]).pipe(
+      map(([tx, ordHeight, ordEtching]): RunestoneTxFacts => ({
+        position: { height: tx.height, ordHeight },
+        outputCount: tx.outputCount,
+        ordEtching,
+      })),
+      startWith(undefined),
+      shareReplay({ refCount: true, bufferSize: 1 }),
+    );
+  }
+
+  /**
+   * ord's entry for a rune id, wrapped so the template can tell loading
+   * (`undefined`) from an answer. One observable per id, so the async pipe
+   * keeps its subscription across change detection.
+   */
+  runeEntry(block: number | bigint, tx: number): Observable<{ answer: RuneEntryAnswer } | undefined> {
+    const key = `${block}:${tx}`;
+    let entry$ = this.entryCache.get(key);
+    if (!entry$) {
+      entry$ = this.ordApiService.getRuneLookup(block, tx).pipe(
+        map((lookup) => ({ answer: lookup.rune ? toRuneEntryFacts(lookup.rune.entry) : null })),
+        catchError(() => of({ answer: undefined })),
+        startWith(undefined),
+        shareReplay({ refCount: true, bufferSize: 1 }),
+      );
+      this.entryCache.set(key, entry$);
+    }
+    return entry$;
+  }
+
+  /** The divisibility and symbol of the rune this runestone etches, for edicts naming 0:0. */
+  get etchedPile(): { divisibility: number; symbol: string | null } | null {
+    const etching = this.runestone?.etching;
+    return etching ? { divisibility: etching.divisibility ?? 0, symbol: etching.symbol ?? null } : null;
   }
 
   get isUncommonGoods() {
     return OrdApiService.isUncommonGoods(this.runestone?.mint?.block, this.runestone?.mint?.tx);
   }
 
-  getRuneDetails(block: number | bigint, tx: number): Observable<OrdApiRune> {
-    return this.ordApiService.getRuneDetails(block, tx);
-  }
 
   // /**
   //  * Calculates the percentage of two BigInt numbers with fixed-point precision.

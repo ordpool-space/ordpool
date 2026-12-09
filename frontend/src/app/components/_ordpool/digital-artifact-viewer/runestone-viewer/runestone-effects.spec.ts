@@ -1,0 +1,127 @@
+// ordpool-sdk's barrel drags browser-only deps into jest; `/rune` is the
+// dependency-free subpath with the real formatRunePile (see rune-label.helper.spec.ts).
+jest.mock('ordpool-sdk', () => ({
+  formatRunePile: jest.requireActual('ordpool-sdk/rune').formatRunePile,
+  formatRuneAmount: jest.requireActual('ordpool-sdk/rune').formatRuneAmount,
+}));
+
+import {
+  edictDestination, etchingOutcome, isEtchedRuneRef, mintEffect, mintEnd, mintStart, runeAmountText, RuneEntryFacts, TxPosition,
+} from './runestone-effects';
+
+const NBSP = ' ';
+
+function entry(terms: Partial<NonNullable<RuneEntryFacts['terms']>> | null, mints = 0, block = 840000): RuneEntryFacts {
+  return {
+    block,
+    mints,
+    divisibility: 0,
+    symbol: 'X',
+    terms: terms === null ? null : { amount: 100, cap: 10, height: [null, null], offset: [null, null], ...terms },
+  };
+}
+
+const at = (height: number): TxPosition => ({ height, ordHeight: 979000 });
+
+describe('mint window, ord RuneEntry::start and ::end (entry.rs)', () => {
+  it('takes the later start and the earlier end of offset and height', () => {
+    const e = entry({ offset: [10, 100], height: [840005, 840050] });
+    expect(mintStart(e)).toBe(840010);
+    expect(mintEnd(e)).toBe(840050);
+  });
+
+  it('uses whichever bound exists', () => {
+    expect(mintStart(entry({ offset: [null, null], height: [844032, 848064] }))).toBe(844032);
+    expect(mintEnd(entry({ offset: [null, 4032], height: [null, null] }))).toBe(844032);
+    expect(mintStart(entry({}))).toBeNull();
+  });
+});
+
+describe('mintEffect follows ord RuneEntry::mintable at the tx height', () => {
+  it('credits a mint inside the window below the cap, with ord\'s figure for the amount', () => {
+    expect(mintEffect(entry({ amount: 210 }, 3), at(840001))).toEqual({ kind: 'credited', amountText: '210' });
+  });
+
+  it('a rune without terms is not mintable (live /rune/840000:28 has "terms": null)', () => {
+    expect(mintEffect(entry(null), at(840001))).toEqual({ kind: 'not-mintable' });
+  });
+
+  it('a missing cap is 0, so nothing can be minted', () => {
+    expect(mintEffect(entry({ cap: null }), at(840001))).toEqual({ kind: 'cap-zero' });
+  });
+
+  it('before the start height the mint has no effect', () => {
+    expect(mintEffect(entry({ height: [840010, null] }), at(840009))).toEqual({ kind: 'not-open-yet', start: 840010 });
+  });
+
+  it('the end height is exclusive: at the end the mint has no effect (UNCOMMON•GOODS closes at 1,050,000)', () => {
+    const goods = entry({ amount: 1, cap: Number.MAX_VALUE, height: [840000, 1050000] }, 0, 1);
+    expect(mintEffect(goods, { height: 1049999, ordHeight: 1050000 }).kind).toBe('credited');
+    expect(mintEffect(goods, { height: 1050000, ordHeight: 1050000 })).toEqual({ kind: 'closed', end: 1050000 });
+  });
+
+  it('a cap reached today says nothing about the tx height: unknown, never "credited"', () => {
+    expect(mintEffect(entry({ cap: 10 }, 10), at(840001))).toEqual({ kind: 'unknown', reason: 'cap-reached-since' });
+  });
+
+  it('no such rune: ord answered 404', () => {
+    expect(mintEffect(null, at(840001))).toEqual({ kind: 'no-such-rune' });
+  });
+
+  it('unknown when ord did not answer, the tx is unconfirmed, our backend did not answer, or ord is behind', () => {
+    expect(mintEffect(undefined, at(840001))).toEqual({ kind: 'unknown', reason: 'no-ord-answer' });
+    expect(mintEffect(entry({}), { height: 'unconfirmed', ordHeight: 979000 })).toEqual({ kind: 'unknown', reason: 'unconfirmed' });
+    expect(mintEffect(entry({}), { height: null, ordHeight: 979000 })).toEqual({ kind: 'unknown', reason: 'no-tx-answer' });
+    expect(mintEffect(entry({}), { height: 840001, ordHeight: null })).toEqual({ kind: 'unknown', reason: 'no-ord-answer' });
+    expect(mintEffect(entry({}), { height: 979001, ordHeight: 979000 })).toEqual({ kind: 'unknown', reason: 'not-indexed' });
+  });
+
+  it('shows no amount rather than a rounded one when ord\'s JSON number is above 2^53', () => {
+    expect(mintEffect(entry({ amount: 2 ** 60 }), at(840001))).toEqual({ kind: 'credited', amountText: null });
+  });
+});
+
+describe('etchingOutcome reads ord /tx etching', () => {
+  it('created, with the name ord assigned (live 9327998a…cf11 is COOK•THE•MEMPOOL)', () => {
+    expect(etchingOutcome('COOK•THE•MEMPOOL', at(840000))).toEqual({ kind: 'created', spacedRune: 'COOK•THE•MEMPOOL' });
+  });
+
+  it('rejected when ord indexed the block and names no rune', () => {
+    expect(etchingOutcome(null, at(840000))).toEqual({ kind: 'rejected' });
+  });
+
+  it('unknown while unconfirmed, without an ord answer, or when ord has not reached the block', () => {
+    expect(etchingOutcome(null, { height: 'unconfirmed', ordHeight: 979000 })).toEqual({ kind: 'unknown', reason: 'unconfirmed' });
+    expect(etchingOutcome(undefined, at(840000))).toEqual({ kind: 'unknown', reason: 'no-ord-answer' });
+    expect(etchingOutcome(null, { height: 979001, ordHeight: 979000 })).toEqual({ kind: 'unknown', reason: 'not-indexed' });
+  });
+});
+
+describe('edicts (rune_updater.rs)', () => {
+  it('output == number of outputs splits across every output', () => {
+    expect(edictDestination(3, 3)).toEqual({ kind: 'all-outputs' });
+    expect(edictDestination(1, 3)).toEqual({ kind: 'output', vout: 1 });
+    expect(edictDestination(1, null)).toEqual({ kind: 'unknown' });
+  });
+
+  it('id 0:0 is the rune etched in this transaction', () => {
+    expect(isEtchedRuneRef({ block: 0n, tx: 0 })).toBe(true);
+    expect(isEtchedRuneRef({ block: 0n, tx: 1 })).toBe(false);
+    expect(isEtchedRuneRef({ block: 840000n, tx: 0 })).toBe(false);
+  });
+});
+
+describe('runeAmountText renders like ord (FAMILY_UX: formatRunePile)', () => {
+  it('no grouping, trailing zeros stripped, symbol after a non-breaking space', () => {
+    expect(runeAmountText(123456789n, 2, '🧿')).toBe(`1234567.89${NBSP}🧿`);
+    expect(runeAmountText(150, 2, null)).toBe(`1.5${NBSP}¤`);
+  });
+
+  it('keeps every digit of a u128 bigint', () => {
+    expect(runeAmountText(340282366920938463463374607431768211455n, 0, 'X')).toBe(`340282366920938463463374607431768211455${NBSP}X`);
+  });
+
+  it('refuses a JSON number that JSON.parse has already rounded', () => {
+    expect(runeAmountText(2 ** 60, 0, 'X')).toBeNull();
+  });
+});

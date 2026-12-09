@@ -114,7 +114,10 @@ export class InscriptionViewerComponent {
     this.properties$ = inscription.getProperties();
     this.galleryPage = 1;
 
-    this.delegates = inscription.getDelegates();
+    // ord reads only the first delegate field; a malformed one means no
+    // delegate, and later fields are ignored (mapping FLD-08)
+    const delegate = inscription.getDelegate();
+    this.delegates = delegate ? [delegate] : [];
     if (this.delegates.length) {
 
       this.delegateInscriptions = this.delegates
