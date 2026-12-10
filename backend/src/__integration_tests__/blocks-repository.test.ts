@@ -1,12 +1,14 @@
 import BlocksRepository from '../repositories/BlocksRepository';
-import { setupTestDatabase, waitForDatabase, cleanupTestData, insertTestPool, insertTestBlock } from './test-helpers';
+// HACK -- Ordpool: the block reads select the ordpool_stats* tables, so the ordpool schema is set up too.
+import { setupOrdpoolTestDatabase, waitForDatabase, cleanupTestData, insertTestPool, insertTestBlock } from './test-helpers';
+// import { setupTestDatabase, waitForDatabase, cleanupTestData, insertTestPool, insertTestBlock } from './test-helpers';
 
 describe('BlocksRepository Integration Tests', () => {
   let defaultPoolId: number;
 
   beforeAll(async () => {
     await waitForDatabase();
-    await setupTestDatabase();
+    await setupOrdpoolTestDatabase(); // HACK -- Ordpool: was setupTestDatabase()
   }, 120000);
 
   beforeEach(async () => {

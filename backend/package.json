@@ -48,7 +48,7 @@
   "dependencies": {
     "@mempool/electrum-client": "1.1.9",
     "@types/node": "^18.15.3",
-    "axios": "1.13.5",
+    "axios": "1.21.1",
     "bitcoinjs-lib": "6.1.10",
     "crypto-js": "~4.2.0",
     "express": "~4.22.1",
@@ -59,7 +59,7 @@
     "rust-gbt": "file:./rust-gbt",
     "socks-proxy-agent": "~7.0.0",
     "typescript": "~4.9.3",
-    "ws": "~8.21.0"
+    "ws": "8.23.0"
   },
   "devDependencies": {
     "@types/compression": "^1.7.2",
