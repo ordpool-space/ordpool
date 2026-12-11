@@ -3,7 +3,7 @@ jest.mock('../../../database', () => ({ __esModule: true, default: { query: jest
 jest.mock('../../../config', () => ({ __esModule: true, default: { MEMPOOL: { NETWORK: 'mainnet' } } }));
 
 import ordpoolStatisticsApi from './ordpool-statistics.api';
-import { OrdpoolStatisticsSnapshots, SnapshotDeps } from './ordpool-statistics-snapshots';
+import { eventLoopLine, OrdpoolStatisticsSnapshots, PLAN_BATCH, SnapshotDeps } from './ordpool-statistics-snapshots';
 import { AGGREGATIONS, INTERVALS } from './ordpool-statistics-interface';
 
 const realPlan: SnapshotDeps['plan'] = (t, i, a) => ordpoolStatisticsApi.planOrdpoolStatistics(t, i, a);
@@ -18,6 +18,8 @@ function deps(over: Partial<SnapshotDeps> = {}): SnapshotDeps & { query: jest.Mo
     isReady: jest.fn(async () => true),
     query: jest.fn(async (sql: string) => [{ sql: sql.replace(/\s+/g, ' ').trim() }]),
     now: jest.fn(() => (t += 10)),
+    yieldToLoop: async () => undefined,
+    syncClock: () => 0,
     ...over,
   } as any;
 }
@@ -124,11 +126,59 @@ describe('OrdpoolStatisticsSnapshots', () => {
       isReady: async () => true,
       query: async () => [],
       now: () => clock.shift() ?? 0,
+      yieldToLoop: async () => undefined,
+      syncClock: () => 0,
     });
     await s.refresh('live');
     await s.refresh('live');
     await s.refresh('live');
-    expect(s.statsLine()).toBe('ordpool statistics snapshots: 1 charts; rollup runs=0 skipped=0 failed queries=0 median=0ms max=0ms; live runs=3 skipped=0 failed queries=0 median=100ms max=300ms');
-    expect(s.statsLine()).toBe('ordpool statistics snapshots: 1 charts; rollup runs=0 skipped=0 failed queries=0 median=0ms max=0ms; live runs=0 skipped=0 failed queries=0 median=0ms max=0ms');
+    expect(s.statsLine()).toBe('ordpool statistics snapshots: 1 charts; rollup runs=0 skipped=0 failed queries=0 median=0ms max=0ms longest sync=0ms largest body=0B; live runs=3 skipped=0 failed queries=0 median=100ms max=300ms longest sync=0ms largest body=2B');
+    expect(s.statsLine()).toBe('ordpool statistics snapshots: 1 charts; rollup runs=0 skipped=0 failed queries=0 median=0ms max=0ms longest sync=0ms largest body=0B; live runs=0 skipped=0 failed queries=0 median=0ms max=0ms longest sync=0ms largest body=0B');
+  });
+
+  describe('the event loop between charts', () => {
+    /**
+     * Counts the work of each synchronous stretch: plans and bodies between two
+     * hand-backs of the loop. Every query resolves at once, so without the
+     * hand-backs a whole run would be one stretch.
+     */
+    async function stretches(kind: 'rollup' | 'live'): Promise<Array<{ plans: number; bodies: number }>> {
+      const out = [{ plans: 0, bodies: 0 }];
+      const cur = () => out[out.length - 1];
+      const s = new OrdpoolStatisticsSnapshots(deps({
+        plan: (t, i, a) => { cur().plans++; return realPlan(t, i, a); },
+        query: jest.fn(async (sql: string) => { cur().bodies++; return [{ sql }]; }),
+        yieldToLoop: async () => { out.push({ plans: 0, bodies: 0 }); },
+      }));
+      await s.refresh(kind);
+      return out;
+    }
+
+    for (const kind of ['rollup', 'live'] as const) {
+      test(`${kind}: one body and at most ${PLAN_BATCH} plans per stretch`, async () => {
+        const all = await stretches(kind);
+        expect(all.reduce((n, x) => n + x.plans, 0)).toBe(allCombos.length);
+        expect(Math.max(...all.map((x) => x.bodies))).toBe(1);
+        expect(Math.max(...all.map((x) => x.plans))).toBeLessThanOrEqual(PLAN_BATCH);
+      });
+    }
+
+    test('the journal line names the longest synchronous stretch and the largest body', async () => {
+      let clock = 0;
+      const s = new OrdpoolStatisticsSnapshots(deps({
+        plan: (t, i, a) => (t === 'mints' && i === '1h' && a === 'block' ? { kind: 'live', sql: 'one' } : { kind: 'rollup', table: 'x', sql: 'r', liveSql: 'r' }),
+        // The body of the one live chart takes 7ms of synchronous work.
+        query: async () => { clock += 7; return [{ a: 12345 }]; },
+        syncClock: () => clock,
+      }));
+      await s.refresh('live');
+      expect(s.statsLine()).toMatch(/; live runs=1 .* longest sync=7ms largest body=13B$/);
+    });
+  });
+
+  test('the event loop line: delay in ms from ns, GC pause count, max and total', () => {
+    expect(eventLoopLine({ max: 505_400_000, p99: 12_100_000 }, [3.2, 480.6, 20.1]))
+      .toBe('ordpool event loop: delay max=505ms p99=12ms; gc pauses=3 max=481ms total=504ms');
+    expect(eventLoopLine({ max: 0, p99: 0 }, [])).toBe('ordpool event loop: delay max=0ms p99=0ms; gc pauses=0 max=0ms total=0ms');
   });
 });
