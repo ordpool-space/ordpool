@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import logger from '../../../logger';
 import generalOrdpoolRoutes from './ordpool.routes';
 import ordpoolStatisticsApi from './ordpool-statistics.api';
+import ordpoolStatisticsSnapshots from './ordpool-statistics-snapshots';
 import { CHART_METRICS, isChartType, SATELLITE_ROLLUPS } from './ordpool-stats-daily';
 
 // What a failing database might put into an error: table and column names.
@@ -33,6 +34,9 @@ jest.mock('./ordpool-statistics.api', () => ({
     isChartType: (type: string) => jest.requireActual('./ordpool-stats-daily').isChartType(type),
   },
 }));
+// The statistics route answers from precomputed charts; each test sets what
+// the store holds.
+jest.mock('./ordpool-statistics-snapshots', () => ({ __esModule: true, default: { get: jest.fn() } }));
 jest.mock('../../../config', () => ({
   __esModule: true,
   default: { MEMPOOL: { NETWORK: 'mainnet', API_URL_PREFIX: '/api/v1/' }, HIDDEN: { INSCRIPTIONS: [] } },
@@ -45,7 +49,9 @@ function makeRes() {
   res.status = jest.fn().mockImplementation(() => res);
   res.json = jest.fn().mockImplementation(() => res);
   res.send = jest.fn().mockImplementation(() => res);
-  return res as Response & { status: jest.Mock; send: jest.Mock; json: jest.Mock };
+  res.type = jest.fn().mockImplementation(() => res);
+  res.end = jest.fn().mockImplementation(() => res);
+  return res as Response & { status: jest.Mock; send: jest.Mock; json: jest.Mock; type: jest.Mock; end: jest.Mock };
 }
 
 const TXID = '6fb976ab49dcec017f1e201e84395983204ae1a7c2abf7ced0a85d692e442799';
@@ -65,7 +71,6 @@ describe('a failing handler answers 500 without the cause, which goes to the log
     ['$getOtsBlock', { height: '840000' }, {}],
     ['$getOtsTx', { txid: TXID }, {}],
     ['$getIndexerProgress', {}, {}],
-    ['$getOrdpoolStatistics', { type: 'mints', interval: '24h', aggregation: 'block' }, {}],
     ['$getAlkaneMetadata', { block: '2', tx: '0' }, {}],
   ])('%s', async (handler, params, query) => {
     const res = makeRes();
@@ -79,7 +84,10 @@ describe('a failing handler answers 500 without the cause, which goes to the log
 });
 
 describe('the statistics route and the chart type from the URL', () => {
-  beforeEach(() => (ordpoolStatisticsApi.getOrdpoolStatistics as jest.Mock).mockReset().mockResolvedValue([]));
+  beforeEach(() => {
+    (ordpoolStatisticsApi.getOrdpoolStatistics as jest.Mock).mockReset().mockResolvedValue([]);
+    (ordpoolStatisticsSnapshots.get as jest.Mock).mockReset().mockReturnValue({ body: '[]', etag: '"e"', asOf: 0 });
+  });
 
   it.each(['constructor', '__proto__', 'toString', 'hasOwnProperty', 'no-such-chart', ''])(
     'answers 400 for %j and queries nothing',
@@ -89,6 +97,7 @@ describe('the statistics route and the chart type from the URL', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.send).toHaveBeenCalledWith('Unknown chart type.');
       expect(ordpoolStatisticsApi.getOrdpoolStatistics).not.toHaveBeenCalled();
+      expect(ordpoolStatisticsSnapshots.get).not.toHaveBeenCalled();
     },
   );
 
@@ -99,13 +108,17 @@ describe('the statistics route and the chart type from the URL', () => {
       const res = makeRes();
       await routes.$getOrdpoolStatistics({ params: { type, interval: '24h', aggregation: 'block' } } as unknown as Request, res);
       expect({ type, status: res.status.mock.calls }).toEqual({ type, status: [] });
-      expect(res.json).toHaveBeenCalledWith([]);
+      expect(ordpoolStatisticsSnapshots.get).toHaveBeenLastCalledWith(type, '24h', 'block');
+      expect(res.send).toHaveBeenCalledWith('[]');
     }
   });
 });
 
 describe('the statistics route and the interval and aggregation from the URL', () => {
-  beforeEach(() => (ordpoolStatisticsApi.getOrdpoolStatistics as jest.Mock).mockReset().mockResolvedValue([]));
+  beforeEach(() => {
+    (ordpoolStatisticsApi.getOrdpoolStatistics as jest.Mock).mockReset().mockResolvedValue([]);
+    (ordpoolStatisticsSnapshots.get as jest.Mock).mockReset().mockReturnValue({ body: '[]', etag: '"e"', asOf: 0 });
+  });
 
   const get = async (interval: string, aggregation: string) => {
     const res = makeRes();
@@ -122,6 +135,7 @@ describe('the statistics route and the interval and aggregation from the URL', (
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.send).toHaveBeenCalledWith('Unknown interval.');
       expect(ordpoolStatisticsApi.getOrdpoolStatistics).not.toHaveBeenCalled();
+      expect(ordpoolStatisticsSnapshots.get).not.toHaveBeenCalled();
     },
   );
 
@@ -132,6 +146,7 @@ describe('the statistics route and the interval and aggregation from the URL', (
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.send).toHaveBeenCalledWith('Unknown aggregation.');
       expect(ordpoolStatisticsApi.getOrdpoolStatistics).not.toHaveBeenCalled();
+      expect(ordpoolStatisticsSnapshots.get).not.toHaveBeenCalled();
     },
   );
 
@@ -143,7 +158,8 @@ describe('the statistics route and the interval and aggregation from the URL', (
       for (const aggregation of ['block', 'hour', 'day']) {
         const res = await get(interval, aggregation);
         expect({ interval, aggregation, status: res.status.mock.calls }).toEqual({ interval, aggregation, status: [] });
-        expect(res.json).toHaveBeenCalledWith([]);
+        expect(ordpoolStatisticsSnapshots.get).toHaveBeenLastCalledWith('mints', interval, aggregation);
+        expect(res.send).toHaveBeenCalledWith('[]');
       }
     }
   });
@@ -161,5 +177,55 @@ describe('CHART_METRICS', () => {
     expect(Object.getPrototypeOf(CHART_METRICS)).toBeNull();
     expect(CHART_METRICS['constructor']).toBeUndefined();
     expect(isChartType('constructor')).toBe(false);
+  });
+});
+
+// The statistics route over HTTP with the cache-policy middleware in front, as
+// in index.ts: the body is the precomputed one, byte for byte.
+describe('the statistics route answers from precomputed charts', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const express = require('express');
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const request = require('supertest');
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { ordpoolCachePolicy } = require('../../../ordpool-cache-policy-middleware');
+  const app = express();
+  app.use(ordpoolCachePolicy);
+  generalOrdpoolRoutes.initRoutes(app);
+  const URL = '/api/v1/ordpool/statistics/mints/24h/hour';
+  const BODY = '[{"minHeight":1,"maxHeight":2,"minTime":10,"maxTime":20,"inscriptionMints":"3"}]';
+  const AS_OF = Date.UTC(2026, 11, 11, 12, 0, 0);
+  const CACHE = 'public, max-age=30, s-maxage=60, stale-while-revalidate=60';
+
+  beforeEach(() => (ordpoolStatisticsSnapshots.get as jest.Mock).mockReset().mockReturnValue({ body: BODY, etag: '"abc"', asOf: AS_OF }));
+
+  it('before the first precompute: 503 with Retry-After, nothing cached', async () => {
+    (ordpoolStatisticsSnapshots.get as jest.Mock).mockReturnValue(undefined);
+    const r = await request(app).get(URL);
+    expect([r.status, r.text, r.headers['retry-after'], r.headers['cache-control']]).toEqual([503, 'Statistics are being prepared.', '10', undefined]);
+  });
+
+  it('200: the precomputed body unchanged, its ETag and time, a minute at the edge', async () => {
+    const r = await request(app).get(URL);
+    expect(r.status).toBe(200);
+    expect(r.text).toBe(BODY);
+    expect(r.headers['content-type']).toMatch(/^application\/json/);
+    expect(r.headers.etag).toBe('"abc"');
+    expect(r.headers['last-modified']).toBe('Fri, 11 Dec 2026 12:00:00 GMT');
+    expect(r.headers['x-ordpool-stats-as-of']).toBe('2026-12-11T12:00:00.000Z');
+    expect(r.headers['cache-control']).toBe(CACHE);
+    expect(ordpoolStatisticsSnapshots.get).toHaveBeenCalledWith('mints', '24h', 'hour');
+  });
+
+  it('If-None-Match with the current ETag (strong or weak, in a list): 304 without a body, same Cache-Control', async () => {
+    for (const inm of ['"abc"', 'W/"abc"', '"old", "abc"']) {
+      const r = await request(app).get(URL).set('If-None-Match', inm);
+      expect([inm, r.status, r.text, r.headers['cache-control'], r.headers.etag]).toEqual([inm, 304, '', CACHE, '"abc"']);
+    }
+  });
+
+  it('If-None-Match with another ETag: 200 with the body', async () => {
+    const r = await request(app).get(URL).set('If-None-Match', '"old"');
+    expect([r.status, r.text]).toEqual([200, BODY]);
   });
 });

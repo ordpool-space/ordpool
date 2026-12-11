@@ -60,6 +60,7 @@ import ordpoolDatabaseMigration from './api/ordpool-database-migration';
 import ordpoolOtsTxidSet from './api/ordpool-ots-txid-set';
 import ordpoolOtsPoller from './api/ordpool-ots-poller';
 import ordpoolStatsDaily from './api/explorer/_ordpool/ordpool-stats-daily';
+import ordpoolStatisticsSnapshots from './api/explorer/_ordpool/ordpool-statistics-snapshots';
 import generalOrdpoolRoutes from './api/explorer/_ordpool/ordpool.routes';
 import { checkHiddenList } from './api/explorer/_ordpool/hidden-content';
 import ordpoolIndexer from './ordpool-indexer';
@@ -171,9 +172,14 @@ class Server {
         ordpoolOtsPoller.start();
         // Backfills the ordpool-stats daily rollup on first tick (if empty) and
         // keeps today's bucket current; the stats API reads it for day/week/
-        // month/year charts. Non-blocking: charts fall back to the live query
-        // until the rollup is ready.
+        // month/year charts.
         ordpoolStatsDaily.start();
+        // HACK -- Ordpool: the statistics route answers from precomputed
+        // charts (ordpool-statistics-snapshots.ts): rollup charts after each
+        // rollup refresh, live charts on each new block and every minute.
+        ordpoolStatsDaily.onRefreshed(() => { ordpoolStatisticsSnapshots.refreshLogged('rollup'); });
+        blocks.setNewBlockCallback(() => { ordpoolStatisticsSnapshots.refreshLogged('live'); });
+        ordpoolStatisticsSnapshots.start();
       } catch (e) {
         throw new Error(e instanceof Error ? e.message : 'Error');
       }

@@ -22,6 +22,7 @@ import ordpoolStampsApi from './ordpool-stamps.api';
 import { ChartType, isAggregation, isInterval } from './ordpool-statistics-interface';
 import ordpoolStatisticsApi from './ordpool-statistics.api';
 import { EsploraBusyError, esploraClientContext, esploraVisitorSlot, sendBusy } from '../../_ordpool/esplora-proxy-limits';
+import ordpoolStatisticsSnapshots from './ordpool-statistics-snapshots';
 import { getOtsCalendarHosts, getOtsCalendars } from './ots-calendars-config';
 
 /**
@@ -380,19 +381,20 @@ class GeneralOrdpoolRoutes {
       res.status(400).send('Unknown aggregation.');
       return;
     }
-    try {
-
-      const type: ChartType = req.params.type;
-
-      const statistics = await ordpoolStatisticsApi.getOrdpoolStatistics(type, interval, aggregation);
-
-      res.header('Pragma', 'public');
-      res.header('Cache-control', 'public');
-      res.setHeader('Expires', new Date(Date.now() + 1000 * 60).toUTCString());
-      res.json(statistics);
-    } catch (e) {
-      sendInternalError(res, '$getOrdpoolStatistics', e);
+    // The chart comes from memory (ordpool-statistics-snapshots.ts), never
+    // from MariaDB. Cache-Control is set by the cache-policy middleware.
+    const type: ChartType = req.params.type;
+    const snapshot = ordpoolStatisticsSnapshots.get(type, interval, aggregation);
+    if (!snapshot) {
+      res.setHeader('Retry-After', '10');
+      res.status(503).type('text/plain').send('Statistics are being prepared.');
+      return;
     }
+    res.setHeader('ETag', snapshot.etag);
+    res.setHeader('Last-Modified', new Date(snapshot.asOf).toUTCString());
+    res.setHeader('X-Ordpool-Stats-As-Of', new Date(snapshot.asOf).toISOString());
+    // Express answers a matching If-None-Match with 304 and no body (req.fresh).
+    res.type('application/json').send(snapshot.body);
   }
 
   // GET https://ordpool.space/api/v1/ordpool/alkanes/2/0  -> DIESEL

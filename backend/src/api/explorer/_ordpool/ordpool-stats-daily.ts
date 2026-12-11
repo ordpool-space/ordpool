@@ -363,7 +363,8 @@ export function buildSatelliteUpsert(cfg: SatelliteRollup, firstInscriptionHeigh
 }
 
 /** Read a satellite chart from its daily rollup (SUM the daily COUNTs), or null
- *  if `chartType` is not a satellite chart. */
+ *  if `chartType` is not a satellite chart. Rows of one period are ordered by
+ *  the discriminator, so the same data always gives the same bytes. */
 export function getSatelliteRollupRead(chartType: ChartType, interval: Interval, aggregation: string): string | null {
   const cfg = SATELLITE_ROLLUPS.find((c) => c.chartType === chartType);
   if (!cfg) {
@@ -386,7 +387,7 @@ export function getSatelliteRollupRead(chartType: ChartType, interval: Interval,
     FROM ${cfg.rollupTable} d
     WHERE ${windowCondition(interval, 'd.day', 'CURDATE()')}
     GROUP BY ${groupBy.join(', ')}
-    ORDER BY minTime DESC`;
+    ORDER BY minTime DESC${cfg.discriminator ? `, d.${cfg.discriminator.col}` : ''}`;
 }
 
 export const REFRESH_INTERVAL_MS = 3 * 60 * 1000;
@@ -406,6 +407,8 @@ export class OrdpoolStatsDaily {
   private readonly probed = new Set<string>();
   /** When this process started: the reference for a table not yet refreshed. */
   private readonly bootAt: number;
+  /** Called after every refresh of all rollups that succeeded. */
+  private readonly refreshedListeners: Array<() => void> = [];
 
   constructor(private readonly now: () => number = Date.now) {
     this.bootAt = now();
@@ -426,6 +429,11 @@ export class OrdpoolStatsDaily {
     this.running = false;
   }
 
+  /** Run `fn` after every refresh of all rollups that succeeded. */
+  onRefreshed(fn: () => void): void {
+    this.refreshedListeners.push(fn);
+  }
+
   /** One refresh of every rollup, the main table first. */
   async refreshAll(): Promise<void> {
     if (this.inFlight) return;
@@ -439,6 +447,7 @@ export class OrdpoolStatsDaily {
     } finally {
       this.inFlight = false;
     }
+    for (const fn of this.refreshedListeners) { fn(); }
   }
 
   /** Full backfill the first time a table is empty, else refresh the trailing

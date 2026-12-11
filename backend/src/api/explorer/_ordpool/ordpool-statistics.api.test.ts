@@ -231,5 +231,22 @@ describe('OrdpoolStatisticsApi', () => {
 
       expect(DB.query).toHaveBeenCalledWith(expect.stringContaining('FROM blocks b'));
     });
+
+  // Several rows per period (one per operation or message type) must come in a
+  // fixed order, or the same data gives other bytes (and another ETag) on
+  // every run. Pinned live and on the rollup.
+  describe('per-discriminator charts have a fixed row order', () => {
+    it.each([
+      ['atomical-ops', 'sat.operation', 'd.operation'],
+      ['counterparty-messages', 'sat.message_type', 'd.message_type'],
+    ] as const)('%s: newest period first, then by discriminator', (type, liveCol, rollupCol) => {
+      const live = OrdpoolStatisticsApi.planOrdpoolStatistics(type, '24h', 'hour');
+      expect(live.kind).toBe('live');
+      expect(live.sql.replace(/\s+/g, ' ')).toContain(`ORDER BY MAX(b.blockTimestamp) DESC, ${liveCol}`);
+      const rollup = OrdpoolStatisticsApi.planOrdpoolStatistics(type, '1y', 'day');
+      expect(rollup.kind).toBe('rollup');
+      expect(rollup.sql.replace(/\s+/g, ' ')).toContain(`ORDER BY minTime DESC, ${rollupCol}`);
+    });
+  });
   });
 });
