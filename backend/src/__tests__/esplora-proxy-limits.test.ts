@@ -2,7 +2,10 @@ import express from 'express';
 import * as http from 'http';
 import { AddressInfo } from 'net';
 import { createElectrsProxyMiddleware, publicQuery } from '../electrs-proxy-middleware';
-import { EsploraProxyLimiter, esploraRouteClass, ESPLORA_PROXY_CONCURRENCY } from '../api/_ordpool/esplora-proxy-limits';
+import {
+  ClassLimits, clientKey, EsploraProxyLimiter, EsploraProxyLimitsConfig, esploraProxyLimitsFromConfig, esploraRouteClass, EsploraRouteClass,
+} from '../api/_ordpool/esplora-proxy-limits';
+import logger from '../logger';
 
 jest.mock('../logger', () => ({
   __esModule: true,
@@ -12,6 +15,148 @@ jest.mock('../api/ordpool-ots-flag', () => ({ __esModule: true, attachIsOtsCommi
 
 const T = 'ab'.repeat(32);
 
+function limitsOf(over: Partial<Record<EsploraRouteClass, Partial<ClassLimits>>> = {}, rest: Partial<EsploraProxyLimitsConfig> = {}): EsploraProxyLimitsConfig {
+  const base: ClassLimits = { concurrency: 8, perClient: 8, maxWaitMs: 1000, maxQueue: 100 };
+  return {
+    classes: {
+      address: { ...base, ...over.address }, tx: { ...base, ...over.tx },
+      block: { ...base, ...over.block }, broadcast: { ...base, ...over.broadcast },
+    },
+    retryAfterS: 5, upstreamTimeoutMs: 15_000, statsIntervalMs: 0, ...rest,
+  };
+}
+
+describe('configured limits', () => {
+  test('the defaults: global counts after rbitcoin, a small share per client, waits of 5 and 10 s', () => {
+    expect(esploraProxyLimitsFromConfig()).toEqual({
+      classes: {
+        address: { concurrency: 8, perClient: 2, maxWaitMs: 10000, maxQueue: 1000 },
+        tx: { concurrency: 64, perClient: 4, maxWaitMs: 5000, maxQueue: 1000 },
+        block: { concurrency: 32, perClient: 4, maxWaitMs: 5000, maxQueue: 1000 },
+        broadcast: { concurrency: 8, perClient: 2, maxWaitMs: 10000, maxQueue: 1000 },
+      },
+      retryAfterS: 5, upstreamTimeoutMs: 15000, statsIntervalMs: 300000,
+    });
+  });
+
+  test('route classes', () => {
+    expect(esploraRouteClass('GET', '/address/a/txs')).toBe('address');
+    expect(esploraRouteClass('GET', '/address-prefix/bc1')).toBe('address');
+    expect(esploraRouteClass('GET', `/scripthash/${T}/utxo`)).toBe('address');
+    expect(esploraRouteClass('GET', `/block/${T}`)).toBe('block');
+    expect(esploraRouteClass('GET', '/block-height/1')).toBe('block');
+    expect(esploraRouteClass('GET', `/tx/${T}`)).toBe('tx');
+    expect(esploraRouteClass('GET', '/txs/outspends')).toBe('tx');
+    expect(esploraRouteClass('POST', '/tx')).toBe('broadcast');
+    expect(esploraRouteClass('POST', '/txs/package')).toBe('broadcast');
+  });
+});
+
+describe('clientKey', () => {
+  test('IPv4 as is, IPv6 by its /64 in any notation, IPv4-mapped as IPv4, socket address without the header', () => {
+    expect(clientKey('203.0.113.7', '127.0.0.1')).toBe('203.0.113.7');
+    expect(clientKey('2001:db8:1:2::5', undefined)).toBe('2001:db8:1:2::/64');
+    expect(clientKey('2001:0DB8:0001:0002:ffff:0:0:1', undefined)).toBe('2001:db8:1:2::/64');
+    expect(clientKey('2001:db8:1:3::5', undefined)).toBe('2001:db8:1:3::/64');
+    expect(clientKey('::ffff:203.0.113.7', undefined)).toBe('203.0.113.7');
+    expect(clientKey(['198.51.100.1', '198.51.100.2'], undefined)).toBe('198.51.100.1');
+    expect(clientKey(undefined, '::1')).toBe('0:0:0:0::/64');
+    expect(clientKey(undefined, '127.0.0.1')).toBe('127.0.0.1');
+    expect(clientKey(undefined, undefined)).toBe('unknown');
+  });
+});
+
+describe('EsploraProxyLimiter queue (fake clock)', () => {
+  beforeEach(() => { jest.useFakeTimers(); jest.setSystemTime(1_000_000); });
+  afterEach(() => { jest.useRealTimers(); });
+  const flush = (): Promise<void> => Promise.resolve();
+
+  test('a request beyond the class limit waits and runs when a slot frees; the wait is counted', async () => {
+    const l = new EsploraProxyLimiter(limitsOf({ tx: { concurrency: 1, maxWaitMs: 5000 } }).classes);
+    const first = await l.acquire('tx', 'a').granted;
+    let second: (() => void) | null | undefined;
+    l.acquire('tx', 'b').granted.then((r) => { second = r; });
+    await flush();
+    expect([second, l.active('tx'), l.waiting('tx')]).toEqual([undefined, 1, 1]);
+    jest.advanceTimersByTime(1200);
+    first!(); // why: the class was empty, so the first acquire was granted
+    await flush();
+    expect(typeof second).toBe('function');
+    expect([l.active('tx'), l.waiting('tx')]).toEqual([1, 0]);
+    expect(l.statsLine()).toContain('tx active=1 waiting=0 granted=2 refused=0 (queue full 0, wait 0) wait avg=600ms max=1200ms');
+  });
+
+  test('the wait runs out at maxWaitMs: refused, out of the queue, counted', async () => {
+    const l = new EsploraProxyLimiter(limitsOf({ address: { concurrency: 1, maxWaitMs: 10000 } }).classes);
+    await l.acquire('address', 'a').granted;
+    let waited: (() => void) | null | undefined;
+    l.acquire('address', 'b').granted.then((r) => { waited = r; });
+    jest.advanceTimersByTime(9999);
+    await flush();
+    expect(waited).toBeUndefined();
+    jest.advanceTimersByTime(1);
+    await flush();
+    expect(waited).toBeNull();
+    expect(l.waiting('address')).toBe(0);
+    expect(l.statsLine()).toContain('address active=1 waiting=0 granted=1 refused=1 (queue full 0, wait 1)');
+  });
+
+  test('a full queue refuses at once', async () => {
+    const l = new EsploraProxyLimiter(limitsOf({ block: { concurrency: 1, maxQueue: 2 } }).classes);
+    await l.acquire('block', 'a').granted;
+    l.acquire('block', 'b');
+    l.acquire('block', 'c');
+    expect(await l.acquire('block', 'd').granted).toBeNull();
+    expect(l.waiting('block')).toBe(2);
+    expect(l.statsLine()).toContain('block active=1 waiting=2 granted=1 refused=1 (queue full 1, wait 0)');
+  });
+
+  test('one client holds at most its share; another client runs past its waiting requests', async () => {
+    const l = new EsploraProxyLimiter(limitsOf({ address: { concurrency: 3, perClient: 2 } }).classes);
+    const a1 = await l.acquire('address', 'spammer').granted;
+    await l.acquire('address', 'spammer').granted;
+    let a3: (() => void) | null | undefined;
+    l.acquire('address', 'spammer').granted.then((r) => { a3 = r; });
+    const b1 = await l.acquire('address', 'visitor').granted;
+    await flush();
+    expect([typeof b1, a3, l.active('address'), l.waiting('address')]).toEqual(['function', undefined, 3, 1]);
+
+    let b2: (() => void) | null | undefined;
+    l.acquire('address', 'visitor').granted.then((r) => { b2 = r; });
+    b1!(); // why: granted above
+    await flush();
+    // The free slot goes to the visitor, the spammer is still at its share.
+    expect([typeof b2, a3]).toEqual(['function', undefined]);
+    a1!(); // why: granted above
+    await flush();
+    expect(typeof a3).toBe('function');
+  });
+
+  test('cancel leaves the queue, or gives back a granted slot; a release frees once', async () => {
+    const l = new EsploraProxyLimiter(limitsOf({ tx: { concurrency: 1 } }).classes);
+    const t1 = l.acquire('tx', 'a');
+    const r1 = await t1.granted;
+    const t2 = l.acquire('tx', 'b');
+    expect(l.waiting('tx')).toBe(1);
+    t2.cancel();
+    expect([await t2.granted, l.waiting('tx')]).toEqual([null, 0]);
+    r1!(); // why: granted above
+    r1!(); // why: granted above
+    expect(l.active('tx')).toBe(0);
+    const t3 = l.acquire('tx', 'c');
+    await t3.granted;
+    t3.cancel();
+    expect(l.active('tx')).toBe(0);
+  });
+
+  test('the stats line resets its period counters', async () => {
+    const l = new EsploraProxyLimiter(limitsOf().classes);
+    (await l.acquire('broadcast', 'a').granted)!(); // why: empty class, granted
+    expect(l.statsLine()).toContain('broadcast active=0 waiting=0 granted=1 refused=0');
+    expect(l.statsLine()).toContain('broadcast active=0 waiting=0 granted=0 refused=0');
+  });
+});
+
 function listen(server: http.Server): Promise<string> {
   return new Promise((r) => server.listen(0, '127.0.0.1', () => r(`http://127.0.0.1:${(server.address() as AddressInfo).port}`)));
 }
@@ -19,21 +164,26 @@ function close(server: http.Server): Promise<void> {
   server.closeAllConnections();
   return new Promise((r) => server.close(() => r()));
 }
-function get(url: string): Promise<{ status: number, body: string, headers: http.IncomingHttpHeaders }> {
+function get(url: string, headers: http.OutgoingHttpHeaders = {}): Promise<{ status: number, body: string, headers: http.IncomingHttpHeaders }> {
   return new Promise((resolve, reject) => {
-    http.get(url, (res) => {
+    http.get(url, { headers }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (c: Buffer) => chunks.push(c));
       res.on('end', () => resolve({ status: res.statusCode || 0, body: Buffer.concat(chunks).toString('utf8'), headers: res.headers }));
     }).on('error', reject);
   });
 }
-const tick = (ms = 30): Promise<void> => new Promise((r) => setTimeout(r, ms));
+const tick = (ms = 5): Promise<void> => new Promise((r) => setTimeout(r, ms));
+/** Wait until `cond` holds (state, not time); fail after 5 s. */
+async function until(cond: () => boolean, what: string): Promise<void> {
+  const end = Date.now() + 5000;
+  while (!cond()) {
+    if (Date.now() > end) { throw new Error(`not reached: ${what}`); }
+    await tick();
+  }
+}
 
-/**
- * An upstream that holds every request until `releaseAll()`, and records the
- * URL of each request and whether its connection closed before an answer.
- */
+/** An upstream that holds every request until `releaseAll()`, recording URLs and connections closed before an answer. */
 async function holdingUpstream() {
   const held: http.ServerResponse[] = [];
   const seen: string[] = [];
@@ -50,9 +200,10 @@ async function holdingUpstream() {
   };
 }
 
-async function proxyApp(upstreamUrl: string, limiter = new EsploraProxyLimiter(), timeoutMs = 15_000) {
+async function proxyApp(upstreamUrl: string, limits = limitsOf()) {
+  const limiter = new EsploraProxyLimiter(limits.classes);
   const app = express();
-  app.use('/api', createElectrsProxyMiddleware(upstreamUrl, () => undefined, null, limiter, timeoutMs));
+  app.use('/api', createElectrsProxyMiddleware(upstreamUrl, () => undefined, null, limits, limiter));
   const server = http.createServer(app);
   return { server, url: await listen(server), limiter };
 }
@@ -70,14 +221,14 @@ describe('limit is lowered to the route maximum', () => {
   });
 });
 
-describe('/txs/outspends', () => {
-  test('50 txids reach the upstream, 51 are 400 and do not', async () => {
+describe('the proxy with the limiter', () => {
+  test('/txs/outspends: 50 txids reach the upstream, 51 are 400 and do not', async () => {
     const up = await holdingUpstream();
     const proxy = await proxyApp(up.url);
     try {
       const fifty = Array.from({ length: 50 }, () => T).join(',');
       const pending = get(`${proxy.url}/api/txs/outspends?txids=${fifty}`);
-      await tick();
+      await until(() => up.seen.length === 1, 'the 50-txid request upstream');
       up.releaseAll();
       expect((await pending).status).toBe(200);
       const r = await get(`${proxy.url}/api/txs/outspends?txids=${fifty},${T}`);
@@ -85,86 +236,108 @@ describe('/txs/outspends', () => {
       expect(up.seen).toHaveLength(1);
     } finally { await close(proxy.server); await close(up.server); }
   });
-});
 
-describe('concurrency per route class', () => {
-  test('the classes and their limits', () => {
-    expect(ESPLORA_PROXY_CONCURRENCY).toEqual({ address: 8, tx: 32, block: 16, broadcast: 8 });
-    expect(esploraRouteClass('GET', '/address/a/txs')).toBe('address');
-    expect(esploraRouteClass('GET', '/address-prefix/bc1')).toBe('address');
-    expect(esploraRouteClass('GET', `/scripthash/${T}/utxo`)).toBe('address');
-    expect(esploraRouteClass('GET', `/block/${T}`)).toBe('block');
-    expect(esploraRouteClass('GET', '/block-height/1')).toBe('block');
-    expect(esploraRouteClass('GET', `/tx/${T}`)).toBe('tx');
-    expect(esploraRouteClass('GET', '/txs/outspends')).toBe('tx');
-    expect(esploraRouteClass('POST', '/tx')).toBe('broadcast');
-    expect(esploraRouteClass('POST', '/txs/package')).toBe('broadcast');
-  });
-
-  test('a full class answers 503 with Retry-After at once, other classes still pass, a finished request frees its slot', async () => {
+  test('two IPs: the one over its share waits, the other is served at once', async () => {
     const up = await holdingUpstream();
-    const limiter = new EsploraProxyLimiter({ address: 2, tx: 1, block: 1, broadcast: 1 });
-    const proxy = await proxyApp(up.url, limiter);
+    const proxy = await proxyApp(up.url, limitsOf({ address: { concurrency: 4, perClient: 2, maxWaitMs: 5000 } }));
+    const A = { 'cf-connecting-ip': '203.0.113.1' };
+    const B = { 'cf-connecting-ip': '198.51.100.9' };
     try {
-      const a1 = get(`${proxy.url}/api/address/a1`);
-      const a2 = get(`${proxy.url}/api/address/a2`);
-      await tick();
-      const refused = await get(`${proxy.url}/api/address/a3`);
-      expect([refused.status, refused.body, refused.headers['retry-after']]).toEqual([503, 'busy, retry shortly', '5']);
-      const tx = get(`${proxy.url}/api/tx/${T}`);
-      await tick();
-      expect(up.seen).toEqual(['/address/a1', '/address/a2', `/tx/${T}`]);
-
+      const a: Promise<{ status: number }>[] = [];
+      a.push(get(`${proxy.url}/api/address/a1`, A));
+      await until(() => up.seen.length === 1, 'a1 upstream');
+      a.push(get(`${proxy.url}/api/address/a2`, A));
+      await until(() => up.seen.length === 2, 'a2 upstream');
+      a.push(get(`${proxy.url}/api/address/a3`, A));
+      await until(() => proxy.limiter.waiting('address') === 1, 'a3 waiting');
+      const b = [1, 2].map((i) => get(`${proxy.url}/api/address/b${i}`, B));
+      await until(() => up.seen.length === 4, 'b1 and b2 upstream');
+      expect([...up.seen].sort()).toEqual(['/address/a1', '/address/a2', '/address/b1', '/address/b2']);
+      expect(proxy.limiter.waiting('address')).toBe(1);
       up.releaseAll();
-      expect([(await a1).status, (await a2).status, (await tx).status]).toEqual([200, 200, 200]);
-      await tick();
-      expect(limiter.count('address')).toBe(0);
-      const again = get(`${proxy.url}/api/address/a4`);
-      await tick();
+      await until(() => up.seen.includes('/address/a3'), 'a3 upstream after the release');
       up.releaseAll();
-      expect((await again).status).toBe(200);
+      expect((await Promise.all([...a, ...b])).map((r) => r.status)).toEqual([200, 200, 200, 200, 200]);
     } finally { await close(proxy.server); await close(up.server); }
   });
 
-  test('a release frees its slot once, however often it is called', () => {
-    const limiter = new EsploraProxyLimiter({ address: 1, tx: 1, block: 1, broadcast: 1 });
-    const release = limiter.acquire('tx');
-    expect(limiter.acquire('tx')).toBeNull();
-    release!(); // why: acquire on an empty class returned a release above
-    release!();
-    expect(limiter.count('tx')).toBe(0);
-    expect(limiter.acquire('tx')).not.toBeNull();
-    expect(limiter.acquire('tx')).toBeNull();
+  test('a wait that runs out is 503 with Retry-After, a full queue too, and neither reaches the upstream', async () => {
+    const up = await holdingUpstream();
+    const proxy = await proxyApp(up.url, limitsOf({ block: { concurrency: 1, maxWaitMs: 150, maxQueue: 1 } }));
+    try {
+      const held = get(`${proxy.url}/api/block-height/1`);
+      await until(() => up.seen.length === 1, 'the first request upstream');
+      const waiting = get(`${proxy.url}/api/block-height/2`);
+      await until(() => proxy.limiter.waiting('block') === 1, 'the second request waiting');
+      const full = await get(`${proxy.url}/api/block-height/3`);
+      expect([full.status, full.body, full.headers['retry-after']]).toEqual([503, 'busy, retry shortly', '5']);
+      const timedOutWait = await waiting;
+      expect([timedOutWait.status, timedOutWait.headers['retry-after']]).toEqual([503, '5']);
+      expect(up.seen).toEqual(['/block-height/1']);
+      up.releaseAll();
+      expect((await held).status).toBe(200);
+    } finally { await close(proxy.server); await close(up.server); }
   });
-});
 
-describe('deadline and client abort', () => {
+  test('a client that leaves while waiting leaves the queue and never reaches the upstream', async () => {
+    const up = await holdingUpstream();
+    const proxy = await proxyApp(up.url, limitsOf({ tx: { concurrency: 1, maxWaitMs: 5000 } }));
+    try {
+      const held = get(`${proxy.url}/api/tx/${T}`);
+      await until(() => up.seen.length === 1, 'the first request upstream');
+      const req = http.get(`${proxy.url}/api/tx/${'cd'.repeat(32)}`);
+      req.on('error', () => undefined);
+      await until(() => proxy.limiter.waiting('tx') === 1, 'the second request waiting');
+      req.destroy();
+      await until(() => proxy.limiter.waiting('tx') === 0, 'the second request out of the queue');
+      up.releaseAll();
+      expect((await held).status).toBe(200);
+      await until(() => proxy.limiter.active('tx') === 0, 'the slot free');
+      expect(up.seen).toEqual([`/tx/${T}`]);
+      expect(proxy.limiter.active('tx')).toBe(0);
+    } finally { await close(proxy.server); await close(up.server); }
+  });
+
   test('an upstream past the deadline gives 504, its connection is closed and the slot freed', async () => {
     const up = await holdingUpstream();
-    const proxy = await proxyApp(up.url, new EsploraProxyLimiter(), 100);
+    const proxy = await proxyApp(up.url, limitsOf({}, { upstreamTimeoutMs: 100 }));
     try {
       const started = Date.now();
       const r = await get(`${proxy.url}/api/block-height/1`);
       expect([r.status, r.body]).toEqual([504, 'upstream timeout']);
       expect(Date.now() - started).toBeLessThan(2000);
-      await tick();
+      await until(() => up.closedEarly.length === 1 && proxy.limiter.active('block') === 0, 'upstream closed, slot free');
       expect(up.closedEarly).toEqual(['/block-height/1']);
-      expect(proxy.limiter.count('block')).toBe(0);
+      expect(proxy.limiter.active('block')).toBe(0);
     } finally { await close(proxy.server); await close(up.server); }
   });
 
-  test('a client that goes away ends the upstream request and frees the slot', async () => {
+  test('a client that goes away during the upstream request ends it and frees the slot', async () => {
     const up = await holdingUpstream();
     const proxy = await proxyApp(up.url);
     try {
       const req = http.get(`${proxy.url}/api/address/gone`);
       req.on('error', () => undefined);
-      await tick();
-      expect(proxy.limiter.count('address')).toBe(1);
+      await until(() => up.seen.length === 1, 'the request upstream');
+      expect(proxy.limiter.active('address')).toBe(1);
       req.destroy();
-      await tick(100);
+      await until(() => up.closedEarly.length === 1 && proxy.limiter.active('address') === 0, 'upstream closed, slot free');
       expect(up.closedEarly).toEqual(['/address/gone']);
-      expect(proxy.limiter.count('address')).toBe(0);
+      expect(proxy.limiter.active('address')).toBe(0);
     } finally { await close(proxy.server); await close(up.server); }
+  });
+
+  test('the stats line goes to the journal on its interval, not per request', async () => {
+    jest.useFakeTimers();
+    try {
+      (logger.info as jest.Mock).mockClear();
+      const limiter = new EsploraProxyLimiter(limitsOf().classes);
+      createElectrsProxyMiddleware('http://127.0.0.1:9', () => undefined, null, limitsOf({}, { statsIntervalMs: 300000 }), limiter);
+      jest.advanceTimersByTime(299999);
+      expect(logger.info).not.toHaveBeenCalled();
+      jest.advanceTimersByTime(1);
+      expect((logger.info as jest.Mock).mock.calls.map((c) => c[0])).toEqual([expect.stringMatching(/^Esplora proxy: address active=0 waiting=0 granted=0 refused=0/)]);
+      jest.clearAllTimers();
+    } finally { jest.useRealTimers(); }
   });
 });

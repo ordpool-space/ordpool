@@ -7,8 +7,8 @@ import config from './config';
 import { acceptedTxids, BroadcastEndpoint, broadcastLogDeps, recordBroadcast } from './api/_ordpool/ordpool-broadcast-log';
 import { esploraTarget } from './api/_ordpool/esplora-fetch';
 import {
-  ESPLORA_PROXY_RETRY_AFTER_S, ESPLORA_UPSTREAM_TIMEOUT_MS, EsploraProxyLimiter, esploraRouteClass,
-  MAX_HISTORY_LIMIT, MAX_OUTSPENDS_TXIDS, MAX_SUMMARY_LIMIT,
+  clientKey, EsploraProxyLimiter, EsploraProxyLimitsConfig, esploraProxyLimitsFromConfig, esploraRouteClass,
+  MAX_HISTORY_LIMIT, MAX_OUTSPENDS_TXIDS, MAX_SUMMARY_LIMIT, startLimiterStatsLog,
 } from './api/_ordpool/esplora-proxy-limits';
 
 // HACK --- Ordpool: cheap nginx replacement.
@@ -221,9 +221,11 @@ export function createElectrsProxyMiddleware(
   electrsBaseUrl: string | undefined,
   onBroadcast: BroadcastObserver = broadcastLogObserver(electrsBaseUrl || 'http://127.0.0.1:3000'),
   socketPath: string | null = esploraTarget().socketPath,
-  limiter: EsploraProxyLimiter = new EsploraProxyLimiter(),
-  upstreamTimeoutMs: number = ESPLORA_UPSTREAM_TIMEOUT_MS,
+  limits: EsploraProxyLimitsConfig = esploraProxyLimitsFromConfig(),
+  limiter: EsploraProxyLimiter = new EsploraProxyLimiter(limits.classes),
 ): RequestHandler {
+  const upstreamTimeoutMs = limits.upstreamTimeoutMs;
+  startLimiterStatsLog(limiter, limits.statsIntervalMs);
   const electrsHost = new URL(electrsBaseUrl || 'http://127.0.0.1:3000');
   const port = electrsHost.port || '80';
   const hostHeader = socketPath ? 'localhost' : `${electrsHost.hostname}:${port}`;
@@ -278,18 +280,16 @@ export function createElectrsProxyMiddleware(
         return;
       }
     }
-    const release = limiter.acquire(esploraRouteClass(req.method, req.path));
-    if (!release) {
-      res.setHeader('Retry-After', String(ESPLORA_PROXY_RETRY_AFTER_S));
-      res.status(503).type('text/plain').send('busy, retry shortly');
-      return;
-    }
+    // A slot for the request's class, waited for if the class or this
+    // client's share of it is full; 503 when the wait runs out.
+    const ticket = limiter.acquire(esploraRouteClass(req.method, req.path), clientKey(req.headers['cf-connecting-ip'], req.socket.remoteAddress));
+    let release: (() => void) | null = null;
     // Upstream requests of this client request: aborted when the client goes
     // away or the deadline passes; the slot is freed when the response closes.
     const upstreamReqs: http.ClientRequest[] = [];
     let timedOut = false;
     res.on('close', () => {
-      release();
+      if (release) { release(); } else { ticket.cancel(); }
       if (!res.writableFinished) {
         for (const r of upstreamReqs) { r.destroy(); }
       }
@@ -307,150 +307,165 @@ export function createElectrsProxyMiddleware(
       });
       return r;
     };
-    const injectOtsCommit = req.method === 'GET' && TX_DETAIL_PATH.test(req.path);
-    const broadcastEndpoint = broadcastEndpointOf(req.method, req.path);
-    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
-    // HACK -- Ordpool: an address query that the socket server refuses with
-    // rbitcoin's `--max-sh-creates` 503 is answered by electrs over TCP
-    // (`electrsBaseUrl`), see `sh-creates-fallback.ts`. Only with a socket
-    // configured; electrs on TCP alone has no such refusal. A request with
-    // `limit` or `order` is not sent there: electrs ignores both and would
-    // answer a different page in a different order with 200, so the refusal
-    // reaches the client instead.
-    const shFallback = socketPath !== null && req.method === 'GET' && isAddressRoute(req.path) && !hasRbitcoinOnlyQuery(req.url);
-    const proxyReq = watch(http.request({
-      ...upstream,
-      path: publicQuery(req.url),
-      method: req.method,
-      // A broadcast answer is read by the broadcast log, and a refusal is
-      // read for its reason, so both are asked for uncompressed.
-      headers: upstreamHeaders(req.headers, hostHeader, broadcastEndpoint !== null || shFallback),
-    }, (electrsRes) => {
-      applyImmutableBlockCacheHeader(req.path, electrsRes);
-      if (shFallback && electrsRes.statusCode === 503) {
+    ticket.granted.then((granted) => {
+      if (!granted) {
+        if (!res.headersSent && !res.destroyed) {
+          res.setHeader('Retry-After', String(limits.retryAfterS));
+          res.status(503).type('text/plain').send('busy, retry shortly');
+        }
+        return;
+      }
+      if (res.destroyed || res.writableEnded) { granted(); return; }
+      release = granted;
+      forward();
+    });
+
+    const forward = (): void => {
+      const injectOtsCommit = req.method === 'GET' && TX_DETAIL_PATH.test(req.path);
+      const broadcastEndpoint = broadcastEndpointOf(req.method, req.path);
+      const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+      // HACK -- Ordpool: an address query that the socket server refuses with
+      // rbitcoin's `--max-sh-creates` 503 is answered by electrs over TCP
+      // (`electrsBaseUrl`), see `sh-creates-fallback.ts`. Only with a socket
+      // configured; electrs on TCP alone has no such refusal. A request with
+      // `limit` or `order` is not sent there: electrs ignores both and would
+      // answer a different page in a different order with 200, so the refusal
+      // reaches the client instead.
+      const shFallback = socketPath !== null && req.method === 'GET' && isAddressRoute(req.path) && !hasRbitcoinOnlyQuery(req.url);
+      const proxyReq = watch(http.request({
+        ...upstream,
+        path: publicQuery(req.url),
+        method: req.method,
+        // A broadcast answer is read by the broadcast log, and a refusal is
+        // read for its reason, so both are asked for uncompressed.
+        headers: upstreamHeaders(req.headers, hostHeader, broadcastEndpoint !== null || shFallback),
+      }, (electrsRes) => {
+        applyImmutableBlockCacheHeader(req.path, electrsRes);
+        if (shFallback && electrsRes.statusCode === 503) {
+          const chunks: Buffer[] = [];
+          electrsRes.on('data', (c: Buffer) => chunks.push(c));
+          electrsRes.on('end', () => {
+            const body = Buffer.concat(chunks);
+            if (!isShCreatesCapRefusal(503, body.toString('utf8'))) {
+              res.writeHead(503, electrsRes.headers);
+              res.end(body);
+              return;
+            }
+            logShCreatesFallback('proxy', req.url);
+            if (res.writableEnded || res.destroyed) { return; }
+            watch(http.request({
+              ...tcpUpstream,
+              path: publicQuery(req.url),
+              method: 'GET',
+              headers: upstreamHeaders(req.headers, `${electrsHost.hostname}:${port}`, false),
+            }, (fallbackRes) => {
+              res.writeHead(fallbackRes.statusCode || 502, fallbackRes.headers);
+              fallbackRes.pipe(res);
+            })).on('error', (err) => {
+              if (timedOut || res.destroyed) { return; }
+              logger.warn(`electrs fallback error for ${req.method} ${req.url}: ${err.message}`);
+              if (!res.headersSent) {
+                res.status(502).send('electrs proxy error');
+              }
+            }).end();
+          });
+          return;
+        }
+        if (!injectOtsCommit) {
+          res.writeHead(electrsRes.statusCode || 502, electrsRes.headers);
+          if (broadcastEndpoint) {
+            // Read the answer alongside the pipe, and hand it over only once
+            // the client has it all.
+            const status = electrsRes.statusCode || 502;
+            const chunks: Buffer[] = [];
+            let size = 0;
+            electrsRes.on('data', (c: Buffer) => {
+              size += c.length;
+              if (size <= MAX_BROADCAST_ANSWER_BYTES) { chunks.push(c); }
+            });
+            res.on('finish', () => {
+              if (size > MAX_BROADCAST_ANSWER_BYTES) { return; }
+              try {
+                onBroadcast(broadcastEndpoint, origin, status, Buffer.concat(chunks).toString('utf8'));
+              } catch (e) {
+                logger.err(`broadcast log observer failed for ${req.method} ${req.path}: ${e instanceof Error ? e.message : e}`);
+              }
+            });
+          }
+          electrsRes.pipe(res);
+          return;
+        }
+        // Buffer the small (~1-3 KB) tx-detail JSON so we can inject
+        // `isOtsCommit`. If anything looks off (non-200, content-encoding,
+        // unparseable body, missing txid), fall back to a clean passthrough
+        // so we never corrupt a response we don't understand.
+        const status = electrsRes.statusCode || 502;
+        const encoding = electrsRes.headers['content-encoding'];
+        if (status !== 200 || encoding) {
+          res.writeHead(status, electrsRes.headers);
+          electrsRes.pipe(res);
+          return;
+        }
         const chunks: Buffer[] = [];
         electrsRes.on('data', (c: Buffer) => chunks.push(c));
         electrsRes.on('end', () => {
           const body = Buffer.concat(chunks);
-          if (!isShCreatesCapRefusal(503, body.toString('utf8'))) {
-            res.writeHead(503, electrsRes.headers);
-            res.end(body);
-            return;
-          }
-          logShCreatesFallback('proxy', req.url);
-          if (res.writableEnded || res.destroyed) { return; }
-          watch(http.request({
-            ...tcpUpstream,
-            path: publicQuery(req.url),
-            method: 'GET',
-            headers: upstreamHeaders(req.headers, `${electrsHost.hostname}:${port}`, false),
-          }, (fallbackRes) => {
-            res.writeHead(fallbackRes.statusCode || 502, fallbackRes.headers);
-            fallbackRes.pipe(res);
-          })).on('error', (err) => {
-            if (timedOut || res.destroyed) { return; }
-            logger.warn(`electrs fallback error for ${req.method} ${req.url}: ${err.message}`);
-            if (!res.headersSent) {
-              res.status(502).send('electrs proxy error');
+          try {
+            const tx = JSON.parse(body.toString('utf8'));
+            if (!tx || typeof tx.txid !== 'string') {
+              res.writeHead(status, electrsRes.headers);
+              res.end(body);
+              return;
             }
-          }).end();
-        });
-        return;
-      }
-      if (!injectOtsCommit) {
-        res.writeHead(electrsRes.statusCode || 502, electrsRes.headers);
-        if (broadcastEndpoint) {
-          // Read the answer alongside the pipe, and hand it over only once
-          // the client has it all.
-          const status = electrsRes.statusCode || 502;
-          const chunks: Buffer[] = [];
-          let size = 0;
-          electrsRes.on('data', (c: Buffer) => {
-            size += c.length;
-            if (size <= MAX_BROADCAST_ANSWER_BYTES) { chunks.push(c); }
-          });
-          res.on('finish', () => {
-            if (size > MAX_BROADCAST_ANSWER_BYTES) { return; }
-            try {
-              onBroadcast(broadcastEndpoint, origin, status, Buffer.concat(chunks).toString('utf8'));
-            } catch (e) {
-              logger.err(`broadcast log observer failed for ${req.method} ${req.path}: ${e instanceof Error ? e.message : e}`);
-            }
-          });
-        }
-        electrsRes.pipe(res);
-        return;
-      }
-      // Buffer the small (~1-3 KB) tx-detail JSON so we can inject
-      // `isOtsCommit`. If anything looks off (non-200, content-encoding,
-      // unparseable body, missing txid), fall back to a clean passthrough
-      // so we never corrupt a response we don't understand.
-      const status = electrsRes.statusCode || 502;
-      const encoding = electrsRes.headers['content-encoding'];
-      if (status !== 200 || encoding) {
-        res.writeHead(status, electrsRes.headers);
-        electrsRes.pipe(res);
-        return;
-      }
-      const chunks: Buffer[] = [];
-      electrsRes.on('data', (c: Buffer) => chunks.push(c));
-      electrsRes.on('end', () => {
-        const body = Buffer.concat(chunks);
-        try {
-          const tx = JSON.parse(body.toString('utf8'));
-          if (!tx || typeof tx.txid !== 'string') {
+            attachIsOtsCommit(tx);
+            const out = Buffer.from(JSON.stringify(tx));
+            const headers: http.OutgoingHttpHeaders = { ...electrsRes.headers };
+            headers['content-length'] = String(out.length);
+            delete headers['transfer-encoding'];
+            res.writeHead(status, headers);
+            res.end(out);
+          } catch {
             res.writeHead(status, electrsRes.headers);
             res.end(body);
-            return;
           }
-          attachIsOtsCommit(tx);
-          const out = Buffer.from(JSON.stringify(tx));
-          const headers: http.OutgoingHttpHeaders = { ...electrsRes.headers };
-          headers['content-length'] = String(out.length);
-          delete headers['transfer-encoding'];
-          res.writeHead(status, headers);
-          res.end(out);
-        } catch {
-          res.writeHead(status, electrsRes.headers);
-          res.end(body);
+        });
+        electrsRes.on('error', () => {
+          if (!res.headersSent) {
+            res.status(502).send('electrs proxy stream error');
+          }
+        });
+      }));
+      let bodyTooLarge = false;
+      proxyReq.on('error', (err) => {
+        // A timeout has answered 504 already; a client that went away gets nothing.
+        if (bodyTooLarge || timedOut || res.destroyed) { return; }
+        logger.warn(`electrs proxy error for ${req.method} ${req.url}: ${err.message}`);
+        if (!res.headersSent) {
+          res.status(502).send('electrs proxy error');
         }
       });
-      electrsRes.on('error', () => {
-        if (!res.headersSent) {
-          res.status(502).send('electrs proxy stream error');
+      // Counted while streaming, because a chunked body declares no length.
+      let received = 0;
+      req.on('data', (chunk: Buffer) => {
+        if (bodyTooLarge) { return; }
+        received += chunk.length;
+        if (received > MAX_PROXIED_BODY_BYTES) {
+          bodyTooLarge = true;
+          proxyReq.destroy();
+          if (!res.headersSent) {
+            res.status(413).end();
+          }
+          req.resume();
+          return;
+        }
+        if (!proxyReq.write(chunk)) {
+          req.pause();
+          proxyReq.once('drain', () => req.resume());
         }
       });
-    }));
-    let bodyTooLarge = false;
-    proxyReq.on('error', (err) => {
-      // A timeout has answered 504 already; a client that went away gets nothing.
-      if (bodyTooLarge || timedOut || res.destroyed) { return; }
-      logger.warn(`electrs proxy error for ${req.method} ${req.url}: ${err.message}`);
-      if (!res.headersSent) {
-        res.status(502).send('electrs proxy error');
-      }
-    });
-    // Counted while streaming, because a chunked body declares no length.
-    let received = 0;
-    req.on('data', (chunk: Buffer) => {
-      if (bodyTooLarge) { return; }
-      received += chunk.length;
-      if (received > MAX_PROXIED_BODY_BYTES) {
-        bodyTooLarge = true;
-        proxyReq.destroy();
-        if (!res.headersSent) {
-          res.status(413).end();
-        }
-        req.resume();
-        return;
-      }
-      if (!proxyReq.write(chunk)) {
-        req.pause();
-        proxyReq.once('drain', () => req.resume());
-      }
-    });
-    req.on('end', () => {
-      if (!bodyTooLarge) { proxyReq.end(); }
-    });
+      req.on('end', () => {
+        if (!bodyTooLarge) { proxyReq.end(); }
+      });
+    };
   };
 }

@@ -1,33 +1,57 @@
+import { isIPv6 } from 'net';
+import config from '../../config';
+import logger from '../../logger';
+
 // HACK -- Ordpool: backpressure for the public Esplora proxy
-// (`electrs-proxy-middleware.ts`). Without it every visitor request became one
-// upstream request, with no ceiling and no deadline, and the upstream (electrs,
-// later rbitcoin) waited as long as it took. Each route class gets its own
-// number of concurrent upstream requests; a request beyond that is answered
-// 503 with Retry-After at once instead of queueing. The backend's own Esplora
+// (`electrs-proxy-middleware.ts`). The limits bound the uncached work in
+// flight at the Esplora server (rbitcoin: 15 store-read permits and one heavy
+// lane), not the number of visitors: a request beyond its class limit waits
+// in a queue for a slot and is refused (503 with Retry-After) only when its
+// wait runs out or the queue is full. One client (IP, IPv6 per /64) holds at
+// most a small share of a class at a time, so a single spammer waits behind
+// its own requests while everyone else is served. The backend's own Esplora
 // calls (`esplora-api.ts`, the OTS poller) do not pass the proxy and are not
-// counted here, so visitor traffic can never take their share: the upstream's
-// own concurrency limit has to sit above the sum below plus what the backend
-// itself needs.
+// counted here; the Esplora server's own limit has to sit above the global
+// limits plus what the backend itself needs.
+//
+// Every value comes from config `ESPLORA_PROXY` (defaults in config.ts).
 
 export type EsploraRouteClass = 'address' | 'tx' | 'block' | 'broadcast';
+export const ESPLORA_ROUTE_CLASSES: readonly EsploraRouteClass[] = ['address', 'tx', 'block', 'broadcast'];
 
-/**
- * Concurrent upstream requests per route class. Addresses are the expensive
- * class (a scripthash join each), transactions and blocks are point reads,
- * broadcasts are rare and must not be crowded out by reads.
- */
-export const ESPLORA_PROXY_CONCURRENCY: Readonly<Record<EsploraRouteClass, number>> = {
-  address: 8,
-  tx: 32,
-  block: 16,
-  broadcast: 8,
-};
+export interface ClassLimits {
+  /** Requests of the class in flight at the Esplora server at once. */
+  concurrency: number;
+  /** Of those, at most this many from one client. */
+  perClient: number;
+  /** Longest wait for a slot before 503. */
+  maxWaitMs: number;
+  /** Waiting requests beyond this are refused at once (memory guard). */
+  maxQueue: number;
+}
 
-/** Seconds a refused client is asked to wait (`Retry-After`). */
-export const ESPLORA_PROXY_RETRY_AFTER_S = 5;
+export interface EsploraProxyLimitsConfig {
+  classes: Readonly<Record<EsploraRouteClass, ClassLimits>>;
+  retryAfterS: number;
+  upstreamTimeoutMs: number;
+  statsIntervalMs: number;
+}
 
-/** Deadline for one upstream request; past it the client gets 504 (or a cut stream). */
-export const ESPLORA_UPSTREAM_TIMEOUT_MS = 15_000;
+/** The limits from config `ESPLORA_PROXY`. */
+export function esploraProxyLimitsFromConfig(): EsploraProxyLimitsConfig {
+  const c = config.ESPLORA_PROXY;
+  return {
+    classes: {
+      address: { concurrency: c.ADDRESS_CONCURRENCY, perClient: c.ADDRESS_PER_CLIENT, maxWaitMs: c.ADDRESS_MAX_WAIT_MS, maxQueue: c.MAX_QUEUE },
+      tx: { concurrency: c.TX_CONCURRENCY, perClient: c.TX_PER_CLIENT, maxWaitMs: c.TX_MAX_WAIT_MS, maxQueue: c.MAX_QUEUE },
+      block: { concurrency: c.BLOCK_CONCURRENCY, perClient: c.BLOCK_PER_CLIENT, maxWaitMs: c.BLOCK_MAX_WAIT_MS, maxQueue: c.MAX_QUEUE },
+      broadcast: { concurrency: c.BROADCAST_CONCURRENCY, perClient: c.BROADCAST_PER_CLIENT, maxWaitMs: c.BROADCAST_MAX_WAIT_MS, maxQueue: c.MAX_QUEUE },
+    },
+    retryAfterS: c.RETRY_AFTER_S,
+    upstreamTimeoutMs: c.UPSTREAM_TIMEOUT_MS,
+    statsIntervalMs: c.STATS_LOG_INTERVAL_MS,
+  };
+}
 
 /** Largest `limit` the proxy passes on: 100 on /txs and /txs/chain (the paging UI's largest page), 1000 on /txs/summary. */
 export const MAX_HISTORY_LIMIT = 100;
@@ -44,26 +68,194 @@ export function esploraRouteClass(method: string, reqPath: string): EsploraRoute
   return 'tx';
 }
 
-/** Counts in-flight upstream requests per class against ESPLORA_PROXY_CONCURRENCY. */
+/** The eight 16-bit groups of an IPv6 address, or null. */
+function ipv6Groups(ip: string): string[] | null {
+  if (!isIPv6(ip)) { return null; }
+  let addr = ip.toLowerCase().split('%')[0];
+  // An embedded IPv4 tail (::ffff:1.2.3.4) becomes two groups.
+  const v4 = addr.match(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (v4) {
+    const [a, b, c, d] = v4.slice(1).map(Number);
+    addr = addr.slice(0, -v4[0].length) + ((a << 8) | b).toString(16) + ':' + ((c << 8) | d).toString(16);
+  }
+  const [head, tail] = addr.includes('::') ? addr.split('::') : [addr, null];
+  const h = head ? head.split(':') : [];
+  const t = tail ? tail.split(':') : [];
+  const groups = tail === null ? h : [...h, ...Array(8 - h.length - t.length).fill('0'), ...t];
+  return groups.length === 8 ? groups.map((g) => parseInt(g, 16).toString(16)) : null;
+}
+
+/**
+ * The client a request is counted for: Cloudflare's `CF-Connecting-IP`
+ * (Cloudflare sets it on every request through the tunnel and overwrites a
+ * client's own), an IPv6 address by its /64, since one host holds a whole
+ * /64. Without the header (a direct local request) the socket address.
+ */
+export function clientKey(cfConnectingIp: string | string[] | undefined, socketAddress: string | undefined): string {
+  const raw = (Array.isArray(cfConnectingIp) ? cfConnectingIp[0] : cfConnectingIp)?.trim() || socketAddress || 'unknown';
+  const groups = ipv6Groups(raw);
+  if (groups && !(groups.slice(0, 6).join(':') === '0:0:0:0:0:ffff')) {
+    return groups.slice(0, 4).join(':') + '::/64';
+  }
+  if (groups) {
+    // IPv4-mapped: count the IPv4 address itself.
+    const n = (parseInt(groups[6], 16) << 16) | parseInt(groups[7], 16);
+    return [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');
+  }
+  return raw;
+}
+
+/** A request's place in the limiter: `granted` resolves to a release, or to null when refused or cancelled. */
+export interface LimiterTicket {
+  granted: Promise<(() => void) | null>;
+  /** The client went away: leave the queue, or give back a slot already granted. */
+  cancel(): void;
+}
+
+interface Waiter {
+  client: string;
+  since: number;
+  grant: (release: (() => void) | null) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+interface ClassStats {
+  granted: number;
+  rejectedQueueFull: number;
+  rejectedWait: number;
+  waitSumMs: number;
+  waitMaxMs: number;
+}
+
+class ClassState {
+  active = 0;
+  byClient = new Map<string, number>();
+  queue: Waiter[] = [];
+  stats: ClassStats = ClassState.emptyStats();
+
+  constructor(readonly limits: ClassLimits) {}
+
+  static emptyStats(): ClassStats {
+    return { granted: 0, rejectedQueueFull: 0, rejectedWait: 0, waitSumMs: 0, waitMaxMs: 0 };
+  }
+
+  canRun(client: string): boolean {
+    return this.active < this.limits.concurrency && (this.byClient.get(client) ?? 0) < this.limits.perClient;
+  }
+}
+
+/** Counts in-flight upstream requests per class and client, and queues the rest. */
 export class EsploraProxyLimiter {
-  private readonly inflight: Record<EsploraRouteClass, number> = { address: 0, tx: 0, block: 0, broadcast: 0 };
+  private readonly state: Record<EsploraRouteClass, ClassState>;
 
-  constructor(private readonly limits: Readonly<Record<EsploraRouteClass, number>> = ESPLORA_PROXY_CONCURRENCY) {}
-
-  /** Take a slot for `cls`, or return null when the class is full. The returned release frees it once, however often it is called. */
-  acquire(cls: EsploraRouteClass): (() => void) | null {
-    if (this.inflight[cls] >= this.limits[cls]) { return null; }
-    this.inflight[cls]++;
-    let released = false;
-    return () => {
-      if (released) { return; }
-      released = true;
-      this.inflight[cls]--;
+  constructor(limits: Readonly<Record<EsploraRouteClass, ClassLimits>>) {
+    this.state = {
+      address: new ClassState(limits.address),
+      tx: new ClassState(limits.tx),
+      block: new ClassState(limits.block),
+      broadcast: new ClassState(limits.broadcast),
     };
   }
 
-  /** In-flight count for `cls` (tests, diagnostics). */
-  count(cls: EsploraRouteClass): number {
-    return this.inflight[cls];
+  acquire(cls: EsploraRouteClass, client: string): LimiterTicket {
+    const s = this.state[cls];
+    let release: (() => void) | null = null;
+    let waiter: Waiter | null = null;
+    const granted = new Promise<(() => void) | null>((resolve) => {
+      // Run at once when there is room. Every waiter that could run gets a
+      // slot the moment one frees (dispatch), so the queue only holds requests
+      // of a full class or of a client at its share; none of them is passed.
+      if (s.canRun(client)) {
+        release = this.takeFor(s, client, Date.now());
+        resolve(release);
+        return;
+      }
+      if (s.queue.length >= s.limits.maxQueue) {
+        s.stats.rejectedQueueFull++;
+        resolve(null);
+        return;
+      }
+      const w: Waiter = {
+        client,
+        since: Date.now(),
+        grant: (r) => { waiter = null; release = r; resolve(r); },
+        timer: setTimeout(() => {
+          s.queue = s.queue.filter((q) => q !== w);
+          s.stats.rejectedWait++;
+          waiter = null;
+          resolve(null);
+        }, s.limits.maxWaitMs),
+      };
+      waiter = w;
+      s.queue.push(w);
+    });
+    return {
+      granted,
+      cancel: () => {
+        if (release) { release(); return; }
+        const w = waiter;
+        if (w) {
+          clearTimeout(w.timer);
+          s.queue = s.queue.filter((q) => q !== w);
+          w.grant(null);
+        }
+      },
+    };
   }
+
+  /** Hand free slots to waiting requests, oldest first, skipping clients at their share. */
+  private dispatch(s: ClassState): void {
+    for (let i = 0; i < s.queue.length && s.active < s.limits.concurrency;) {
+      const w = s.queue[i];
+      if (!s.canRun(w.client)) { i++; continue; }
+      s.queue.splice(i, 1);
+      clearTimeout(w.timer);
+      w.grant(this.takeFor(s, w.client, w.since));
+    }
+  }
+
+  private takeFor(s: ClassState, client: string, since: number): () => void {
+    s.active++;
+    s.byClient.set(client, (s.byClient.get(client) ?? 0) + 1);
+    const waited = Date.now() - since;
+    s.stats.granted++;
+    s.stats.waitSumMs += waited;
+    s.stats.waitMaxMs = Math.max(s.stats.waitMaxMs, waited);
+    let done = false;
+    return () => {
+      if (done) { return; }
+      done = true;
+      s.active--;
+      const left = (s.byClient.get(client) ?? 1) - 1;
+      if (left > 0) { s.byClient.set(client, left); } else { s.byClient.delete(client); }
+      this.dispatch(s);
+    };
+  }
+
+  /** Requests of `cls` in flight now. */
+  active(cls: EsploraRouteClass): number { return this.state[cls].active; }
+
+  /** Requests of `cls` waiting now. */
+  waiting(cls: EsploraRouteClass): number { return this.state[cls].queue.length; }
+
+  /** One line per period: per class in flight, waiting, granted, refused and wait times since the last line. Resets the period counters. */
+  statsLine(): string {
+    const parts = ESPLORA_ROUTE_CLASSES.map((cls) => {
+      const s = this.state[cls];
+      const st = s.stats;
+      const avg = st.granted ? Math.round(st.waitSumMs / st.granted) : 0;
+      s.stats = ClassState.emptyStats();
+      return `${cls} active=${s.active} waiting=${s.queue.length} granted=${st.granted} refused=${st.rejectedQueueFull + st.rejectedWait}`
+        + ` (queue full ${st.rejectedQueueFull}, wait ${st.rejectedWait}) wait avg=${avg}ms max=${st.waitMaxMs}ms`;
+    });
+    return `Esplora proxy: ${parts.join('; ')}`;
+  }
+}
+
+/** Log `limiter.statsLine()` every `intervalMs` (not at all for 0). The timer does not keep the process alive. */
+export function startLimiterStatsLog(limiter: EsploraProxyLimiter, intervalMs: number): ReturnType<typeof setInterval> | null {
+  if (!intervalMs) { return null; }
+  const t = setInterval(() => logger.info(limiter.statsLine()), intervalMs);
+  t.unref?.();
+  return t;
 }

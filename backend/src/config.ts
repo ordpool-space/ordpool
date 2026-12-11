@@ -181,6 +181,25 @@ interface IConfig {
   HIDDEN: {
     INSCRIPTIONS: string[];
   }
+  // HACK -- Ordpool: limits of the public Esplora proxy (api/_ordpool/esplora-proxy-limits.ts).
+  ESPLORA_PROXY: {
+    ADDRESS_CONCURRENCY: number;
+    ADDRESS_PER_CLIENT: number;
+    ADDRESS_MAX_WAIT_MS: number;
+    TX_CONCURRENCY: number;
+    TX_PER_CLIENT: number;
+    TX_MAX_WAIT_MS: number;
+    BLOCK_CONCURRENCY: number;
+    BLOCK_PER_CLIENT: number;
+    BLOCK_MAX_WAIT_MS: number;
+    BROADCAST_CONCURRENCY: number;
+    BROADCAST_PER_CLIENT: number;
+    BROADCAST_MAX_WAIT_MS: number;
+    MAX_QUEUE: number;
+    RETRY_AFTER_S: number;
+    UPSTREAM_TIMEOUT_MS: number;
+    STATS_LOG_INTERVAL_MS: number;
+  }
 }
 
 const defaults: IConfig = {
@@ -360,7 +379,27 @@ const defaults: IConfig = {
   // HACK -- Ordpool: hidden inscriptions (empty default; real list is server-only)
   'HIDDEN': {
     'INSCRIPTIONS': [],
-  }
+  },
+  // HACK -- Ordpool: Esplora proxy limits. Global counts follow rbitcoin's
+  // capacity (15 store-read permits, one heavy lane); per client a small share.
+  'ESPLORA_PROXY': {
+    'ADDRESS_CONCURRENCY': 8,
+    'ADDRESS_PER_CLIENT': 2,
+    'ADDRESS_MAX_WAIT_MS': 10000,
+    'TX_CONCURRENCY': 64,
+    'TX_PER_CLIENT': 4,
+    'TX_MAX_WAIT_MS': 5000,
+    'BLOCK_CONCURRENCY': 32,
+    'BLOCK_PER_CLIENT': 4,
+    'BLOCK_MAX_WAIT_MS': 5000,
+    'BROADCAST_CONCURRENCY': 8,
+    'BROADCAST_PER_CLIENT': 2,
+    'BROADCAST_MAX_WAIT_MS': 10000,
+    'MAX_QUEUE': 1000,
+    'RETRY_AFTER_S': 5,
+    'UPSTREAM_TIMEOUT_MS': 15000,
+    'STATS_LOG_INTERVAL_MS': 300000,
+  },
 };
 
 class Config implements IConfig {
@@ -385,6 +424,7 @@ class Config implements IConfig {
   WALLETS: IConfig['WALLETS'];
   STRATUM: IConfig['STRATUM'];
   HIDDEN: IConfig['HIDDEN']; // HACK -- Ordpool: hidden inscriptions
+  ESPLORA_PROXY: IConfig['ESPLORA_PROXY']; // HACK -- Ordpool: Esplora proxy limits
 
   constructor() {
     const configs = this.merge(configFromFile, defaults);
@@ -409,6 +449,7 @@ class Config implements IConfig {
     this.WALLETS = configs.WALLETS;
     this.STRATUM = configs.STRATUM;
     this.HIDDEN = configs.HIDDEN; // HACK -- Ordpool: hidden inscriptions
+    this.ESPLORA_PROXY = configs.ESPLORA_PROXY; // HACK -- Ordpool: Esplora proxy limits
   }
 
   merge = (...objects: object[]): IConfig => {
