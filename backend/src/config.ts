@@ -1,4 +1,5 @@
 import { ESPLORA_PROXY_DEFAULTS } from './api/_ordpool/esplora-proxy-defaults'; // HACK -- Ordpool
+import { WEBSOCKET_LIMITS_DEFAULTS } from './api/_ordpool/websocket-connection-limits'; // HACK -- Ordpool
 
 const configFromFile = require(
     process.env.MEMPOOL_CONFIG_FILE ? process.env.MEMPOOL_CONFIG_FILE : '../mempool-config.json'
@@ -186,6 +187,12 @@ interface IConfig {
   // Populated only in the server's (gitignored) mempool-config.json; empty by default.
   HIDDEN: {
     INSCRIPTIONS: string[];
+  }
+  // HACK -- Ordpool: limits of the public websocket (api/_ordpool/websocket-connection-limits.ts).
+  WEBSOCKET_LIMITS: {
+    MAX_CONNECTIONS: number;
+    MAX_PER_CLIENT: number;
+    MAX_BUFFERED_BYTES: number;
   }
   // HACK -- Ordpool: limits of the public Esplora proxy (api/_ordpool/esplora-proxy-limits.ts).
   ESPLORA_PROXY: {
@@ -389,6 +396,8 @@ const defaults: IConfig = {
   },
   // HACK -- Ordpool: Esplora proxy limits (api/_ordpool/esplora-proxy-defaults.ts).
   'ESPLORA_PROXY': { ...ESPLORA_PROXY_DEFAULTS },
+  // HACK -- Ordpool: websocket limits (api/_ordpool/websocket-connection-limits.ts).
+  'WEBSOCKET_LIMITS': { ...WEBSOCKET_LIMITS_DEFAULTS },
 };
 
 class Config implements IConfig {
@@ -414,6 +423,7 @@ class Config implements IConfig {
   STRATUM: IConfig['STRATUM'];
   HIDDEN: IConfig['HIDDEN']; // HACK -- Ordpool: hidden inscriptions
   ESPLORA_PROXY: IConfig['ESPLORA_PROXY']; // HACK -- Ordpool: Esplora proxy limits
+  WEBSOCKET_LIMITS: IConfig['WEBSOCKET_LIMITS']; // HACK -- Ordpool: websocket limits
 
   constructor() {
     const configs = this.merge(configFromFile, defaults);
@@ -439,6 +449,7 @@ class Config implements IConfig {
     this.STRATUM = configs.STRATUM;
     this.HIDDEN = configs.HIDDEN; // HACK -- Ordpool: hidden inscriptions
     this.ESPLORA_PROXY = configs.ESPLORA_PROXY; // HACK -- Ordpool: Esplora proxy limits
+    this.WEBSOCKET_LIMITS = configs.WEBSOCKET_LIMITS; // HACK -- Ordpool: websocket limits
   }
 
   merge = (...objects: object[]): IConfig => {
