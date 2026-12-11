@@ -84,6 +84,8 @@ describe('precomputed statistics equal the live query', () => {
       isReady: (table) => daily.isReady(table),
       query: async (sql) => { const [rows]: any[] = await DB.query(sql); return rows; },
       now: () => Date.now(),
+      yieldToLoop: () => new Promise<void>((resolve) => setImmediate(resolve)),
+      syncClock: () => performance.now(),
     });
     await snapshots.refresh('rollup');
     await snapshots.refresh('live');
@@ -115,6 +117,8 @@ describe('precomputed statistics equal the live query', () => {
       isReady: async () => true,
       query: async (sql) => { const [rows]: any[] = await DB.query(sql); return rows; },
       now: () => Date.now(),
+      yieldToLoop: () => new Promise<void>((resolve) => setImmediate(resolve)),
+      syncClock: () => performance.now(),
     });
     await snapshots.refresh('live');
     const before = snapshots.get('mints', '1h', 'block');
