@@ -1,0 +1,219 @@
+import { HttpErrorResponse, HttpHeaders } from '@angular/common/http';
+import { UntypedFormBuilder } from '@angular/forms';
+import { convertToParamMap } from '@angular/router';
+import { BehaviorSubject, NEVER, of, Subject, switchMap, throwError, timer } from 'rxjs';
+import { AddressComponent } from './address.component';
+
+/**
+ * The address page with and without ORDPOOL_ADDRESS_PAGING. The services are
+ * replaced at the component's boundary; the address answer has the shape of
+ * Esplora `/address/:a`, the transactions the fields the page reads.
+ */
+const ADDRESS = 'bc1qm34lsc65zpw79lxes69zkqmk6ee3ewf0j77s3h';
+const PUBKEY = '02' + '11'.repeat(32);
+const STATS = { funded_txo_count: 2, funded_txo_sum: 2000, spent_txo_count: 1, spent_txo_sum: 1000, tx_count: 2 };
+const EMPTY_STATS = { funded_txo_count: 0, funded_txo_sum: 0, spent_txo_count: 0, spent_txo_sum: 0, tx_count: 0 };
+const ADDRESS_ANSWER = { address: ADDRESS, chain_stats: STATS, mempool_stats: EMPTY_STATS };
+
+const id = (n: number) => n.toString(16).padStart(64, '0');
+const confirmed = (n: number, height: number) => ({ txid: id(n), vin: [], vout: [], status: { confirmed: true, block_height: height, block_time: height } });
+const unconfirmed = (n: number) => ({ txid: id(n), vin: [], vout: [], status: { confirmed: false } });
+/** `count` confirmed rows, newest first, heights descending from `top`. */
+const descPage = (from: number, count: number, top = 1000) => Array.from({ length: count }, (_, i) => confirmed(from + i, top - i));
+
+interface Setup {
+  paging: boolean;
+  query?: Record<string, string>;
+  chain?: () => any;
+  mempool?: () => any;
+  history?: () => any;
+  address?: any;
+}
+
+function setup({ paging, query = {}, chain = () => of(descPage(1, 25)), mempool = () => of([]), history = () => of([confirmed(900, 5)]), address = ADDRESS_ANSWER }: Setup) {
+  const electrs = {
+    getAddress$: jest.fn(() => of(address)),
+    getPubKeyAddress$: jest.fn(() => of(address)),
+    getAddressTransactions$: jest.fn(history),
+    getScriptHashTransactions$: jest.fn(history),
+    getAddressChainTransactions$: jest.fn(chain),
+    getScriptHashChainTransactions$: jest.fn(chain),
+    getAddressMempoolTransactions$: jest.fn(mempool),
+    getAddressUtxos$: jest.fn(() => of([])),
+    getScriptHashUtxos$: jest.fn(() => of([])),
+  };
+  const mempoolTransactions$ = new Subject<any>();
+  const state = {
+    network: '',
+    env: { OFFICIAL_MEMPOOL_SPACE: false, ORDPOOL_ADDRESS_PAGING: paging },
+    networkChanged$: new Subject<string>(),
+    loadingIndicators$: of({}),
+    connectionState$: NEVER,
+    mempoolTransactions$,
+    mempoolRemovedTransactions$: NEVER,
+    blockTransactions$: NEVER,
+    accelerations$: NEVER,
+  };
+  const ws = { want: jest.fn(), startTrackAddress: jest.fn(), stopTrackingAddress: jest.fn(), ensureTrackAccelerations: jest.fn(), stopTrackAccelerations: jest.fn() };
+  const seo = { setTitle: jest.fn(), setDescription: jest.fn(), logSoft404: jest.fn() };
+  const queryParamMap = new BehaviorSubject(convertToParamMap(query));
+  const route = { paramMap: new BehaviorSubject(convertToParamMap({ id: address.address })), queryParamMap, fragment: of(null) };
+  const api = { getTransactionTimes$: jest.fn((txids: string[]) => of(txids.map((_, i) => 100 + i))), validateAddress$: jest.fn() };
+  const component = new AddressComponent(
+    route as any, electrs as any, ws as any, state as any, { playSound: jest.fn() } as any,
+    api as any, seo as any, new UntypedFormBuilder(),
+  );
+  return { component, electrs, queryParamMap, mempoolTransactions$, api };
+}
+
+const txids = (c: AddressComponent) => c.transactions?.map((t) => t.txid);
+
+describe('AddressComponent history paging', () => {
+  beforeAll(() => {
+    (document.body as any).scrollTo = jest.fn();
+  });
+
+  describe('flag off', () => {
+    it('loads the upstream history and ignores the paging query', () => {
+      const { component, electrs } = setup({ paging: false, query: { order: 'asc', limit: '50', after: id(7) } });
+      component.ngOnInit();
+      expect(component.pagingActive).toBe(false);
+      expect(electrs.getAddressTransactions$).toHaveBeenCalledTimes(1);
+      expect(electrs.getAddressTransactions$).toHaveBeenCalledWith(ADDRESS);
+      expect(electrs.getAddressChainTransactions$).not.toHaveBeenCalled();
+      expect(electrs.getAddressMempoolTransactions$).not.toHaveBeenCalled();
+      expect(txids(component)).toEqual([id(900)]);
+      component.ngOnDestroy();
+    });
+
+    it('keeps the infinite scroll', () => {
+      const { component, electrs } = setup({ paging: false, history: () => of([confirmed(900, 5)]) });
+      component.ngOnInit();
+      component.address.chain_stats.tx_count = 5;
+      component.fullyLoaded = false;
+      component.loadMore();
+      expect(electrs.getAddressTransactions$).toHaveBeenLastCalledWith(ADDRESS, id(900));
+      component.ngOnDestroy();
+    });
+  });
+
+  describe('flag on', () => {
+    it('first page newest first: the unconfirmed part above the confirmed page', () => {
+      const { component, electrs } = setup({ paging: true, mempool: () => of([unconfirmed(500), unconfirmed(501)]) });
+      component.ngOnInit();
+      expect(electrs.getAddressTransactions$).not.toHaveBeenCalled();
+      expect(electrs.getAddressChainTransactions$).toHaveBeenCalledWith(ADDRESS, { order: 'desc', limit: 25, afterTxid: undefined });
+      expect(electrs.getAddressMempoolTransactions$).toHaveBeenCalledWith(ADDRESS);
+      // first-seen 100 and 101: the later one first
+      expect(txids(component)).toEqual([id(501), id(500), ...descPage(1, 25).map((t) => t.txid)]);
+      expect(component.pageNav?.forward?.cursor).toEqual({ kind: 'after', txid: id(25) });
+      expect(component.pageNav?.backward).toBeNull();
+      expect(component.isLoadingTransactions).toBe(false);
+      component.ngOnDestroy();
+    });
+
+    it('a query change loads only the page, not the address', () => {
+      const { component, electrs, queryParamMap } = setup({ paging: true });
+      component.ngOnInit();
+      queryParamMap.next(convertToParamMap({ after: id(25), limit: '50' }));
+      expect(electrs.getAddress$).toHaveBeenCalledTimes(1);
+      expect(electrs.getAddressChainTransactions$).toHaveBeenLastCalledWith(ADDRESS, { order: 'desc', limit: 50, afterTxid: id(25) });
+      expect(electrs.getAddressMempoolTransactions$).toHaveBeenCalledTimes(1);
+      expect(component.pagingState).toEqual({ order: 'desc', limit: 50, cursor: { kind: 'after', txid: id(25) } });
+      component.ngOnDestroy();
+    });
+
+    it('a page before a txid asks the other order and shows it reversed', () => {
+      const asc = [confirmed(3, 10), confirmed(2, 11), confirmed(1, 12)];
+      const { component, electrs } = setup({ paging: true, query: { before: id(4) }, chain: () => of(asc) });
+      component.ngOnInit();
+      expect(electrs.getAddressChainTransactions$).toHaveBeenCalledWith(ADDRESS, { order: 'asc', limit: 25, afterTxid: id(4) });
+      expect(txids(component)).toEqual([id(1), id(2), id(3)]);
+      component.ngOnDestroy();
+    });
+
+    it('a pubkey pages by scripthash and has no unconfirmed part', () => {
+      const { component, electrs } = setup({ paging: true, address: { ...ADDRESS_ANSWER, address: PUBKEY, is_pubkey: true } });
+      component.ngOnInit();
+      expect(electrs.getScriptHashChainTransactions$).toHaveBeenCalledWith('21' + PUBKEY + 'ac', { order: 'desc', limit: 25, afterTxid: undefined });
+      expect(electrs.getAddressMempoolTransactions$).not.toHaveBeenCalled();
+      component.ngOnDestroy();
+    });
+
+    it('501 falls back to the upstream history without an error', async () => {
+      // answered after a task, as HTTP always is: the fallback reloads the
+      // page view, which a synchronous answer would re-enter while the first
+      // load is still being set up
+      const { component, electrs } = setup({
+        paging: true,
+        chain: () => timer(0).pipe(switchMap(() => throwError(() => new HttpErrorResponse({ status: 501, error: 'paging needs the rbitcoin upstream' })))),
+      });
+      component.ngOnInit();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(component.pagingActive).toBe(false);
+      expect(electrs.getAddressTransactions$).toHaveBeenCalledWith(ADDRESS);
+      expect(txids(component)).toEqual([id(900)]);
+      expect(component.error).toBeUndefined();
+      expect(component.pagingProblem).toBeNull();
+      component.ngOnDestroy();
+    });
+
+    it('503 building is a notice, and "Try again" loads the same page', () => {
+      let fail = true;
+      const { component, electrs } = setup({
+        paging: true,
+        query: { order: 'asc' },
+        chain: () => fail
+          ? throwError(() => new HttpErrorResponse({ status: 503, error: 'scripthash spend index: building', headers: new HttpHeaders({ 'Retry-After': '30' }) }))
+          : of([confirmed(1, 1)]),
+      });
+      component.ngOnInit();
+      expect(component.pagingProblem).toEqual({ kind: 'building', retryAfterS: 30 });
+      expect(component.error).toBeUndefined();
+      expect(component.isLoadingTransactions).toBe(false);
+
+      fail = false;
+      component.retryPage();
+      expect(electrs.getAddressChainTransactions$).toHaveBeenCalledTimes(2);
+      expect(electrs.getAddressChainTransactions$).toHaveBeenLastCalledWith(ADDRESS, { order: 'asc', limit: 25, afterTxid: undefined });
+      expect(component.pagingProblem).toBeNull();
+      expect(txids(component)).toEqual([id(1)]);
+      component.ngOnDestroy();
+    });
+
+    it('an answer in the wrong order is shown as an error, not as history', () => {
+      const { component } = setup({ paging: true, chain: () => of([confirmed(1, 5), confirmed(2, 6)]) });
+      component.ngOnInit();
+      expect(component.pagingProblem?.kind).toBe('mismatch');
+      expect(component.transactions).toBeNull();
+      component.ngOnDestroy();
+    });
+
+    it('a live transaction joins the newest page and is announced on any other', () => {
+      const newest = setup({ paging: true });
+      newest.component.ngOnInit();
+      newest.mempoolTransactions$.next(unconfirmed(777));
+      expect(txids(newest.component)[0]).toBe(id(777));
+      expect(newest.component.newTransactionsAvailable).toBe(false);
+      newest.component.ngOnDestroy();
+
+      const older = setup({ paging: true, query: { after: id(99) } });
+      older.component.ngOnInit();
+      const before = txids(older.component);
+      expect(before).toHaveLength(25);
+      older.mempoolTransactions$.next(unconfirmed(777));
+      expect(txids(older.component)).toEqual(before);
+      expect(older.component.newTransactionsAvailable).toBe(true);
+      older.component.ngOnDestroy();
+    });
+
+    it('has no infinite scroll', () => {
+      const { component, electrs } = setup({ paging: true });
+      component.ngOnInit();
+      component.loadMore();
+      expect(electrs.getAddressTransactions$).not.toHaveBeenCalled();
+      expect(electrs.getAddressChainTransactions$).toHaveBeenCalledTimes(1);
+      component.ngOnDestroy();
+    });
+  });
+});

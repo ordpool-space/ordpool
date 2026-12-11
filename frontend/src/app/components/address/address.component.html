@@ -137,14 +137,33 @@
 
     <br>
     <div class="title-tx">
+      <!-- HACK -- Ordpool: with paging the heading carries the total alone; a cursor knows no position -->
+      @if (pagingActive) {
+      <h2 class="text-start" data-testid="address-tx-total">
+        {{ mempoolStats.tx_count + chainStats.tx_count | number }} {{ mempoolStats.tx_count + chainStats.tx_count === 1 ? 'transaction' : 'transactions' }}
+      </h2>
+      } @else {
       <h2 class="text-start">
         <ng-template [ngIf]="!transactions?.length">&nbsp;</ng-template>
         <ng-template i18n="X of X Address Transaction" [ngIf]="transactions?.length === 1">{{ (transactions?.length | number) || '?' }} of {{ mempoolStats.tx_count + chainStats.tx_count | number }} transaction</ng-template>
         <ng-template i18n="X of X Address Transactions (Plural)" [ngIf]="transactions?.length > 1">{{ (transactions?.length | number) || '?' }} of {{ mempoolStats.tx_count + chainStats.tx_count | number }} transactions</ng-template>
       </h2>
+      }
     </div>
 
+    <!-- HACK -- Ordpool: order, page size, notices and steps of the paged history -->
+    @if (pagingActive) {
+      <app-address-pager part="top" [state]="pagingState" [nav]="pageNav" [problem]="pagingProblem"
+        [unconfirmedCount]="mempoolStats.tx_count" [newTransactions]="newTransactionsAvailable"
+        [rowCount]="transactions?.length || 0" (retry)="retryPage()"></app-address-pager>
+    }
+
     <app-transactions-list [transactions]="transactions" [showConfirmations]="true" [addresses]="[address.address]" [acceleratedTxids]="acceleratedTxids" (loadMore)="loadMore()"></app-transactions-list>
+
+    <!-- HACK -- Ordpool: the steps again below the paged history -->
+    @if (pagingActive && transactions?.length) {
+      <app-address-pager part="bottom" [state]="pagingState" [nav]="pageNav"></app-address-pager>
+    }
 
     <div class="text-center">
       <ng-template [ngIf]="isLoadingTransactions">

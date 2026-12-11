@@ -92,6 +92,8 @@ export interface Env {
   TWIDGET_API?: string;
   customize?: Customization;
   PROD_DOMAINS: string[];
+  // HACK -- Ordpool: keyset paging of the address history (address-paging/address-pager.ts)
+  ORDPOOL_ADDRESS_PAGING?: boolean;
 }
 
 const defaultEnv: Env = {
@@ -138,6 +140,8 @@ const defaultEnv: Env = {
   'SERVICES_API': 'https://mempool.space/api/v1/services',
   'TWIDGET_API': 'https://mempool.ninja',
   'PROD_DOMAINS': [],
+  // HACK -- Ordpool: off until the history upstream pages (rbitcoin)
+  'ORDPOOL_ADDRESS_PAGING': false,
 };
 
 @Injectable({

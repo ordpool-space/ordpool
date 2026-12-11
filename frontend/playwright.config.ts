@@ -9,6 +9,7 @@ import { LOOPBACK_HOSTS, netLogArgs, offlineLaunchArgs } from 'ordpool-sdk/e2e';
  *     e2e/bitmap/mobile   -> only the mobile (Pixel 7) project
  *     e2e/form            -> only the form project (the spend forms' alignment)
  *     e2e/tooltip         -> only the tooltip project (the hover tooltip on its bench)
+ *     e2e/paging          -> only the paging project (address history paging)
  *   Files dropped in subfolders are picked up automatically.
  * - Port 4242, not 4200: ordpool's normal dev server and other Angular
  *   dev sessions on this machine collide on 4200. Playwright owns a
@@ -115,6 +116,16 @@ export default defineConfig({
       use: {
         ...devices['Desktop Chrome'],
         launchOptions: { args: launchArgs('tooltip') },
+      },
+    },
+    {
+      // Keyset paging of the address history against a stubbed server
+      // (e2e/paging/paging-harness.ts); each test sets its own viewport.
+      name: 'paging',
+      testDir: './e2e/paging',
+      use: {
+        ...devices['Desktop Chrome'],
+        launchOptions: { args: launchArgs('paging') },
       },
     },
     {

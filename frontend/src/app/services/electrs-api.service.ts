@@ -190,6 +190,32 @@ export class ElectrsApiService {
     );
   }
 
+  // HACK -- Ordpool address paging: one keyset page of the confirmed history,
+  // `/txs/chain[/<txid>]?order=&limit=` (the txid is the page's path cursor).
+  // `order` and `limit` are always sent, so an upstream that cannot page
+  // answers 501 instead of an unpaged list.
+  getAddressChainTransactions$(address: string, page: { order: 'asc' | 'desc', limit: number, afterTxid?: string }): Observable<Transaction[]> {
+    return this.httpClient.get<Transaction[]>(
+      this.apiBaseUrl + this.apiBasePath + '/api/address/' + address + '/txs/chain' + (page.afterTxid ? '/' + page.afterTxid : ''),
+      { params: new HttpParams().set('order', page.order).set('limit', String(page.limit)) },
+    );
+  }
+
+  // HACK -- Ordpool address paging: the same page for a pubkey, by scripthash.
+  getScriptHashChainTransactions$(script: string, page: { order: 'asc' | 'desc', limit: number, afterTxid?: string }): Observable<Transaction[]> {
+    return from(calcScriptHash$(script)).pipe(
+      switchMap(scriptHash => this.httpClient.get<Transaction[]>(
+        this.apiBaseUrl + this.apiBasePath + '/api/scripthash/' + scriptHash + '/txs/chain' + (page.afterTxid ? '/' + page.afterTxid : ''),
+        { params: new HttpParams().set('order', page.order).set('limit', String(page.limit)) },
+      )),
+    );
+  }
+
+  // HACK -- Ordpool address paging: the unconfirmed transactions of an address.
+  getAddressMempoolTransactions$(address: string): Observable<Transaction[]> {
+    return this.httpClient.get<Transaction[]>(this.apiBaseUrl + this.apiBasePath + '/api/address/' + address + '/txs/mempool');
+  }
+
   getScriptHashesTransactions$(scripts: string[],  txid?: string): Observable<Transaction[]> {
     let params = new HttpParams();
     if (txid) {

@@ -1,0 +1,104 @@
+<ng-template #settings>
+  <div class="btn-group btn-group-sm" role="group" aria-label="Order" data-testid="pager-order">
+    @for (o of orders; track o.order) {
+      <a class="btn btn-primary" [class.active]="state.order === o.order" [attr.aria-current]="state.order === o.order ? 'true' : null"
+        [routerLink]="[]" [queryParams]="orderParams(o.order)" [attr.data-testid]="'pager-order-' + o.order">{{ o.label }}</a>
+    }
+  </div>
+  <div class="btn-group btn-group-sm" role="group" aria-label="Transactions per page" data-testid="pager-size">
+    @for (n of sizes; track n) {
+      <a class="btn btn-primary" [class.active]="state.limit === n" [attr.aria-current]="state.limit === n ? 'true' : null"
+        [routerLink]="[]" [queryParams]="sizeParams(n)" [attr.data-testid]="'pager-size-' + n">{{ n }}</a>
+    }
+    <span class="pager-size-label">per page</span>
+  </div>
+</ng-template>
+
+<ng-template #step let-target="target" let-label="label" let-testid="testid">
+  @if (target) {
+    <a class="btn btn-sm btn-outline-secondary" [routerLink]="[]" [queryParams]="params(target)" [attr.data-testid]="testid">{{ label }}</a>
+  } @else {
+    <span class="btn btn-sm btn-outline-secondary disabled" aria-disabled="true" [attr.data-testid]="testid">{{ label }}</span>
+  }
+</ng-template>
+
+<ng-template #retryButton>
+  <button type="button" class="btn btn-outline-info btn-sm" data-testid="pager-retry" (click)="retry.emit()">Try again</button>
+</ng-template>
+
+<ng-template #retryWhen>
+  @if (retryAfterS !== null) {
+    <span data-testid="pager-retry-after">Try again in about {{ retryAfterS }} {{ retryAfterS === 1 ? 'second' : 'seconds' }}.</span>
+  }
+</ng-template>
+
+@if (part === 'top') {
+  <div class="pager-settings" data-testid="pager-settings">
+    <ng-container *ngTemplateOutlet="settings"></ng-container>
+  </div>
+
+  @if (state.order === 'asc' && unconfirmedCount > 0) {
+    <p class="pager-line" data-testid="pager-unconfirmed-line">
+      {{ unconfirmedCount }} unconfirmed {{ unconfirmedCount === 1 ? 'transaction is' : 'transactions are' }} listed under
+      <a [routerLink]="[]" [queryParams]="newestParams">newest first</a>.
+    </p>
+  }
+
+  <div aria-live="polite">
+    @if (newTransactions) {
+      <p class="pager-line" data-testid="pager-new-transactions">New transactions, <a [routerLink]="[]" [queryParams]="newestParams">show newest</a>.</p>
+    }
+    @if (isNotice) {
+      <div class="pager-notice" [attr.data-testid]="'pager-notice-' + problem.kind">
+        @switch (problem.kind) {
+          @case ('building') {
+            <p>History for this address is still being indexed. <ng-container *ngTemplateOutlet="retryWhen"></ng-container></p>
+            <ng-container *ngTemplateOutlet="retryButton"></ng-container>
+          }
+          @case ('ahead') {
+            <p>The index is catching up with the newest blocks. <ng-container *ngTemplateOutlet="retryWhen"></ng-container></p>
+            <ng-container *ngTemplateOutlet="retryButton"></ng-container>
+          }
+          @case ('budget') {
+            <p>This page is too much to read at once. Choose a smaller page size or the other direction.</p>
+            <div class="pager-settings"><ng-container *ngTemplateOutlet="settings"></ng-container></div>
+          }
+        }
+      </div>
+    }
+  </div>
+
+  @if (isError) {
+    <div class="pager-notice" role="alert" [attr.data-testid]="'pager-error-' + problem.kind">
+      @switch (problem.kind) {
+        @case ('busy') {
+          <p>Our server is busy. <ng-container *ngTemplateOutlet="retryWhen"></ng-container></p>
+        }
+        @case ('mismatch') {
+          <p>The server answered with transactions that do not match this page.</p>
+          <p class="small"><i>({{ problemMessage }})</i></p>
+        }
+        @case ('defect') {
+          <p>Could not load this page of the history.</p>
+          <p class="small"><i>({{ problemMessage }})</i></p>
+        }
+        @default {
+          <p>Could not load this page of the history.</p>
+        }
+      }
+      <ng-container *ngTemplateOutlet="retryButton"></ng-container>
+    </div>
+  }
+}
+
+@if (nav) {
+  @if (part === 'top' && rowCount === 0) {
+    <p class="pager-line" data-testid="pager-empty">No transactions to show.</p>
+  }
+  <nav class="pager-nav" aria-label="Transaction pages" [attr.data-testid]="'pager-nav-' + part">
+    <ng-container *ngTemplateOutlet="step; context: { target: nav.start, label: labels.start, testid: 'pager-start' }"></ng-container>
+    <ng-container *ngTemplateOutlet="step; context: { target: nav.backward, label: '‹ ' + labels.backward, testid: 'pager-backward' }"></ng-container>
+    <ng-container *ngTemplateOutlet="step; context: { target: nav.forward, label: labels.forward + ' ›', testid: 'pager-forward' }"></ng-container>
+    <ng-container *ngTemplateOutlet="step; context: { target: nav.end, label: labels.end, testid: 'pager-end' }"></ng-container>
+  </nav>
+}
