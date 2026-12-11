@@ -119,6 +119,9 @@ const QUERY_VALUE_SHAPES: ReadonlyMap<string, RegExp> = new Map([
   ['order', /^(asc|desc)$/],
 ]);
 
+/** The 501 body for a paged history request while electrs is the upstream. */
+export const PAGING_NEEDS_RBITCOIN = 'paging needs the rbitcoin upstream';
+
 /** Whether the public form of `url` carries a parameter only rbitcoin understands (`limit`, `order`). */
 export function hasRbitcoinOnlyQuery(url: string): boolean {
   const q = url.indexOf('?');
@@ -243,6 +246,13 @@ export function createElectrsProxyMiddleware(
     }
     if (!isPublicEsploraRoute(req.method, req.path)) {
       res.status(404).end();
+      return;
+    }
+    // HACK -- Ordpool: `limit` and `order` are rbitcoin's. Without a socket the
+    // upstream is electrs, which ignores both and would answer another page in
+    // another order with 200, so such a request is refused here.
+    if (socketPath === null && hasRbitcoinOnlyQuery(req.url)) {
+      res.status(501).type('text/plain').send(PAGING_NEEDS_RBITCOIN);
       return;
     }
     const declaredLength = Number(req.headers['content-length']);

@@ -1,8 +1,11 @@
 import express, { Express } from 'express';
+import * as fs from 'fs';
 import * as http from 'http';
 import { AddressInfo } from 'net';
+import * as os from 'os';
+import * as path from 'path';
 import { ordpoolCors } from '../ordpool-cors-middleware';
-import { applyImmutableBlockCacheHeader, createElectrsProxyMiddleware, isImmutableEsploraBlockPath, MAX_PROXIED_BODY_BYTES, publicQuery } from '../electrs-proxy-middleware';
+import { applyImmutableBlockCacheHeader, createElectrsProxyMiddleware, isImmutableEsploraBlockPath, MAX_PROXIED_BODY_BYTES, PAGING_NEEDS_RBITCOIN, publicQuery } from '../electrs-proxy-middleware';
 
 jest.mock('../logger', () => ({
   __esModule: true,
@@ -512,19 +515,49 @@ describe('upstream nginx access rules', () => {
     expect(publicQuery(`${p}?limit=50&max_txs=9&asof=5&order=asc`)).toBe(`${p}?limit=50&order=asc`);
   });
 
-  test('the server receives limit and order on the paged history routes and nothing else', async () => {
-    const electrs = await recordingElectrs();
+  test('the rbitcoin socket receives limit and order on the paged history routes and nothing else', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paging-'));
+    const socketPath = path.join(dir, 'esplora.sock');
+    const seen: string[] = [];
+    const rbitcoin = http.createServer((req, res) => { seen.push(req.url || ''); res.writeHead(200); res.end('[]'); });
+    await new Promise<void>((r) => rbitcoin.listen(socketPath, () => r()));
     const app = express();
-    app.use('/api', createElectrsProxyMiddleware(electrs.url));
+    app.use('/api', createElectrsProxyMiddleware('http://127.0.0.1:9', () => undefined, socketPath));
     const { server, url } = await startServer(app);
     const T = 'cd'.repeat(32);
     try {
       expect((await fetchText(`${url}/api/address/bc1q/txs/chain/${T}?order=asc&limit=100&max_txs=9`)).status).toBe(200);
       expect((await fetchText(`${url}/api/scripthash/${T}/txs/summary/${T}?limit=5000&order=sideways`)).status).toBe(200);
-      expect(electrs.seen.map(s => s.url)).toEqual([
+      expect(seen).toEqual([
         `/address/bc1q/txs/chain/${T}?order=asc&limit=100`,
         `/scripthash/${T}/txs/summary/${T}?limit=5000`,
       ]);
+    } finally {
+      await close(server);
+      await close(rbitcoin);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // electrs reads only after_txid and max_txs on the history routes
+  // (ordpool-electrs 28118ac, src/rest.rs:939-946 and the /txs/chain arm).
+  test('with electrs as the upstream a paged request is 501 and never reaches it; a cursor alone or a malformed value still passes', async () => {
+    const electrs = await recordingElectrs();
+    const app = express();
+    app.use('/api', createElectrsProxyMiddleware(electrs.url, () => undefined, null));
+    const { server, url } = await startServer(app);
+    const T = 'cd'.repeat(32);
+    try {
+      for (const q of ['?order=asc', '?limit=50', `?order=desc&limit=25`]) {
+        const r = await fetchText(`${url}/api/address/bc1q/txs/chain/${T}${q}`);
+        expect([r.status, r.body, r.headers['content-type']]).toEqual([501, PAGING_NEEDS_RBITCOIN, 'text/plain; charset=utf-8']);
+      }
+      expect((await fetchText(`${url}/api/scripthash/${T}/txs?order=asc`)).status).toBe(501);
+      expect(electrs.seen).toEqual([]);
+
+      expect((await fetchText(`${url}/api/address/bc1q/txs/chain/${T}`)).status).toBe(200);
+      expect((await fetchText(`${url}/api/address/bc1q/txs?order=ASC&limit=99999`)).status).toBe(200);
+      expect(electrs.seen.map(s => s.url)).toEqual([`/address/bc1q/txs/chain/${T}`, '/address/bc1q/txs']);
     } finally {
       await close(server);
       await close(electrs.server);
