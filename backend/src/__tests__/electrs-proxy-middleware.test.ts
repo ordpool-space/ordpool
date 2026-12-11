@@ -655,6 +655,7 @@ describe('public Esplora route allowlist', () => {
     ['GET', `/scripthash/${T}/txs`],
     ['GET', `/scripthash/${T}/txs/summary`],
     ['GET', `/scripthash/${T}/utxo`],
+    ['GET', `/scripthash/${T}/txs/mempool`],   // ordpool-fe address paging, the unconfirmed part of a pubkey address
     // ordpool-fe address-history paging (rbitcoin keyset cursor)
     ['GET', '/address/bc1qxyz/txs/chain'],
     ['GET', `/address/bc1qxyz/txs/chain/${T}`],
@@ -682,6 +683,7 @@ describe('public Esplora route allowlist', () => {
     ['GET', '/address/bc1qxyz/txs/chain/abc'],
     ['GET', `/address/bc1qxyz/txs/chain/${T}/extra`],
     ['GET', `/address/bc1qxyz/txs/mempool/${T}`],
+    ['GET', `/scripthash/${T}/txs/mempool/${T}`],
     ['GET', `/scripthash/${T}/txs/chain/${T}ff`],
     ['GET', `/scripthash/${T}/txs/summary/xyz`],
     ['POST', '/addresses/txs'],

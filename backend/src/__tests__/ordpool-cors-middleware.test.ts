@@ -148,6 +148,11 @@ describe('CORS headers on the wire, through the index.ts chain', () => {
     }
   });
 
+  test('a cross-origin page can read Retry-After (the address pager shows when to try again)', async () => {
+    const r = await request(`${chain.url}/api/address/bc1qx/utxo`, { headers: { origin: 'https://ordpool.space' } });
+    expect(r.headers['access-control-expose-headers']).toBe('X-Total-Count,X-Mempool-Auth,Retry-After');
+  });
+
   test('electrs keeps its own Vary token next to Origin', async () => {
     const r = await request(`${chain.url}/api/address/bc1qx/utxo`, { headers: { origin: 'https://ordpool.space' } });
     expect(r.headers['vary']).toBe('Accept-Encoding, Origin');
