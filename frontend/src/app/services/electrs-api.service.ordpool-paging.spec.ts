@@ -48,4 +48,12 @@ describe('ElectrsApiService paging calls', () => {
     await firstValueFrom(service.getAddressMempoolTransactions$(ADDRESS));
     expect(seen).toEqual([`/api/address/${ADDRESS}/txs/mempool`]);
   });
+
+  it('the unconfirmed part of a pubkey, by its scripthash', async () => {
+    const { service, seen } = setup();
+    const script = '21' + '02' + '11'.repeat(32) + 'ac';
+    const scriptHash = await calcScriptHash$(script);
+    await firstValueFrom(service.getScriptHashMempoolTransactions$(script));
+    expect(seen).toEqual([`/api/scripthash/${scriptHash}/txs/mempool`]);
+  });
 });

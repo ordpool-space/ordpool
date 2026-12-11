@@ -216,6 +216,13 @@ export class ElectrsApiService {
     return this.httpClient.get<Transaction[]>(this.apiBaseUrl + this.apiBasePath + '/api/address/' + address + '/txs/mempool');
   }
 
+  // HACK -- Ordpool address paging: the unconfirmed transactions of a pubkey, by scripthash.
+  getScriptHashMempoolTransactions$(script: string): Observable<Transaction[]> {
+    return from(calcScriptHash$(script)).pipe(
+      switchMap(scriptHash => this.httpClient.get<Transaction[]>(this.apiBaseUrl + this.apiBasePath + '/api/scripthash/' + scriptHash + '/txs/mempool')),
+    );
+  }
+
   getScriptHashesTransactions$(scripts: string[],  txid?: string): Observable<Transaction[]> {
     let params = new HttpParams();
     if (txid) {

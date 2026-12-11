@@ -1,13 +1,13 @@
 <ng-template #settings>
-  <div class="btn-group btn-group-sm" role="group" aria-label="Order" data-testid="pager-order">
+  <div class="btn-group btn-group-sm pager-toggle" role="group" aria-label="Order" data-testid="pager-order">
     @for (o of orders; track o.order) {
-      <a class="btn btn-primary" [class.active]="state.order === o.order" [attr.aria-current]="state.order === o.order ? 'true' : null"
+      <a class="btn btn-outline-primary" [class.active]="state.order === o.order" [attr.aria-current]="state.order === o.order ? 'true' : null"
         [routerLink]="[]" [queryParams]="orderParams(o.order)" [attr.data-testid]="'pager-order-' + o.order">{{ o.label }}</a>
     }
   </div>
-  <div class="btn-group btn-group-sm" role="group" aria-label="Transactions per page" data-testid="pager-size">
+  <div class="btn-group btn-group-sm pager-toggle" role="group" aria-label="Transactions per page" data-testid="pager-size">
     @for (n of sizes; track n) {
-      <a class="btn btn-primary" [class.active]="state.limit === n" [attr.aria-current]="state.limit === n ? 'true' : null"
+      <a class="btn btn-outline-primary" [class.active]="state.limit === n" [attr.aria-current]="state.limit === n ? 'true' : null"
         [routerLink]="[]" [queryParams]="sizeParams(n)" [attr.data-testid]="'pager-size-' + n">{{ n }}</a>
     }
     <span class="pager-size-label">per page</span>

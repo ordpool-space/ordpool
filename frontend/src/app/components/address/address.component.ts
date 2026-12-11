@@ -632,17 +632,21 @@ export class AddressComponent implements OnInit, OnDestroy {
 
   /**
    * One page: the confirmed rows from `/txs/chain`, plus on the first page
-   * newest first the unconfirmed part from `/txs/mempool` (address only; the
-   * server offers no mempool route by scripthash) with its first-seen times.
+   * newest first the unconfirmed part from `/txs/mempool` (a pubkey by its
+   * scripthash) with its first-seen times.
    */
   private loadPage$(address: Address, state: PagingState): Observable<PageOutcome> {
     const request = planPageRequest(state);
     const page = { order: request.order, limit: request.limit, afterTxid: request.afterTxid };
-    const chain$ = address.is_pubkey
-      ? this.electrsApiService.getScriptHashChainTransactions$((address.address.length === 66 ? '21' : '41') + address.address + 'ac', page)
+    const script = address.is_pubkey ? (address.address.length === 66 ? '21' : '41') + address.address + 'ac' : null;
+    const chain$ = script
+      ? this.electrsApiService.getScriptHashChainTransactions$(script, page)
       : this.electrsApiService.getAddressChainTransactions$(address.address, page);
-    const mempool$ = request.withMempool && !address.is_pubkey
-      ? this.electrsApiService.getAddressMempoolTransactions$(address.address).pipe(
+    const unconfirmed$ = () => script
+      ? this.electrsApiService.getScriptHashMempoolTransactions$(script)
+      : this.electrsApiService.getAddressMempoolTransactions$(address.address);
+    const mempool$ = request.withMempool
+      ? unconfirmed$().pipe(
           switchMap((mempool) => mempool.length
             ? this.apiService.getTransactionTimes$(mempool.map((tx) => tx.txid)).pipe(
                 map((times) => {

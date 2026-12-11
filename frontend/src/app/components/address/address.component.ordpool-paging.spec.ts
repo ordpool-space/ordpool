@@ -30,7 +30,7 @@ interface Setup {
   address?: any;
 }
 
-function setup({ paging, query = {}, chain = () => of(descPage(1, 25)), mempool = () => of([]), history = () => of([confirmed(900, 5)]), address = ADDRESS_ANSWER }: Setup) {
+function setup({ paging, query = {}, chain = () => of(descPage(1, 26)), mempool = () => of([]), history = () => of([confirmed(900, 5)]), address = ADDRESS_ANSWER }: Setup) {
   const electrs = {
     getAddress$: jest.fn(() => of(address)),
     getPubKeyAddress$: jest.fn(() => of(address)),
@@ -39,6 +39,7 @@ function setup({ paging, query = {}, chain = () => of(descPage(1, 25)), mempool 
     getAddressChainTransactions$: jest.fn(chain),
     getScriptHashChainTransactions$: jest.fn(chain),
     getAddressMempoolTransactions$: jest.fn(mempool),
+    getScriptHashMempoolTransactions$: jest.fn(mempool),
     getAddressUtxos$: jest.fn(() => of([])),
     getScriptHashUtxos$: jest.fn(() => of([])),
   };
@@ -102,9 +103,9 @@ describe('AddressComponent history paging', () => {
       const { component, electrs } = setup({ paging: true, mempool: () => of([unconfirmed(500), unconfirmed(501)]) });
       component.ngOnInit();
       expect(electrs.getAddressTransactions$).not.toHaveBeenCalled();
-      expect(electrs.getAddressChainTransactions$).toHaveBeenCalledWith(ADDRESS, { order: 'desc', limit: 25, afterTxid: undefined });
+      expect(electrs.getAddressChainTransactions$).toHaveBeenCalledWith(ADDRESS, { order: 'desc', limit: 26, afterTxid: undefined });
       expect(electrs.getAddressMempoolTransactions$).toHaveBeenCalledWith(ADDRESS);
-      // first-seen 100 and 101: the later one first
+      // first-seen 100 and 101: the later one first; the 26th confirmed row is the probe row and not shown
       expect(txids(component)).toEqual([id(501), id(500), ...descPage(1, 25).map((t) => t.txid)]);
       expect(component.pageNav?.forward?.cursor).toEqual({ kind: 'after', txid: id(25) });
       expect(component.pageNav?.backward).toBeNull();
@@ -117,7 +118,7 @@ describe('AddressComponent history paging', () => {
       component.ngOnInit();
       queryParamMap.next(convertToParamMap({ after: id(25), limit: '50' }));
       expect(electrs.getAddress$).toHaveBeenCalledTimes(1);
-      expect(electrs.getAddressChainTransactions$).toHaveBeenLastCalledWith(ADDRESS, { order: 'desc', limit: 50, afterTxid: id(25) });
+      expect(electrs.getAddressChainTransactions$).toHaveBeenLastCalledWith(ADDRESS, { order: 'desc', limit: 51, afterTxid: id(25) });
       expect(electrs.getAddressMempoolTransactions$).toHaveBeenCalledTimes(1);
       expect(component.pagingState).toEqual({ order: 'desc', limit: 50, cursor: { kind: 'after', txid: id(25) } });
       component.ngOnDestroy();
@@ -127,16 +128,18 @@ describe('AddressComponent history paging', () => {
       const asc = [confirmed(3, 10), confirmed(2, 11), confirmed(1, 12)];
       const { component, electrs } = setup({ paging: true, query: { before: id(4) }, chain: () => of(asc) });
       component.ngOnInit();
-      expect(electrs.getAddressChainTransactions$).toHaveBeenCalledWith(ADDRESS, { order: 'asc', limit: 25, afterTxid: id(4) });
+      expect(electrs.getAddressChainTransactions$).toHaveBeenCalledWith(ADDRESS, { order: 'asc', limit: 26, afterTxid: id(4) });
       expect(txids(component)).toEqual([id(1), id(2), id(3)]);
       component.ngOnDestroy();
     });
 
-    it('a pubkey pages by scripthash and has no unconfirmed part', () => {
-      const { component, electrs } = setup({ paging: true, address: { ...ADDRESS_ANSWER, address: PUBKEY, is_pubkey: true } });
+    it('a pubkey pages by scripthash and takes its unconfirmed part by scripthash too', () => {
+      const { component, electrs } = setup({ paging: true, mempool: () => of([unconfirmed(500)]), address: { ...ADDRESS_ANSWER, address: PUBKEY, is_pubkey: true } });
       component.ngOnInit();
-      expect(electrs.getScriptHashChainTransactions$).toHaveBeenCalledWith('21' + PUBKEY + 'ac', { order: 'desc', limit: 25, afterTxid: undefined });
+      expect(electrs.getScriptHashChainTransactions$).toHaveBeenCalledWith('21' + PUBKEY + 'ac', { order: 'desc', limit: 26, afterTxid: undefined });
+      expect(electrs.getScriptHashMempoolTransactions$).toHaveBeenCalledWith('21' + PUBKEY + 'ac');
       expect(electrs.getAddressMempoolTransactions$).not.toHaveBeenCalled();
+      expect(txids(component)?.[0]).toBe(id(500));
       component.ngOnDestroy();
     });
 
@@ -175,7 +178,7 @@ describe('AddressComponent history paging', () => {
       fail = false;
       component.retryPage();
       expect(electrs.getAddressChainTransactions$).toHaveBeenCalledTimes(2);
-      expect(electrs.getAddressChainTransactions$).toHaveBeenLastCalledWith(ADDRESS, { order: 'asc', limit: 25, afterTxid: undefined });
+      expect(electrs.getAddressChainTransactions$).toHaveBeenLastCalledWith(ADDRESS, { order: 'asc', limit: 26, afterTxid: undefined });
       expect(component.pagingProblem).toBeNull();
       expect(txids(component)).toEqual([id(1)]);
       component.ngOnDestroy();

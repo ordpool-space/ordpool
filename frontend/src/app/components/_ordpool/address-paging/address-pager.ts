@@ -7,14 +7,18 @@ import { Transaction } from '@interfaces/electrs.interface';
  * `GET /api/address/<a>/txs/chain[/<txid>]?order=<asc|desc>&limit=<n>`: the
  * page after `<txid>` in that order. Ascending is the exact reverse of
  * descending, so a page BEFORE a txid is the page after it in the opposite
- * order, reversed, and the far end of the history is the first page of the
- * opposite order, reversed. A cursor does not know its position, so nothing
- * here computes one.
+ * order, reversed. The far end of the history is the first page of the
+ * opposite order. A cursor does not know its position, so nothing here
+ * computes one.
+ *
+ * Every request asks one row more than the page shows. That row only tells
+ * whether more rows follow in the asked direction, so no control leads to an
+ * empty page.
  *
  * URL state (FAMILY_UX "list state", defaults omitted): `order=asc` (desc is
  * the default), `limit=50|100` (25 is the default), and one of `after=<txid>`,
- * `before=<txid>`, `at=end`. Anything else falls back to the default, so no
- * unvalidated value reaches a request.
+ * `before=<txid>`. Anything else falls back to the default, so no unvalidated
+ * value reaches a request.
  */
 
 export type PagingOrder = 'asc' | 'desc';
@@ -23,8 +27,7 @@ export type PageSize = typeof PAGE_SIZES[number];
 
 export type PagingCursor =
   | { kind: 'after'; txid: string }
-  | { kind: 'before'; txid: string }
-  | { kind: 'end' };
+  | { kind: 'before'; txid: string };
 
 export interface PagingState {
   order: PagingOrder;
@@ -44,17 +47,11 @@ export function parsePagingQuery(get: (key: string) => string | null): PagingSta
   const limit = PAGE_SIZES.find((n) => String(n) === limitRaw) ?? DEFAULT_PAGING_STATE.limit;
   const after = get('after');
   const before = get('before');
-  const at = get('at');
-  const given = [after, before, at].filter((v) => v !== null).length;
   let cursor: PagingCursor | null = null;
-  if (given === 1) {
-    if (after !== null && TXID.test(after)) {
-      cursor = { kind: 'after', txid: after };
-    } else if (before !== null && TXID.test(before)) {
-      cursor = { kind: 'before', txid: before };
-    } else if (at === 'end') {
-      cursor = { kind: 'end' };
-    }
+  if (after !== null && before === null && TXID.test(after)) {
+    cursor = { kind: 'after', txid: after };
+  } else if (before !== null && after === null && TXID.test(before)) {
+    cursor = { kind: 'before', txid: before };
   }
   return { order, limit, cursor };
 }
@@ -66,12 +63,12 @@ export function pagingQueryParams(state: PagingState): Record<string, string | n
   if (state.limit !== DEFAULT_PAGING_STATE.limit) { params.limit = state.limit; }
   if (state.cursor?.kind === 'after') { params.after = state.cursor.txid; }
   if (state.cursor?.kind === 'before') { params.before = state.cursor.txid; }
-  if (state.cursor?.kind === 'end') { params.at = 'end'; }
   return params;
 }
 
 export interface PageRequest {
   order: PagingOrder;
+  /** The page size plus the one row that tells whether more follow. */
   limit: number;
   /** The path cursor of `/txs/chain/<txid>`; absent on a first page. */
   afterTxid?: string;
@@ -84,17 +81,15 @@ export interface PageRequest {
 const opposite = (order: PagingOrder): PagingOrder => (order === 'asc' ? 'desc' : 'asc');
 
 export function planPageRequest(state: PagingState): PageRequest {
-  const { order, limit, cursor } = state;
+  const { order, cursor } = state;
+  const limit = state.limit + 1;
   if (cursor === null) {
     return { order, limit, reverse: false, withMempool: order === 'desc' };
   }
   if (cursor.kind === 'after') {
     return { order, limit, afterTxid: cursor.txid, reverse: false, withMempool: false };
   }
-  if (cursor.kind === 'before') {
-    return { order: opposite(order), limit, afterTxid: cursor.txid, reverse: true, withMempool: false };
-  }
-  return { order: opposite(order), limit, reverse: true, withMempool: false };
+  return { order: opposite(order), limit, afterTxid: cursor.txid, reverse: true, withMempool: false };
 }
 
 export interface PageNav {
@@ -106,39 +101,38 @@ export interface PageNav {
   backward: PagingState | null;
   /** The first page, null when this is it. */
   start: PagingState | null;
-  /** The far end, null when this is it. */
+  /** The far end (the first page of the opposite order), null when this page reaches it. */
   end: PagingState | null;
 }
 
 /**
- * The rows of an answer in display order, and where each control leads. A page
- * shorter than the limit is the end in the direction it was asked in.
+ * The rows of an answer in display order, and where each control leads. The
+ * answer holds up to one row more than the page; that row is dropped and only
+ * says that more rows follow in the direction the page was asked in.
  */
 export function buildPageNav(state: PagingState, answer: Transaction[]): PageNav {
   const { order, limit, cursor } = state;
   const request = planPageRequest(state);
-  const rows = request.reverse ? answer.slice().reverse() : answer;
-  const full = answer.length >= limit;
+  const more = answer.length > limit;
+  const page = more ? answer.slice(0, limit) : answer;
+  const rows = request.reverse ? page.slice().reverse() : page;
   const first = rows[0]?.txid;
   const last = rows[rows.length - 1]?.txid;
 
   let hasForward: boolean;
   let hasBackward: boolean;
   if (cursor === null) {
-    hasForward = full; hasBackward = false;
+    hasForward = more; hasBackward = false;
   } else if (cursor.kind === 'after') {
-    hasForward = full; hasBackward = true;
-  } else if (cursor.kind === 'before') {
-    hasForward = true; hasBackward = full;
+    hasForward = more; hasBackward = true;
   } else {
-    hasForward = false; hasBackward = full;
+    hasForward = true; hasBackward = more;
   }
 
   const forward = hasForward && last ? { order, limit, cursor: { kind: 'after' as const, txid: last } } : null;
   const backward = hasBackward && first ? { order, limit, cursor: { kind: 'before' as const, txid: first } } : null;
   const start = cursor === null ? null : startState(state);
-  const atEnd = cursor?.kind === 'end' || (cursor === null && !hasForward);
-  return { rows, forward, backward, start, end: atEnd ? null : endState(state) };
+  return { rows, forward, backward, start, end: hasForward ? endState(state) : null };
 }
 
 /** Only this page takes live rows; on every other page a new transaction is announced instead. */
@@ -154,8 +148,9 @@ export function startState(state: PagingState): PagingState {
   return { order: state.order, limit: state.limit, cursor: null };
 }
 
+/** The far end: the first page of the opposite order. */
 export function endState(state: PagingState): PagingState {
-  return { order: state.order, limit: state.limit, cursor: { kind: 'end' } };
+  return { order: opposite(state.order), limit: state.limit, cursor: null };
 }
 
 /** Button words: backward and forward steps, start and end jumps, in the chosen order. */

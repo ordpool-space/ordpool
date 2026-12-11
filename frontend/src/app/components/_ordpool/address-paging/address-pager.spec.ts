@@ -24,7 +24,6 @@ describe('parsePagingQuery', () => {
   it('reads order, limit and each cursor kind', () => {
     expect(parsePagingQuery(q({ order: 'asc', limit: '50', after: A }))).toEqual({ order: 'asc', limit: 50, cursor: { kind: 'after', txid: A } });
     expect(parsePagingQuery(q({ limit: '100', before: B }))).toEqual({ order: 'desc', limit: 100, cursor: { kind: 'before', txid: B } });
-    expect(parsePagingQuery(q({ at: 'end' }))).toEqual({ order: 'desc', limit: 25, cursor: { kind: 'end' } });
   });
 
   it.each([
@@ -44,8 +43,7 @@ describe('parsePagingQuery', () => {
     [{ after: A + '0' }],
     [{ before: 'x' }],
     [{ after: A, before: B }],
-    [{ after: A, at: 'end' }],
-    [{ at: 'start' }],
+    [{ at: 'end' }],
   ])('an unusable cursor reaches no request: %j is the first page', (o) => {
     expect(parsePagingQuery(q(o)).cursor).toBeNull();
   });
@@ -61,12 +59,10 @@ describe('pagingQueryParams', () => {
       { order: 'asc', limit: 25, cursor: null },
       { order: 'desc', limit: 50, cursor: { kind: 'after', txid: A } },
       { order: 'asc', limit: 100, cursor: { kind: 'before', txid: B } },
-      { order: 'desc', limit: 25, cursor: { kind: 'end' } },
     ];
     expect(pagingQueryParams(states[0])).toEqual({ order: 'asc' });
     expect(pagingQueryParams(states[1])).toEqual({ limit: 50, after: A });
     expect(pagingQueryParams(states[2])).toEqual({ order: 'asc', limit: 100, before: B });
-    expect(pagingQueryParams(states[3])).toEqual({ at: 'end' });
     for (const s of states) {
       const p = pagingQueryParams(s) as Record<string, string | number>;
       expect(parsePagingQuery((k) => (k in p ? String(p[k]) : null))).toEqual(s);
@@ -75,78 +71,79 @@ describe('pagingQueryParams', () => {
 });
 
 describe('planPageRequest', () => {
-  it('first page: the chosen order, no cursor; the mempool part only newest first', () => {
-    expect(planPageRequest({ order: 'desc', limit: 25, cursor: null })).toEqual({ order: 'desc', limit: 25, reverse: false, withMempool: true });
-    expect(planPageRequest({ order: 'asc', limit: 50, cursor: null })).toEqual({ order: 'asc', limit: 50, reverse: false, withMempool: false });
+  it('first page: the chosen order, no cursor, one row more than the page; the mempool part only newest first', () => {
+    expect(planPageRequest({ order: 'desc', limit: 25, cursor: null })).toEqual({ order: 'desc', limit: 26, reverse: false, withMempool: true });
+    expect(planPageRequest({ order: 'asc', limit: 50, cursor: null })).toEqual({ order: 'asc', limit: 51, reverse: false, withMempool: false });
   });
 
   it('forward: the same order after the cursor', () => {
-    expect(planPageRequest({ order: 'desc', limit: 25, cursor: { kind: 'after', txid: A } })).toEqual({ order: 'desc', limit: 25, afterTxid: A, reverse: false, withMempool: false });
+    expect(planPageRequest({ order: 'desc', limit: 25, cursor: { kind: 'after', txid: A } })).toEqual({ order: 'desc', limit: 26, afterTxid: A, reverse: false, withMempool: false });
   });
 
   it('backward: the opposite order after the cursor, reversed', () => {
-    expect(planPageRequest({ order: 'desc', limit: 25, cursor: { kind: 'before', txid: A } })).toEqual({ order: 'asc', limit: 25, afterTxid: A, reverse: true, withMempool: false });
-    expect(planPageRequest({ order: 'asc', limit: 100, cursor: { kind: 'before', txid: B } })).toEqual({ order: 'desc', limit: 100, afterTxid: B, reverse: true, withMempool: false });
-  });
-
-  it('the far end: the first page of the opposite order, reversed', () => {
-    expect(planPageRequest({ order: 'desc', limit: 25, cursor: { kind: 'end' } })).toEqual({ order: 'asc', limit: 25, reverse: true, withMempool: false });
-    expect(planPageRequest({ order: 'asc', limit: 25, cursor: { kind: 'end' } })).toEqual({ order: 'desc', limit: 25, reverse: true, withMempool: false });
+    expect(planPageRequest({ order: 'desc', limit: 25, cursor: { kind: 'before', txid: A } })).toEqual({ order: 'asc', limit: 26, afterTxid: A, reverse: true, withMempool: false });
+    expect(planPageRequest({ order: 'asc', limit: 100, cursor: { kind: 'before', txid: B } })).toEqual({ order: 'desc', limit: 101, afterTxid: B, reverse: true, withMempool: false });
   });
 });
 
 describe('buildPageNav', () => {
   // a page size of 2 keeps the rows readable; the logic does not depend on the offered sizes
-  const s = (cursor: PagingState['cursor'], limit = 2): PagingState => ({ order: 'desc', limit: limit as PageSize, cursor });
+  const s = (cursor: PagingState['cursor'], limit = 2, order: 'asc' | 'desc' = 'desc'): PagingState => ({ order, limit: limit as PageSize, cursor });
+  const D = 'dd'.repeat(32);
 
-  it('first page, full: forward after the last row, no backward', () => {
-    const nav = buildPageNav(s(null), [tx(A, 9), tx(B, 8)]);
+  it('first page with a probe row: forward after the last shown row, the probe row is not shown', () => {
+    const nav = buildPageNav(s(null), [tx(A, 9), tx(B, 8), tx(C, 7)]);
     expect(nav.rows.map((t) => t.txid)).toEqual([A, B]);
     expect(nav.forward).toEqual({ order: 'desc', limit: 2, cursor: { kind: 'after', txid: B } });
     expect(nav.backward).toBeNull();
   });
 
-  it('a page shorter than the limit is the end in that direction', () => {
-    expect(buildPageNav(s(null), [tx(A, 9)]).forward).toBeNull();
+  it('forward: a page exactly as long as the limit, without a probe row, is the end (no step to an empty page)', () => {
+    expect(buildPageNav(s(null), [tx(A, 9), tx(B, 8)]).forward).toBeNull();
+    expect(buildPageNav(s({ kind: 'after', txid: C }), [tx(A, 9), tx(B, 8)]).forward).toBeNull();
     expect(buildPageNav(s({ kind: 'after', txid: C }), [tx(A, 9)]).forward).toBeNull();
+    expect(buildPageNav(s({ kind: 'after', txid: D }), [tx(A, 9), tx(B, 8), tx(C, 7)]).forward).toEqual({ order: 'desc', limit: 2, cursor: { kind: 'after', txid: B } });
   });
 
   it('a forward page offers backward before its first row', () => {
     const nav = buildPageNav(s({ kind: 'after', txid: C }), [tx(A, 9), tx(B, 8)]);
     expect(nav.backward).toEqual({ order: 'desc', limit: 2, cursor: { kind: 'before', txid: A } });
+  });
+
+  it('backward: reversed into display order, the probe row is the farthest one and dropped', () => {
+    // asked ascending after D: B, A, then the probe row C
+    const nav = buildPageNav(s({ kind: 'before', txid: D }), [tx(B, 8), tx(A, 9), tx(C, 10)]);
+    expect(nav.rows.map((t) => t.txid)).toEqual([A, B]);
+    expect(nav.backward).toEqual({ order: 'desc', limit: 2, cursor: { kind: 'before', txid: A } });
     expect(nav.forward).toEqual({ order: 'desc', limit: 2, cursor: { kind: 'after', txid: B } });
   });
 
-  it('a backward page is reversed into display order; short means the start', () => {
-    // asked ascending after C: B (older side first) then A
-    const full = buildPageNav(s({ kind: 'before', txid: C }), [tx(B, 8), tx(A, 9)]);
-    expect(full.rows.map((t) => t.txid)).toEqual([A, B]);
-    expect(full.backward).toEqual({ order: 'desc', limit: 2, cursor: { kind: 'before', txid: A } });
-    expect(full.forward).toEqual({ order: 'desc', limit: 2, cursor: { kind: 'after', txid: B } });
-    const short = buildPageNav(s({ kind: 'before', txid: C }), [tx(A, 9)]);
-    expect(short.backward).toBeNull();
-    expect(short.forward).not.toBeNull();
+  it.each(['desc', 'asc'] as const)('backward (%s): the page that reaches the first one offers no further backward step', (order) => {
+    // exactly `limit` rows and no probe row: nothing lies beyond them
+    const nav = buildPageNav(s({ kind: 'before', txid: D }, 2, order), [tx(B, 8), tx(A, 9)]);
+    expect(nav.backward).toBeNull();
+    expect(nav.forward).not.toBeNull();
+    expect(nav.start).toEqual({ order, limit: 2, cursor: null });
   });
 
-  it('the far end: reversed, nothing forward, backward only when full', () => {
-    const full = buildPageNav(s({ kind: 'end' }), [tx(B, 1), tx(A, 2)]);
-    expect(full.rows.map((t) => t.txid)).toEqual([A, B]);
-    expect(full.forward).toBeNull();
-    expect(full.backward).toEqual({ order: 'desc', limit: 2, cursor: { kind: 'before', txid: A } });
-    expect(buildPageNav(s({ kind: 'end' }), [tx(A, 2)]).backward).toBeNull();
+  it.each(['desc', 'asc'] as const)('forward (%s): the page that reaches the last one offers no further forward step and no end jump', (order) => {
+    const nav = buildPageNav(s({ kind: 'after', txid: D }, 2, order), [tx(A, 9), tx(B, 8)]);
+    expect(nav.forward).toBeNull();
+    expect(nav.end).toBeNull();
+    expect(nav.backward).not.toBeNull();
   });
 
-  it('jumps: the start is offered off the start page, the end off the end page', () => {
-    expect(buildPageNav(s(null), [tx(A, 9), tx(B, 8)]).start).toBeNull();
-    expect(buildPageNav(s(null), [tx(A, 9), tx(B, 8)]).end).toEqual({ order: 'desc', limit: 2, cursor: { kind: 'end' } });
-    expect(buildPageNav(s(null), [tx(A, 9)]).end).toBeNull();
-    expect(buildPageNav(s({ kind: 'end' }), [tx(B, 1), tx(A, 2)]).end).toBeNull();
-    expect(buildPageNav(s({ kind: 'end' }), [tx(B, 1), tx(A, 2)]).start).toEqual({ order: 'desc', limit: 2, cursor: null });
+  it('jumps: the start off the start page; the end is the first page of the opposite order while more rows follow', () => {
+    expect(buildPageNav(s(null), [tx(A, 9), tx(B, 8), tx(C, 7)]).start).toBeNull();
+    expect(buildPageNav(s(null), [tx(A, 9), tx(B, 8), tx(C, 7)]).end).toEqual({ order: 'asc', limit: 2, cursor: null });
+    expect(buildPageNav(s(null, 2, 'asc'), [tx(A, 1), tx(B, 2), tx(C, 3)]).end).toEqual({ order: 'desc', limit: 2, cursor: null });
+    expect(buildPageNav(s(null), [tx(A, 9), tx(B, 8)]).end).toBeNull();
+    expect(buildPageNav(s({ kind: 'before', txid: D }), [tx(B, 8), tx(A, 9)]).end).toEqual({ order: 'asc', limit: 2, cursor: null });
   });
 
   it('an empty page offers no step, only the jump back to the start', () => {
     const nav = buildPageNav(s({ kind: 'after', txid: C }), []);
-    expect([nav.forward, nav.backward]).toEqual([null, null]);
+    expect([nav.forward, nav.backward, nav.end]).toEqual([null, null, null]);
     expect(nav.start).toEqual({ order: 'desc', limit: 2, cursor: null });
   });
 });
@@ -156,14 +153,13 @@ describe('state helpers', () => {
     expect(isNewestPage({ order: 'desc', limit: 50, cursor: null })).toBe(true);
     expect(isNewestPage({ order: 'asc', limit: 25, cursor: null })).toBe(false);
     expect(isNewestPage({ order: 'desc', limit: 25, cursor: { kind: 'after', txid: A } })).toBe(false);
-    expect(isNewestPage({ order: 'desc', limit: 25, cursor: { kind: 'end' } })).toBe(false);
   });
 
-  it('newest, start and end keep the page size', () => {
+  it('newest, start and end keep the page size; the end flips the order', () => {
     const s: PagingState = { order: 'asc', limit: 100, cursor: { kind: 'after', txid: A } };
     expect(newestState(s)).toEqual({ order: 'desc', limit: 100, cursor: null });
     expect(startState(s)).toEqual({ order: 'asc', limit: 100, cursor: null });
-    expect(endState(s)).toEqual({ order: 'asc', limit: 100, cursor: { kind: 'end' } });
+    expect(endState(s)).toEqual({ order: 'desc', limit: 100, cursor: null });
   });
 
   it('labels follow the direction', () => {
