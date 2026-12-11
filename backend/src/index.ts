@@ -61,6 +61,7 @@ import ordpoolOtsTxidSet from './api/ordpool-ots-txid-set';
 import ordpoolOtsPoller from './api/ordpool-ots-poller';
 import ordpoolStatsDaily from './api/explorer/_ordpool/ordpool-stats-daily';
 import ordpoolStatisticsSnapshots from './api/explorer/_ordpool/ordpool-statistics-snapshots';
+import loopStallMonitor from './api/_ordpool/loop-stall-monitor'; // HACK -- Ordpool: event-loop stall journal
 import generalOrdpoolRoutes from './api/explorer/_ordpool/ordpool.routes';
 import { checkHiddenList } from './api/explorer/_ordpool/hidden-content';
 import ordpoolIndexer from './ordpool-indexer';
@@ -180,6 +181,8 @@ class Server {
         ordpoolStatsDaily.onRefreshed(() => { ordpoolStatisticsSnapshots.refreshLogged('rollup'); });
         blocks.setNewBlockCallback(() => { ordpoolStatisticsSnapshots.refreshLogged('live'); });
         ordpoolStatisticsSnapshots.start();
+        // HACK -- Ordpool: journal every event-loop stall of 50ms or more with the jobs that were running.
+        loopStallMonitor.start();
       } catch (e) {
         throw new Error(e instanceof Error ? e.message : 'Error');
       }
@@ -330,19 +333,22 @@ class Server {
           logger.debug(msg);
         }
       }
-      const newMempool = await bitcoinApi.$getRawMempool();
+      // HACK -- Ordpool: named spans for the stall journal (loop-stall-monitor.ts); upstream: await bitcoinApi.$getRawMempool();
+      const newMempool = await loopStallMonitor.span('bitcoinApi.$getRawMempool', () => bitcoinApi.$getRawMempool());
       const minFeeMempool = memPool.limitGBT ? await bitcoinSecondClient.getRawMemPool() : null;
       const minFeeTip = memPool.limitGBT ? await bitcoinSecondClient.getBlockCount() : -1;
       const latestAccelerations = await accelerationApi.$updateAccelerations();
-      const numHandledBlocks = await blocks.$updateBlocks();
+      // HACK -- Ordpool: named span; upstream: await blocks.$updateBlocks();
+      const numHandledBlocks = await loopStallMonitor.span('blocks.$updateBlocks', () => blocks.$updateBlocks());
       const pollRate = config.MEMPOOL.POLL_RATE_MS * (indexer.indexerIsRunning() ? 10 : 1);
       if (numHandledBlocks === 0) {
-        await memPool.$updateMempool(newMempool, latestAccelerations, minFeeMempool, minFeeTip, pollRate);
+        // HACK -- Ordpool: named span; upstream: await memPool.$updateMempool(...) with the same arguments
+        await loopStallMonitor.span('memPool.$updateMempool', () => memPool.$updateMempool(newMempool, latestAccelerations, minFeeMempool, minFeeTip, pollRate));
       }
       void indexer.$run();
 
       // HACK -- Ordpool indexer (backfills ordpool stats for historical blocks)
-      await ordpoolIndexer.run();
+      await loopStallMonitor.span('ordpoolIndexer.run', () => ordpoolIndexer.run());
 
       if (config.WALLETS.ENABLED) {
         // might take a while, so run in the background

@@ -5,6 +5,8 @@ jest.mock('../../../config', () => ({ __esModule: true, default: { MEMPOOL: { NE
 import ordpoolStatisticsApi from './ordpool-statistics.api';
 import { OrdpoolStatisticsSnapshots, SnapshotDeps } from './ordpool-statistics-snapshots';
 import { AGGREGATIONS, INTERVALS } from './ordpool-statistics-interface';
+import { LoopStallMonitor } from '../../_ordpool/loop-stall-monitor';
+import { performance } from 'perf_hooks';
 
 const realPlan: SnapshotDeps['plan'] = (t, i, a) => ordpoolStatisticsApi.planOrdpoolStatistics(t, i, a);
 const CHART_TYPES = ordpoolStatisticsApi.chartTypes();
@@ -124,11 +126,62 @@ describe('OrdpoolStatisticsSnapshots', () => {
       isReady: async () => true,
       query: async () => [],
       now: () => clock.shift() ?? 0,
+    }, new LoopStallMonitor({ tickMs: 20, reportMs: 50, now: () => 0, log: () => undefined }));
+    await s.refresh('live');
+    await s.refresh('live');
+    await s.refresh('live');
+    expect(s.statsLine()).toBe('ordpool statistics snapshots: 1 charts; rollup runs=0 skipped=0 failed queries=0 median=0ms max=0ms top=[]; live runs=3 skipped=0 failed queries=0 median=100ms max=300ms top=[mints|1h|block db=0ms blocked=0ms sync=0ms rows=0 bytes=2, mints|1h|block db=0ms blocked=0ms sync=0ms rows=0 bytes=2, mints|1h|block db=0ms blocked=0ms sync=0ms rows=0 bytes=2]');
+    expect(s.statsLine()).toBe('ordpool statistics snapshots: 1 charts; rollup runs=0 skipped=0 failed queries=0 median=0ms max=0ms top=[]; live runs=0 skipped=0 failed queries=0 median=0ms max=0ms top=[]');
+  });
+
+  describe('the cost of each query, measured without changing the run', () => {
+    const busy = (ms: number) => { const end = performance.now() + ms; while (performance.now() < end) { /* spin */ } };
+    const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+    let monitor: LoopStallMonitor;
+    beforeEach(() => { monitor = new LoopStallMonitor({ tickMs: 20, reportMs: 50, now: () => performance.now(), log: () => undefined }); monitor.start(); });
+    afterEach(() => monitor.stop());
+
+    /** One live chart whose query behaves as `query` does. */
+    function oneChart(query: () => Promise<unknown[]>): OrdpoolStatisticsSnapshots {
+      return new OrdpoolStatisticsSnapshots(deps({
+        plan: (t, i, a) => (t === 'mints' && i === '1h' && a === 'block' ? { kind: 'live', sql: 'one' } : { kind: 'rollup', table: 'x', sql: 'r', liveSql: 'r' }),
+        query: jest.fn(query),
+      }), monitor);
+    }
+    const cost = (line: string) => {
+      const m = line.match(/live runs=1 .* top=\[mints\|1h\|block db=(\d+)ms blocked=(\d+)ms sync=(\d+)ms rows=(\d+) bytes=(\d+)\]$/);
+      if (!m) { throw new Error(`no live cost in: ${line}`); }
+      return { db: +m[1], blocked: +m[2], sync: +m[3], rows: +m[4], bytes: +m[5] };
+    };
+
+    test('a query that only waits for the database is DB time, not a stall', async () => {
+      const s = oneChart(async () => { await wait(150); return [{ a: 1 }, { a: 2 }]; });
+      await s.refresh('live');
+      const c = cost(s.statsLine());
+      expect(c.db).toBeGreaterThanOrEqual(140);
+      expect(c.blocked).toBeLessThan(40);
+      expect(c.rows).toBe(2);
+      expect(c.bytes).toBe('[{"a":1},{"a":2}]'.length);
     });
-    await s.refresh('live');
-    await s.refresh('live');
-    await s.refresh('live');
-    expect(s.statsLine()).toBe('ordpool statistics snapshots: 1 charts; rollup runs=0 skipped=0 failed queries=0 median=0ms max=0ms; live runs=3 skipped=0 failed queries=0 median=100ms max=300ms');
-    expect(s.statsLine()).toBe('ordpool statistics snapshots: 1 charts; rollup runs=0 skipped=0 failed queries=0 median=0ms max=0ms; live runs=0 skipped=0 failed queries=0 median=0ms max=0ms');
+
+    test('a query whose rows are parsed synchronously (busy loop in the parser) is a stall', async () => {
+      const s = oneChart(async () => { await wait(10); busy(150); return [{ a: 1 }]; });
+      await s.refresh('live');
+      expect(cost(s.statsLine()).blocked).toBeGreaterThanOrEqual(100);
+    });
+
+    test('the line keeps the three queries that held the loop longest, longest first', async () => {
+      const held = [10, 90, 30, 60, 0];
+      let n = 0;
+      const s = new OrdpoolStatisticsSnapshots(deps({
+        plan: (t, i, a) => (t === 'mints' && a === 'block' && held[['1h', '2h', '6h', '12h', '24h'].indexOf(i)] !== undefined
+          ? { kind: 'live', sql: i } : { kind: 'rollup', table: 'x', sql: 'r', liveSql: 'r' }),
+        query: jest.fn(async () => { await wait(5); busy(held[n++]); return []; }),
+      }), monitor);
+      await s.refresh('live');
+      const line = s.statsLine();
+      const charts = [...line.matchAll(/(mints\|\w+\|block) db=/g)].map((m) => m[1]);
+      expect(charts).toEqual(['mints|2h|block', 'mints|12h|block', 'mints|6h|block']);
+    });
   });
 });

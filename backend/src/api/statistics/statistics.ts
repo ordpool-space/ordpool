@@ -3,6 +3,7 @@ import logger from '../../logger';
 import { TransactionExtended, OptimizedStatistic } from '../../mempool.interfaces';
 import { Common } from '../common';
 import statisticsApi from './statistics-api';
+import loopStallMonitor from '../_ordpool/loop-stall-monitor'; // HACK -- Ordpool: event-loop stall journal
 
 class Statistics {
   protected intervalTimer: NodeJS.Timer | undefined;
@@ -22,9 +23,11 @@ class Statistics {
     const difference = nextInterval.getTime() - now.getTime();
 
     setTimeout(() => {
-      void this.runStatistics();
+      // HACK -- Ordpool: named span for the stall journal; upstream: void this.runStatistics();
+      void loopStallMonitor.span('statistics.runStatistics', () => this.runStatistics());
       this.intervalTimer = setInterval(() => {
-        void this.runStatistics(true);
+        // HACK -- Ordpool: named span; upstream: void this.runStatistics(true);
+        void loopStallMonitor.span('statistics.runStatistics', () => this.runStatistics(true));
       }, 1 * 60 * 1000);
     }, difference);
   }

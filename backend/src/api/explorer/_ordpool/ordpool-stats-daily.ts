@@ -5,6 +5,7 @@ import DB from '../../../database';
 import logger from '../../../logger';
 import { ChartType, Interval } from './ordpool-statistics-interface';
 import { windowCondition } from './get-sql-interval';
+import loopStallMonitor from '../../_ordpool/loop-stall-monitor';
 
 /**
  * Daily pre-aggregation for the ordpool-stats charts.
@@ -419,7 +420,8 @@ export class OrdpoolStatsDaily {
     this.running = true;
     this.refreshAll().catch((e) => logger.err('ordpool daily rollup first tick failed: ' + errMsg(e), 'Ordpool'));
     this.timer = setInterval(() => {
-      this.refreshAll().catch((e) => logger.err('ordpool daily rollup tick failed: ' + errMsg(e), 'Ordpool'));
+      loopStallMonitor.span('ordpoolStatsDaily.refreshAll', () => this.refreshAll())
+        .catch((e) => logger.err('ordpool daily rollup tick failed: ' + errMsg(e), 'Ordpool'));
     }, REFRESH_INTERVAL_MS);
   }
 
