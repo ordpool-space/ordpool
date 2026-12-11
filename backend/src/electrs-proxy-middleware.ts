@@ -91,8 +91,8 @@ const PUBLIC_ESPLORA_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
   ['GET', /^\/txs\/outspends$/],
   ['POST', /^\/tx$/],
   ['POST', /^\/txs\/(test|package)$/],
-  ['GET', /^\/address\/[^/]+(\/txs|\/txs\/summary|\/txs\/mempool|\/utxo)?$/],
-  ['GET', new RegExp(`^/scripthash/${HEX64}(/txs|/txs/summary|/utxo)?$`)],
+  ['GET', new RegExp(`^/address/[^/]+(/txs|/txs/summary(/${HEX64})?|/txs/chain(/${HEX64})?|/txs/mempool|/utxo)?$`)],
+  ['GET', new RegExp(`^/scripthash/${HEX64}(/txs|/txs/summary(/${HEX64})?|/txs/chain(/${HEX64})?|/utxo)?$`)],
   ['GET', /^\/address-prefix\/[^/]+$/],
   ['GET', new RegExp(`^/block/${HEX64}(/header|/txs/\\d+|/txid/\\d+)?$`)],
   ['GET', /^\/block-height\/\d+$/],
@@ -104,20 +104,48 @@ export function isPublicEsploraRoute(method: string, reqPath: string): boolean {
 }
 
 // The query parameters our apps send: `after_txid` (history paging), `txids`
-// (/txs/outspends), `maxfeerate` (/txs/test). Everything else is dropped, so a
-// visitor cannot set the server's own knobs (`max_txs`, rbitcoin's `asof`).
-const PUBLIC_QUERY_KEYS = new Set(['after_txid', 'txids', 'maxfeerate']);
+// (/txs/outspends), `maxfeerate` (/txs/test), `limit` and `order` (rbitcoin's
+// paged address history). Everything else is dropped, so a visitor cannot set
+// the server's own knobs (`max_txs`, rbitcoin's `asof`).
+const PUBLIC_QUERY_KEYS = new Set(['after_txid', 'txids', 'maxfeerate', 'limit', 'order']);
+
+// Keys whose value has a fixed shape. A key that occurs more than once or
+// whose value is outside its shape is dropped, so the server only ever sees
+// one well-formed value. rbitcoin checks the range of `limit` itself (1 to
+// 1000, 1 to 5000 on /txs/summary, 400 outside); four digits cover the
+// largest maximum.
+const QUERY_VALUE_SHAPES: ReadonlyMap<string, RegExp> = new Map([
+  ['limit', /^[0-9]{1,4}$/],
+  ['order', /^(asc|desc)$/],
+]);
+
+/** Whether the public form of `url` carries a parameter only rbitcoin understands (`limit`, `order`). */
+export function hasRbitcoinOnlyQuery(url: string): boolean {
+  const q = url.indexOf('?');
+  if (q === -1) { return false; }
+  const params = new URLSearchParams(publicQuery(url).slice(q + 1));
+  return [...QUERY_VALUE_SHAPES.keys()].some((k) => params.has(k));
+}
+
+function isKeptQueryKey(params: URLSearchParams, key: string): boolean {
+  if (!PUBLIC_QUERY_KEYS.has(key)) { return false; }
+  const shape = QUERY_VALUE_SHAPES.get(key);
+  if (!shape) { return true; }
+  const values = params.getAll(key);
+  return values.length === 1 && shape.test(values[0]);
+}
 
 /**
- * Keep only the query parameters in PUBLIC_QUERY_KEYS. URLSearchParams decodes
- * keys, which matters because the server decodes them too (`max%5Ftxs` is
- * `max_txs` to it). A URL whose parameters are all kept stays byte-identical.
+ * Keep only the query parameters in PUBLIC_QUERY_KEYS, each value-shaped one
+ * once and well-formed. URLSearchParams decodes keys and values, which matters
+ * because the server decodes them too (`max%5Ftxs` is `max_txs` to it). A URL
+ * whose parameters are all kept stays byte-identical.
  */
 export function publicQuery(url: string): string {
   const q = url.indexOf('?');
   if (q === -1) { return url; }
   const params = new URLSearchParams(url.slice(q + 1));
-  const dropped = [...params.keys()].filter((k) => !PUBLIC_QUERY_KEYS.has(k));
+  const dropped = [...new Set(params.keys())].filter((k) => !isKeptQueryKey(params, k));
   if (!dropped.length) { return url; }
   for (const k of dropped) { params.delete(k); }
   const rest = params.toString();
@@ -228,8 +256,11 @@ export function createElectrsProxyMiddleware(
     // HACK -- Ordpool: an address query that the socket server refuses with
     // rbitcoin's `--max-sh-creates` 503 is answered by electrs over TCP
     // (`electrsBaseUrl`), see `sh-creates-fallback.ts`. Only with a socket
-    // configured; electrs on TCP alone has no such refusal.
-    const shFallback = socketPath !== null && req.method === 'GET' && isAddressRoute(req.path);
+    // configured; electrs on TCP alone has no such refusal. A request with
+    // `limit` or `order` is not sent there: electrs ignores both and would
+    // answer a different page in a different order with 200, so the refusal
+    // reaches the client instead.
+    const shFallback = socketPath !== null && req.method === 'GET' && isAddressRoute(req.path) && !hasRbitcoinOnlyQuery(req.url);
     const proxyReq = http.request({
       ...upstream,
       path: publicQuery(req.url),

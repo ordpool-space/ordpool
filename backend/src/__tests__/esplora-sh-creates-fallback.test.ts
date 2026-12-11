@@ -119,6 +119,32 @@ describe('electrs proxy: rbitcoin max-sh-creates refusal', () => {
     } finally { await s.stop(); }
   });
 
+  // electrs reads only `after_txid` and `max_txs` on the history routes
+  // (ordpool-electrs 28118ac, src/rest.rs:939-946); it would answer a paged
+  // request with a different page in a different order and status 200.
+  test.each([
+    '/address/' + ADDRESS + '/txs?order=asc',
+    '/address/' + ADDRESS + '/txs?limit=100',
+    '/address/' + ADDRESS + '/txs/chain/' + 'a'.repeat(64) + '?order=desc&limit=50',
+  ])('%s refused by the socket passes through, electrs is not asked', async (route) => {
+    const s = await stack({ status: 503, body: CAP_REFUSAL }, { status: 200, body: ELECTRS_BODY });
+    try {
+      expect(await viaProxy(s.electrsUrl, s.socketPath, route)).toEqual({ status: 503, body: CAP_REFUSAL });
+      expect(s.rbitcoin).toEqual([{ url: route }]);
+      expect(s.electrs).toEqual([]);
+    } finally { await s.stop(); }
+  });
+
+  test('a malformed order is dropped before the socket, so the refusal still falls back to electrs', async () => {
+    const s = await stack({ status: 503, body: CAP_REFUSAL }, { status: 200, body: ELECTRS_BODY });
+    const route = '/address/' + ADDRESS + '/txs';
+    try {
+      expect(await viaProxy(s.electrsUrl, s.socketPath, route + '?order=ASC')).toEqual({ status: 200, body: ELECTRS_BODY });
+      expect(s.rbitcoin).toEqual([{ url: route }]);
+      expect(s.electrs).toEqual([{ url: route }]);
+    } finally { await s.stop(); }
+  });
+
   test('without a socket nothing falls back: the TCP answer is final', async () => {
     const s = await stack({ status: 200, body: 'never' }, { status: 503, body: CAP_REFUSAL });
     try {

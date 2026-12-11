@@ -487,6 +487,50 @@ describe('upstream nginx access rules', () => {
     expect(publicQuery('/block-height/1')).toBe('/block-height/1');
   });
 
+  test('publicQuery keeps one well-formed limit and order and drops a malformed or repeated one', () => {
+    const p = '/address/bc1q/txs/chain';
+    // kept byte-identical
+    expect(publicQuery(`${p}?limit=1000&order=asc`)).toBe(`${p}?limit=1000&order=asc`);
+    expect(publicQuery(`${p}?order=desc`)).toBe(`${p}?order=desc`);
+    expect(publicQuery(`${p}?limit=1&after_txid=ab`)).toBe(`${p}?limit=1&after_txid=ab`);
+    expect(publicQuery(`${p}?limit=5000`)).toBe(`${p}?limit=5000`);
+    // limit: digits only, at most four
+    expect(publicQuery(`${p}?limit=10000&order=asc`)).toBe(`${p}?order=asc`);
+    expect(publicQuery(`${p}?limit=-1`)).toBe(p);
+    expect(publicQuery(`${p}?limit=1e3`)).toBe(p);
+    expect(publicQuery(`${p}?limit=%2050`)).toBe(p);
+    expect(publicQuery(`${p}?limit=`)).toBe(p);
+    expect(publicQuery(`${p}?limit=50%26asof%3D5`)).toBe(p);
+    // order: exactly asc or desc
+    expect(publicQuery(`${p}?order=ASC&limit=50`)).toBe(`${p}?limit=50`);
+    expect(publicQuery(`${p}?order=ascending`)).toBe(p);
+    expect(publicQuery(`${p}?order=asc%0A`)).toBe(p);
+    // repeated: dropped entirely, the server never picks between two values
+    expect(publicQuery(`${p}?limit=50&limit=60`)).toBe(p);
+    expect(publicQuery(`${p}?order=asc&order=desc&limit=50`)).toBe(`${p}?limit=50`);
+    // foreign keys still fall out next to the new ones
+    expect(publicQuery(`${p}?limit=50&max_txs=9&asof=5&order=asc`)).toBe(`${p}?limit=50&order=asc`);
+  });
+
+  test('the server receives limit and order on the paged history routes and nothing else', async () => {
+    const electrs = await recordingElectrs();
+    const app = express();
+    app.use('/api', createElectrsProxyMiddleware(electrs.url));
+    const { server, url } = await startServer(app);
+    const T = 'cd'.repeat(32);
+    try {
+      expect((await fetchText(`${url}/api/address/bc1q/txs/chain/${T}?order=asc&limit=100&max_txs=9`)).status).toBe(200);
+      expect((await fetchText(`${url}/api/scripthash/${T}/txs/summary/${T}?limit=5000&order=sideways`)).status).toBe(200);
+      expect(electrs.seen.map(s => s.url)).toEqual([
+        `/address/bc1q/txs/chain/${T}?order=asc&limit=100`,
+        `/scripthash/${T}/txs/summary/${T}?limit=5000`,
+      ]);
+    } finally {
+      await close(server);
+      await close(electrs.server);
+    }
+  });
+
   test('electrs receives the history request without max_txs', async () => {
     const electrs = await recordingElectrs();
     const app = express();
@@ -577,6 +621,13 @@ describe('public Esplora route allowlist', () => {
     ['GET', `/scripthash/${T}/txs`],
     ['GET', `/scripthash/${T}/txs/summary`],
     ['GET', `/scripthash/${T}/utxo`],
+    // ordpool-fe address-history paging (rbitcoin keyset cursor)
+    ['GET', '/address/bc1qxyz/txs/chain'],
+    ['GET', `/address/bc1qxyz/txs/chain/${T}`],
+    ['GET', `/address/bc1qxyz/txs/summary/${T}`],
+    ['GET', `/scripthash/${T}/txs/chain`],
+    ['GET', `/scripthash/${T}/txs/chain/${T}`],
+    ['GET', `/scripthash/${T}/txs/summary/${T}`],
     ['GET', '/address-prefix/bc1qx'],          // search-form autocomplete
     ['GET', `/block/${T}`],
     ['GET', `/block/${T}/txs/25`],
@@ -593,7 +644,12 @@ describe('public Esplora route allowlist', () => {
     ['GET', `/tx/${T}/outspends`],
     ['GET', `/block/${T}/raw`],
     ['GET', `/block/${T}/status`],
-    ['GET', `/address/bc1qxyz/txs/chain/${T}`],
+    // a cursor is a full txid, nothing else and nothing after it
+    ['GET', '/address/bc1qxyz/txs/chain/abc'],
+    ['GET', `/address/bc1qxyz/txs/chain/${T}/extra`],
+    ['GET', `/address/bc1qxyz/txs/mempool/${T}`],
+    ['GET', `/scripthash/${T}/txs/chain/${T}ff`],
+    ['GET', `/scripthash/${T}/txs/summary/xyz`],
     ['POST', '/addresses/txs'],
     ['POST', '/scripthashes/txs/summary'],
     ['GET', '/asset/abc'],
