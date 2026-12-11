@@ -27,7 +27,10 @@ jest.mock('./ordpool-atomicals.api', () => ({ __esModule: true, default: { $getF
 jest.mock('./ordpool-statistics.api', () => ({ __esModule: true, default: {} }));
 jest.mock('../../../config', () => ({
   __esModule: true,
-  default: { MEMPOOL: { NETWORK: 'mainnet', API_URL_PREFIX: '/api/v1/' }, HIDDEN: { INSCRIPTIONS: [] } },
+  default: {
+    MEMPOOL: { NETWORK: 'mainnet', API_URL_PREFIX: '/api/v1/' }, HIDDEN: { INSCRIPTIONS: [] },
+    ESPLORA_PROXY: jest.requireActual('../../_ordpool/esplora-proxy-defaults').ESPLORA_PROXY_DEFAULTS,
+  },
 }));
 
 const TXID = '6fb976ab49dcec017f1e201e84395983204ae1a7c2abf7ced0a85d692e442799';
@@ -602,5 +605,33 @@ describe('cache-control on /content, /preview, /stamp-content and /atomical-cont
     await record('atomical 500', 'getAtomicalContent', { txid: TXID });
 
     expect(results).toEqual(results.map(([label]) => [label, Number(label.split(' ')[1]), 'no-store']));
+  });
+});
+
+// A content route whose Esplora read got no slot of the shared limiter in time.
+describe('busy Esplora on the content routes', () => {
+  const { EsploraBusyError } = jest.requireActual('../../_ordpool/esplora-proxy-limits');
+
+  it.each([
+    ['getInscriptionContent', { inscriptionId: `${TXID}i0` }],
+    ['getInscriptionPreview', { inscriptionId: `${TXID}i0` }],
+    ['getStampContent', { txid: TXID }],
+    ['getAtomicalContent', { txid: TXID }],
+  ])('%s answers 503 with Retry-After and no-store', async (handler, params) => {
+    jest.resetAllMocks();
+    const busy = new EsploraBusyError('tx');
+    (ordpoolInscriptionsApi.$getInscriptionOrDelegeate as jest.Mock).mockRejectedValue(busy);
+    (ordpoolStampsApi.$getStamp as jest.Mock).mockRejectedValue(busy);
+    (ordpoolAtomicalsApi.$getFirstAtomicalImage as jest.Mock).mockRejectedValue(busy);
+    const headers: Record<string, unknown> = {};
+    const res: any = {};
+    res.setHeader = (k: string, v: unknown) => { headers[k.toLowerCase()] = v; return res; };
+    res.status = jest.fn().mockImplementation(() => res);
+    res.type = jest.fn().mockImplementation(() => res);
+    res.send = jest.fn().mockImplementation(() => res);
+    await (generalOrdpoolRoutes as any)[handler]({ params, headers: { 'accept-encoding': 'br' } } as unknown as Request, res);
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(res.send).toHaveBeenCalledWith('busy, retry shortly');
+    expect([headers['retry-after'], headers['cache-control']]).toEqual(['5', 'no-store']);
   });
 });

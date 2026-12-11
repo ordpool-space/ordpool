@@ -21,6 +21,7 @@ import ordpoolInscriptionsApi from './ordpool-inscriptions.api';
 import ordpoolStampsApi from './ordpool-stamps.api';
 import { ChartType, isAggregation, isInterval } from './ordpool-statistics-interface';
 import ordpoolStatisticsApi from './ordpool-statistics.api';
+import { EsploraBusyError, esploraClientContext, esploraVisitorSlot, sendBusy } from '../../_ordpool/esplora-proxy-limits';
 import { getOtsCalendarHosts, getOtsCalendars } from './ots-calendars-config';
 
 /**
@@ -68,11 +69,11 @@ class GeneralOrdpoolRoutes {
       )
       .get(config.MEMPOOL.API_URL_PREFIX + 'ordpool/ots/stamp-calendars', this.$getOtsStampCalendars)
       .get(config.MEMPOOL.API_URL_PREFIX + 'ordpool/alkanes/:block/:tx', this.$getAlkaneMetadata)
-      .get(config.MEMPOOL.API_URL_PREFIX + 'ordpool/bitmap/:height', this.$getBitmap)
-      .get('/content/:inscriptionId', this.getInscriptionContent)
-      .get('/preview/:inscriptionId', this.getInscriptionPreview)
-      .get('/stamp-content/:txid', this.getStampContent)
-      .get('/atomical-content/:txid', this.getAtomicalContent);
+      .get(config.MEMPOOL.API_URL_PREFIX + 'ordpool/bitmap/:height', esploraVisitorSlot('block'), this.$getBitmap)
+      .get('/content/:inscriptionId', esploraClientContext, this.getInscriptionContent)
+      .get('/preview/:inscriptionId', esploraClientContext, this.getInscriptionPreview)
+      .get('/stamp-content/:txid', esploraClientContext, this.getStampContent)
+      .get('/atomical-content/:txid', esploraClientContext, this.getAtomicalContent);
   }
 
   /** Per-calendar summary for the /ots/calendars dashboard. */
@@ -508,6 +509,10 @@ class GeneralOrdpoolRoutes {
       // Never leak the upstream error string to a public response body; log it
       // server-side. A not-found tx is already a 404 above ($fetchTxByTxid maps
       // esplora 404 / Core RPC -5 to undefined), so this branch is a genuine fault.
+      if (error instanceof EsploraBusyError) {
+        sendBusy(res);
+        return;
+      }
       logger.err('/content error: ' + (error instanceof Error ? error.message : error));
       res.status(500).send('Internal server error.');
     }
@@ -563,6 +568,10 @@ class GeneralOrdpoolRoutes {
       }
 
     } catch (error) {
+      if (error instanceof EsploraBusyError) {
+        sendBusy(res);
+        return;
+      }
       logger.err('/preview error: ' + (error instanceof Error ? error.message : error));
       res.status(500).send('Internal server error.');
     }
@@ -595,6 +604,10 @@ class GeneralOrdpoolRoutes {
       }
       sendStamp(res, stamp);
     } catch (error) {
+      if (error instanceof EsploraBusyError) {
+        sendBusy(res);
+        return;
+      }
       logger.err('/stamp-content error: ' + (error instanceof Error ? error.message : error));
       res.status(500).send('Internal server error.');
     }
@@ -626,6 +639,10 @@ class GeneralOrdpoolRoutes {
       }
       sendAtomicalFile(res, file);
     } catch (error) {
+      if (error instanceof EsploraBusyError) {
+        sendBusy(res);
+        return;
+      }
       logger.err('/atomical-content error: ' + (error instanceof Error ? error.message : error));
       res.status(500).send('Internal server error.');
     }

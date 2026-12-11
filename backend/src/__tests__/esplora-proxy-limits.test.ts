@@ -5,7 +5,6 @@ import { createElectrsProxyMiddleware, publicQuery } from '../electrs-proxy-midd
 import {
   ClassLimits, clientKey, EsploraProxyLimiter, EsploraProxyLimitsConfig, esploraProxyLimitsFromConfig, esploraRouteClass, EsploraRouteClass,
 } from '../api/_ordpool/esplora-proxy-limits';
-import logger from '../logger';
 
 jest.mock('../logger', () => ({
   __esModule: true,
@@ -327,17 +326,22 @@ describe('the proxy with the limiter', () => {
     } finally { await close(proxy.server); await close(up.server); }
   });
 
-  test('the stats line goes to the journal on its interval, not per request', async () => {
+  test('the shared limiter (proxy and visitor paths) writes its stats line every 5 minutes, not per request', () => {
     jest.useFakeTimers();
     try {
-      (logger.info as jest.Mock).mockClear();
-      const limiter = new EsploraProxyLimiter(limitsOf().classes);
-      createElectrsProxyMiddleware('http://127.0.0.1:9', () => undefined, null, limitsOf({}, { statsIntervalMs: 300000 }), limiter);
-      jest.advanceTimersByTime(299999);
-      expect(logger.info).not.toHaveBeenCalled();
-      jest.advanceTimersByTime(1);
-      expect((logger.info as jest.Mock).mock.calls.map((c) => c[0])).toEqual([expect.stringMatching(/^Esplora proxy: address active=0 waiting=0 granted=0 refused=0/)]);
-      jest.clearAllTimers();
-    } finally { jest.useRealTimers(); }
+      jest.isolateModules(() => {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const mod = require('../api/_ordpool/esplora-proxy-limits');
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const log = require('../logger').default;
+        log.info.mockClear();
+        const limiter = mod.sharedEsploraLimiter();
+        expect(mod.sharedEsploraLimiter()).toBe(limiter);
+        jest.advanceTimersByTime(299999);
+        expect(log.info).not.toHaveBeenCalled();
+        jest.advanceTimersByTime(1);
+        expect(log.info.mock.calls.map((c: unknown[]) => c[0])).toEqual([expect.stringMatching(/^Esplora proxy: address active=0 waiting=0 granted=0 refused=0/)]);
+      });
+    } finally { jest.clearAllTimers(); jest.useRealTimers(); }
   });
 });

@@ -8,7 +8,7 @@ import { acceptedTxids, BroadcastEndpoint, broadcastLogDeps, recordBroadcast } f
 import { esploraTarget } from './api/_ordpool/esplora-fetch';
 import {
   clientKey, EsploraProxyLimiter, EsploraProxyLimitsConfig, esploraProxyLimitsFromConfig, esploraRouteClass,
-  MAX_HISTORY_LIMIT, MAX_OUTSPENDS_TXIDS, MAX_SUMMARY_LIMIT, startLimiterStatsLog,
+  MAX_HISTORY_LIMIT, MAX_OUTSPENDS_TXIDS, MAX_SUMMARY_LIMIT, sharedEsploraLimiter,
 } from './api/_ordpool/esplora-proxy-limits';
 
 // HACK --- Ordpool: cheap nginx replacement.
@@ -222,10 +222,9 @@ export function createElectrsProxyMiddleware(
   onBroadcast: BroadcastObserver = broadcastLogObserver(electrsBaseUrl || 'http://127.0.0.1:3000'),
   socketPath: string | null = esploraTarget().socketPath,
   limits: EsploraProxyLimitsConfig = esploraProxyLimitsFromConfig(),
-  limiter: EsploraProxyLimiter = new EsploraProxyLimiter(limits.classes),
+  limiter: EsploraProxyLimiter = sharedEsploraLimiter(),
 ): RequestHandler {
   const upstreamTimeoutMs = limits.upstreamTimeoutMs;
-  startLimiterStatsLog(limiter, limits.statsIntervalMs);
   const electrsHost = new URL(electrsBaseUrl || 'http://127.0.0.1:3000');
   const port = electrsHost.port || '80';
   const hostHeader = socketPath ? 'localhost' : `${electrsHost.hostname}:${port}`;

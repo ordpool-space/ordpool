@@ -38,6 +38,7 @@ import bitcoinSecondClient from './bitcoin/bitcoin-second-client';
 import { calculateMempoolTxCpfp } from './cpfp';
 import stratumApi, { StratumJob } from './services/stratum';
 import { mapCat21MintsToMinimal } from '../repositories/OrdpoolBlocksRepository.helper';
+import { clientKey, lookupTrackedTx } from './_ordpool/esplora-proxy-limits'; // HACK -- Ordpool
 
 // valid 'want' subscriptions
 const wantable = [
@@ -148,6 +149,8 @@ class WebsocketHandler {
     server.on('connection', (client: WebSocket, req) => {
       this.numConnected++;
       client['remoteAddress'] = req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown';
+      // HACK -- Ordpool: the visitor for the shared Esplora limiter (esplora-proxy-limits.ts).
+      client['esploraClient'] = clientKey(req.headers['cf-connecting-ip'], req.socket?.remoteAddress);
       client['msgTimestamps'] = [];
       client.on('error', (e) => {
         logger.info(`websocket client error from ${client['remoteAddress']}: ` + (e instanceof Error ? e.message : e));
@@ -248,7 +251,10 @@ class WebsocketHandler {
                     }
                   } else {
                     try {
-                      const fullTx = await transactionUtils.$getMempoolTransactionExtended(client['track-tx'], true);
+                      // HACK -- Ordpool: a txid outside the mempool is looked up in Esplora
+                      // holding a slot of the shared limiter, class tx; upstream line kept below.
+                      // const fullTx = await transactionUtils.$getMempoolTransactionExtended(client['track-tx'], true);
+                      const fullTx = await lookupTrackedTx(client['esploraClient'], () => transactionUtils.$getMempoolTransactionExtended(client['track-tx'], true));
                       // HACK -- Ordpool: strip-path -- attach OTS-commit tristate.
                       attachIsOtsCommit(fullTx);
                       response['tx'] = JSON.stringify(fullTx);

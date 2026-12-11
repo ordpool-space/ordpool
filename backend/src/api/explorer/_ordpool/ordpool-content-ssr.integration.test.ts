@@ -40,7 +40,11 @@ jest.mock('./ordpool-atomicals.api', () => ({ __esModule: true, default: { $getF
 jest.mock('./ordpool-statistics.api', () => ({ __esModule: true, default: {} }));
 jest.mock('../../../config', () => ({
   __esModule: true,
-  default: { MEMPOOL: { NETWORK: 'mainnet', API_URL_PREFIX: '/api/v1/' }, HIDDEN: { INSCRIPTIONS: ['f'.repeat(64)] } },
+  default: {
+    MEMPOOL: { NETWORK: 'mainnet', API_URL_PREFIX: '/api/v1/' }, HIDDEN: { INSCRIPTIONS: ['f'.repeat(64)] },
+    // The content routes take Esplora slots of the shared limiter, built from this section.
+    ESPLORA_PROXY: jest.requireActual('../../_ordpool/esplora-proxy-defaults').ESPLORA_PROXY_DEFAULTS,
+  },
 }));
 
 import generalOrdpoolRoutes from './ordpool.routes';

@@ -3,6 +3,7 @@ import { DigitalArtifactAnalyserService, InscriptionParserService } from 'ordpoo
 import DB from '../../database';
 import logger from '../../logger';
 import { esploraFetch } from './esplora-fetch';
+import { withEsploraSlot } from './esplora-proxy-limits';
 
 // HACK --- Ordpool: remember every transaction this API broadcast.
 //
@@ -90,8 +91,10 @@ export interface BroadcastLogDeps {
 /** The electrs `GET /tx/<txid>` reader for an electrs base URL. */
 export function electrsTxFetcher(electrsBaseUrl: string): BroadcastLogDeps['fetchTx'] {
   const base = electrsBaseUrl.replace(/\/+$/, '');
+  // Each read holds a slot of the shared Esplora limiter, class broadcast,
+  // counted as one client: the log reads one transaction at a time anyway.
   return async (txid) => {
-    const res = await esploraFetch(`${base}/tx/${txid}`);
+    const res = await withEsploraSlot('broadcast', 'broadcast-log', () => esploraFetch(`${base}/tx/${txid}`));
     if (!res.ok) { throw new Error(`electrs /tx/${txid} answered ${res.status}`); }
     return res.json();
   };
