@@ -493,10 +493,10 @@ describe('upstream nginx access rules', () => {
   test('publicQuery keeps one well-formed limit and order and drops a malformed or repeated one', () => {
     const p = '/address/bc1q/txs/chain';
     // kept byte-identical
-    expect(publicQuery(`${p}?limit=1000&order=asc`)).toBe(`${p}?limit=1000&order=asc`);
+    expect(publicQuery(`${p}?limit=100&order=asc`)).toBe(`${p}?limit=100&order=asc`);
     expect(publicQuery(`${p}?order=desc`)).toBe(`${p}?order=desc`);
     expect(publicQuery(`${p}?limit=1&after_txid=ab`)).toBe(`${p}?limit=1&after_txid=ab`);
-    expect(publicQuery(`${p}?limit=5000`)).toBe(`${p}?limit=5000`);
+    expect(publicQuery(`${p}?limit=99`)).toBe(`${p}?limit=99`);
     // limit: digits only, at most four
     expect(publicQuery(`${p}?limit=10000&order=asc`)).toBe(`${p}?order=asc`);
     expect(publicQuery(`${p}?limit=-1`)).toBe(p);
@@ -530,7 +530,7 @@ describe('upstream nginx access rules', () => {
       expect((await fetchText(`${url}/api/scripthash/${T}/txs/summary/${T}?limit=5000&order=sideways`)).status).toBe(200);
       expect(seen).toEqual([
         `/address/bc1q/txs/chain/${T}?order=asc&limit=100`,
-        `/scripthash/${T}/txs/summary/${T}?limit=5000`,
+        `/scripthash/${T}/txs/summary/${T}?limit=1000`,
       ]);
     } finally {
       await close(server);

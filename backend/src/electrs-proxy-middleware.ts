@@ -6,6 +6,10 @@ import { attachIsOtsCommit } from './api/ordpool-ots-flag';
 import config from './config';
 import { acceptedTxids, BroadcastEndpoint, broadcastLogDeps, recordBroadcast } from './api/_ordpool/ordpool-broadcast-log';
 import { esploraTarget } from './api/_ordpool/esplora-fetch';
+import {
+  ESPLORA_PROXY_RETRY_AFTER_S, ESPLORA_UPSTREAM_TIMEOUT_MS, EsploraProxyLimiter, esploraRouteClass,
+  MAX_HISTORY_LIMIT, MAX_OUTSPENDS_TXIDS, MAX_SUMMARY_LIMIT,
+} from './api/_ordpool/esplora-proxy-limits';
 
 // HACK --- Ordpool: cheap nginx replacement.
 // Mempool's upstream production runs nginx in front of backend + electrs to path-route
@@ -149,8 +153,12 @@ export function publicQuery(url: string): string {
   if (q === -1) { return url; }
   const params = new URLSearchParams(url.slice(q + 1));
   const dropped = [...new Set(params.keys())].filter((k) => !isKeptQueryKey(params, k));
-  if (!dropped.length) { return url; }
   for (const k of dropped) { params.delete(k); }
+  // A well-formed `limit` above the route's maximum is lowered to it.
+  const maxLimit = /\/txs\/summary(\/|$)/.test(url.slice(0, q)) ? MAX_SUMMARY_LIMIT : MAX_HISTORY_LIMIT;
+  const clamped = params.has('limit') && Number(params.get('limit')) > maxLimit;
+  if (clamped) { params.set('limit', String(maxLimit)); }
+  if (!dropped.length && !clamped) { return url; }
   const rest = params.toString();
   return rest ? `${url.slice(0, q)}?${rest}` : url.slice(0, q);
 }
@@ -213,6 +221,8 @@ export function createElectrsProxyMiddleware(
   electrsBaseUrl: string | undefined,
   onBroadcast: BroadcastObserver = broadcastLogObserver(electrsBaseUrl || 'http://127.0.0.1:3000'),
   socketPath: string | null = esploraTarget().socketPath,
+  limiter: EsploraProxyLimiter = new EsploraProxyLimiter(),
+  upstreamTimeoutMs: number = ESPLORA_UPSTREAM_TIMEOUT_MS,
 ): RequestHandler {
   const electrsHost = new URL(electrsBaseUrl || 'http://127.0.0.1:3000');
   const port = electrsHost.port || '80';
@@ -260,6 +270,43 @@ export function createElectrsProxyMiddleware(
       res.status(413).end();
       return;
     }
+    // HACK -- Ordpool: backpressure (api/_ordpool/esplora-proxy-limits.ts).
+    if (req.path === '/txs/outspends') {
+      const txids = new URLSearchParams(req.url.slice(req.url.indexOf('?') + 1)).get('txids') ?? '';
+      if (txids.split(',').length > MAX_OUTSPENDS_TXIDS) {
+        res.status(400).type('text/plain').send(`at most ${MAX_OUTSPENDS_TXIDS} txids`);
+        return;
+      }
+    }
+    const release = limiter.acquire(esploraRouteClass(req.method, req.path));
+    if (!release) {
+      res.setHeader('Retry-After', String(ESPLORA_PROXY_RETRY_AFTER_S));
+      res.status(503).type('text/plain').send('busy, retry shortly');
+      return;
+    }
+    // Upstream requests of this client request: aborted when the client goes
+    // away or the deadline passes; the slot is freed when the response closes.
+    const upstreamReqs: http.ClientRequest[] = [];
+    let timedOut = false;
+    res.on('close', () => {
+      release();
+      if (!res.writableFinished) {
+        for (const r of upstreamReqs) { r.destroy(); }
+      }
+    });
+    const watch = (r: http.ClientRequest): http.ClientRequest => {
+      upstreamReqs.push(r);
+      r.setTimeout(upstreamTimeoutMs, () => {
+        timedOut = true;
+        r.destroy(new Error(`upstream timeout after ${upstreamTimeoutMs} ms`));
+        if (!res.headersSent) {
+          res.status(504).type('text/plain').send('upstream timeout');
+        } else {
+          res.destroy();
+        }
+      });
+      return r;
+    };
     const injectOtsCommit = req.method === 'GET' && TX_DETAIL_PATH.test(req.path);
     const broadcastEndpoint = broadcastEndpointOf(req.method, req.path);
     const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
@@ -271,7 +318,7 @@ export function createElectrsProxyMiddleware(
     // answer a different page in a different order with 200, so the refusal
     // reaches the client instead.
     const shFallback = socketPath !== null && req.method === 'GET' && isAddressRoute(req.path) && !hasRbitcoinOnlyQuery(req.url);
-    const proxyReq = http.request({
+    const proxyReq = watch(http.request({
       ...upstream,
       path: publicQuery(req.url),
       method: req.method,
@@ -291,7 +338,8 @@ export function createElectrsProxyMiddleware(
             return;
           }
           logShCreatesFallback('proxy', req.url);
-          http.request({
+          if (res.writableEnded || res.destroyed) { return; }
+          watch(http.request({
             ...tcpUpstream,
             path: publicQuery(req.url),
             method: 'GET',
@@ -299,7 +347,8 @@ export function createElectrsProxyMiddleware(
           }, (fallbackRes) => {
             res.writeHead(fallbackRes.statusCode || 502, fallbackRes.headers);
             fallbackRes.pipe(res);
-          }).on('error', (err) => {
+          })).on('error', (err) => {
+            if (timedOut || res.destroyed) { return; }
             logger.warn(`electrs fallback error for ${req.method} ${req.url}: ${err.message}`);
             if (!res.headersSent) {
               res.status(502).send('electrs proxy error');
@@ -371,10 +420,11 @@ export function createElectrsProxyMiddleware(
           res.status(502).send('electrs proxy stream error');
         }
       });
-    });
+    }));
     let bodyTooLarge = false;
     proxyReq.on('error', (err) => {
-      if (bodyTooLarge) { return; }
+      // A timeout has answered 504 already; a client that went away gets nothing.
+      if (bodyTooLarge || timedOut || res.destroyed) { return; }
       logger.warn(`electrs proxy error for ${req.method} ${req.url}: ${err.message}`);
       if (!res.headersSent) {
         res.status(502).send('electrs proxy error');
