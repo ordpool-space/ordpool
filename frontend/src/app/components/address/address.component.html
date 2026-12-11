@@ -237,10 +237,19 @@
 
   <ng-template [ngIf]="error">
     <br>
-      <div class="text-center">
+      <div class="text-center" role="alert">
         <span i18n="address.error.loading-address-data">Error loading address data.</span>
         <br>
         <i class="small">({{ error | httpErrorMsg }})</i>
+        <br>
+        <!-- HACK -- Ordpool: our server answers 503 when it is busy or the
+             history of this address is still being indexed. Both pass. -->
+        @if (error.status === 503) {
+          <br>
+          <i data-testid="address-error-busy">Our server is busy or still indexing the history of this address. Please try again in a moment.</i>
+        }
+        <br>
+        <button type="button" class="btn btn-outline-info btn-sm mt-2" data-testid="address-error-retry" (click)="retryAfterError()">Try again</button>
         <br>
         @if (!officialMempoolSpace && (error.status === 413 || error.status === 405 || error.status === 504)) {
         <ng-container i18n="Electrum server limit exceeded error">

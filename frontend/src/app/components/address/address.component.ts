@@ -2,13 +2,13 @@ import { Component, OnInit, OnDestroy, HostListener } from '@angular/core';
 import { UntypedFormBuilder, UntypedFormGroup } from '@angular/forms';
 import { ActivatedRoute, ParamMap } from '@angular/router';
 import { ElectrsApiService } from '@app/services/electrs-api.service';
-import { switchMap, filter, catchError, map, tap } from 'rxjs/operators';
+import { switchMap, filter, catchError, map, tap, startWith } from 'rxjs/operators';
 import { Address, ChainStats, Transaction, Utxo, Vin } from '@interfaces/electrs.interface';
 import { WebsocketService } from '@app/services/websocket.service';
 import { StateService } from '@app/services/state.service';
 import { AudioService } from '@app/services/audio.service';
 import { ApiService } from '@app/services/api.service';
-import { of, merge, Subscription, Observable, forkJoin } from 'rxjs';
+import { of, merge, Subscription, Observable, forkJoin, combineLatest, Subject } from 'rxjs';
 import { SeoService } from '@app/services/seo.service';
 import { seoDescriptionNetwork } from '@app/shared/common.utils';
 import { AddressInformation } from '@interfaces/node-api.interface';
@@ -141,6 +141,8 @@ export class AddressComponent implements OnInit, OnDestroy {
   private tempTransactions: Transaction[];
   private timeTxIndexes: number[];
   private lastTransactionTxId: string;
+  // HACK -- Ordpool: "Try again" after a failed load re-runs the whole load (retryAfterError).
+  private reload$ = new Subject<void>();
 
   constructor(
     private route: ActivatedRoute,
@@ -180,8 +182,10 @@ export class AddressComponent implements OnInit, OnDestroy {
 
     this.updateAccelerationSubscription();
 
-    this.mainSubscription = this.route.paramMap
+    // HACK -- Ordpool: the load also re-runs on reload$ ("Try again"); upstream: this.route.paramMap
+    this.mainSubscription = combineLatest([this.route.paramMap, this.reload$.pipe(startWith(undefined))])
       .pipe(
+        map(([params]) => params),
         switchMap((params: ParamMap) => {
           this.error = undefined;
           this.isLoadingAddress = true;
@@ -249,9 +253,21 @@ export class AddressComponent implements OnInit, OnDestroy {
           this.isLoadingTransactions = true;
           const utxoCount = this.chainStats.utxos + this.mempoolStats.utxos;
           return forkJoin([
-            address.is_pubkey
+            (address.is_pubkey
               ? this.electrsApiService.getScriptHashTransactions$((address.address.length === 66 ? '21' : '41') + address.address + 'ac')
-              : this.electrsApiService.getAddressTransactions$(address.address),
+              : this.electrsApiService.getAddressTransactions$(address.address)
+            ).pipe(
+              // HACK -- Ordpool: a failed history request (503 busy or still
+              // indexing, 504 timeout) ends the load with the error shown. An
+              // error reaching forkJoin would end the subscription and leave
+              // the page loading for good.
+              catchError((err) => {
+                this.isLoadingTransactions = false;
+                this.error = err;
+                this.seoService.logSoft404();
+                return of(null);
+              })
+            ),
             (utxoCount > 2 && utxoCount <= 500 ? (address.is_pubkey
               ? this.electrsApiService.getScriptHashUtxos$((address.address.length === 66 ? '21' : '41') + address.address + 'ac')
               : this.electrsApiService.getAddressUtxos$(address.address)) : of(null)).pipe(
@@ -262,6 +278,10 @@ export class AddressComponent implements OnInit, OnDestroy {
           ]);
         }),
         switchMap(([transactions, utxos]) => {
+          // HACK -- Ordpool: the history request failed and the error is shown.
+          if (transactions === null) {
+            return of(null);
+          }
           this.utxos = utxos;
 
           this.tempTransactions = transactions;
@@ -513,6 +533,11 @@ export class AddressComponent implements OnInit, OnDestroy {
           window.location.reload();
         }
       });
+  }
+
+  // HACK -- Ordpool: the "Try again" button of the error state.
+  retryAfterError(): void {
+    this.reload$.next();
   }
 
   updateChainStats(): void {
