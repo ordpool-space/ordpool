@@ -1,7 +1,8 @@
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
+import { backoffTicks } from '@app/shared/ordpool-backoff';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, Validators } from '@angular/forms';
-import { BehaviorSubject, catchError, combineLatest, filter, firstValueFrom, interval, map, of, shareReplay, take, tap } from 'rxjs';
+import { BehaviorSubject, catchError, combineLatest, filter, firstValueFrom, map, of, shareReplay, take, tap } from 'rxjs';
 
 import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, addressVerificationChunks, bucketOf, calculateRecommendedFundingSats, expertRequiredCause, isFundingSelectionChangedError, outpointKey, singleAddressCaveat, usesSingleAddress, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE } from 'ordpool-sdk';
 import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
@@ -34,7 +35,8 @@ export interface ViableSimulation {
  *  `insufficient`). Off once a covering coin appears, so a funded page never
  *  polls. 15s balances "the CTA lights up soon after my deposit confirms"
  *  against per-tab electrs cost. */
-const FUNDING_REFRESH_INTERVAL_MS = 15_000;
+/** Funding refresh while nothing covers: waits from 15 s growing to 2 min, 60 polls over 58 to 116 minutes (half of each wait random), then the page waits for the visitor. */
+const FUNDING_REFRESH_POLLS = { maxAttempts: 60, baseMs: 15_000, maxMs: 120_000 };
 
 /* jscpd:ignore-start -- deliberately parallel money-path page: ordpool.space's cat21-mint
    and inscribe-mint mirror each other's wallet-connect, funding-picker and signing glue
@@ -124,7 +126,7 @@ export class Cat21MintComponent implements OnInit {
     // yet) and goes quiet the moment a covering coin appears. refreshUtxos is a
     // no-op with no wallet and preserves the fee rate + expert pick (it re-runs
     // setWallet with the SAME wallet, so the wallet-changed reset never fires).
-    interval(FUNDING_REFRESH_INTERVAL_MS).pipe(
+    backoffTicks(FUNDING_REFRESH_POLLS).pipe(
       filter(() => this.fundingStatus() === 'insufficient'),
       takeUntilDestroyed(this.destroyRef),
     ).subscribe(() => { void this.orchestrator.refreshUtxos(); });

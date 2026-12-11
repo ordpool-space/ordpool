@@ -1,4 +1,5 @@
 import { Component, OnInit, ChangeDetectionStrategy, Input, ChangeDetectorRef, Inject, LOCALE_ID } from '@angular/core';
+import { retryWithBackoff } from '@app/shared/ordpool-backoff'; // HACK -- Ordpool
 import { ActivatedRoute, Router } from '@angular/router';
 import { BehaviorSubject, combineLatest, Observable, timer, of, Subscription } from 'rxjs';
 import { debounceTime, delayWhen, filter, map, retryWhen, scan, skip, switchMap, tap, throttleTime } from 'rxjs/operators';
@@ -140,7 +141,9 @@ export class BlocksList implements OnInit {
                 }
                 return blocks;
               }),
-              retryWhen(errors => errors.pipe(delayWhen(() => timer(10000))))
+              // HACK -- Ordpool: bounded, with backoff (shared/ordpool-backoff.ts); upstream:
+              // retryWhen(errors => errors.pipe(delayWhen(() => timer(10000))))
+              retryWithBackoff({ maxAttempts: 8, baseMs: 10_000, maxMs: 60_000 })
             );
         })
       ),

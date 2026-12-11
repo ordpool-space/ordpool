@@ -1,7 +1,8 @@
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
+import { backoffTicks } from '@app/shared/ordpool-backoff';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AbstractControl, FormControl, FormGroup, Validators } from '@angular/forms';
-import { BehaviorSubject, combineLatest, debounceTime, filter, firstValueFrom, interval, map, shareReplay, Subject, take, tap } from 'rxjs';
+import { BehaviorSubject, combineLatest, debounceTime, filter, firstValueFrom, map, shareReplay, Subject, take, tap } from 'rxjs';
 
 import { detectMimeType } from 'ordpool-parser';
 import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, esploraInscribeTransport, findRareSatsInOutputs, getMinimumUtxoSize, addressVerificationChunks, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, SatPickerRow, singleAddressCaveat, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE } from 'ordpool-sdk';
@@ -99,7 +100,8 @@ const MAX_CONTENT_BYTES = 350_000;
 /** How often to re-read the funding set while WAITING for funds (a file is set
  *  and the status is `insufficient`). Off once a covering coin appears, so a
  *  funded page never polls. Matches the mint page. */
-const FUNDING_REFRESH_INTERVAL_MS = 15_000;
+/** Funding refresh while nothing covers: waits from 15 s growing to 2 min, 60 polls over 58 to 116 minutes (half of each wait random), then the page waits for the visitor. */
+const FUNDING_REFRESH_POLLS = { maxAttempts: 60, baseMs: 15_000, maxMs: 120_000 };
 
 const BLOCKED_CONTENT_TYPES = [
   'application/javascript',
@@ -204,7 +206,7 @@ export class InscribeMintComponent implements OnInit {
     // set; and bounded, only hitting electrs while insufficient and going quiet
     // the moment a covering coin appears. refreshUtxos is a no-op with no wallet
     // and preserves the fee rate + expert pick.
-    interval(FUNDING_REFRESH_INTERVAL_MS).pipe(
+    backoffTicks(FUNDING_REFRESH_POLLS).pipe(
       filter(() => this.hasContent && this.fundingStatus() === 'insufficient'),
       takeUntilDestroyed(this.destroyRef),
     ).subscribe(() => { void this.orchestrator.refreshUtxos(); });
