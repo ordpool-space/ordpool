@@ -207,6 +207,8 @@ export class BlockOverviewTooltipComponent implements OnChanges, AfterViewInit, 
   }
 
   getTooltipLeftPosition(): string {
-    return window.innerWidth < 392 ? '-50px' : this.tooltipPosition.x + 'px';
+    // HACK -- Ordpool: computeTooltipPosition keeps the panel inside narrow
+    // viewports too; upstream: window.innerWidth < 392 ? '-50px' : ...
+    return this.tooltipPosition.x + 'px';
   }
 }

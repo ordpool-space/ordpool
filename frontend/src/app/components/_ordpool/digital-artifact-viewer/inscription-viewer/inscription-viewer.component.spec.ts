@@ -1,6 +1,7 @@
 import { NO_ERRORS_SCHEMA, Pipe, PipeTransform } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { of } from 'rxjs';
+import { HttpErrorResponse } from '@angular/common/http';
+import { Observable, of, throwError } from 'rxjs';
 import { InscriptionParserService, ParsedInscription } from 'ordpool-parser';
 
 import { InscriptionViewerComponent } from './inscription-viewer.component';
@@ -32,11 +33,15 @@ const MALFORMED_DELEGATE = '010b' + '05' + '0102030405';
 const VALID_DELEGATE = '010b' + '20' + Buffer.from(TARGET, 'hex').reverse().toString('hex');
 const BODY = '00' + '02' + hex('hi');
 
-function render(inscription: ParsedInscription, blockHeight = 900000): HTMLElement {
+function render(
+  inscription: ParsedInscription,
+  blockHeight = 900000,
+  delegateTx: (txid: string) => Observable<unknown> = () => of({ vin: [], vout: [], status: { confirmed: true, block_height: blockHeight } }),
+): HTMLElement {
   TestBed.configureTestingModule({
     declarations: [InscriptionViewerComponent, RelativeUrlStubPipe, BytesStubPipe, PropertiesStubPipe],
     providers: [{ provide: ElectrsApiService, useValue: {
-      getTransaction$: () => of({ vin: [], vout: [], status: { confirmed: true, block_height: blockHeight } }),
+      getTransaction$: delegateTx,
     } }],
     schemas: [NO_ERRORS_SCHEMA],
   });
@@ -53,6 +58,17 @@ describe('InscriptionViewerComponent delegates, as ord (mapping B-03, FLD-08)', 
     expect(inscription.getDelegates()).toEqual([`${TARGET}i0`]);
     const root = render(inscription);
     expect(root.textContent).not.toContain('Delegate Inscription');
+  });
+
+  it('a delegate whose transaction cannot be read says so instead of loading forever', () => {
+    const root = render(inscriptionWith(VALID_DELEGATE, BODY), 900000, () => throwError(() => new HttpErrorResponse({ status: 404 })));
+    expect(root.querySelector('[data-testid="delegate-unavailable"]')?.textContent?.trim()).toBe('The delegate inscription could not be loaded.');
+    expect(root.querySelector('.skeleton-loader')).toBeNull();
+  });
+
+  it('a delegate whose transaction loads shows no failure note', () => {
+    const root = render(inscriptionWith(VALID_DELEGATE, BODY));
+    expect(root.querySelector('[data-testid="delegate-unavailable"]')).toBeNull();
   });
 
   it('shows only the first delegate when there are several', () => {

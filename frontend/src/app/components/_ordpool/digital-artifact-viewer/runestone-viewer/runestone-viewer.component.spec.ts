@@ -12,7 +12,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Observable, of, throwError } from 'rxjs';
 import { DigitalArtifactType, ParsedRunestone } from 'ordpool-parser';
 
-import { RunestoneViewerComponent } from './runestone-viewer.component';
+import { COMPACT_EDICT_ROWS, RunestoneViewerComponent } from './runestone-viewer.component';
 import { BigIntFormatterPipe } from './big-int-formatter.pipe';
 import { OrdApiService, OrdApiRune, RuneLookup } from '../../../../services/ordinals/ord-api.service';
 import { ElectrsApiService } from '../../../../services/electrs-api.service';
@@ -47,7 +47,7 @@ interface World {
   runes?: Record<string, OrdApiRune | null>;
 }
 
-function render(runestone: ParsedRunestone['runestone'], cenotaph: ParsedRunestone['cenotaph'], world: World): HTMLElement {
+function render(runestone: ParsedRunestone['runestone'], cenotaph: ParsedRunestone['cenotaph'], world: World, showDetails = true): HTMLElement {
   const ordApi = {
     getIndexedHeight: () => of(979348),
     getTxEtching: () => (world.ordEtching === undefined ? throwError(() => new Error('down')) : of(world.ordEtching)),
@@ -73,7 +73,7 @@ function render(runestone: ParsedRunestone['runestone'], cenotaph: ParsedRunesto
     schemas: [NO_ERRORS_SCHEMA],
   });
   const fixture: ComponentFixture<RunestoneViewerComponent> = TestBed.createComponent(RunestoneViewerComponent);
-  fixture.componentInstance.showDetails = true;
+  fixture.componentInstance.showDetails = showDetails;
   fixture.componentInstance.parsedRunestone = {
     type: DigitalArtifactType.Runestone, uniqueId: `runestone-${TXID}`, transactionId: TXID, runestone, cenotaph,
   } as ParsedRunestone;
@@ -165,6 +165,31 @@ describe('RunestoneViewerComponent: edicts (mapping B-06)', () => {
     const root = render({ edicts: [{ id: { block: 840000n, tx: 65 }, amount: 5n, output: 1 }] } as never, null,
       { height: 840000, runes: { '840000:65': null } });
     expect(text(root, 'rune-edict-amount')).toBe('Ignored: no such rune');
+  });
+
+  describe('the compact view (the block graph tooltip)', () => {
+    const edicts = (n: number) => Array.from({ length: n }, (_, i) => ({ id: { block: 0n, tx: 0 }, amount: BigInt(i + 1), output: 1 }));
+    const world: World = { height: 840000, outputs: 2, ordEtching: 'R' };
+    const etching = { runeName: 'R', divisibility: 0, symbol: 'Z' };
+
+    it(`shows the first ${COMPACT_EDICT_ROWS} of 13 edicts and counts the rest`, () => {
+      const root = render({ etching, edicts: edicts(13) } as never, null, world, false);
+      expect(root.querySelectorAll('[data-testid="rune-edict"]').length).toBe(COMPACT_EDICT_ROWS);
+      expect(text(root, 'rune-edicts-more')).toBe(`+ ${13 - COMPACT_EDICT_ROWS} more edicts`);
+      expect(text(root, 'rune-edict-amount')).toBe(`Up to 1${NBSP}Z | Up to 2${NBSP}Z | Up to 3${NBSP}Z`);
+    });
+
+    it(`shows ${COMPACT_EDICT_ROWS} edicts without a count`, () => {
+      const root = render({ etching, edicts: edicts(COMPACT_EDICT_ROWS) } as never, null, world, false);
+      expect(root.querySelectorAll('[data-testid="rune-edict"]').length).toBe(COMPACT_EDICT_ROWS);
+      expect(root.querySelector('[data-testid="rune-edicts-more"]')).toBeNull();
+    });
+
+    it('the detail view (transaction page) shows every edict', () => {
+      const root = render({ etching, edicts: edicts(13) } as never, null, world, true);
+      expect(root.querySelectorAll('[data-testid="rune-edict"]').length).toBe(13);
+      expect(root.querySelector('[data-testid="rune-edicts-more"]')).toBeNull();
+    });
   });
 
   it('0:0 without an etching is ignored, as ord skips it', () => {

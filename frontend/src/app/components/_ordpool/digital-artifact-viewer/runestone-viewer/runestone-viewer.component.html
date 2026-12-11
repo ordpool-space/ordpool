@@ -260,7 +260,7 @@
 
             </tr>
 
-            <tr *ngFor="let edict of edicts" data-testid="rune-edict">
+            <tr *ngFor="let edict of (showDetails ? edicts : edicts.slice(0, compactEdictRows))" data-testid="rune-edict">
               @let etchedRef = effects.isEtchedRuneRef(edict.id);
               @let edictFacts = facts$ | async;
               <td data-testid="rune-edict-amount">
@@ -307,6 +307,9 @@
 
           </tbody>
         </table>
+        @if (!showDetails && edicts.length > compactEdictRows) {
+          <div class="smaller-text" data-testid="rune-edicts-more">+ {{ edicts.length - compactEdictRows }} more edicts</div>
+        }
 
       </div>
     </div>

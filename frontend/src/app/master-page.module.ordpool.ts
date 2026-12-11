@@ -21,4 +21,10 @@ export const extraOrdpoolRoutes = [
     path: 'open-timestamps',
     component: OpenTimestampsComponent,
   },
+  // Test bench for the block graph's hover tooltip: not linked, noindex,
+  // loaded only when opened (e2e/tooltip measures it).
+  {
+    path: 'dev/tooltip-bench',
+    loadComponent: () => import('./components/_ordpool/tooltip-bench/tooltip-bench.component').then((m) => m.TooltipBenchComponent),
+  },
 ];

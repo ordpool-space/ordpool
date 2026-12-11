@@ -36,6 +36,9 @@ export function toRuneEntryFacts(entry: RuneEntry): RuneEntryFacts {
   };
 }
 
+/** The compact view shows this many edicts; a long transfer would make the hover tooltip taller than the screen. */
+export const COMPACT_EDICT_ROWS = 3;
+
 /**
  * Test cases:
  * https://ordpool.space/tx/2bb85f4b004be6da54f766c17c1e855187327112c231ef2ff35ebad0ea67c69e (etching Z•Z•Z•Z•Z•FEHU•Z•Z•Z•Z•Z)
@@ -90,6 +93,9 @@ export class RunestoneViewerComponent {
   transactionId: string | undefined = undefined;
 
   @Input() showDetails = false;
+
+  /** Edict rows the compact view (the block graph's hover tooltip) shows; the rest is counted. */
+  readonly compactEdictRows = COMPACT_EDICT_ROWS;
 
   @Input()
   public set parsedRunestone(parsedRunestone: ParsedRunestone | undefined) {

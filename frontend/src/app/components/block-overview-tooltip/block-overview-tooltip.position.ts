@@ -70,14 +70,22 @@ const GAP = 10;
 
 export function computeTooltipPosition(input: TooltipPositionInputs): TooltipPositionResult {
   const { cursor, tooltip, viewport } = input;
-  const x = pickAxis(cursor.x, tooltip.width,  viewport.width);
+  // HACK -- Ordpool: on the horizontal axis a panel that fits on neither side
+  // of the cursor but fits the viewport is centred in it at its natural width
+  // (a phone): the vertical axis then keeps it above or below the cursor, so
+  // the cursor stays uncovered without squeezing the panel into a sliver.
+  // upstream: const x = pickAxis(cursor.x, tooltip.width, viewport.width);
+  const x = pickAxis(cursor.x, tooltip.width, viewport.width, true);
   const y = pickAxis(cursor.y, tooltip.height, viewport.height);
   return { x: x.position, y: y.position, maxWidth: x.maxSize, maxHeight: y.maxSize };
 }
 
+/** Distance kept to the viewport edge when the panel is centred. */
+const EDGE = 10;
+
 interface AxisResult { position: number; maxSize: number | null; }
 
-function pickAxis(cursor: number, tooltipSize: number, viewportEnd: number): AxisResult {
+function pickAxis(cursor: number, tooltipSize: number, viewportEnd: number, centreWhenNeither = false): AxisResult {
   const afterSpace  = viewportEnd - cursor - GAP;
   const beforeSpace = cursor - GAP;
 
@@ -93,11 +101,20 @@ function pickAxis(cursor: number, tooltipSize: number, viewportEnd: number): Axi
     return { position: cursor - tooltipSize - GAP, maxSize: null };
   }
 
+  // HACK -- Ordpool: (2b) on the horizontal axis: centred in the viewport when
+  // it fits there (see computeTooltipPosition).
+  if (centreWhenNeither && tooltipSize <= viewportEnd - 2 * EDGE) {
+    const centred = cursor - tooltipSize / 2;
+    return { position: Math.round(Math.min(Math.max(centred, EDGE), viewportEnd - EDGE - tooltipSize)), maxSize: null };
+  }
+
   // (3) Larger than both sides (rare, and made rarer by capping the artifact
   // preview): keep the cursor uncovered by placing on the side with more room
   // and clamp `maxSize` to that room so the panel scrolls internally.
   if (beforeSpace > afterSpace) {
-    return { position: cursor - tooltipSize - GAP, maxSize: beforeSpace };
+    // HACK -- Ordpool: positioned by the clamped size, so the panel starts at
+    // the viewport edge; upstream: position: cursor - tooltipSize - GAP
+    return { position: cursor - beforeSpace - GAP, maxSize: beforeSpace };
   }
   return { position: cursor + GAP, maxSize: afterSpace };
 }

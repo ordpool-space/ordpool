@@ -25,6 +25,9 @@ More test cases:
 /* jscpd:ignore-start -- deliberately parallel ordpool artifact-viewer component: the
    content-type-instructions setup mirrors the sibling viewers (counterparty-viewer and
    friends) by design, each a self-contained viewer for its artifact kind. Marked, not merged. */
+/** A delegate's transaction, parsed, or the note that it could not be read. */
+export interface DelegateLoad { inscriptions: ParsedInscription[]; failed: boolean }
+
 @Component({
   selector: 'app-inscription-viewer',
   templateUrl: './inscription-viewer.component.html',
@@ -42,7 +45,7 @@ export class InscriptionViewerComponent {
   delegateInscriptions: {
     inscriptionId: string;
     txId: string;
-    allInscriptionsInTheTxn$: Observable<ParsedInscription[]>;
+    allInscriptionsInTheTxn$: Observable<DelegateLoad>;
   }[] = [];
 
   contentTypeInstructions$: Promise<{
@@ -133,8 +136,11 @@ export class InscriptionViewerComponent {
         .map(({ inscriptionId, txId }) => ({
           inscriptionId,
           txId,
+          // A delegate whose transaction cannot be read shows that, instead
+          // of an endless loader and an unhandled error.
           allInscriptionsInTheTxn$: this.electrsApiService.getTransaction$(txId).pipe(
-            map(txn => InscriptionParserService.parse(txn))
+            map((txn): DelegateLoad => ({ inscriptions: InscriptionParserService.parse(txn), failed: false })),
+            catchError(() => of<DelegateLoad>({ inscriptions: [], failed: true })),
           )
         }));
     }

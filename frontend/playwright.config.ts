@@ -8,6 +8,7 @@ import { LOOPBACK_HOSTS, netLogArgs, offlineLaunchArgs } from 'ordpool-sdk/e2e';
  *     e2e/bitmap/desktop  -> only the chromium project runs these
  *     e2e/bitmap/mobile   -> only the mobile (Pixel 7) project
  *     e2e/form            -> only the form project (the spend forms' alignment)
+ *     e2e/tooltip         -> only the tooltip project (the hover tooltip on its bench)
  *   Files dropped in subfolders are picked up automatically.
  * - Port 4242, not 4200: ordpool's normal dev server and other Angular
  *   dev sessions on this machine collide on 4200. Playwright owns a
@@ -104,6 +105,16 @@ export default defineConfig({
       use: {
         ...devices['Desktop Chrome'],
         launchOptions: { args: launchArgs('form') },
+      },
+    },
+    {
+      // The block graph's hover tooltip on /dev/tooltip-bench at phone,
+      // tablet and desktop size, each test sets its own viewport.
+      name: 'tooltip',
+      testDir: './e2e/tooltip',
+      use: {
+        ...devices['Desktop Chrome'],
+        launchOptions: { args: launchArgs('tooltip') },
       },
     },
     {

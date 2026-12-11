@@ -11,16 +11,20 @@
       </p>
 
       <div *ngFor="let delegateInscription of delegateInscriptions" class="ms-4">
-        @if (delegateInscription.allInscriptionsInTheTxn$ | async; as allInscriptionsInTheTxn) {
-          <ng-container *ngFor="let inscription of allInscriptionsInTheTxn; index as i">
+        @if (delegateInscription.allInscriptionsInTheTxn$ | async; as load) {
+          @if (load.failed) {
+            <span class="smaller-text" data-testid="delegate-unavailable">The delegate inscription could not be loaded.</span>
+          } @else {
+            <ng-container *ngFor="let inscription of load.inscriptions; index as i">
 
-            <app-inscription-viewer 
-              *ngIf="inscription.inscriptionId === delegateInscription.inscriptionId"
-              [showDetails]="showDetails"
-              [parsedInscription]="inscription"
-            />
+              <app-inscription-viewer 
+                *ngIf="inscription.inscriptionId === delegateInscription.inscriptionId"
+                [showDetails]="showDetails"
+                [parsedInscription]="inscription"
+              />
 
-          </ng-container>
+            </ng-container>
+          }
         } @else {
           <span class="skeleton-loader"></span>
         }
