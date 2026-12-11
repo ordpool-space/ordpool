@@ -77,6 +77,7 @@ export function isEdgeCachedPath(path: string): boolean {
     path === '/api/v1/blocks/tip/height' ||
     path === '/api/v1/fees/recommended' ||
     path.startsWith('/api/v1/ordpool/statistics/') ||
+    path.startsWith('/api/tx/') ||
     path.startsWith('/content/') ||
     path.startsWith('/preview/') ||
     path.startsWith('/stamp-content/') ||

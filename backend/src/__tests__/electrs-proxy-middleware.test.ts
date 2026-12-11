@@ -5,7 +5,7 @@ import { AddressInfo } from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { ordpoolCors } from '../ordpool-cors-middleware';
-import { applyImmutableBlockCacheHeader, createElectrsProxyMiddleware, isImmutableEsploraBlockPath, MAX_PROXIED_BODY_BYTES, PAGING_NEEDS_RBITCOIN, publicQuery } from '../electrs-proxy-middleware';
+import { applyImmutableBlockCacheHeader, createElectrsProxyMiddleware, TX_CACHE_CONTROL, isImmutableEsploraBlockPath, MAX_PROXIED_BODY_BYTES, PAGING_NEEDS_RBITCOIN, publicQuery } from '../electrs-proxy-middleware';
 
 jest.mock('../logger', () => ({
   __esModule: true,
@@ -724,5 +724,75 @@ describe('public Esplora route allowlist', () => {
     const { statuses, seen } = await run(refused);
     expect(statuses).toEqual(refused.map(([m, p]) => `${m} ${p} 404`));
     expect(seen).toEqual([]);
+  });
+});
+
+// rbitcoin sends no Cache-Control; once /api/tx/ is in the Cloudflare Cache
+// Rule every transaction path needs its own, or Cloudflare's default TTL
+// would apply to a status or an outspend that changes.
+describe('Cache-Control on the transaction routes', () => {
+  const T = 'ab'.repeat(32);
+  const txJson = (confirmed: boolean) => JSON.stringify({ txid: T, status: { confirmed } });
+
+  async function through(path: string, answer: { status: number, body: string, headers?: http.OutgoingHttpHeaders }, method = 'GET') {
+    const seenEncodings: Array<string | undefined> = [];
+    const electrs = await startFakeElectrs((req, res) => {
+      seenEncodings.push(req.headers['accept-encoding'] as string | undefined);
+      req.resume();
+      res.writeHead(answer.status, { 'content-type': 'application/json', 'cache-control': 'public, max-age=999999', ...answer.headers });
+      res.end(answer.body);
+    });
+    const app = express();
+    app.use('/api', createElectrsProxyMiddleware(electrs.url, () => undefined, null));
+    const { server, url } = await startServer(app);
+    try {
+      const r = await fetchText(`${url}/api${path}`, { method, headers: { 'accept-encoding': 'gzip, br' } });
+      return { status: r.status, cc: r.headers['cache-control'], body: r.body, seenEncodings };
+    } finally {
+      await close(server);
+      await close(electrs.server);
+    }
+  }
+
+  test('the values', () => {
+    expect(TX_CACHE_CONTROL).toEqual({
+      confirmed: 'public, max-age=60, s-maxage=3600',
+      unconfirmed: 'public, max-age=5, s-maxage=5',
+      hex: 'public, max-age=3600, s-maxage=86400',
+      mutable: 'public, max-age=5, s-maxage=5',
+      error: 'no-store',
+    });
+  });
+
+  test('a confirmed tx: an hour at the edge; unconfirmed: 5 s; the server\'s own header never wins', async () => {
+    const c = await through(`/tx/${T}`, { status: 200, body: txJson(true) });
+    expect([c.status, c.cc]).toEqual([200, 'public, max-age=60, s-maxage=3600']);
+    expect(JSON.parse(c.body).txid).toBe(T);
+    const u = await through(`/tx/${T}`, { status: 200, body: txJson(false) });
+    expect([u.status, u.cc]).toEqual([200, 'public, max-age=5, s-maxage=5']);
+  });
+
+  test('the tx detail is asked for uncompressed, so its confirmation can be read', async () => {
+    const c = await through(`/tx/${T}`, { status: 200, body: txJson(true) });
+    expect(c.seenEncodings).toEqual(['identity']);
+  });
+
+  test('hex a day at the edge, status and outspend 5 s', async () => {
+    expect((await through(`/tx/${T}/hex`, { status: 200, body: '0200' })).cc).toBe('public, max-age=3600, s-maxage=86400');
+    expect((await through(`/tx/${T}/status`, { status: 200, body: '{"confirmed":true}' })).cc).toBe('public, max-age=5, s-maxage=5');
+    expect((await through(`/tx/${T}/outspend/0`, { status: 200, body: '{"spent":false}' })).cc).toBe('public, max-age=5, s-maxage=5');
+  });
+
+  test('a not-found or failing answer is no-store on every transaction path', async () => {
+    for (const path of [`/tx/${T}`, `/tx/${T}/hex`, `/tx/${T}/status`, `/tx/${T}/outspend/1`]) {
+      const r = await through(path, { status: 404, body: 'Transaction not found' });
+      expect([path, r.status, r.cc]).toEqual([path, 404, 'no-store']);
+    }
+    expect((await through(`/tx/${T}`, { status: 503, body: 'busy' })).cc).toBe('no-store');
+  });
+
+  test('other routes keep what the server sent', async () => {
+    expect((await through(`/address/bc1q/utxo`, { status: 200, body: '[]' })).cc).toBe('public, max-age=999999');
+    expect((await through('/txs/outspends?txids=' + T, { status: 200, body: '[]' })).cc).toBe('public, max-age=999999');
   });
 });
