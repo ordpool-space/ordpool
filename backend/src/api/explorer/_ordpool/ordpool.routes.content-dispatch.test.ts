@@ -517,3 +517,90 @@ describe('/preview of a directly rendered type with an encoding (mapping FLD-10)
     expect(res.setHeader).toHaveBeenCalledWith('Content-Type', 'text/html');
   });
 });
+
+// The Cloudflare edge caches these four paths with respect-origin TTLs, so the
+// header decides what the edge keeps: a served answer a year at the edge and a
+// day in the browser (a purge reaches only the edge), every other answer nothing.
+describe('cache-control on /content, /preview, /stamp-content and /atomical-content', () => {
+  const SERVED = 'public, max-age=86400, s-maxage=31536000, no-transform';
+  const OTHER_TXID = 'ab'.repeat(32);
+  const hiddenList: string[] = jest.requireMock('../../../config').default.HIDDEN.INSCRIPTIONS;
+
+  /** A response that keeps the last value per header, as express does. */
+  function headerRes() {
+    const headers: Record<string, unknown> = {};
+    const res: any = {};
+    res.setHeader = (k: string, v: unknown) => { headers[k.toLowerCase()] = v; return res; };
+    res.status = jest.fn().mockImplementation(() => res);
+    res.send = jest.fn().mockImplementation(() => res);
+    res.json = jest.fn().mockImplementation(() => res);
+    return { res, headers };
+  }
+
+  async function call(handler: string, params: Record<string, string>, acceptEncoding = 'br, gzip') {
+    const { res, headers } = headerRes();
+    await (generalOrdpoolRoutes as any)[handler]({ params, headers: { 'accept-encoding': acceptEncoding } } as unknown as Request, res);
+    return { status: (res.status as jest.Mock).mock.calls.at(-1)?.[0], cacheControl: headers['cache-control'] };
+  }
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    hiddenList.length = 0;
+  });
+  afterAll(() => { hiddenList.length = 0; });
+
+  it('a served answer is a year at the edge, a day in the browser, never immutable, never transformed', async () => {
+    (ordpoolInscriptionsApi.$getInscriptionOrDelegeate as jest.Mock).mockResolvedValue({ ...fakeInscription(), contentType: 'text/plain' });
+    (ordpoolStampsApi.$getStamp as jest.Mock).mockResolvedValue({ contentType: 'image/png', getDataRaw: () => new Uint8Array([1]) });
+    (ordpoolAtomicalsApi.$getFirstAtomicalImage as jest.Mock).mockResolvedValue({ contentType: 'image/png', data: new Uint8Array([1]) });
+    expect(await call('getInscriptionContent', { inscriptionId: `${TXID}i0` })).toEqual({ status: 200, cacheControl: SERVED });
+    // /preview through its HTML template (an image) and rendered directly (text/html)
+    (ordpoolInscriptionsApi.$getInscriptionOrDelegeate as jest.Mock).mockResolvedValue({ ...fakeInscription(), getContent: async () => '', getDataUri: async () => 'data:image/png;base64,' });
+    expect(await call('getInscriptionPreview', { inscriptionId: `${TXID}i0` })).toEqual({ status: 200, cacheControl: SERVED });
+    (ordpoolInscriptionsApi.$getInscriptionOrDelegeate as jest.Mock).mockResolvedValue({ ...fakeInscription(), contentType: 'text/html;charset=utf-8', getContent: async () => '<p>' });
+    expect(await call('getInscriptionPreview', { inscriptionId: `${TXID}i0` })).toEqual({ status: 200, cacheControl: SERVED });
+    expect(await call('getStampContent', { txid: TXID })).toEqual({ status: 200, cacheControl: SERVED });
+    expect(await call('getAtomicalContent', { txid: TXID })).toEqual({ status: 200, cacheControl: SERVED });
+  });
+
+  it('400, 404, 406, 451 and 500 are no-store on all four paths', async () => {
+    const results: Array<[string, unknown, unknown]> = [];
+    const record = async (label: string, handler: string, params: Record<string, string>, acceptEncoding?: string) => {
+      const r = await call(handler, params, acceptEncoding);
+      results.push([label, r.status, r.cacheControl]);
+    };
+
+    await record('content 400', 'getInscriptionContent', { inscriptionId: 'nope' });
+    await record('preview 400', 'getInscriptionPreview', { inscriptionId: 'nope' });
+    await record('stamp 400', 'getStampContent', { txid: 'nope' });
+    await record('atomical 400', 'getAtomicalContent', { txid: 'nope' });
+
+    (ordpoolInscriptionsApi.$getInscriptionOrDelegeate as jest.Mock).mockResolvedValue(undefined);
+    (ordpoolStampsApi.$getStamp as jest.Mock).mockResolvedValue(undefined);
+    (ordpoolAtomicalsApi.$getFirstAtomicalImage as jest.Mock).mockResolvedValue(undefined);
+    await record('content 404', 'getInscriptionContent', { inscriptionId: `${TXID}i0` });
+    await record('preview 404', 'getInscriptionPreview', { inscriptionId: `${TXID}i0` });
+    await record('stamp 404', 'getStampContent', { txid: TXID });
+    await record('atomical 404', 'getAtomicalContent', { txid: TXID });
+
+    (ordpoolInscriptionsApi.$getInscriptionOrDelegeate as jest.Mock).mockResolvedValue({ ...fakeInscription(), getContentEncoding: () => 'br' });
+    await record('content 406', 'getInscriptionContent', { inscriptionId: `${TXID}i0` }, 'gzip');
+
+    hiddenList.push(OTHER_TXID);
+    await record('content 451', 'getInscriptionContent', { inscriptionId: `${OTHER_TXID}i0` });
+    await record('preview 451', 'getInscriptionPreview', { inscriptionId: `${OTHER_TXID}i0` });
+    await record('stamp 451', 'getStampContent', { txid: OTHER_TXID });
+    await record('atomical 451', 'getAtomicalContent', { txid: OTHER_TXID });
+    hiddenList.length = 0;
+
+    (ordpoolInscriptionsApi.$getInscriptionOrDelegeate as jest.Mock).mockRejectedValue(new Error('down'));
+    (ordpoolStampsApi.$getStamp as jest.Mock).mockRejectedValue(new Error('down'));
+    (ordpoolAtomicalsApi.$getFirstAtomicalImage as jest.Mock).mockRejectedValue(new Error('down'));
+    await record('content 500', 'getInscriptionContent', { inscriptionId: `${TXID}i0` });
+    await record('preview 500', 'getInscriptionPreview', { inscriptionId: `${TXID}i0` });
+    await record('stamp 500', 'getStampContent', { txid: TXID });
+    await record('atomical 500', 'getAtomicalContent', { txid: TXID });
+
+    expect(results).toEqual(results.map(([label]) => [label, Number(label.split(' ')[1]), 'no-store']));
+  });
+});

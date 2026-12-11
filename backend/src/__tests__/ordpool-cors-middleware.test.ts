@@ -111,12 +111,14 @@ describe('origin allowlist', () => {
   test('the edge-cached paths are exactly the Cache Rule paths', () => {
     const h = '0'.repeat(64);
     for (const p of [`/api/v1/block/${h}`, `/api/block/${h}`, `/api/block/${h}/txids`, '/api/v1/mining/pools/1m',
-      '/api/v1/statistics/2h', '/api/v1/difficulty-adjustment', '/api/v1/blocks/tip/height', '/api/v1/fees/recommended']) {
+      '/api/v1/statistics/2h', '/api/v1/difficulty-adjustment', '/api/v1/blocks/tip/height', '/api/v1/fees/recommended',
+      `/content/${h}i0`, `/preview/${h}i0`, `/stamp-content/${h}`, `/atomical-content/${h}`]) {
       expect(isEdgeCachedPath(p)).toBe(true);
       expect(corsDecision(p, 'https://evil.example')).toEqual({ allowOrigin: '*', perOrigin: false });
     }
     for (const p of ['/api/v1/blocks', '/api/blocks/tip/height', '/api/tx', '/api/txs/package', '/api/address/bc1q',
-      '/api/v1/fees/mempool-blocks', '/api/v1/difficulty-adjustment/x']) {
+      '/api/v1/fees/mempool-blocks', '/api/v1/difficulty-adjustment/x',
+      '/contents/x', '/api/content/x', '/previews/x', '/resources/inscription-assets/a.css', '/r/blockheight']) {
       expect(isEdgeCachedPath(p)).toBe(false);
     }
   });

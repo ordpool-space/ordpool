@@ -468,6 +468,7 @@ class GeneralOrdpoolRoutes {
   // Delegate: https://ordpool.space/content/6b6f65ba4bc2cbb8cec1e1ca5e1d426e442a05729cdbac6009cca185f7d95babi0
   // Complex SVG with JavaScript (only works when rendered server-side): https://ordpool.space/content/77709919918d38c8a89761e3cd300d22ef312948044217327f54e62cc01b47a0i0
   private async getInscriptionContent(req: Request, res: Response): Promise<void> {
+    noStoreUntilServed(res);
     const inscriptionId = req.params.inscriptionId;
 
     if (!inscriptionId) {
@@ -525,6 +526,7 @@ class GeneralOrdpoolRoutes {
   // Unknown: https://ordpool.space/preview/06158001c0be9d375c10a56266d8028b80ebe1ef5e2a9c9a4904dbe31b72e01ci0
   // Video: https://ordpool.space/preview/700f348e1acef6021cdee8bf09e4183d6a3f4d573b4dc5585defd54009a0148ci0
   private async getInscriptionPreview(req: Request, res: Response): Promise<void> {
+    noStoreUntilServed(res);
     const inscriptionId = req.params.inscriptionId;
 
     if (!inscriptionId) {
@@ -571,6 +573,7 @@ class GeneralOrdpoolRoutes {
   //   SVG stamp: https://ordpool.space/stamp-content/085e0ccbf674dfd5934eb635d392250afb4b6ce41ceb1347335f6f0e64c2f7d6
   //   HTML stamp: https://ordpool.space/stamp-content/3dfc964777a27da2b93eddbe5a5da06923a1e1c7a80a386e884187dfb88877ff
   private async getStampContent(req: Request, res: Response): Promise<void> {
+    noStoreUntilServed(res);
     const txid = req.params.txid;
 
     if (!txid || !isValidTxid(txid)) {
@@ -601,6 +604,7 @@ class GeneralOrdpoolRoutes {
   //   ATOM DFT (PNG): https://ordpool.space/atomical-content/1d2f39f54320631d0432fa495a45a4f298a2ca1b18adef8e4356e327d003a694
   // No image-bearing file in the atomical → 404, same as a stamp without image.
   private async getAtomicalContent(req: Request, res: Response): Promise<void> {
+    noStoreUntilServed(res);
     const txid = req.params.txid;
 
     if (!txid || !isValidTxid(txid)) {
@@ -646,6 +650,27 @@ class GeneralOrdpoolRoutes {
 const INSCRIPTION_CONTENT_SECURITY_POLICY =
   "default-src 'self' https://ord.ordpool.space https://ordinals.com 'unsafe-eval' 'unsafe-inline' data: blob:";
 
+// HACK -- Ordpool: cache-control for a served inscription, preview, stamp or
+// atomical file (200). The bytes of an id never change, so the Cloudflare edge
+// keeps them a year (`s-maxage`); a hidden id is purged from the edge, and
+// because a purge does not reach browsers, they revalidate after a day
+// (`max-age`, no `immutable`). `no-transform` keeps Cloudflare from decoding a
+// brotli/gzip body for a client that sends `Accept-Encoding: identity`: a
+// 790-byte encoded inscription expands to ~794 MB at the edge on every
+// uncached hit otherwise. We never decode server-side either
+// (`inscription.getDataRaw()`).
+export const CONTENT_CACHE_CONTROL = 'public, max-age=86400, s-maxage=31536000, no-transform';
+
+/**
+ * Every answer on the four content paths is `no-store` until a sender sets
+ * CONTENT_CACHE_CONTROL on a 200, so no 400, 404, 406, 451 or 500 is kept by
+ * the edge or a browser: a not-yet-seen transaction may exist a block later,
+ * and a 451 must end when the id is shown again.
+ */
+function noStoreUntilServed(res: Response): void {
+  res.setHeader('Cache-Control', 'no-store');
+}
+
 function sendInscription(res: Response, inscription: ParsedInscription, requestedId: string, acceptEncoding: string | undefined): void {
 
   // HACK -- Ordpool: ord's encoding negotiation, 406 for an encoding the
@@ -677,19 +702,9 @@ function sendInscription(res: Response, inscription: ParsedInscription, requeste
 
   res.setHeader('Content-Length', inscription.contentSize);
 
-  // HACK -- Ordpool: cache-control for inscription content
-  // Inscriptions are content-addressed by inscription id, so the bytes never
-  // change once committed. `immutable` lets the browser skip revalidation
-  // entirely; `public, max-age` lets Cloudflare cache at the edge.
-  // `no-transform` is the load-bearing bit for decompression-bomb safety:
-  // without it, Cloudflare's edge auto-decompresses brotli/gzip-encoded
-  // bodies when a downstream client sends Accept-Encoding: identity, which
-  // means a 790-byte bomb inscription expands to ~794 MB at the edge on
-  // every uncached hit (cf-cache-status: DYNAMIC). With no-transform,
-  // Cloudflare passes through whatever Content-Encoding we set and the
-  // client decompresses if it can -- which we never do server-side, see
-  // `inscription.getDataRaw()` below.
-  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable, no-transform');
+  // HACK -- Ordpool: edge a year, browser a day, never transformed (see
+  // CONTENT_CACHE_CONTROL).
+  res.setHeader('Cache-Control', CONTENT_CACHE_CONTROL);
   res.setHeader('Content-Security-Policy', INSCRIPTION_CONTENT_SECURITY_POLICY);
 
   // Send the raw data
@@ -701,11 +716,10 @@ function sendPreview(res: Response, previewInstructions: PreviewInstructions): v
   res.setHeader('Content-Type', 'text/html;charset=utf-8');
   res.setHeader('Content-Length', previewInstructions.previewContent.length);
 
-  // HACK -- Ordpool: cache the preview HTML at the edge too. Preview content
-  // is also content-addressed (we deterministically wrap inscription bytes
-  // in a fixed HTML template), so it's safe to mark immutable. no-transform
-  // is still useful here so Cloudflare doesn't HTML-minify our preview.
-  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable, no-transform');
+  // HACK -- Ordpool: the preview HTML is a fixed template around the
+  // inscription, so it caches like the content (CONTENT_CACHE_CONTROL);
+  // no-transform also keeps Cloudflare from minifying it.
+  res.setHeader('Cache-Control', CONTENT_CACHE_CONTROL);
   res.setHeader('Content-Security-Policy', INSCRIPTION_CONTENT_SECURITY_POLICY);
 
   // Send the preview HTML
@@ -716,6 +730,7 @@ function sendStamp(res: Response, stamp: ParsedStamp): void {
   res.setHeader('Content-Type', stamp.contentType);
   const bytes = stamp.getDataRaw();
   res.setHeader('Content-Length', bytes.length);
+  res.setHeader('Cache-Control', CONTENT_CACHE_CONTROL);
   res.setHeader('Content-Security-Policy', INSCRIPTION_CONTENT_SECURITY_POLICY);
   res.status(200).send(Buffer.from(bytes));
 }
@@ -723,6 +738,7 @@ function sendStamp(res: Response, stamp: ParsedStamp): void {
 function sendAtomicalFile(res: Response, file: AtomicalFile): void {
   res.setHeader('Content-Type', file.contentType);
   res.setHeader('Content-Length', file.data.length);
+  res.setHeader('Cache-Control', CONTENT_CACHE_CONTROL);
   res.setHeader('Content-Security-Policy', INSCRIPTION_CONTENT_SECURITY_POLICY);
   res.status(200).send(Buffer.from(file.data));
 }
