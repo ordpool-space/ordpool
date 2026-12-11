@@ -2,6 +2,7 @@ import express, { Application } from 'express';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import request from 'supertest';
+import { loopback } from '../../../__tests__/loopback-test-utils';
 
 import {
   ALKANE_SELECTOR_NAME as SELECTOR_NAME,
@@ -115,7 +116,7 @@ describe('backend GET /api/v1/ordpool/alkanes/:block/:tx: real RPC-assembly over
   });
 
   it('assembles DIESEL (2:0) from the REAL captured alkanes_simulate responses', async () => {
-    const res = await request(app).get('/api/v1/ordpool/alkanes/2/0');
+    const res = await request(await loopback(app)).get('/api/v1/ordpool/alkanes/2/0');
 
     expect(res.status).toBe(200);
     expect(res.body.alkaneId).toBe('2:0');
@@ -136,7 +137,7 @@ describe('backend GET /api/v1/ordpool/alkanes/:block/:tx: real RPC-assembly over
   });
 
   it('degrades to null fields + a lastError for a non-existent alkane (all selectors return 0x)', async () => {
-    const res = await request(app).get('/api/v1/ordpool/alkanes/999999/999999');
+    const res = await request(await loopback(app)).get('/api/v1/ordpool/alkanes/999999/999999');
 
     expect(res.status).toBe(200);
     expect(res.body.alkaneId).toBe('999999:999999');
@@ -159,7 +160,7 @@ describe('backend GET /api/v1/ordpool/alkanes/:block/:tx: real RPC-assembly over
       fetchAttempts: 1,
     });
 
-    const res = await request(app).get('/api/v1/ordpool/alkanes/2/0');
+    const res = await request(await loopback(app)).get('/api/v1/ordpool/alkanes/2/0');
 
     expect(res.status).toBe(200);
     expect(res.body.name).toBe('DIESEL');
@@ -168,7 +169,7 @@ describe('backend GET /api/v1/ordpool/alkanes/:block/:tx: real RPC-assembly over
   });
 
   it('rejects a non-integer alkane id with 400 before any RPC/DB work', async () => {
-    const res = await request(app).get('/api/v1/ordpool/alkanes/abc/0');
+    const res = await request(await loopback(app)).get('/api/v1/ordpool/alkanes/abc/0');
 
     expect(res.status).toBe(400);
     expect(res.body.error).toContain('Invalid alkane id');

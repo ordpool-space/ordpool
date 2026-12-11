@@ -157,6 +157,7 @@ describe('EsploraProxyLimiter queue (fake clock)', () => {
 });
 
 function listen(server: http.Server): Promise<string> {
+  // Bound to 127.0.0.1 itself: on macOS a dual-stack server can share its port number with any process listening on 127.0.0.1, which then takes the connections.
   return new Promise((r) => server.listen(0, '127.0.0.1', () => r(`http://127.0.0.1:${(server.address() as AddressInfo).port}`)));
 }
 function close(server: http.Server): Promise<void> {
@@ -217,6 +218,30 @@ describe('limit is lowered to the route maximum', () => {
     expect(publicQuery(`/address/a/txs/summary/${T}?limit=5000`)).toBe(`/address/a/txs/summary/${T}?limit=1000`);
     expect(publicQuery('/address/a/txs/summary?limit=1000')).toBe('/address/a/txs/summary?limit=1000');
     expect(publicQuery('/address/a/txs/summary?limit=150')).toBe('/address/a/txs/summary?limit=150');
+  });
+});
+
+describe('after_txid belongs to /txs only', () => {
+  test('kept on /txs and /txs/summary, dropped on /txs/chain (cursor in the path)', () => {
+    expect(publicQuery(`/address/a/txs?after_txid=${T}`)).toBe(`/address/a/txs?after_txid=${T}`);
+    expect(publicQuery(`/scripthash/${T}/txs?after_txid=${T}`)).toBe(`/scripthash/${T}/txs?after_txid=${T}`);
+    expect(publicQuery(`/address/a/txs/summary?after_txid=${T}`)).toBe(`/address/a/txs/summary?after_txid=${T}`);
+    expect(publicQuery(`/address/a/txs/chain?after_txid=${T}`)).toBe('/address/a/txs/chain');
+    expect(publicQuery(`/address/a/txs/chain/${T}?after_txid=${T}&order=asc`)).toBe(`/address/a/txs/chain/${T}?order=asc`);
+    expect(publicQuery(`/scripthash/${T}/txs/chain?limit=50&after_txid=${T}`)).toBe(`/scripthash/${T}/txs/chain?limit=50`);
+  });
+
+  test('the upstream never sees after_txid on /txs/chain, and does on /txs', async () => {
+    const up = await holdingUpstream();
+    const proxy = await proxyApp(up.url);
+    try {
+      const chain = get(`${proxy.url}/api/address/a/txs/chain?after_txid=${T}`);
+      const txs = get(`${proxy.url}/api/address/a/txs?after_txid=${T}`);
+      await until(() => up.seen.length === 2, 'both upstream');
+      expect([...up.seen].sort()).toEqual(['/address/a/txs/chain', `/address/a/txs?after_txid=${T}`].sort());
+      up.releaseAll();
+      expect([(await chain).status, (await txs).status]).toEqual([200, 200]);
+    } finally { await close(proxy.server); await close(up.server); }
   });
 });
 

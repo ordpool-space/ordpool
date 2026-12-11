@@ -34,6 +34,7 @@ type FakeHandler = (req: http.IncomingMessage, res: http.ServerResponse) => void
 function startServer(app: Express): Promise<{ server: http.Server, url: string }> {
   return new Promise((resolve) => {
     const server = http.createServer(app);
+    // Bound to 127.0.0.1 itself: on macOS a dual-stack server can share its port number with any process listening on 127.0.0.1, which then takes the connections.
     server.listen(0, '127.0.0.1', () => {
       const { port } = server.address() as AddressInfo;
       resolve({ server, url: `http://127.0.0.1:${port}` });
@@ -495,7 +496,7 @@ describe('upstream nginx access rules', () => {
     // kept byte-identical
     expect(publicQuery(`${p}?limit=100&order=asc`)).toBe(`${p}?limit=100&order=asc`);
     expect(publicQuery(`${p}?order=desc`)).toBe(`${p}?order=desc`);
-    expect(publicQuery(`${p}?limit=1&after_txid=ab`)).toBe(`${p}?limit=1&after_txid=ab`);
+    expect(publicQuery(`/address/bc1q/txs?limit=1&after_txid=ab`)).toBe(`/address/bc1q/txs?limit=1&after_txid=ab`);
     expect(publicQuery(`${p}?limit=99`)).toBe(`${p}?limit=99`);
     // limit: digits only, at most four
     expect(publicQuery(`${p}?limit=10000&order=asc`)).toBe(`${p}?order=asc`);

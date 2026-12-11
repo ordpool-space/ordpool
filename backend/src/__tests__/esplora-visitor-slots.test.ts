@@ -40,6 +40,7 @@ async function until(cond: () => boolean, what: string): Promise<void> {
   }
 }
 function listen(server: http.Server): Promise<string> {
+  // Bound to 127.0.0.1 itself: on macOS a dual-stack server can share its port number with any process listening on 127.0.0.1, which then takes the connections.
   return new Promise((r) => server.listen(0, '127.0.0.1', () => r(`http://127.0.0.1:${(server.address() as AddressInfo).port}`)));
 }
 function get(url: string, ip: string): Promise<{ status: number, body: string, retryAfter?: string }> {

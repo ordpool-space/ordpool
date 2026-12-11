@@ -2,6 +2,7 @@ import express, { Application } from 'express';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import request from 'supertest';
+import { loopback } from '../../../__tests__/loopback-test-utils';
 
 /**
  * Real-infra integration proof for the /content + /preview SSR path.
@@ -96,7 +97,7 @@ describe('backend /content + /preview SSR: real decode + serve over HTTP', () =>
   });
 
   it('/content: decodes a REAL captured tx and serves the EXACT inscription bytes + content-type + CSP', async () => {
-    const res = await request(app).get(`/content/${INSCRIPTION_ID}`).buffer(true).parse(binaryParser as any);
+    const res = await request(await loopback(app)).get(`/content/${INSCRIPTION_ID}`).buffer(true).parse(binaryParser as any);
 
     expect(res.status).toBe(200);
     expect(String(res.headers['content-type'])).toContain('text/plain');
@@ -123,7 +124,7 @@ describe('backend /content + /preview SSR: real decode + serve over HTTP', () =>
   it('/content: serves a REAL inscription that has bytes but NO content type, as application/octet-stream', async () => {
     (bitcoinApi.$getRawTransaction as jest.Mock).mockResolvedValue(noCtypeTx());
 
-    const res = await request(app).get(`/content/${NO_CTYPE_INSCRIPTION_ID}`).buffer(true).parse(binaryParser as any);
+    const res = await request(await loopback(app)).get(`/content/${NO_CTYPE_INSCRIPTION_ID}`).buffer(true).parse(binaryParser as any);
 
     expect(res.status).toBe(200);
     expect(String(res.headers['content-type'])).toContain('application/octet-stream');
@@ -134,7 +135,7 @@ describe('backend /content + /preview SSR: real decode + serve over HTTP', () =>
   });
 
   it('/preview: serves the sandbox-ready HTML wrapper for the same real inscription with content-type + CSP', async () => {
-    const res = await request(app).get(`/preview/${INSCRIPTION_ID}`);
+    const res = await request(await loopback(app)).get(`/preview/${INSCRIPTION_ID}`);
 
     expect(res.status).toBe(200);
     expect(String(res.headers['content-type'])).toContain('text/html');
@@ -143,7 +144,7 @@ describe('backend /content + /preview SSR: real decode + serve over HTTP', () =>
   });
 
   it('/content: refuses a hidden inscription with 451 BEFORE any tx fetch', async () => {
-    const res = await request(app).get(`/content/${HIDDEN_TXID}i0`);
+    const res = await request(await loopback(app)).get(`/content/${HIDDEN_TXID}i0`);
 
     expect(res.status).toBe(451);
     expect(bitcoinApi.$getRawTransaction).not.toHaveBeenCalled();
@@ -151,7 +152,7 @@ describe('backend /content + /preview SSR: real decode + serve over HTTP', () =>
 
   it('/content: 404 when the tx carries no inscription / is unknown', async () => {
     (bitcoinApi.$getRawTransaction as jest.Mock).mockResolvedValue(undefined);
-    const res = await request(app).get(`/content/${'a'.repeat(64)}i0`);
+    const res = await request(await loopback(app)).get(`/content/${'a'.repeat(64)}i0`);
 
     expect(res.status).toBe(404);
   });

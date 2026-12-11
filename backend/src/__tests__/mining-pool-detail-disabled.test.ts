@@ -1,5 +1,6 @@
 import express from 'express';
 import request from 'supertest';
+import { loopback } from './loopback-test-utils';
 
 jest.mock('../logger', () => ({
   __esModule: true,
@@ -24,7 +25,7 @@ describe('pool detail endpoints', () => {
     'mining/pool/foundryusa/blocks',
     'mining/pool/foundryusa/blocks/870000',
   ])('%s answers 410 Gone with a one-day cache', async (route) => {
-    const res = await request(app).get(prefix + route);
+    const res = await request(await loopback(app)).get(prefix + route);
     expect(res.status).toBe(410);
     expect(res.headers['cache-control']).toBe('public, max-age=86400');
     expect(res.text).toBe('Pool details are not available on this server.');

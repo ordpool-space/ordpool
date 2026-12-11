@@ -1,5 +1,6 @@
 import express from 'express';
 import request from 'supertest';
+import { loopback } from './loopback-test-utils';
 
 // Which visitor routes take an Esplora slot, and of which class. The slot
 // middleware is replaced by a recorder that answers at once, so no handler
@@ -27,7 +28,7 @@ ordpoolRoutes.initRoutes(app);
 const v1 = config.MEMPOOL.API_URL_PREFIX;
 
 async function answer(path: string): Promise<string> {
-  const r = await request(app).get(path);
+  const r = await request(await loopback(app)).get(path);
   return r.status === 299 ? r.text : `handler ${r.status}`;
 }
 

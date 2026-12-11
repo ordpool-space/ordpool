@@ -1,5 +1,6 @@
 import express from 'express';
 import request from 'supertest';
+import { loopback } from './loopback-test-utils';
 
 jest.mock('../logger', () => ({
   __esModule: true,
@@ -72,7 +73,7 @@ describe('mining intervals', () => {
 
   test.each(INTERVAL_ROUTES)('%s<unknown> is 400 and runs no aggregation', async (route, call) => {
     for (const bad of ['5y', '1M', 'ALL', '24h%20', 'all-time', '0']) {
-      const res = await request(app).get(prefix + route + bad);
+      const res = await request(await loopback(app)).get(prefix + route + bad);
       expect([bad, res.status, res.text]).toEqual([bad, 400, 'Unknown interval.']);
     }
     if (call) { expect(m[call]).not.toHaveBeenCalled(); }
@@ -80,12 +81,12 @@ describe('mining intervals', () => {
 
   test.each(INTERVAL_ROUTES)('%s<known> is answered', async (route) => {
     for (const good of ['24h', '3y', 'all']) {
-      expect([good, (await request(app).get(prefix + route + good)).status]).toEqual([good, 200]);
+      expect([good, (await request(await loopback(app)).get(prefix + route + good)).status]).toEqual([good, 200]);
     }
   });
 
   test('mining/hashrate/pools without an interval is 400, not the all-time network hashrate', async () => {
-    const res = await request(app).get(prefix + 'mining/hashrate/pools');
+    const res = await request(await loopback(app)).get(prefix + 'mining/hashrate/pools');
     expect([res.status, res.text]).toEqual([400, 'Unknown interval.']);
   });
 });
@@ -98,9 +99,9 @@ describe('reward-stats block count', () => {
     for (const bad of ['0', '2017', '99999', '-1', '1e3', '14.4', '', ' 144', '0x10']) {
       expect([bad, parseRewardStatsBlockCount(bad)]).toEqual([bad, null]);
     }
-    expect((await request(app).get(prefix + 'mining/reward-stats/144')).status).toBe(200);
+    expect((await request(await loopback(app)).get(prefix + 'mining/reward-stats/144')).status).toBe(200);
     expect(m.$getRewardStats.mock.calls).toEqual([[144]]);
-    const res = await request(app).get(prefix + 'mining/reward-stats/100000');
+    const res = await request(await loopback(app)).get(prefix + 'mining/reward-stats/100000');
     expect([res.status, res.text]).toEqual([400, 'blockCount must be an integer from 1 to 2016.']);
     expect(m.$getRewardStats).toHaveBeenCalledTimes(1);
   });
@@ -124,12 +125,12 @@ describe('blocks/fees?from&to', () => {
   });
 
   test('the route answers 400 for a malformed window and queries the widened one', async () => {
-    const bad = await request(app).get(prefix + 'mining/blocks/fees?from=10&to=9');
+    const bad = await request(await loopback(app)).get(prefix + 'mining/blocks/fees?from=10&to=9');
     expect([bad.status, bad.text]).toEqual([400, 'from and to must be unix seconds with from <= to.']);
     expect(m.$getBlockFeesTimespan).not.toHaveBeenCalled();
 
-    expect((await request(app).get(prefix + 'mining/blocks/fees?from=1700000123&to=1700003700')).status).toBe(200);
-    expect((await request(app).get(prefix + 'mining/blocks/fees?from=1700000999&to=1700004000')).status).toBe(200);
+    expect((await request(await loopback(app)).get(prefix + 'mining/blocks/fees?from=1700000123&to=1700003700')).status).toBe(200);
+    expect((await request(await loopback(app)).get(prefix + 'mining/blocks/fees?from=1700000999&to=1700004000')).status).toBe(200);
     // both windows widen to the same hours: one query
     expect(m.$getBlockFeesTimespan.mock.calls).toEqual([[1699999200, 1700006400]]);
   });
@@ -139,14 +140,14 @@ describe('aggregation cache', () => {
   test('concurrent requests for one interval share one query, another interval gets its own', async () => {
     let release: (v: unknown[]) => void = () => undefined;
     m.$getHistoricalBlockFees.mockImplementationOnce(() => new Promise((r) => { release = r; }));
-    const pending = Array.from({ length: 5 }, () => request(app).get(prefix + 'mining/blocks/fees/1m').then((r) => r.status));
+    const pending = Array.from({ length: 5 }, async () => request(await loopback(app)).get(prefix + 'mining/blocks/fees/1m').then((r) => r.status));
     await new Promise((r) => setTimeout(r, 50));
     release([]);
     expect(await Promise.all(pending)).toEqual([200, 200, 200, 200, 200]);
-    expect((await request(app).get(prefix + 'mining/blocks/fees/1m')).status).toBe(200);
+    expect((await request(await loopback(app)).get(prefix + 'mining/blocks/fees/1m')).status).toBe(200);
     expect(m.$getHistoricalBlockFees.mock.calls).toEqual([['1m']]);
 
-    expect((await request(app).get(prefix + 'mining/blocks/fees/1y')).status).toBe(200);
+    expect((await request(await loopback(app)).get(prefix + 'mining/blocks/fees/1y')).status).toBe(200);
     expect(m.$getHistoricalBlockFees.mock.calls).toEqual([['1m'], ['1y']]);
   });
 
@@ -158,7 +159,7 @@ describe('aggregation cache', () => {
     ['mining/blocks/predictions/1w', '$getBlocksHealthHistory'],
     ['mining/reward-stats/144', '$getRewardStats'],
   ])('%s is computed once for repeated requests (%s)', async (route, call) => {
-    for (let i = 0; i < 3; i++) { expect((await request(app).get(prefix + route)).status).toBe(200); }
+    for (let i = 0; i < 3; i++) { expect((await request(await loopback(app)).get(prefix + route)).status).toBe(200); }
     expect(m[call]).toHaveBeenCalledTimes(1);
   });
 });

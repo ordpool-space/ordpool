@@ -57,6 +57,10 @@ interface IConfig {
     FALLBACK_TIMEOUT: number;
     FALLBACK: string[];
     MAX_BEHIND_TIP: number;
+    // HACK -- Ordpool: where an address query goes that the socket server
+    // (rbitcoin) refuses with its --max-sh-creates 503 (sh-creates-fallback.ts).
+    // Empty: no fallback, the 503 reaches the caller.
+    SH_CREATES_FALLBACK_URL: string;
   };
   LIGHTNING: {
     ENABLED: boolean;
@@ -257,6 +261,7 @@ const defaults: IConfig = {
     'FALLBACK_TIMEOUT': 5000,
     'FALLBACK': [],
     'MAX_BEHIND_TIP': 2,
+    'SH_CREATES_FALLBACK_URL': '', // HACK -- Ordpool: off unless set
   },
   'ELECTRUM': {
     'HOST': '127.0.0.1',

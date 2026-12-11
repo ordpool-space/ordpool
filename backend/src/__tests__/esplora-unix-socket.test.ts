@@ -63,6 +63,7 @@ describe('electrs proxy over a unix socket', () => {
     // The TCP base URL points at a closed port: only the socket can answer.
     app.use('/api', createElectrsProxyMiddleware('http://127.0.0.1:1', () => undefined, esplora.socketPath));
     const server = http.createServer(app);
+    // Bound to 127.0.0.1 itself: on macOS a dual-stack server can share its port number with any process listening on 127.0.0.1, which then takes the connections.
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
     const { port } = server.address() as AddressInfo;
     try {

@@ -17,6 +17,7 @@ jest.mock('../api/ordpool-ots-flag', () => ({
 function listen(handler: http.RequestListener | Express): Promise<{ server: http.Server, url: string }> {
   return new Promise((resolve) => {
     const server = http.createServer(handler);
+    // Bound to 127.0.0.1 itself: on macOS a dual-stack server can share its port number with any process listening on 127.0.0.1, which then takes the connections.
     server.listen(0, '127.0.0.1', () => {
       const { port } = server.address() as AddressInfo;
       resolve({ server, url: `http://127.0.0.1:${port}` });

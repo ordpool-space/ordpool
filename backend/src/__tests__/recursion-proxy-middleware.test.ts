@@ -11,6 +11,7 @@ jest.mock('../logger', () => ({
 function listen(handler: http.RequestListener | Express): Promise<{ server: http.Server, url: string }> {
   return new Promise((resolve) => {
     const server = http.createServer(handler);
+    // Bound to 127.0.0.1 itself: on macOS a dual-stack server can share its port number with any process listening on 127.0.0.1, which then takes the connections.
     server.listen(0, '127.0.0.1', () => {
       const { port } = server.address() as AddressInfo;
       resolve({ server, url: `http://127.0.0.1:${port}` });
@@ -174,10 +175,9 @@ describe('recursion endpoints, answered from the ord instance', () => {
   });
 
   test('an unreachable ord instance answers 502, still readable by the iframe', async () => {
-    const ord = await startOrd();
-    const deadUrl = ord.url;
-    await close(ord.server);
-    const app = await startApp(deadUrl);
+    // Port 1 is privileged: no test process can bind it, so nothing answers.
+    // A closed ephemeral port can be handed to a parallel test file's server.
+    const app = await startApp('http://127.0.0.1:1');
     try {
       const r = await request(`${app.url}/r/blockheight`, { headers: { origin: 'null' } });
       expect(r.status).toBe(502);

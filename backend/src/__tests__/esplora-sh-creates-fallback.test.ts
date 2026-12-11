@@ -35,6 +35,7 @@ type Seen = { url: string };
 type Answer = { status: number, body: string };
 
 function listen(server: http.Server, where: string | number): Promise<void> {
+  // Bound to 127.0.0.1 itself: on macOS a dual-stack server can share its port number with any process listening on 127.0.0.1, which then takes the connections.
   return new Promise((r) => typeof where === 'string' ? server.listen(where, () => r()) : server.listen(where, '127.0.0.1', () => r()));
 }
 
@@ -77,9 +78,10 @@ async function stack(socketAnswer: Answer, electrsAnswer: Answer): Promise<{ soc
   };
 }
 
-async function viaProxy(electrsUrl: string, socketPath: string | null, route: string): Promise<Answer> {
+/** The proxy with `fallbackUrl` as ESPLORA.SH_CREATES_FALLBACK_URL (electrs by default; '' for none). */
+async function viaProxy(electrsUrl: string, socketPath: string | null, route: string, fallbackUrl: string = electrsUrl): Promise<Answer> {
   const app = express();
-  app.use('/api', createElectrsProxyMiddleware(electrsUrl, () => undefined, socketPath));
+  app.use('/api', createElectrsProxyMiddleware(electrsUrl, () => undefined, socketPath, undefined, undefined, fallbackUrl));
   const server = http.createServer(app);
   await listen(server, 0);
   try {
@@ -145,6 +147,15 @@ describe('electrs proxy: rbitcoin max-sh-creates refusal', () => {
     } finally { await s.stop(); }
   });
 
+  test('without a fallback configured the refusal reaches the client as it is, electrs is not asked', async () => {
+    const s = await stack({ status: 503, body: CAP_REFUSAL }, { status: 200, body: ELECTRS_BODY });
+    try {
+      expect(await viaProxy(s.electrsUrl, s.socketPath, '/address/' + ADDRESS, '')).toEqual({ status: 503, body: CAP_REFUSAL });
+      expect(s.rbitcoin).toEqual([{ url: '/address/' + ADDRESS }]);
+      expect(s.electrs).toEqual([]);
+    } finally { await s.stop(); }
+  });
+
   test('without a socket nothing falls back: the TCP answer is final', async () => {
     const s = await stack({ status: 200, body: 'never' }, { status: 503, body: CAP_REFUSAL });
     try {
@@ -156,9 +167,11 @@ describe('electrs proxy: rbitcoin max-sh-creates refusal', () => {
 });
 
 describe('esplora-api: rbitcoin max-sh-creates refusal', () => {
-  function api(socketPath: string | null, electrsUrl: string): ElectrsApi {
+  /** ElectrsApi with `fallbackUrl` as ESPLORA.SH_CREATES_FALLBACK_URL (electrs by default; '' for none). */
+  function api(socketPath: string | null, electrsUrl: string, fallbackUrl: string = electrsUrl): ElectrsApi {
     config.ESPLORA.UNIX_SOCKET_PATH = socketPath;
     config.ESPLORA.REST_API_URL = electrsUrl;
+    config.ESPLORA.SH_CREATES_FALLBACK_URL = fallbackUrl;
     config.ESPLORA.FALLBACK = [];
     return new ElectrsApi();
   }
@@ -175,6 +188,29 @@ describe('esplora-api: rbitcoin max-sh-creates refusal', () => {
       expect(warnings).toMatch(new RegExp(`answered by electrs \\(esplora-api\\) #\\d+: GET /address/${ADDRESS}$`));
       expect(warnings).not.toContain('esplora request failed');
     } finally { await s.stop(); }
+  });
+
+  test('without a fallback configured the refusal is thrown as it is, electrs is not asked, and it is no host failure', async () => {
+    const s = await stack({ status: 503, body: CAP_REFUSAL }, { status: 200, body: ELECTRS_BODY });
+    try {
+      const a = api(s.socketPath, s.electrsUrl, '');
+      await expect(a.$getAddress(ADDRESS)).rejects.toMatchObject({ response: { status: 503, data: CAP_REFUSAL } });
+      expect(s.electrs).toEqual([]);
+      expect(failures(a)).toBe(0);
+    } finally { await s.stop(); }
+  });
+
+  test('the fallback goes to SH_CREATES_FALLBACK_URL, not to REST_API_URL', async () => {
+    const s = await stack({ status: 503, body: CAP_REFUSAL }, { status: 200, body: ELECTRS_BODY });
+    const other = await stack({ status: 200, body: 'never' }, { status: 200, body: JSON.stringify({ address: ADDRESS, from: 'fallback' }) });
+    try {
+      const a = api(s.socketPath, s.electrsUrl, other.electrsUrl + '/');
+      expect(await a.$getAddress(ADDRESS)).toEqual({ address: ADDRESS, from: 'fallback' });
+      expect([s.electrs, other.electrs]).toEqual([[], [{ url: '/address/' + ADDRESS }]]);
+      const viaPx = await viaProxy(s.electrsUrl, s.socketPath, '/address/' + ADDRESS, other.electrsUrl);
+      expect(viaPx).toEqual({ status: 200, body: JSON.stringify({ address: ADDRESS, from: 'fallback' }) });
+      expect(s.electrs).toEqual([]);
+    } finally { await s.stop(); await other.stop(); }
   });
 
   test('another 503 from the socket is thrown and counted as a failure, electrs is not asked', async () => {

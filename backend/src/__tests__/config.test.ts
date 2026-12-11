@@ -67,6 +67,7 @@ describe('Mempool Backend Config', () => {
         FALLBACK_TIMEOUT: 5000,
         FALLBACK: [],
         MAX_BEHIND_TIP: 2,
+        SH_CREATES_FALLBACK_URL: '', // HACK -- Ordpool
        });
 
       expect(config.CORE_RPC).toStrictEqual({

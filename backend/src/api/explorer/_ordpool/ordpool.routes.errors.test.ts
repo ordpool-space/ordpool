@@ -188,6 +188,8 @@ describe('the statistics route answers from precomputed charts', () => {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const request = require('supertest');
   // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { loopback } = require('../../../__tests__/loopback-test-utils');
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
   const { ordpoolCachePolicy } = require('../../../ordpool-cache-policy-middleware');
   const app = express();
   app.use(ordpoolCachePolicy);
@@ -201,12 +203,12 @@ describe('the statistics route answers from precomputed charts', () => {
 
   it('before the first precompute: 503 with Retry-After, nothing cached', async () => {
     (ordpoolStatisticsSnapshots.get as jest.Mock).mockReturnValue(undefined);
-    const r = await request(app).get(URL);
+    const r = await request(await loopback(app)).get(URL);
     expect([r.status, r.text, r.headers['retry-after'], r.headers['cache-control']]).toEqual([503, 'Statistics are being prepared.', '10', undefined]);
   });
 
   it('200: the precomputed body unchanged, its ETag and time, a minute at the edge', async () => {
-    const r = await request(app).get(URL);
+    const r = await request(await loopback(app)).get(URL);
     expect(r.status).toBe(200);
     expect(r.text).toBe(BODY);
     expect(r.headers['content-type']).toMatch(/^application\/json/);
@@ -219,13 +221,13 @@ describe('the statistics route answers from precomputed charts', () => {
 
   it('If-None-Match with the current ETag (strong or weak, in a list): 304 without a body, same Cache-Control', async () => {
     for (const inm of ['"abc"', 'W/"abc"', '"old", "abc"']) {
-      const r = await request(app).get(URL).set('If-None-Match', inm);
+      const r = await request(await loopback(app)).get(URL).set('If-None-Match', inm);
       expect([inm, r.status, r.text, r.headers['cache-control'], r.headers.etag]).toEqual([inm, 304, '', CACHE, '"abc"']);
     }
   });
 
   it('If-None-Match with another ETag: 200 with the body', async () => {
-    const r = await request(app).get(URL).set('If-None-Match', '"old"');
+    const r = await request(await loopback(app)).get(URL).set('If-None-Match', '"old"');
     expect([r.status, r.text]).toEqual([200, BODY]);
   });
 });
