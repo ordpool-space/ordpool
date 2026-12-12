@@ -1497,6 +1497,9 @@ describe('InscribeMintComponent', () => {
         commitTxId: 'c'.repeat(64),
         revealTxId: 'e'.repeat(64),
         commitAddress: ORDINALS_ADDRESS,
+        // the signed commit's hex: the SDK hands both transactions to the
+        // page together, so a pending reveal can be broadcast with its commit
+        commitHex: '02000000' + '00'.repeat(60),
         revealHex: REVEAL_HEX,
         ephemeral: { privKey: new Uint8Array(32).fill(9), pubkeyXonly: new Uint8Array(32).fill(8) },
         reason: 'reveal not accepted after 3 attempts',

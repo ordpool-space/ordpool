@@ -577,7 +577,7 @@
             <p class="mint-label" data-testid="coin-list-title">{{ costLine.payFromHeading }}</p>
             <p class="mint-hint" *ngIf="expertListLine() as line" data-testid="coin-list-expert-line">{{ line }}</p>
             <ng-container *ngFor="let row of paymentOutputs$ | async">
-            <label class="mint-coin" *ngIf="coinCard(row) as card"
+            <label class="mint-coin" *ngIf="coinCard(row, x.fiat) as card"
               data-testid="utxo-row" [attr.data-bucket]="row.bucket"
               [ngClass]="{ 'mint-coin-off': card.disabledReason !== null, 'mint-coin-on': card.picked }">
               <input type="radio" name="funding-coin" class="form-check-input mint-coin-radio" data-testid="utxo-row-pick"

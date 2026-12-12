@@ -100,7 +100,7 @@
     "ngx-infinite-scroll": "^20.0.0",
     "nipplejs": "^1.0.4",
     "ordpool-parser": "github:ordpool-space/ordpool-parser#d8caafa548ef7cedc0ac22c814cc932c6e78d90f",
-    "ordpool-sdk": "github:ordpool-space/ordpool-sdk#b28fbe786718c8bcd4d43bfd23042c3613380abf",
+    "ordpool-sdk": "github:ordpool-space/ordpool-sdk#f330601d77b2958d506a5e21ca6f03bbc7fd9732",
     "qrcode": "1.5.1",
     "rxjs": "~7.8.1",
     "sats-connect": "^4.2.1",

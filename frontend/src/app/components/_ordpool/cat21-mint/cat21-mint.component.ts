@@ -6,7 +6,7 @@ import { BehaviorSubject, catchError, combineLatest, filter, firstValueFrom, map
 
 import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, addressVerificationChunks, bucketOf, calculateRecommendedFundingSats, expertRequiredCause, isFundingSelectionChangedError, outpointKey, singleAddressCaveat, usesSingleAddress, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE } from 'ordpool-sdk';
 import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
-import { fiatRate$ } from '../fiat-available';
+import { FiatRate, fiatRate$ } from '../fiat-available';
 import { shownFeeRate } from '../shown-fee-rate';
 import { FeeSeed } from '../fee-seed';
 import { CoinListState, coinCardOf, coinLineTestId, fiatOf, noticeFor, splitCaveat } from '../calm-form';
@@ -691,8 +691,8 @@ export class Cat21MintComponent implements OnInit {
   readonly coinLineTestId = coinLineTestId;
 
   /** Every string of `row`'s card, from the SDK's `coinCardView`. */
-  coinCard(row: ViableSimulation): CoinCardView {
-    return coinCardOf(row, this.snap(), this.candidateFee(row) ?? null, (name) => this.runeTxEtching(name));
+  coinCard(row: ViableSimulation, fiat: FiatRate | null): CoinCardView {
+    return coinCardOf(row, this.snap(), this.candidateFee(row) ?? null, (name) => this.runeTxEtching(name), fiat);
   }
 
   runeTxEtching(name: string): string | null {

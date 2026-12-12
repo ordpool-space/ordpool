@@ -51,7 +51,7 @@ export interface CoinCardSnapshot {
  * "Wording comes from the SDK"). The form renders the view verbatim and owns
  * only the layout, the radio and the scan action.
  */
-export function coinCardOf(row: CoinRow, snap: CoinCardSnapshot, fee: CandidateFeeRow | null, runeEtchingTxid: (name: string) => string | null): CoinCardView {
+export function coinCardOf(row: CoinRow, snap: CoinCardSnapshot, fee: CandidateFeeRow | null, runeEtchingTxid: (name: string) => string | null, fiat: FiatRate | null): CoinCardView {
   const content = row.scan.kind === 'scanned-with-assets' ? row.scan.content : null;
   return coinCardView(
     {
@@ -70,6 +70,10 @@ export function coinCardOf(row: CoinRow, snap: CoinCardSnapshot, fee: CandidateF
       // cannot be picked; its fee row says so even before the flow prices it.
       fee: row.available ? fee : { txid: row.paymentOutput.txid, vout: row.paymentOutput.vout, finalFeeSats: null, vsize: null, absorbedSubDustSats: null, unavailableReason: fee?.unavailableReason ?? null },
       runeEtchingTxid,
+      // The SDK formats the fee's fiat value in dollars only; with another
+      // currency chosen the card shows sats alone rather than a second currency
+      // next to the cost line's.
+      usdPerBtc: fiat?.currency === 'USD' ? fiat.rate : null,
     },
   );
 }

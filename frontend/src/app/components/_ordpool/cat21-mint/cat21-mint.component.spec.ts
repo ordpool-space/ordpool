@@ -1266,7 +1266,7 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     expect(`${first} ${rest}`).toBe(singleAddressCaveat('cats', 'UniSat'));
     expect(note!.querySelector('details summary')?.textContent).toBe('Why?');
     // A clean coin's card carries no "Not scanned" note.
-    expect(component.coinCard(viable({ paymentOutput: utxo({ value: 50_000 }), bucket: 'clean' })).statusNotes).toEqual([]);
+    expect(component.coinCard(viable({ paymentOutput: utxo({ value: 50_000 }), bucket: 'clean' }), null).statusNotes).toEqual([]);
   });
 
   // The disabled button states its reason while the content scan runs (audit

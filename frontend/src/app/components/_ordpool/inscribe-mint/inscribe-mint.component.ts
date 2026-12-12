@@ -10,7 +10,7 @@ import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_M
 import { shownFeeRate } from '../shown-fee-rate';
 import { FeeSeed } from '../fee-seed';
 import { CoinListState, coinCardOf, coinLineTestId, fiatOf, noticeFor, splitCaveat } from '../calm-form';
-import { fiatRate$ } from '../fiat-available';
+import { FiatRate, fiatRate$ } from '../fiat-available';
 import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 
@@ -1786,8 +1786,8 @@ export class InscribeMintComponent implements OnInit {
   readonly coinLineTestId = coinLineTestId;
 
   /** Every string of `row`'s card, from the SDK's `coinCardView`. */
-  coinCard(row: ViableInscribeSimulation): CoinCardView {
-    return coinCardOf(row, this.snap(), this.snap().candidateFees.find((f) => outpointKey(f) === outpointKey(row.paymentOutput)) ?? null, (name) => this.runeTxEtching(name));
+  coinCard(row: ViableInscribeSimulation, fiat: FiatRate | null): CoinCardView {
+    return coinCardOf(row, this.snap(), this.snap().candidateFees.find((f) => outpointKey(f) === outpointKey(row.paymentOutput)) ?? null, (name) => this.runeTxEtching(name), fiat);
   }
 
 

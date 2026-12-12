@@ -57,7 +57,7 @@ describe('coin card for a coin carrying an inscription and two cats (captured re
       bucket: bucketOf(scan),
       available: true,
     };
-    const card = coinCardOf(row, { feeRate: 2, fundingRecommendation: { status: 'auto', recommended: null }, resolvedFundingUtxo: null }, null, () => null);
+    const card = coinCardOf(row, { feeRate: 2, fundingRecommendation: { status: 'auto', recommended: null }, resolvedFundingUtxo: null }, null, () => null, null);
 
     expect(row.bucket).toBe('assets');
     expect(inscriptionIds).toEqual([`${txid}i0`]);
