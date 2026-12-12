@@ -438,8 +438,51 @@ async function main(): Promise<void> {
   if (OUT) {
     fs.writeFileSync(OUT, origStringify({ summary, results }, null, 2));
   }
+  if (process.env.MEMORY) {
+    console.log(origStringify({ memory: await measureMemory() }, null, 2));
+  }
   memPool.destroy();
   process.exit(0);
+}
+
+/**
+ * Heap of the main thread and, if the cluster mempool runs in its worker, of the worker, after a
+ * full GC in each (run node with --expose-gc; the worker's GC comes from a heap snapshot). RSS is per process and includes the worker.
+ */
+async function measureMemory(): Promise<object> {
+  const v8 = require('v8');
+  const gc = (global as any).gc;
+  if (!gc) {
+    throw new Error('MEMORY=1 needs node --expose-gc');
+  }
+  gc();
+  gc();
+  const mb = (n: number) => +(n / 1048576).toFixed(1);
+  const usage = process.memoryUsage();
+  const heap = v8.getHeapStatistics();
+  const result: any = {
+    rssMb: mb(usage.rss),
+    mainHeapUsedMb: mb(heap.used_heap_size),
+    mainExternalMb: mb(usage.external),
+    mainArrayBuffersMb: mb(usage.arrayBuffers),
+  };
+  let client: any = null;
+  try {
+    client = require('../src/cluster-mempool/ordpool-cluster-mempool-client').OrdpoolClusterMempoolClient;
+  } catch (e) {
+    // no worker in this code version
+  }
+  const worker = client?.worker;
+  if (worker) {
+    // a heap snapshot runs a full GC in the worker; the snapshot itself is drained and dropped
+    await client.queue;
+    const snapshot = await worker.getHeapSnapshot();
+    for await (const _chunk of snapshot) { /* drain */ }
+    const wheap = await worker.getHeapStatistics();
+    result.workerHeapUsedMb = mb(wheap.used_heap_size);
+    result.workerExternalMb = mb(wheap.external_memory);
+  }
+  return result;
 }
 
 main().catch(e => {

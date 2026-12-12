@@ -57,36 +57,56 @@ export class OrdpoolClusterMempoolClient {
   }
 
   /**
-   * ClusterMempool.applyMempoolChange in the worker. `diff.added` must already be in
-   * the mempool object and `diff.removed` already gone from it, or about to be deleted
-   * by the caller without anything reading in between.
+   * ClusterMempool.applyMempoolChange in the worker. `diff.added` must already be in the
+   * mempool object; `diff.removed` may still be in it (the callers delete them after this
+   * call resolves, see mempool.ts and blocks.ts).
+   *
+   * A worker that fails is rebuilt from the mempool and the change applied once more, so a
+   * poll does not fail because of the worker; a second failure rejects.
    */
   public applyMempoolChange(diff: MempoolDiff): Promise<void> {
     const accelerations = this.feeDeltas(diff.accelerations);
     const removed = diff.removed.map(tx => tx.txid);
     const added = diff.added;
     return this.enqueue(async () => {
-      let addedTxs = added;
-      if (this.broken || OrdpoolClusterMempoolClient.owner !== this || OrdpoolClusterMempoolClient.worker !== this.builtOn) {
-        // the worker failed, was replaced or holds another client's build: start over from the mempool as it is now, which already holds the
-        // added txs; the removed ones may still be in it (blocks.ts deletes them after this call)
-        this.accelerations = accelerations;
-        await this.$build();
-        addedTxs = [];
-      }
-      for (const txid of removed) {
-        const idx = this.txidToIdx.get(txid);
-        if (idx !== undefined) {
-          this.txidToIdx.delete(txid);
-          this.freeIdx.push(idx);
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await this.applyOnce(added, removed, accelerations);
+          return;
+        } catch (e) {
+          if (attempt >= 2) {
+            throw e;
+          }
         }
-        this.txCluster.delete(txid);
       }
-      const addedLite = addedTxs.map(tx => this.toLite(tx));
-      this.accelerations = accelerations;
-      const result = await this.request({ type: 'apply', added: addedLite, removed, accelerations, blocksAmount: this.blocksAmount });
-      this.applyResult(result);
     });
+  }
+
+  private async applyOnce(added: MempoolTransactionExtended[], removed: string[], accelerations: { [txid: string]: { feeDelta: number } }): Promise<void> {
+    let addedTxs = added;
+    if (this.broken || OrdpoolClusterMempoolClient.owner !== this || OrdpoolClusterMempoolClient.worker !== this.builtOn) {
+      // the worker failed, was replaced or holds another client's build: start over from the mempool
+      // as it is now, which already holds the added txs and may still hold the removed ones
+      this.accelerations = accelerations;
+      await this.$build();
+      addedTxs = [];
+    }
+    for (const txid of removed) {
+      const idx = this.txidToIdx.get(txid);
+      if (idx !== undefined) {
+        this.txidToIdx.delete(txid);
+        this.freeIdx.push(idx);
+      }
+    }
+    const addedLite = addedTxs.map(tx => this.toLite(tx));
+    this.accelerations = accelerations;
+    const result = await this.request({ type: 'apply', added: addedLite, removed, accelerations, blocksAmount: this.blocksAmount });
+    // the removed txs are still in the mempool object until this resolves, so getClusterForApi
+    // keeps answering for them with the cluster they were in
+    for (const txid of removed) {
+      this.txCluster.delete(txid);
+    }
+    this.applyResult(result);
   }
 
   public getBlocks(n: number): ProjectedBlock[] {

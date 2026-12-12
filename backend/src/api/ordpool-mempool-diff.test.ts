@@ -47,6 +47,51 @@ describe('$updateMempool diff against the txid list', () => {
     expect(recentlyDeleted[0].map(t => t.txid)).toEqual([gone.txid]);
   });
 
+  // With the cluster mempool in its worker, $updateMempool awaits the worker. During that round
+  // trip HTTP readers (/api/v1/cpfp, the tx page, the mempool-blocks endpoints) see the cache:
+  // it must still hold the deleted txs (previous membership, as during the esplora fetch),
+  // and lose them once the worker has answered.
+  describe('the cache during the cluster worker round trip', () => {
+    const config = jest.requireActual('../config').default;
+    const { OrdpoolClusterMempoolClient } = jest.requireActual('../cluster-mempool/ordpool-cluster-mempool-client');
+    const saved = config.MEMPOOL.CLUSTER_MEMPOOL;
+    beforeAll(() => {
+      process.env.MEMPOOL_CONFIG_FILE = require('path').resolve(__dirname, '../../mempool-config.test.json');
+      config.MEMPOOL.CLUSTER_MEMPOOL = true;
+    });
+    afterAll(async () => {
+      config.MEMPOOL.CLUSTER_MEMPOOL = saved;
+      await OrdpoolClusterMempoolClient.$terminate();
+    });
+
+    it('keeps the deleted txs in the cache until the worker has answered', async () => {
+      const txs = fixture.map(tx => structuredClone(tx));
+      const [kept, gone, fresh] = txs;
+      jest.spyOn(transactionUtils, '$getMempoolTransactionsExtended').mockImplementation(async (txids: string[]) =>
+        txids.map(id => transactionUtils.extendMempoolTransaction(structuredClone(fixture.find(t => t.txid === id)))));
+      await memPool.$setMempool({ [kept.txid]: kept, [gone.txid]: gone });
+      memPool.setAsyncMempoolChangedCallback(jest.fn(async () => undefined));
+      expect(memPool.getMempool()[gone.txid].clusterId).toEqual(expect.any(Number));
+
+      const client = memPool.clusterMempool;
+      const apply = client.applyMempoolChange.bind(client);
+      const seen: { during?: string[]; worker?: string[] } = {};
+      client.applyMempoolChange = (diff) => {
+        const pending = apply(diff);
+        // what a request handled while the worker computes reads
+        seen.during = Object.keys(memPool.getMempool());
+        return pending.then(() => { seen.worker = Object.keys(memPool.getMempool()); });
+      };
+
+      await memPool.$updateMempool([kept.txid, fresh.txid], null, [], -1, 6000);
+
+      expect(seen.during).toEqual([kept.txid, gone.txid, fresh.txid]);
+      expect(seen.worker).toEqual([kept.txid, gone.txid, fresh.txid]);
+      expect(Object.keys(memPool.getMempool())).toEqual([kept.txid, fresh.txid]);
+      expect(memPool.getMempool()[fresh.txid].clusterId).toEqual(expect.any(Number));
+    });
+  });
+
   // The poll reads the cache size and walks the cache keys from a maintained key set
   // (mempoolCacheKeys) instead of enumerating the cache object.
   describe('the maintained key set', () => {

@@ -433,6 +433,12 @@ class Mempool {
     }
 
     const deletedTransactions: MempoolTransactionExtended[] = [];
+    // HACK -- Ordpool: with the cluster mempool in its worker, the deleted txs stay in the cache
+    // until the worker has answered. A reader during that round trip then sees what it sees during
+    // the esplora fetch above (previous membership and cluster fields, plus the new txs), never
+    // deletions without the cluster change that belongs to them. LIMIT_GBT's getNextCandidates
+    // reads the cache, so with LIMIT_GBT the deletion stays where upstream has it.
+    const deferDeletion = config.MEMPOOL.CLUSTER_MEMPOOL && !this.limitGBT;
 
     if (this.mempoolProtection !== 1) {
       this.mempoolProtection = 0;
@@ -455,10 +461,21 @@ class Mempool {
           deletedTransactions.push(this.mempoolCache[tx]);
         }
       }
+      /* HACK -- Ordpool: deleted in deleteFromCache below, after the worker when deferDeletion
       for (const tx of deletedTransactions) {
         delete this.mempoolCache[tx.txid];
-        this.mempoolCacheKeys.delete(tx.txid); // HACK -- Ordpool
       }
+      */
+    }
+    // HACK -- Ordpool
+    const deleteFromCache = (): void => {
+      for (const tx of deletedTransactions) {
+        delete this.mempoolCache[tx.txid];
+        this.mempoolCacheKeys.delete(tx.txid);
+      }
+    };
+    if (!deferDeletion) {
+      deleteFromCache();
     }
 
     const candidates = await this.getNextCandidates(minFeeMempool, minFeeTip, deletedTransactions);
@@ -474,11 +491,19 @@ class Mempool {
 
     if (config.MEMPOOL.CLUSTER_MEMPOOL && (newTransactions.length || deletedTransactions.length || accelerationDelta.length)) {
       // HACK -- Ordpool: awaited, the worker computes it (upstream calls it without await)
-      await this.clusterMempool?.applyMempoolChange({
-        added: newTransactions,
-        removed: deletedTransactions,
-        accelerations: this.getAccelerations(),
-      });
+      try {
+        await this.clusterMempool?.applyMempoolChange({
+          added: newTransactions,
+          removed: deletedTransactions,
+          accelerations: this.getAccelerations(),
+        });
+      } finally {
+        if (deferDeletion) {
+          deleteFromCache(); // HACK -- Ordpool
+        }
+      }
+    } else if (deferDeletion) {
+      deleteFromCache(); // HACK -- Ordpool
     }
 
     this.mempoolCacheDelta = Math.abs(transactions.length - newMempoolSize);

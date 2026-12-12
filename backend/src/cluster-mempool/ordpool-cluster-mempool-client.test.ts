@@ -237,6 +237,63 @@ describe('cluster mempool worker: byte-identical to the in-thread ClusterMempool
     }
   });
 
+  // mempool.ts and blocks.ts delete removed txs from the mempool object only after the worker has
+  // answered. Until then a reader (/api/v1/cpfp) gets the cluster those txs were in.
+  it('answers for removed txs with their cluster until the worker has answered', async () => {
+    let chain: GenTx[] = [];
+    while (chain.length < 3) {
+      chain = genCluster();
+    }
+    const [, memB] = twoMempools(chain);
+    const worker = new OrdpoolClusterMempoolClient(memB, {}, BLOCKS);
+    await worker.$ready();
+    const leaf = chain.find(g => !chain.some(other => other.parents.some(input => input.txid === g.txid)));
+    const before = worker.getClusterForApi(leaf.txid);
+    expect(before).not.toBeNull();
+    const pending = worker.applyMempoolChange({ added: [], removed: [memB[leaf.txid]], accelerations: {} });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(worker.getClusterForApi(leaf.txid)).toEqual(before);
+    await pending;
+    delete memB[leaf.txid];
+    expect(worker.getClusterForApi(leaf.txid)).toBeNull();
+  });
+
+  it('a worker failure inside a change rebuilds and applies the change once more', async () => {
+    const all: GenTx[] = [];
+    while (all.length < 1500) {
+      all.push(...genCluster());
+    }
+    const [memA, memB] = twoMempools(all);
+    const inThread = new ClusterMempool(memA, {});
+    const worker = new OrdpoolClusterMempoolClient(memB, {}, BLOCKS);
+    await worker.$ready();
+    // the next request crashes the worker thread
+    const request = (worker as any).request.bind(worker);
+    let crashed = false;
+    (worker as any).request = (message: { type: string }) => {
+      if (!crashed) {
+        crashed = true;
+        return request({ type: 'crash' });
+      }
+      return request(message);
+    };
+    const lastTx = all[all.length - 1].txid;
+    // the rebuild reads the mempool object as the callers leave it during the round trip: the
+    // removed tx is still in it. The oracle is an in-thread build of that state plus the same change.
+    const oracleMempool = Object.fromEntries(Object.entries(memB).map(([k, v]) => [k, structuredClone(v)]));
+    const oracle = new ClusterMempool(oracleMempool, {});
+    oracle.applyMempoolChange({ added: [], removed: [oracleMempool[lastTx]], accelerations: {} });
+    delete oracleMempool[lastTx];
+    inThread.applyMempoolChange({ added: [], removed: [memA[lastTx]], accelerations: {} });
+    delete memA[lastTx];
+    await worker.applyMempoolChange({ added: [], removed: [memB[lastTx]], accelerations: {} });
+    delete memB[lastTx];
+    expect(crashed).toBe(true);
+    expect(JSON.stringify(worker.getBlocks(BLOCKS))).toBe(JSON.stringify(oracle.getBlocks(BLOCKS)));
+    expect(JSON.stringify(memB)).toBe(JSON.stringify(oracleMempool));
+    expect(worker.getTxCount()).toBe(inThread.getTxCount());
+  });
+
   it('a failed worker is rebuilt from the mempool on the next change', async () => {
     const all: GenTx[] = [];
     while (all.length < 1500) {
