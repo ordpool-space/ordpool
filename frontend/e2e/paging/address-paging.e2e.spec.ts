@@ -1,5 +1,5 @@
 import { expect, Page, test } from '@playwright/test';
-import { contrast, renderedPair } from '../shared/contrast';
+import { brandToggleProblem, settledPair } from '../shared/contrast';
 import { ADDRESS, CONFIRMED, EMPTY_ADDRESS, HISTORY, MEMPOOL, UNCONFIRMED, ids, setUpPaging, shownTxids } from './paging-harness';
 
 /**
@@ -136,18 +136,14 @@ for (const { name, viewport } of VIEWPORTS) {
       await expectRows(page, [...NEWEST_UNCONFIRMED, ...DESC.slice(0, 50)]);
     });
 
-    test('the toggles: every label readable, the chosen one plainly different from the others', async ({ page }) => {
+    test('the toggles: white labels, the chosen one filled Bitcoin orange and plainly apart from the others', async ({ page }) => {
       await setUpPaging(page);
       await page.goto(`/address/${ADDRESS}`);
       await expectRows(page, [...NEWEST_UNCONFIRMED, ...DESC.slice(0, 25)]);
       for (const [chosen, other] of [['pager-order-desc', 'pager-order-asc'], ['pager-size-25', 'pager-size-50']]) {
-        const on = await renderedPair(page.getByTestId(chosen).first());
-        const off = await renderedPair(page.getByTestId(other).first());
-        const report = `${chosen} ${JSON.stringify(on)} vs ${other} ${JSON.stringify(off)}`;
-        // AA normal text for each label, and 3:1 between the two states' grounds (WCAG non-text contrast)
-        expect(contrast(on.fg, on.bg), report).toBeGreaterThanOrEqual(4.5);
-        expect(contrast(off.fg, off.bg), report).toBeGreaterThanOrEqual(4.5);
-        expect(contrast(on.bg, off.bg), report).toBeGreaterThanOrEqual(3);
+        const on = await settledPair(page.getByTestId(chosen).first());
+        const off = await settledPair(page.getByTestId(other).first());
+        expect(brandToggleProblem(on, off), `${chosen} vs ${other}`).toBeNull();
       }
     });
 

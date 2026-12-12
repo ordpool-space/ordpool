@@ -45,11 +45,14 @@
   }
 }
 
-// The chosen option is filled, the others are outlined: the two states differ
-// in their ground, not only in a shade of the same fill. Dark text on the
-// filled one, because light text on the primary orange does not reach 4.5:1.
+// The toggles follow the brand (FAMILY_UX "White on Bitcoin orange is the
+// brand"): white labels, the chosen option filled orange, the others outlined.
+.pager-toggle .btn {
+  color: #fff;
+}
+
 .pager-toggle .btn.active {
-  color: var(--bg);
+  color: #fff;
   background-color: var(--primary);
   border-color: var(--primary);
 }

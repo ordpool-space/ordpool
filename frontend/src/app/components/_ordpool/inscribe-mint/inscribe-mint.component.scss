@@ -38,12 +38,14 @@
   margin-right: 0.35em;
 }
 
-// The Single / Batch switch: the chosen option is filled, the other outlined,
-// so the two differ in their ground. Dark text on the fill, because light text
-// on the primary orange does not reach 4.5:1 (FAMILY_UX, measured in
-// e2e/form/inscribe-toggle-fiat.e2e.spec.ts).
+// The mode switch follows the brand (FAMILY_UX "White on Bitcoin orange is the
+// brand"): white labels, the chosen option filled orange, the others outlined.
+.mint-toggle .btn {
+  color: #fff;
+}
+
 .mint-toggle .btn.active {
-  color: var(--bg);
+  color: #fff;
   background-color: var(--primary);
   border-color: var(--primary);
 }
@@ -77,6 +79,5 @@
 }
 
 .mint-no-service-fee {
-  margin-top: 4px;
   font-weight: 600;
 }

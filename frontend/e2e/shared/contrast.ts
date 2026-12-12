@@ -71,3 +71,22 @@ export async function settledPair(el: Locator): Promise<RenderedPair> {
   }, { intervals: [100] }).toBe(true);
   return pair as unknown as RenderedPair;
 }
+
+/** Bitcoin orange, the ground of a chosen control (`--primary`). */
+export const BITCOIN_ORANGE: [number, number, number] = [255, 153, 0];
+
+/**
+ * A brand control pair (FAMILY_UX "White on Bitcoin orange is the brand"): both
+ * labels are white, the chosen option sits on Bitcoin orange, and the others'
+ * ground is 3:1 apart from it, so the choice shows by its fill. Returns what is
+ * wrong, or null.
+ */
+export function brandToggleProblem(chosen: RenderedPair, other: RenderedPair): string | null {
+  const white = (c: [number, number, number]) => c.every((v) => v >= 250);
+  if (!white(chosen.fg)) { return `the chosen label is not white: ${chosen.fg.join(',')}`; }
+  if (!white(other.fg)) { return `the other label is not white: ${other.fg.join(',')}`; }
+  if (chosen.bg.some((v, i) => Math.abs(v - BITCOIN_ORANGE[i]) > 2)) { return `the chosen ground is not Bitcoin orange: ${chosen.bg.join(',')}`; }
+  const apart = contrast(chosen.bg, other.bg);
+  if (apart < 3) { return `the chosen ground is only ${apart.toFixed(2)}:1 apart from the other`; }
+  return null;
+}

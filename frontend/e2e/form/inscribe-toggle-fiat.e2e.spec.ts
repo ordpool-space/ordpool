@@ -1,22 +1,21 @@
 import { test, expect } from '@playwright/test';
 import { visit, textFile } from './form-harness';
-import { contrast, settledPair } from '../shared/contrast';
+import { brandToggleProblem, settledPair } from '../shared/contrast';
 
 /**
  * Two promises of the inscribe form that need the rendered page.
  *
- * The mode switch, File / Batch / Delegate (FAMILY_UX "A status label must
- * read on the ground it sits on"): each label reaches 4.5:1 on its own
- * composited ground, in every position of the switch, and the chosen option's
- * ground differs from the others' by 3:1, so the choice is visible without
- * reading the words.
+ * The mode switch, File / Batch / Delegate (FAMILY_UX "White on Bitcoin orange
+ * is the brand"): in every position the labels are white, the chosen tile is
+ * filled Bitcoin orange and its ground is 3:1 apart from the others', so the
+ * choice shows by its fill.
  *
  * Every amount the visitor pays carries its fiat value when the live rate is
  * known: the submit button's total shows the same fiat amount as the cost line.
  */
 
-test.describe('inscribe: the mode switch reads in every position', () => {
-  test('each label 4.5:1, the chosen ground 3:1 apart from the others', async ({ page }) => {
+test.describe('inscribe: the mode switch in every position', () => {
+  test('white labels, the chosen tile filled Bitcoin orange and 3:1 apart from the others', async ({ page }) => {
     await visit(page, '/inscribe', { wallet: false });
     const modes = ['file', 'batch', 'delegate'];
     for (const chosen of modes) {
@@ -26,10 +25,7 @@ test.describe('inscribe: the mode switch reads in every position', () => {
       for (const other of modes.filter((m) => m !== chosen)) {
         const onPair = await settledPair(on);
         const offPair = await settledPair(page.getByTestId(`inscribe-mode-${other}`));
-        const report = `${chosen} ${JSON.stringify(onPair)} vs ${other} ${JSON.stringify(offPair)}`;
-        expect(contrast(onPair.fg, onPair.bg), report).toBeGreaterThanOrEqual(4.5);
-        expect(contrast(offPair.fg, offPair.bg), report).toBeGreaterThanOrEqual(4.5);
-        expect(contrast(onPair.bg, offPair.bg), report).toBeGreaterThanOrEqual(3);
+        expect(brandToggleProblem(onPair, offPair), `${chosen} vs ${other}`).toBeNull();
       }
     }
   });
