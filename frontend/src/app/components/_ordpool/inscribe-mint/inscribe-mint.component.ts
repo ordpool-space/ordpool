@@ -1211,6 +1211,12 @@ export class InscribeMintComponent implements OnInit {
       || !!this.traitDuplicateName;
   }
 
+  /**
+   * The formats named under the dropzone: common ones as examples, since every
+   * type except JavaScript (BLOCKED_CONTENT_TYPES) can be inscribed.
+   */
+  readonly acceptedFormats = 'PNG, JPEG, GIF, WEBP, SVG, HTML, TXT, JSON, PDF, MP4 and more (no JavaScript)';
+
   /** The three things the form can inscribe, in the order the switch shows them. */
   readonly modes: ReadonlyArray<{ mode: InscribeFormMode; label: string; icon: IconName }> = [
     { mode: 'file', label: 'File', icon: 'file-alt' },

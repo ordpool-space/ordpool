@@ -40,8 +40,9 @@
              (drop)="onDrop($event)">
         <input type="file" class="dropzone-input" data-testid="inscribe-file-input" (change)="onPick($event)">
         <ng-container *ngIf="!pickedFile">
+          <fa-icon class="mint-dropzone-icon" [icon]="['fas', 'upload']" aria-hidden="true"></fa-icon>
           <div>Drag a file here, or <span class="link-like">click to choose</span></div>
-          <div class="mint-hint">At most {{ 350000 / 1000 }} KB</div>
+          <div class="mint-hint" data-testid="inscribe-formats">{{ acceptedFormats }}, at most {{ 350000 / 1000 }} KB</div>
         </ng-container>
         <ng-container *ngIf="pickedFile as f">
           <div data-testid="inscribe-file-name">{{ f.name }}</div>
@@ -95,7 +96,9 @@
                (dragleave)="onDragLeave($event)"
                (drop)="onBatchDrop($event)">
           <input type="file" class="dropzone-input" multiple data-testid="inscribe-batch-input" (change)="onBatchPick($event)">
+          <fa-icon class="mint-dropzone-icon" [icon]="['fas', 'upload']" aria-hidden="true"></fa-icon>
           <div>Drag files here, or <span class="link-like">click to choose</span></div>
+          <div class="mint-hint">{{ acceptedFormats }}</div>
           <div class="mint-hint">All files are inscribed together in one transaction, one inscription per file. All files together may be at most {{ 350000 / 1000 }} KB.</div>
         </label>
 

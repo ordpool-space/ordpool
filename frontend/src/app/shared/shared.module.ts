@@ -22,6 +22,8 @@ import { faFilter, faAngleDown, faAngleUp, faAngleRight, faAngleLeft, faBolt, fa
   faPlus,
   // HACK -- Ordpool: calculator icon for the BTC/Fiat Converter footer tool.
   faCalculator,
+  // HACK -- Ordpool: upload icon on the /inscribe dropzones.
+  faUpload,
 } from '@fortawesome/free-solid-svg-icons';
 import { InfiniteScrollModule } from 'ngx-infinite-scroll';
 import { MenuComponent } from '@components/menu/menu.component';
@@ -618,6 +620,7 @@ export class SharedModule {
     library.addIcons(faShieldHalved);
     library.addIcons(faPlus);
     library.addIcons(faCalculator);
+    library.addIcons(faUpload);
     // HACK -- Ordpool: post-upstream-merge missing registrations. See import comment.
     library.addIcons(faCubes);
     library.addIcons(faBook);
