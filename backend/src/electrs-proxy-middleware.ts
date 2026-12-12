@@ -145,7 +145,8 @@ const PUBLIC_ESPLORA_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
   ['GET', new RegExp(`^/address/[^/]+(/txs|/txs/summary(/${HEX64})?|/txs/chain(/${HEX64})?|/txs/mempool|/utxo)?$`)],
   ['GET', new RegExp(`^/scripthash/${HEX64}(/txs|/txs/summary(/${HEX64})?|/txs/chain(/${HEX64})?|/txs/mempool|/utxo)?$`)],
   ['GET', /^\/address-prefix\/[^/]+$/],
-  ['GET', new RegExp(`^/block/${HEX64}(/header|/txs/\\d+|/txid/\\d+)?$`)],
+  // `/txids`: ordpool-parser's testdata tool captures a block's txid list.
+  ['GET', new RegExp(`^/block/${HEX64}(/header|/txids|/txs/\\d+|/txid/\\d+)?$`)],
   ['GET', /^\/block-height\/\d+$/],
 ];
 
@@ -319,6 +320,11 @@ export function createElectrsProxyMiddleware(
       return next();
     }
     if (!isPublicEsploraRoute(req.method, req.path)) {
+      // no-store: /api/block/ is in the Cloudflare Cache Rule (respect
+      // origin), and a 404 without Cache-Control is cached there with
+      // Cloudflare's default TTL, so a route opened here would keep
+      // answering 404 from the edge after the deploy.
+      res.setHeader('Cache-Control', 'no-store');
       res.status(404).end();
       return;
     }

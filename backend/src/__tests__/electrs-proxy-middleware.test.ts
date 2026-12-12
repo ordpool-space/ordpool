@@ -667,6 +667,7 @@ describe('public Esplora route allowlist', () => {
     ['GET', `/block/${T}`],
     ['GET', `/block/${T}/txs/25`],
     ['GET', `/block/${T}/txid/0`],
+    ['GET', `/block/${T}/txids`],             // ordpool-parser testdata tool, block txid lists
     ['GET', `/block/${T}/header`],
     ['GET', '/block-height/840000'],
   ];
@@ -726,6 +727,62 @@ describe('public Esplora route allowlist', () => {
     const { statuses, seen } = await run(refused);
     expect(statuses).toEqual(refused.map(([m, p]) => `${m} ${p} 404`));
     expect(seen).toEqual([]);
+  });
+
+  test('a refused route answers 404 with Cache-Control no-store', async () => {
+    const electrs = await startFakeElectrs((_req, res) => { res.writeHead(200); res.end('ok'); });
+    const app = express();
+    app.use('/api', createElectrsProxyMiddleware(electrs.url, () => undefined, null));
+    const { server, url } = await startServer(app);
+    try {
+      const r = await fetchText(`${url}/api/block/${T}/raw`);
+      expect(r.status).toBe(404);
+      expect(r.headers['cache-control']).toBe('no-store');
+    } finally {
+      await close(server);
+      await close(electrs.server);
+    }
+  });
+});
+
+// Block 170 (2 transactions). The txids are electrs's answers to
+// GET https://api.ordpool.space/api/block/<hash>/txid/0 and /txid/1, captured
+// 2026-12-12; electrs serves /txids as `json_response(txids, TTL_LONG)`
+// (ordpool-electrs src/rest.rs, GET block/<hash>/txids), a JSON array in
+// block order with `Cache-Control: public, max-age=157784630`.
+describe('GET /api/block/<hash>/txids', () => {
+  const BLOCK_170 = '00000000d1145790a8694403d4063f323d499e655c83426834d4ce2f8dd4a2ee';
+  const BLOCK_170_TXIDS = [
+    'b1fea52486ce0c62bb442b530a3f0132b826c74e473d1f2c220bfa78111c5082',
+    'f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16',
+  ];
+
+  test('reaches electrs and returns its txid list with the immutable block Cache-Control', async () => {
+    const seen: string[] = [];
+    const electrs = await startFakeElectrs((req, res) => {
+      seen.push(`${req.method} ${req.url}`);
+      if (req.url === `/block/${BLOCK_170}/txids`) {
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'public, max-age=157784630' });
+        res.end(JSON.stringify(BLOCK_170_TXIDS));
+        return;
+      }
+      res.writeHead(404, { 'content-type': 'text/plain' });
+      res.end('Block not found');
+    });
+    const app = express();
+    app.use('/api', createElectrsProxyMiddleware(electrs.url, () => undefined, null));
+    const { server, url } = await startServer(app);
+    try {
+      const r = await fetchText(`${url}/api/block/${BLOCK_170}/txids`);
+      expect(r.status).toBe(200);
+      expect(JSON.parse(r.body)).toEqual(BLOCK_170_TXIDS);
+      expect(r.headers['content-type']).toBe('application/json');
+      expect(r.headers['cache-control']).toBe('public, max-age=86400, s-maxage=2592000');
+      expect(seen).toEqual([`GET /block/${BLOCK_170}/txids`]);
+    } finally {
+      await close(server);
+      await close(electrs.server);
+    }
   });
 });
 
