@@ -388,9 +388,18 @@ async function main(): Promise<void> {
         socketData: Object.fromEntries(Object.entries((websocketHandler as any).socketData)
           .filter(([k]) => k !== 'vBytesPerSecond' && k !== 'loadingIndicators')),
         latest: memPool.getLatestTransactions(),
+        // deletion order reaches the websocket deltas and rbf bookkeeping
+        recentlyDeleted: ((memPool as any).recentlyDeleted as MempoolTransactionExtended[][]).map(list => list.map(tx => tx.txid)),
+        cacheOrder: Object.keys(cache),
         perTx,
       });
       row['digest'] = createHash('sha256').update(state).digest('hex');
+      const keySet: Set<string> | undefined = (memPool as any).mempoolCacheKeys;
+      if (keySet) {
+        const keys = Object.keys(cache);
+        const inStep = keys.length === keySet.size && Array.from(keySet).every((k, i) => k === keys[i]);
+        console.log(`mempoolCacheKeys in step with the cache after poll ${poll}: ${inStep}`);
+      }
       console.log(`digest poll ${poll}: ${row['digest']}`);
     }
     results.push(row);

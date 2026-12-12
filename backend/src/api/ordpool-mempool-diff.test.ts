@@ -46,4 +46,71 @@ describe('$updateMempool diff against the txid list', () => {
     expect(added.map(t => t.txid)).toEqual([fresh.txid]);
     expect(recentlyDeleted[0].map(t => t.txid)).toEqual([gone.txid]);
   });
+
+  // The poll reads the cache size and walks the cache keys from a maintained key set
+  // (mempoolCacheKeys) instead of enumerating the cache object.
+  describe('the maintained key set', () => {
+    const logger = require('../logger');
+    let callback: jest.Mock;
+    let txs: MempoolTransactionExtended[];
+
+    function poll(txids: string[]): Promise<void> {
+      return memPool.$updateMempool(txids, null, [], -1, 6000);
+    }
+    function lastCall(): { size: number; added: string[]; deleted: string[] } {
+      const [, size, added, recentlyDeleted] = callback.mock.calls[callback.mock.calls.length - 1] as unknown as [unknown, number, MempoolTransactionExtended[], MempoolTransactionExtended[][]];
+      return { size, added: added.map(t => t.txid), deleted: recentlyDeleted[0].map(t => t.txid) };
+    }
+
+    beforeEach(async () => {
+      txs = fixture.map(tx => structuredClone(tx));
+      jest.spyOn(transactionUtils, '$getMempoolTransactionsExtended').mockImplementation(async (txids: string[]) =>
+        txids.map(id => transactionUtils.extendMempoolTransaction(structuredClone(fixture.find(t => t.txid === id)))));
+      const cache: { [txid: string]: MempoolTransactionExtended } = {};
+      for (const tx of txs.slice(0, 3)) {
+        cache[tx.txid] = tx;
+      }
+      await memPool.$setMempool(cache);
+      callback = jest.fn(async () => undefined);
+      memPool.setAsyncMempoolChangedCallback(callback);
+      (logger.err as jest.Mock).mockClear();
+    });
+
+    it('deletes in the cache\'s insertion order, not in the order of the txid list', async () => {
+      const [a, b, c] = txs;
+      await poll([b.txid]);
+      expect(lastCall().deleted).toEqual([a.txid, c.txid]);
+      expect(lastCall().size).toBe(1);
+    });
+
+    it('a tx added by a poll is deleted by a later one, and the size follows', async () => {
+      const [a, b, c, d] = txs;
+      await poll([a.txid, b.txid, c.txid, d.txid]);
+      expect(lastCall()).toEqual({ size: 4, added: [d.txid], deleted: [] });
+      await poll([a.txid, c.txid]);
+      expect(lastCall()).toEqual({ size: 2, added: [], deleted: [b.txid, d.txid] });
+      expect(Object.keys(memPool.getMempool())).toEqual([a.txid, c.txid]);
+      await poll([a.txid]);
+      expect(lastCall()).toEqual({ size: 1, added: [], deleted: [c.txid] });
+    });
+
+    it('deleteFromMempoolCache (the block path) keeps the size in step', async () => {
+      const [a, b, c, d] = txs;
+      memPool.deleteFromMempoolCache(b.txid);
+      await poll([a.txid, c.txid, d.txid]);
+      expect(lastCall()).toEqual({ size: 3, added: [d.txid], deleted: [] });
+    });
+
+    it('a delete that bypasses the key set is found by the periodic check, logged and repaired', async () => {
+      const [a, b, c] = txs;
+      delete memPool.getMempool()[b.txid];
+      (memPool as any).mempoolCacheKeysChecked = 99;
+      await poll([a.txid, c.txid]);
+      expect(logger.err).toHaveBeenCalledWith(expect.stringContaining('mempoolCacheKeys out of step'));
+      // nothing changed against the repaired keys, so no callback
+      expect(callback).not.toHaveBeenCalled();
+      await poll([a.txid]);
+      expect(lastCall()).toEqual({ size: 1, added: [], deleted: [c.txid] });
+    });
+  });
 });

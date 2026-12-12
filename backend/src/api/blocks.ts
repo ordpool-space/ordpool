@@ -545,7 +545,8 @@ class Blocks {
     memPool.removeFromSpendMap(transactions);
 
     if (config.MEMPOOL.CLUSTER_MEMPOOL) {
-      memPool.clusterMempool?.applyMempoolChange({
+      // HACK -- Ordpool: awaited, the worker computes it (upstream calls it without await)
+      await memPool.clusterMempool?.applyMempoolChange({
         added: [],
         removed: transactions,
         accelerations: mempool.getAccelerations(),
@@ -553,7 +554,10 @@ class Blocks {
     }
 
     for (const txId of txIds) {
+      /* HACK -- Ordpool: deleted through memPool so its key set stays in step
       delete _memPool[txId];
+      */
+      memPool.deleteFromMempoolCache(txId); // HACK -- Ordpool
       rbfCache.mined(txId);
     }
 
