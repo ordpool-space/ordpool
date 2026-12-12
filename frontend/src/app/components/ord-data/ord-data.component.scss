@@ -20,7 +20,10 @@ a.disabled {
 }
 
 .badge-ord {
-	--bs-btn-bg: var(--grey);
+	/* HACK -- Ordpool: white on --secondary (4.62:1) instead of on --grey (3.85:1); the label is read, not a brand control. */
+	color: #fff;
+	--bs-btn-color: #fff;
+	--bs-btn-bg: var(--secondary);
 	--bs-btn-border-color: transparent;
 	background-color: var(--bs-btn-bg);
 	border-color: var(--bs-btn-border-color);

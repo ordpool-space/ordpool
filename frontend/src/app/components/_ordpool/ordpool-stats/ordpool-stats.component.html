@@ -42,11 +42,11 @@
 <div class="mb-3 d-flex menu">
 
   <a routerLinkActive="active" class="btn btn-primary" [routerLink]="['/ordpool-stats' | relativeUrl, 'mints', statistics.interval, statistics.aggregation]">Mints</a>
-  <a routerLinkActive="active" class="btn btn-primary" [routerLink]="['/ordpool-stats' | relativeUrl, 'new-tokens', statistics.interval, statistics.aggregation]">New Tokens</a>
+  <a routerLinkActive="active" class="btn btn-primary" [routerLink]="['/ordpool-stats' | relativeUrl, 'new-tokens', statistics.interval, statistics.aggregation]">New tokens</a>
   <a routerLinkActive="active" class="btn btn-primary" [routerLink]="['/ordpool-stats' | relativeUrl, 'fees', statistics.interval, statistics.aggregation]">Fees</a>
-  <a routerLinkActive="active" class="btn btn-primary" [routerLink]="['/ordpool-stats' | relativeUrl, 'inscription-sizes', statistics.interval, statistics.aggregation]">Inscription Sizes</a>
-  <a routerLinkActive="active" class="btn btn-primary" [routerLink]="['/ordpool-stats' | relativeUrl, 'inscription-types', statistics.interval, statistics.aggregation]">Inscription Types</a>
-  <a routerLinkActive="active" class="btn btn-primary" [routerLink]="['/ordpool-stats' | relativeUrl, 'protocols', statistics.interval, statistics.aggregation]">Other Protocols</a>
+  <a routerLinkActive="active" class="btn btn-primary" [routerLink]="['/ordpool-stats' | relativeUrl, 'inscription-sizes', statistics.interval, statistics.aggregation]">Inscription sizes</a>
+  <a routerLinkActive="active" class="btn btn-primary" [routerLink]="['/ordpool-stats' | relativeUrl, 'inscription-types', statistics.interval, statistics.aggregation]">Inscription types</a>
+  <a routerLinkActive="active" class="btn btn-primary" [routerLink]="['/ordpool-stats' | relativeUrl, 'protocols', statistics.interval, statistics.aggregation]">Other protocols</a>
   <a routerLinkActive="active" class="btn btn-primary" [routerLink]="['/ordpool-stats' | relativeUrl, 'ots', statistics.interval, statistics.aggregation]">OpenTimestamps</a>
 
 </div>
@@ -71,7 +71,7 @@
                       <a [routerLink]="['/ordpool-stats' | relativeUrl, statistics.type, interval, statistics.aggregation]" 
                         routerLinkActive="active"
                         class="btn btn-primary btn-sm" 
-                      >{{ interval | uppercase }}</a>
+                      >{{ interval === 'all' ? 'All' : (interval | uppercase) }}</a>
                     }
               </div>
             </div>
@@ -86,7 +86,7 @@
                   <ul>
                     @for(aggregation of ['block', 'hour', 'day']; track $index) {
                       <li routerLinkActive="active">
-                        <a [routerLink]="['/ordpool-stats' | relativeUrl, statistics.type, statistics.interval, aggregation]">{{ aggregation| uppercase }}</a>
+                        <a [routerLink]="['/ordpool-stats' | relativeUrl, statistics.type, statistics.interval, aggregation]">{{ aggregation | titlecase }}</a>
                       </li>
                     }
                   </ul>

@@ -366,3 +366,19 @@ body .time-ltr .bitcoin-block.bitcoin-block {
 // its classes, loaded once for the whole app and after Bootstrap, so a form
 // class wins over Bootstrap's own at equal specificity.
 @import "app/components/_ordpool/calm-form";
+
+// Outline buttons (FAMILY_UX "White on Bitcoin orange is the brand"): on hover
+// and when active they fill with Bitcoin orange and keep a white label; the
+// Bootstrap default turns the label black on that fill.
+.btn-outline-info,
+.btn-outline-primary {
+  --bs-btn-hover-color: #fff;
+  --bs-btn-active-color: #fff;
+}
+
+// Grey outline buttons ("+ Add trait", "Choose a different file", the
+// unselected metadata segment): the label in --transparent-fg reads at 4.5:1
+// or better on the page grounds; Bootstrap's #6c757d measures 3.84:1 to 3.94:1.
+.btn-outline-secondary {
+  --bs-btn-color: var(--transparent-fg);
+}

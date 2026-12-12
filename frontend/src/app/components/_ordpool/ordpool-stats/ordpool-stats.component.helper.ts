@@ -345,11 +345,11 @@ export function formatTimestamp(timestamp: number): string {
 export function formatChartHeading(chartType: ChartType): string {
   const chartTypeHeadings: Record<ChartType, string> = {
     mints: 'Mints',
-    'new-tokens': 'New Tokens',
+    'new-tokens': 'New tokens',
     fees: 'Fees',
-    'inscription-sizes': 'Inscription Sizes',
-    protocols: 'Other Protocols',
-    'inscription-types': 'Inscription Types',
+    'inscription-sizes': 'Inscription sizes',
+    protocols: 'Other protocols',
+    'inscription-types': 'Inscription types',
     'inscription-type-sizes': 'Inscription Type Sizes',
     'inscription-type-fees': 'Inscription Type Fees',
     'inscription-compression': 'Inscription Compression',

@@ -200,10 +200,6 @@ main:has(.mint-page) {
   background-size: 400% 100%;
 }
 
-.mint-fee-seg:first-child .mint-fee-strip {
-  opacity: 0.6;
-}
-
 .mint-fee-rate {
   font-size: var(--mint-size-body);
   white-space: nowrap;

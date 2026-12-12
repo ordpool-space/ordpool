@@ -1,4 +1,4 @@
-import { AsyncPipe, DecimalPipe, UpperCasePipe } from '@angular/common';
+import { AsyncPipe, DecimalPipe, TitleCasePipe, UpperCasePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { EChartsOption } from 'echarts';
@@ -33,6 +33,7 @@ import {
   standalone: true,
   imports: [
     UpperCasePipe,
+    TitleCasePipe,
     AsyncPipe,
     DecimalPipe,
     RouterLink,
