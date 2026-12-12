@@ -171,7 +171,9 @@ describe('OrdpoolStatisticsSnapshots', () => {
     });
 
     test('the line keeps the three queries that held the loop longest, longest first', async () => {
-      const held = [10, 90, 30, 60, 0];
+      // Blocks far apart compared with the monitor's 20 ms drift tick, so jitter
+      // inside one tick cannot swap two neighbours in the ranking.
+      const held = [20, 240, 80, 160, 0];
       let n = 0;
       const s = new OrdpoolStatisticsSnapshots(deps({
         plan: (t, i, a) => (t === 'mints' && a === 'block' && held[['1h', '2h', '6h', '12h', '24h'].indexOf(i)] !== undefined
