@@ -567,21 +567,20 @@ async function openDetails(page: Page, costTestId: string): Promise<void> {
 const FORMS: { name: string; path: string; cost: string; edges: string[]; prepare: (page: Page) => Promise<void> }[] = [
   { name: 'CAT-21 mint', path: '/cat21-mint', cost: 'mint-total-cost', edges: [], prepare: async () => undefined },
   {
-    name: 'inscribe, single file', path: '/inscribe', cost: 'inscribe-total-cost', edges: ['[data-testid="inscribe-batch-mode"]', '.mint-dropzone', '[data-testid="inscribe-advanced"] > summary'],
+    name: 'inscribe, single file', path: '/inscribe', cost: 'inscribe-total-cost', edges: ['[data-testid="inscribe-mode"]', '.mint-dropzone', '[data-testid="inscribe-advanced"] > summary'],
     prepare: async (page) => { await page.getByTestId('inscribe-file-input').setInputFiles(textFile('one.txt')); },
   },
   {
-    name: 'inscribe, batch', path: '/inscribe', cost: 'inscribe-total-cost', edges: ['[data-testid="inscribe-batch-mode"]', '.mint-dropzone', '[data-testid="inscribe-batch-list"]'],
+    name: 'inscribe, batch', path: '/inscribe', cost: 'inscribe-total-cost', edges: ['[data-testid="inscribe-mode"]', '.mint-dropzone', '[data-testid="inscribe-batch-list"]'],
     prepare: async (page) => {
-      await page.getByTestId('inscribe-batch-mode-batch').click();
+      await page.getByTestId('inscribe-mode-batch').click();
       await page.getByTestId('inscribe-batch-input').setInputFiles([textFile('one.txt'), textFile('two.txt'), textFile('three.txt')]);
     },
   },
   {
-    name: 'inscribe, delegate', path: '/inscribe', cost: 'inscribe-total-cost', edges: ['[data-testid="inscribe-batch-mode"]', '[data-testid="inscribe-delegate-id"]', '[data-testid="inscribe-advanced"] > summary'],
+    name: 'inscribe, delegate', path: '/inscribe', cost: 'inscribe-total-cost', edges: ['[data-testid="inscribe-mode"]', '[data-testid="inscribe-delegate-id"]', '[data-testid="inscribe-advanced"] > summary'],
     prepare: async (page) => {
-      await page.locator('[data-testid="inscribe-advanced"] > summary').click();
-      await page.getByTestId('inscribe-mode-delegate').check();
+      await page.getByTestId('inscribe-mode-delegate').click();
       await page.getByTestId('inscribe-delegate-id').fill(DELEGATE_TARGET);
     },
   },

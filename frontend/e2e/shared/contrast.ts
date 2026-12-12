@@ -1,4 +1,4 @@
-import { Locator } from '@playwright/test';
+import { expect, Locator } from '@playwright/test';
 
 /**
  * The colours the eye sees on a rendered element (FAMILY_UX "Composite every
@@ -52,4 +52,22 @@ export function contrast(a: [number, number, number], b: [number, number, number
   };
   const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
   return (hi + 0.05) / (lo + 0.05);
+}
+
+/**
+ * The pair once it has stopped changing: two reads in a row agree. A button's
+ * colours fade over Bootstrap's `.btn` transition, and a read during the fade
+ * measures a colour nobody sees for long.
+ */
+export async function settledPair(el: Locator): Promise<RenderedPair> {
+  let last = '';
+  let pair: RenderedPair | null = null;
+  await expect.poll(async () => {
+    pair = await renderedPair(el);
+    const now = JSON.stringify(pair);
+    const settled = now === last;
+    last = now;
+    return settled;
+  }, { intervals: [100] }).toBe(true);
+  return pair as unknown as RenderedPair;
 }

@@ -1,3 +1,4 @@
+import { IconName } from '@fortawesome/fontawesome-common-types';
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { backoffTicks } from '@app/shared/ordpool-backoff';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -115,6 +116,9 @@ const BLOCKED_CONTENT_TYPES = [
    and cat21-mint mirror each other's wallet-connect, funding-picker and signing glue (the
    family money-path pattern; the setWallet-reemission rule notes ordpool keeps its own page
    dedupe). Marked, not merged, so each flow stays independently auditable. */
+/** What the form inscribes: one file, several files in one commit, or a delegate. */
+export type InscribeFormMode = 'file' | 'batch' | 'delegate';
+
 @Component({
   selector: 'app-inscribe-mint',
   templateUrl: './inscribe-mint.component.html',
@@ -1205,6 +1209,25 @@ export class InscribeMintComponent implements OnInit {
       || this.batchInvalid
       || this.batchParentsInvalid
       || !!this.traitDuplicateName;
+  }
+
+  /** The three things the form can inscribe, in the order the switch shows them. */
+  readonly modes: ReadonlyArray<{ mode: InscribeFormMode; label: string; icon: IconName }> = [
+    { mode: 'file', label: 'File', icon: 'file-alt' },
+    { mode: 'batch', label: 'Batch', icon: 'layer-group' },
+    { mode: 'delegate', label: 'Delegate', icon: 'link' },
+  ];
+
+  /** The switch position: batch, or else the single flow's file or delegate input. */
+  get mode(): InscribeFormMode {
+    return this.batchMode ? 'batch' : this.inscribeMode;
+  }
+
+  selectMode(mode: InscribeFormMode): void {
+    this.toggleBatchMode(mode === 'batch');
+    if (mode !== 'batch') {
+      this.switchInscribeMode(mode);
+    }
   }
 
   /** Switch between the file dropzone and the delegate-id input. */

@@ -15,20 +15,22 @@
 
     <ng-container *ngIf="{ connectedWallet: connectedWallet$ | async, fiat: fiatRate$ | async } as x">
 
-      <!-- Single vs batch: the one switch above the inputs. -->
-      <div class="btn-group w-100 mint-toggle" role="group" data-testid="inscribe-batch-mode" data-form-section="mode">
-        <button type="button" class="btn btn-outline-primary"
-                [class.active]="!batchMode" [attr.aria-pressed]="!batchMode"
-                data-testid="inscribe-batch-mode-single"
-                (click)="toggleBatchMode(false)">Single</button>
-        <button type="button" class="btn btn-outline-primary"
-                [class.active]="batchMode" [attr.aria-pressed]="batchMode"
-                data-testid="inscribe-batch-mode-batch"
-                (click)="toggleBatchMode(true)">Batch (several files)</button>
+      <!-- What to inscribe: one file, several files in one commit, or a delegate
+           to an existing inscription. The one switch above the inputs. -->
+      <div class="mint-modes mint-toggle" role="group" aria-label="What to inscribe" data-testid="inscribe-mode" data-form-section="mode">
+        @for (m of modes; track m.mode) {
+          <button type="button" class="btn btn-outline-primary mint-mode"
+                  [class.active]="mode === m.mode" [attr.aria-pressed]="mode === m.mode"
+                  [attr.data-testid]="'inscribe-mode-' + m.mode"
+                  (click)="selectMode(m.mode)">
+            <fa-icon [icon]="['fas', m.icon]" [fixedWidth]="true" aria-hidden="true"></fa-icon>
+            <span>{{ m.label }}</span>
+          </button>
+        }
       </div>
 
       <ng-container *ngIf="!batchMode">
-      <!-- The input: a file, or (chosen under Advanced) the inscription to delegate to. -->
+      <!-- The input: a file, or the inscription to delegate to. -->
       <div class="mint-section" data-form-section="input">
       <label *ngIf="inscribeMode === 'file'"
              class="dropzone mint-dropzone"
@@ -175,18 +177,13 @@
         </div>
       </div><!-- /batch input -->
 
-      <!-- Advanced (single mode): delegating instead of a file, and the
-           inscription's optional fields (title, traits, gallery, compression,
-           note, metadata, metaprotocol, postage, commit fee rate). -->
-      <details class="mint-details mint-advanced" *ngIf="!batchMode" data-testid="inscribe-advanced">
+      <!-- Advanced (file and delegate): the inscription's optional fields (rare
+           sat, title, traits, gallery, compression, note, metadata,
+           metaprotocol, postage, commit fee rate). Shown once there is
+           something to set: a wallet to scan or content to describe. -->
+      <details class="mint-details mint-advanced" *ngIf="!batchMode && (x.connectedWallet || hasContent)" data-testid="inscribe-advanced">
         <summary>Advanced</summary>
 <div class="mint-details-body">
-
-        <div class="form-check" data-testid="inscribe-delegate-toggle">
-          <input class="form-check-input" type="checkbox" id="inscribe-mode-delegate" data-testid="inscribe-mode-delegate"
-                 [checked]="inscribeMode === 'delegate'" (change)="switchInscribeMode(inscribeMode === 'delegate' ? 'file' : 'delegate')">
-          <label class="form-check-label" for="inscribe-mode-delegate">Delegate: point at an existing inscription instead of inscribing a file</label>
-        </div>
 
         <!-- Rare-sat target (ord --sat): optional, single mode only, behind the one disclosure. -->
         <ng-container *ngIf="x.connectedWallet">

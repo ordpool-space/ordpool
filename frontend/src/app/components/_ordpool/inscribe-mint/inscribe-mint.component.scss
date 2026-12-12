@@ -47,3 +47,24 @@
   background-color: var(--primary);
   border-color: var(--primary);
 }
+
+// The mode switch: three equal tiles, an icon over the label, the chosen one
+// filled (.mint-toggle .btn.active above).
+.mint-modes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+
+  .mint-mode {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 10px 4px;
+    font-size: 0.95rem;
+
+    fa-icon {
+      font-size: 1.25rem;
+    }
+  }
+}
