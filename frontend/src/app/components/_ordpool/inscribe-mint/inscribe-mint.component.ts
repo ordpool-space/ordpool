@@ -1211,6 +1211,9 @@ export class InscribeMintComponent implements OnInit {
       || !!this.traitDuplicateName;
   }
 
+  /** The line at the price: the page adds no fee of its own (the maintainer's wording). */
+  readonly noServiceFee = 'No service fee. You pay only the Bitcoin network fee.';
+
   /**
    * The formats named under the dropzone: common ones as examples, since every
    * type except JavaScript (BLOCKED_CONTENT_TYPES) can be inscribed.
