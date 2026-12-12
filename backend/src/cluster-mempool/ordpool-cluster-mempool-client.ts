@@ -290,6 +290,7 @@ export class OrdpoolClusterMempoolClient {
         ...(isTs ? { execArgv: ['-r', 'ts-node/register/transpile-only'] } : {}),
       });
       OrdpoolClusterMempoolClient.workerLimitMb.set(worker, maxOldGenerationSizeMb);
+      worker.once('online', () => logger.info(`cluster mempool worker started (maxOldGenerationSizeMb ${maxOldGenerationSizeMb})`));
       worker.unref();
       worker.once('error', () => { OrdpoolClusterMempoolClient.worker = null; });
       worker.once('exit', () => { OrdpoolClusterMempoolClient.worker = null; });

@@ -129,6 +129,78 @@ function cloneTx(tx: any): any {
   return structuredClone(tx);
 }
 
+// ---- worker transport probe ---------------------------------------------------
+// Main-thread cost of talking to the cluster mempool worker, per request:
+// - post: postMessage itself (structured-clone serialisation of the request, synchronous)
+// - recvGap: time from the last 1 ms tick to the 'message' event, i.e. the event-loop block in
+//   which the reply is deserialised (upper bound: anything else in that tick counts too)
+// - deser: v8.deserialize of the same reply on its own (proxy for the clone cost, not part of the run)
+// - apply: applyResult (write-back into the mempool objects, maps, block txids)
+// Bytes are v8.serialize lengths of request and reply.
+type TransportRow = { type: string; reqKb: number; postMs: number; replyKb: number; deserMs: number; recvGapMs: number; applyMs: number; writes: number; clusters: number };
+let transportRows: TransportRow[] = [];
+function installWorkerTransportProbe(): void {
+  if (!process.env.RECV) {
+    return;
+  }
+  const v8 = require('v8');
+  const { Worker } = require('worker_threads');
+  let tick = performance.now();
+  setInterval(() => { tick = performance.now(); }, 1).unref();
+  let pending: TransportRow | null = null;
+  const origPost = Worker.prototype.postMessage;
+  Worker.prototype.postMessage = function (msg: any, transfer?: any) {
+    const t0 = performance.now();
+    const r = origPost.call(this, msg, transfer);
+    const postMs = performance.now() - t0;
+    pending = { type: msg?.type, reqKb: +(v8.serialize(msg).length / 1024).toFixed(0), postMs: +postMs.toFixed(1), replyKb: 0, deserMs: 0, recvGapMs: 0, applyMs: 0, writes: 0, clusters: 0 };
+    return r;
+  };
+  const origEmit = Worker.prototype.emit;
+  Worker.prototype.emit = function (event: string, ...args: any[]) {
+    if (event === 'message' && pending) {
+      pending.recvGapMs = +(performance.now() - tick).toFixed(1);
+      const reply = args[0];
+      if (reply && !reply.error) {
+        const buf = v8.serialize(reply);
+        const t0 = performance.now();
+        v8.deserialize(buf);
+        pending.deserMs = +(performance.now() - t0).toFixed(1);
+        pending.replyKb = +(buf.length / 1024).toFixed(0);
+        pending.writes = reply.writes?.length ?? 0;
+        pending.clusters = reply.clusters?.length ?? 0;
+      }
+    }
+    return origEmit.call(this, event, ...args);
+  };
+  let OrdpoolClusterMempoolClient: any;
+  try {
+    OrdpoolClusterMempoolClient = require('../src/cluster-mempool/ordpool-cluster-mempool-client').OrdpoolClusterMempoolClient;
+  } catch (e) {
+    return; // no worker in this code version
+  }
+  const origApply = OrdpoolClusterMempoolClient.prototype.applyResult;
+  OrdpoolClusterMempoolClient.prototype.applyResult = function (result: any) {
+    const t0 = performance.now();
+    const r = origApply.call(this, result);
+    if (pending) {
+      pending.applyMs = +(performance.now() - t0).toFixed(1);
+      transportRows.push(pending);
+      pending = null;
+    }
+    return r;
+  };
+}
+function printWorkerTransport(label: string): void {
+  if (!process.env.RECV) {
+    return;
+  }
+  for (const row of transportRows) {
+    console.log(`transport ${label}: ${origStringify(row)}`);
+  }
+  transportRows = [];
+}
+
 async function main(): Promise<void> {
   if (!SNAPSHOT) {
     throw new Error('SNAPSHOT env var missing');
@@ -197,8 +269,10 @@ async function main(): Promise<void> {
   for (const txid of current) {
     initial[txid] = transactionUtils.extendMempoolTransaction(cloneTx(store[txid]));
   }
+  installWorkerTransportProbe();
   const tInit = performance.now();
   await memPool.$setMempool(initial);
+  printWorkerTransport('initial build');
   console.log(`$setMempool (initial cluster build + first projection) ${(performance.now() - tInit).toFixed(0)} ms, clusters=${memPool.clusterMempool?.getClusterCount()}, txs=${memPool.clusterMempool?.getTxCount()}`);
   if (process.env.MICRO) {
     // where does classifyTransaction spend its time on ~22k txs with flags already set?
@@ -288,7 +362,16 @@ async function main(): Promise<void> {
   wrapCluster();
 
   let gcMs = 0;
-  const gcObserver = new PerformanceObserver(list => { for (const e of list.getEntries()) gcMs += e.duration; });
+  let gcMaxMs = 0;
+  let gcMajorMs = 0;
+  const gcObserver = new PerformanceObserver(list => {
+    for (const e of list.getEntries()) {
+      gcMs += e.duration;
+      gcMaxMs = Math.max(gcMaxMs, e.duration);
+      // detail.kind 4 = major (mark-sweep-compact) in perf_hooks constants
+      if ((e as any).detail?.kind === 4) gcMajorMs += e.duration;
+    }
+  });
   gcObserver.observe({ entryTypes: ['gc'] });
 
   // the same operations $updateMempool runs inline over the full txid list, timed on their own
@@ -347,6 +430,8 @@ async function main(): Promise<void> {
     stringifyMs = 0; stringifyBytes = 0; sentBytes = 0;
     histogram.reset();
     gcMs = 0;
+    gcMaxMs = 0;
+    gcMajorMs = 0;
     maxGap = 0; gapsOver50 = 0; lastTick = performance.now();
     const elu0 = performance.eventLoopUtilization();
     const tStart = performance.now();
@@ -403,7 +488,8 @@ async function main(): Promise<void> {
       console.log(`digest poll ${poll}: ${row['digest']}`);
     }
     results.push(row);
-    console.log(`poll ${poll}${isBlock ? ' BLOCK' : ''}: +${row.added} -${row.removed} wall=${row.wallMs} active=${row.activeMs} maxStall=${row.maxStallMs} applyChange=${buckets['updateMempool: clusterMempool.applyMempoolChange']?.ms.toFixed(1)} getBlocks=${buckets['handleMempoolChange: clusterMempool.getBlocks']?.ms.toFixed(1)} processCM=${buckets['processClusterMempoolBlocks']?.ms.toFixed(1)} handle=${total.toFixed(1)} stringify=${row.stringifyMs}`);
+    printWorkerTransport(`poll ${poll}${isBlock ? ' BLOCK' : ''}`);
+    console.log(`poll ${poll}${isBlock ? ' BLOCK' : ''}: gc=${gcMs.toFixed(1)} gcMax=${gcMaxMs.toFixed(1)} gcMajor=${gcMajorMs.toFixed(1)} +${row.added} -${row.removed} wall=${row.wallMs} active=${row.activeMs} maxStall=${row.maxStallMs} applyChange=${buckets['updateMempool: clusterMempool.applyMempoolChange']?.ms.toFixed(1)} getBlocks=${buckets['handleMempoolChange: clusterMempool.getBlocks']?.ms.toFixed(1)} processCM=${buckets['processClusterMempoolBlocks']?.ms.toFixed(1)} handle=${total.toFixed(1)} stringify=${row.stringifyMs}`);
   }
   clearInterval(ticker);
   histogram.disable();
