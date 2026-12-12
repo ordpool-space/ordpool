@@ -16,15 +16,13 @@
     <ng-container *ngIf="{ connectedWallet: connectedWallet$ | async, fiat: fiatRate$ | async } as x">
 
       <!-- Single vs batch: the one switch above the inputs. -->
-      <div class="btn-group w-100" role="group" data-testid="inscribe-batch-mode" data-form-section="mode">
-        <button type="button" class="btn"
-                [class.btn-primary]="!batchMode"
-                [class.btn-outline-secondary]="batchMode"
+      <div class="btn-group w-100 mint-toggle" role="group" data-testid="inscribe-batch-mode" data-form-section="mode">
+        <button type="button" class="btn btn-outline-primary"
+                [class.active]="!batchMode" [attr.aria-pressed]="!batchMode"
                 data-testid="inscribe-batch-mode-single"
                 (click)="toggleBatchMode(false)">Single</button>
-        <button type="button" class="btn"
-                [class.btn-primary]="batchMode"
-                [class.btn-outline-secondary]="!batchMode"
+        <button type="button" class="btn btn-outline-primary"
+                [class.active]="batchMode" [attr.aria-pressed]="batchMode"
                 data-testid="inscribe-batch-mode-batch"
                 (click)="toggleBatchMode(true)">Batch (several files)</button>
       </div>
@@ -692,7 +690,7 @@
           <button type="submit" data-testid="inscribe-btn" class="btn btn-primary text-white mint-button"
             *ngIf="!utxoLoading()" [attr.aria-busy]="mintLoading()" aria-live="polite" [disabled]="mintDisabled">
             <ng-container *ngIf="!mintLoading()">
-              Inscribe<ng-container *ngIf="hasFundingSource() && costView() as cost"> for <span class="mint-nw">{{ sat(cost.totalSats) }}</span></ng-container>
+              Inscribe<ng-container *ngIf="hasFundingSource() && costView() as cost"> for <span class="mint-nw">{{ sat(cost.totalSats) }}</span><ng-container *ngIf="fiat(x.fiat, cost.totalSats) as amount">&ngsp;<span class="mint-nw">({{ amount }})</span></ng-container></ng-container>
             </ng-container>
             <ng-container *ngIf="mintLoading()"><i class="spinner-border spinner-border-sm text-light" aria-hidden="true"></i> {{ signingMessage() }}</ng-container>
           </button>

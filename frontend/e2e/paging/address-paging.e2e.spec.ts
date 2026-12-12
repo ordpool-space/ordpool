@@ -1,5 +1,5 @@
 import { expect, Page, test } from '@playwright/test';
-import { contrast, renderedPair } from './contrast';
+import { contrast, renderedPair } from '../shared/contrast';
 import { ADDRESS, CONFIRMED, EMPTY_ADDRESS, HISTORY, MEMPOOL, UNCONFIRMED, ids, setUpPaging, shownTxids } from './paging-harness';
 
 /**
