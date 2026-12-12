@@ -101,7 +101,8 @@ PROXY_CONFIG.push(...[
   },
   {
     context: ['/api/**'],
-    target: `https://mempool.space`,
+    // HACK -- Ordpool: our own API instead of mempool.space (HQ CLAUDE.md, never call mempool.space); upstream: target: `https://mempool.space`,
+    target: `https://api.ordpool.space`,
     secure: false,
     changeOrigin: true,
     proxyTimeout: 30000,

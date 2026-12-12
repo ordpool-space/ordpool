@@ -46,8 +46,8 @@ export class ServicesApiServices {
 
     // HACK -- Ordpool absolute URL: see api.service.ts for rationale.
     // Note: most calls in this file use this.stateService.env.SERVICES_API directly (mempool's
-    // accelerator service which we don't host) — we leave SERVICES_API unchanged so those calls
-    // keep going to mempool.space and harmlessly 401 if the user has no mempool account.
+    // accelerator service, which we don't host). SERVICES_API is empty on ordpool (state.service.ts),
+    // so nothing here reaches mempool.space; the account lookup at start is skipped without it.
     this.apiBaseUrl = environment.apiBaseUrl;
     if (!stateService.isBrowser) { // except when inside AU SSR process
       this.apiBaseUrl = this.stateService.env.NGINX_PROTOCOL + '://' + this.stateService.env.NGINX_HOSTNAME + ':' + this.stateService.env.NGINX_PORT;
@@ -96,7 +96,8 @@ export class ServicesApiServices {
    */
   private getUserInfoApi$(): Observable<any> {
     const auth = this.storageService.getAuth();
-    if (!auth) {
+    // HACK -- Ordpool: without a services API there is no account to look up.
+    if (!auth || !this.stateService.env.SERVICES_API) {
       return of(null);
     }
 

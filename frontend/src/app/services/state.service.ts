@@ -96,7 +96,8 @@ export interface Env {
   ORDPOOL_ADDRESS_PAGING?: boolean;
 }
 
-const defaultEnv: Env = {
+// HACK -- Ordpool: exported so a spec can read the shipped defaults (services-api.ordpool.spec.ts).
+export const defaultEnv: Env = {
   'MAINNET_ENABLED': true,
   'TESTNET_ENABLED': false,
   'TESTNET4_ENABLED': false,
@@ -137,7 +138,10 @@ const defaultEnv: Env = {
   'PUBLIC_ACCELERATIONS': false,
   'ADDITIONAL_CURRENCIES': false,
   'STRATUM_ENABLED': false,
+  /* HACK -- Ordpool: mempool's services backend (accounts, accelerator, payments) is not ours; ordpool.space never calls mempool.space.
   'SERVICES_API': 'https://mempool.space/api/v1/services',
+  */
+  'SERVICES_API': '',
   'TWIDGET_API': 'https://mempool.ninja',
   'PROD_DOMAINS': [],
   // HACK -- Ordpool: off until the history upstream pages (rbitcoin)
@@ -277,9 +281,11 @@ export class StateService {
       this.env.MINING_DASHBOARD = false;
     }
 
+    /* HACK -- Ordpool: no services API, also not mempool's onion one.
     if (document.location.hostname.endsWith('.onion')) {
       this.env.SERVICES_API = 'http://mempoolhqx4isw62xs7abwphsq7ldayuidyx2v2oethdhhj6mlo2r6ad.onion/api/v1/services';
     }
+    */
 
     if (this.isBrowser) {
       this.setNetworkBasedonUrl(window.location.pathname);
