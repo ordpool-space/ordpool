@@ -23,6 +23,15 @@ import logger from '../logger';
  */
 export class OrdpoolClusterMempoolClient {
   private static worker: Worker | null = null;
+  /**
+   * Old-generation limit of the worker's own heap. Without it the process-wide
+   * --max-old-space-size applies to the worker as well, and a runaway worker plus the main heap
+   * can reach the unit's memory limit, where the OOM kill takes the whole backend down. At the
+   * limit the worker ends with ERR_WORKER_OUT_OF_MEMORY, the change fails and the next attempt
+   * rebuilds the worker from the mempool.
+   */
+  public static maxOldGenerationSizeMb = 1024;
+  private static workerLimitMb = new WeakMap<Worker, number>();
   /** Serialises requests on the shared worker: one request in flight at a time. */
   private static queue: Promise<unknown> = Promise.resolve();
   /** The client whose build the worker currently holds. */
@@ -234,6 +243,7 @@ export class OrdpoolClusterMempoolClient {
 
   private request(message: object): Promise<ClusterWorkerReply> {
     const worker = OrdpoolClusterMempoolClient.getWorker();
+    const limitMb = OrdpoolClusterMempoolClient.workerLimitMb.get(worker);
     return new Promise<ClusterWorkerReply>((resolve, reject) => {
       const cleanup = (): void => {
         worker.off('message', onMessage);
@@ -243,7 +253,11 @@ export class OrdpoolClusterMempoolClient {
       const fail = (error: Error): void => {
         cleanup();
         this.broken = true;
-        logger.err(`cluster mempool worker failed, the next change rebuilds it from the mempool: ${error.message}`);
+        if ((error as NodeJS.ErrnoException).code === 'ERR_WORKER_OUT_OF_MEMORY') {
+          logger.err(`cluster mempool worker ran out of memory at its limit of maxOldGenerationSizeMb ${limitMb}, the next attempt rebuilds it from the mempool: ${error.message}`);
+        } else {
+          logger.err(`cluster mempool worker failed, the next change rebuilds it from the mempool: ${error.message}`);
+        }
         reject(error);
       };
       const onMessage = (reply: ClusterWorkerReply & { error?: string }): void => {
@@ -269,7 +283,13 @@ export class OrdpoolClusterMempoolClient {
       const isTs = __filename.endsWith('.ts');
       const file = path.resolve(__dirname, isTs ? './ordpool-cluster-mempool-worker.ts' : './ordpool-cluster-mempool-worker.js');
       // env: this module's view of process.env (the same object outside a test runner's sandbox)
-      const worker = new Worker(file, { env: { ...process.env }, ...(isTs ? { execArgv: ['-r', 'ts-node/register/transpile-only'] } : {}) });
+      const maxOldGenerationSizeMb = OrdpoolClusterMempoolClient.maxOldGenerationSizeMb;
+      const worker = new Worker(file, {
+        env: { ...process.env },
+        resourceLimits: { maxOldGenerationSizeMb },
+        ...(isTs ? { execArgv: ['-r', 'ts-node/register/transpile-only'] } : {}),
+      });
+      OrdpoolClusterMempoolClient.workerLimitMb.set(worker, maxOldGenerationSizeMb);
       worker.unref();
       worker.once('error', () => { OrdpoolClusterMempoolClient.worker = null; });
       worker.once('exit', () => { OrdpoolClusterMempoolClient.worker = null; });

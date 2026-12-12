@@ -2,6 +2,7 @@ import * as path from 'path';
 import { ClusterMempool, MempoolDiff } from './cluster-mempool';
 import { OrdpoolClusterMempoolClient } from './ordpool-cluster-mempool-client';
 import { MempoolTransactionExtended } from '../mempool.interfaces';
+import logger from '../logger';
 
 /**
  * Contract: the worker (OrdpoolClusterMempoolClient) gives byte-identical answers to the
@@ -292,6 +293,89 @@ describe('cluster mempool worker: byte-identical to the in-thread ClusterMempool
     expect(JSON.stringify(worker.getBlocks(BLOCKS))).toBe(JSON.stringify(oracle.getBlocks(BLOCKS)));
     expect(JSON.stringify(memB)).toBe(JSON.stringify(oracleMempool));
     expect(worker.getTxCount()).toBe(inThread.getTxCount());
+  });
+
+  // The worker runs with its own old-generation limit (resourceLimits). A worker that reaches it
+  // ends with ERR_WORKER_OUT_OF_MEMORY; the change rebuilds a worker and still answers correctly.
+  describe('worker heap limit', () => {
+    // Below what loading the worker module needs, so the worker reaches it for real while starting.
+    // Tried on Node 24.16: 4 MB ends with ERR_WORKER_OUT_OF_MEMORY on every run, while some other
+    // small limits (2, 8, 12, 32 MB) abort the whole process with a fatal V8 OOM instead.
+    const OOM_LIMIT_MB = 4;
+    const defaultLimit = OrdpoolClusterMempoolClient.maxOldGenerationSizeMb;
+    afterEach(() => {
+      OrdpoolClusterMempoolClient.maxOldGenerationSizeMb = defaultLimit;
+    });
+
+    function setup(): { all: GenTx[]; memA: { [txid: string]: MempoolTransactionExtended }; memB: { [txid: string]: MempoolTransactionExtended } } {
+      const all: GenTx[] = [];
+      while (all.length < 1500) {
+        all.push(...genCluster());
+      }
+      const [memA, memB] = twoMempools(all);
+      return { all, memA, memB };
+    }
+
+    it('limits the worker heap to 1024 MB', () => {
+      expect(defaultLimit).toBe(1024);
+    });
+
+    it('an out-of-memory worker is replaced and the change still gives the in-thread result', async () => {
+      const { all, memA, memB } = setup();
+      const inThread = new ClusterMempool(memA, {});
+      const worker = new OrdpoolClusterMempoolClient(memB, {}, BLOCKS);
+      await worker.$ready();
+      await OrdpoolClusterMempoolClient.$terminate();
+      // the next worker gets the tiny limit, the one after it the default again
+      let created = 0;
+      Object.defineProperty(OrdpoolClusterMempoolClient, 'maxOldGenerationSizeMb', {
+        configurable: true,
+        get: () => (created++ === 0 ? OOM_LIMIT_MB : defaultLimit),
+        set: () => undefined,
+      });
+      (logger.err as jest.Mock).mockClear();
+      try {
+        const lastTx = all[all.length - 1].txid;
+        inThread.applyMempoolChange({ added: [], removed: [memA[lastTx]], accelerations: {} });
+        delete memA[lastTx];
+        await worker.applyMempoolChange({ added: [], removed: [memB[lastTx]], accelerations: {} });
+        delete memB[lastTx];
+      } finally {
+        delete (OrdpoolClusterMempoolClient as any).maxOldGenerationSizeMb;
+        OrdpoolClusterMempoolClient.maxOldGenerationSizeMb = defaultLimit;
+      }
+      expect(created).toBe(2);
+      expect((logger.err as jest.Mock).mock.calls.map(c => c[0])).toEqual([
+        expect.stringMatching(/^cluster mempool worker ran out of memory at its limit of maxOldGenerationSizeMb 4, /),
+      ]);
+      expect(JSON.stringify(worker.getBlocks(BLOCKS))).toBe(JSON.stringify(inThread.getBlocks(BLOCKS)));
+      expect(worker.getTxCount()).toBe(inThread.getTxCount());
+    });
+
+    it('a second out-of-memory worker rejects the change, and the next change recovers', async () => {
+      const { all, memA, memB } = setup();
+      const inThread = new ClusterMempool(memA, {});
+      const worker = new OrdpoolClusterMempoolClient(memB, {}, BLOCKS);
+      await worker.$ready();
+      await OrdpoolClusterMempoolClient.$terminate();
+      OrdpoolClusterMempoolClient.maxOldGenerationSizeMb = OOM_LIMIT_MB;
+      (logger.err as jest.Mock).mockClear();
+      const lastTx = all[all.length - 1].txid;
+      await expect(worker.applyMempoolChange({ added: [], removed: [memB[lastTx]], accelerations: {} }))
+        .rejects.toMatchObject({ code: 'ERR_WORKER_OUT_OF_MEMORY' });
+      expect((logger.err as jest.Mock).mock.calls.length).toBe(2);
+      // the main thread carries on: with the default limit the next change rebuilds and catches up
+      OrdpoolClusterMempoolClient.maxOldGenerationSizeMb = defaultLimit;
+      inThread.applyMempoolChange({ added: [], removed: [memA[lastTx]], accelerations: {} });
+      delete memA[lastTx];
+      const oracleMempool = Object.fromEntries(Object.entries(memB).map(([k, v]) => [k, structuredClone(v)]));
+      const oracle = new ClusterMempool(oracleMempool, {});
+      oracle.applyMempoolChange({ added: [], removed: [oracleMempool[lastTx]], accelerations: {} });
+      await worker.applyMempoolChange({ added: [], removed: [memB[lastTx]], accelerations: {} });
+      delete memB[lastTx];
+      expect(JSON.stringify(worker.getBlocks(BLOCKS))).toBe(JSON.stringify(oracle.getBlocks(BLOCKS)));
+      expect(worker.getTxCount()).toBe(inThread.getTxCount());
+    });
   });
 
   it('a failed worker is rebuilt from the mempool on the next change', async () => {
