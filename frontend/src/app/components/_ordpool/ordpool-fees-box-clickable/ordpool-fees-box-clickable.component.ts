@@ -1,4 +1,4 @@
-import { Component, OnInit, ChangeDetectionStrategy, OnDestroy, ChangeDetectorRef, Output, EventEmitter } from '@angular/core';
+import { Component, OnInit, ChangeDetectionStrategy, OnDestroy, ChangeDetectorRef, Input, Output, EventEmitter } from '@angular/core';
 import { StateService } from '../../../services/state.service';
 import { Observable, combineLatest, Subscription } from 'rxjs';
 import { Recommendedfees } from '../../../interfaces/websocket.interface';
@@ -6,7 +6,7 @@ import { feeLevels } from '../../../app.constants';
 import { map, startWith, tap } from 'rxjs/operators';
 import { ThemeService } from '../../../services/theme.service';
 import { shownFeeRate } from '../shown-fee-rate';
-import { FEE_TIER_LABELS, FeeTierLabel } from 'ordpool-sdk';
+import { FEE_TIER_LABELS, FeeTierKey, FeeTierLabel, feeTierMarkerPosition, matchFeeTiers, parseFeeRateInput } from 'ordpool-sdk';
 
 @Component({
   selector: 'app-ordpool-fees-box-clickable',
@@ -41,9 +41,33 @@ export class OrdpoolFeesBoxClickableComponent implements OnInit, OnDestroy {
     fastestFee: 'Places your transaction in the first mempool block',
   };
 
-  /** The four segments, slowest first: their name, the rate its tier's `key` names and what the rate means. */
-  segments(fees: Recommendedfees): { label: string; rate: number; tooltip: string }[] {
-    return FEE_TIER_LABELS.map((tier) => ({ label: tier.label, rate: fees[tier.key], tooltip: OrdpoolFeesBoxClickableComponent.TOOLTIPS[tier.key] }));
+  /**
+   * The fee field's text as typed. The segment whose shown rate equals it is
+   * selected, two equal segments together, and the marker under the bar shows
+   * where it lies (HQ FORM-CONCEPT.md, "Fee rate"). Read with the SDK's
+   * `parseFeeRateInput`, so "1,5" and "1.5" are the same rate.
+   */
+  @Input()
+  fieldText: string | null = null;
+
+  /** The four segments, slowest first: their name, the rate its tier's `key` names, what the rate means, and whether the field's rate selects it. */
+  segments(fees: Recommendedfees): { label: string; rate: number; tooltip: string; selected: boolean }[] {
+    const selected: FeeTierKey[] = matchFeeTiers(parseFeeRateInput(this.fieldText ?? ''), fees);
+    return FEE_TIER_LABELS.map((tier) => ({
+      label: tier.label,
+      rate: fees[tier.key],
+      tooltip: OrdpoolFeesBoxClickableComponent.TOOLTIPS[tier.key],
+      selected: selected.includes(tier.key),
+    }));
+  }
+
+  /**
+   * Where the marker shows the field's rate on the gradient under the bar,
+   * 0 (left edge) to 1 (right edge), between the segments too; null hides it
+   * (the SDK's `feeTierMarkerPosition`).
+   */
+  markerPosition(fees: Recommendedfees): number | null {
+    return feeTierMarkerPosition(parseFeeRateInput(this.fieldText ?? ''), fees);
   }
 
   /**

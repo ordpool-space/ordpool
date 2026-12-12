@@ -1,12 +1,18 @@
 <!-- HQ FORM-CONCEPT.md, the fee rate: the mempool's recommended rates as one bar
      of four segments on every width. Each segment is a button that fills the
-     fee field with exactly the rate it shows (emitFee). -->
+     fee field with exactly the rate it shows (emitFee). The segment whose rate
+     equals the field's value is selected; the marker on the gradient under the
+     bar shows where that value lies. -->
 <div class="mint-fee-bar" data-testid="fee-bar" *ngIf="(isLoading$ | async) === false && (recommendedFees$ | async) as fees; else loadingFees">
   <button type="button" class="mint-fee-seg" data-testid="fee-tile" *ngFor="let seg of segments(fees); let i = index; trackBy: trackSegment"
+    [class.active]="seg.selected" [attr.aria-pressed]="seg.selected"
     (click)="emitFee(seg.rate)" [ngbTooltip]="seg.tooltip" placement="top">
     <span class="mint-fee-strip" [style.background-image]="gradient" [style.background-position]="stripPosition(i)">{{ seg.label }}</span>
     <span class="mint-fee-rate"><app-fee-rate [fee]="seg.rate" rounding="1.0-2"></app-fee-rate></span>
   </button>
+  <div class="mint-fee-track" data-testid="fee-track" aria-hidden="true" [style.background-image]="gradient">
+    <span class="mint-fee-marker" data-testid="fee-marker" *ngIf="markerPosition(fees) !== null" [style.--marker-at]="markerPosition(fees)"></span>
+  </div>
 </div>
 
 <ng-template #loadingFees>

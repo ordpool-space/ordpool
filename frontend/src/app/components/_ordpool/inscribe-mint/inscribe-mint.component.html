@@ -490,7 +490,7 @@
 
         <!-- Fee rate: the field and the mempool's recommended rates as one clickable bar above it. -->
         <div class="mint-section" data-form-section="fee">
-          <app-ordpool-fees-box-clickable (feeClicked)="setFeeRate($event)" class="d-block"></app-ordpool-fees-box-clickable>
+          <app-ordpool-fees-box-clickable [fieldText]="feeRateDisplay" (feeClicked)="setFeeRate($event)" class="d-block"></app-ordpool-fees-box-clickable>
             <div class="input-group input-group-lg">
               <span class="input-group-text">Fee rate</span>
               <input type="text" inputmode="decimal" class="form-control" data-testid="inscribe-fee-rate"

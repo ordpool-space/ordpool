@@ -187,6 +187,35 @@ main:has(.mint-page) {
   &:focus-visible .mint-fee-rate {
     text-decoration: underline;
   }
+
+  // The segment the fee field's value selects: filled Bitcoin orange with a
+  // white rate (FAMILY_UX, "White on Bitcoin orange is the brand").
+  &.active {
+    background: var(--primary);
+    color: #fff;
+  }
+}
+
+// The gradient under the bar, one row across all four segments. The marker
+// shows the fee field's rate on it: `--marker-at` is the SDK's position, 0 at
+// the left edge to 1 at the right, where the middle of segment i sits at
+// (i + 0.5) / 4. The marker's own width comes off the run, so at 0 and 1 it
+// stays whole inside the bar.
+.mint-fee-track {
+  grid-column: 1 / -1;
+  position: relative;
+  height: 6px;
+}
+
+.mint-fee-marker {
+  --marker-width: 4px;
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  left: calc(var(--marker-at) * (100% - var(--marker-width)));
+  width: var(--marker-width);
+  background: var(--primary);
+  box-shadow: 0 0 0 1px var(--bg);
 }
 
 .mint-fee-strip {
