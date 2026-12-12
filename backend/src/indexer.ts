@@ -12,6 +12,7 @@ import statisticsReplicator from './replication/StatisticsReplication';
 import AccelerationRepository from './repositories/AccelerationRepository';
 import BlocksAuditsRepository from './repositories/BlocksAuditsRepository';
 import BlocksRepository from './repositories/BlocksRepository';
+import loopStallMonitor from './api/_ordpool/loop-stall-monitor'; // HACK -- Ordpool: event-loop stall journal
 
 export interface CoreIndex {
   name: string;
@@ -136,6 +137,8 @@ class Indexer {
     }
     this.tasksRunning[task] = true;
 
+    // HACK -- Ordpool: the task runs as a named span for the stall journal (loop-stall-monitor.ts)
+    await loopStallMonitor.span(`indexer.${task}`, async () => {
     switch (task) {
       case 'blocksPrices': {
         if (!['testnet', 'signet', 'testnet4', 'regtest'].includes(config.MEMPOOL.NETWORK) && config.FIAT_PRICE.ENABLED) {
@@ -163,6 +166,7 @@ class Indexer {
         }
       } break;
     }
+    });
 
     this.tasksRunning[task] = false;
   }
@@ -184,9 +188,13 @@ class Indexer {
     let runSuccessful = false;
 
     try {
+      // HACK -- Ordpool: every step below runs as a named span for the stall journal (loop-stall-monitor.ts);
+      // upstream awaits the same calls without `step`.
+      const step = <T>(label: string, fn: () => Promise<T>): Promise<T> => loopStallMonitor.span(`indexer.${label}`, fn);
+
       if (config.FIAT_PRICE.ENABLED) {
         try {
-          await priceUpdater.$run();
+          await step('priceUpdater.$run', () => priceUpdater.$run());
         } catch (e) {
           logger.err(`Running priceUpdater failed. Reason: ` + (e instanceof Error ? e.message : e));
         }
@@ -202,9 +210,9 @@ class Indexer {
 
       logger.debug(`Running mining indexer`);
 
-      await this.checkAvailableCoreIndexes();
+      await step('checkAvailableCoreIndexes', () => this.checkAvailableCoreIndexes());
 
-      const chainValid = await blocks.$generateBlockDatabase();
+      const chainValid = await step('blocks.$generateBlockDatabase', () => blocks.$generateBlockDatabase());
       if (chainValid === false) {
         // Chain of block hash was invalid, so we need to reindex. Stop here and continue at the next iteration
         logger.warn(`The chain of block hash is invalid, re-indexing invalid data in 10 seconds.`, logger.tags.mining);
@@ -213,21 +221,21 @@ class Indexer {
       }
 
       void this.runSingleTask('blocksPrices');
-      await blocks.$indexCoinbaseAddresses();
-      await mining.$indexDifficultyAdjustments();
-      await mining.$generateNetworkHashrateHistory();
-      await mining.$generatePoolHashrateHistory();
-      await blocks.$generateBlocksSummariesDatabase();
-      await blocks.$generateCPFPDatabase();
-      await blocks.$generateAuditStats();
-      await blocks.$indexBlocksFirstSeen();
-      await auditReplicator.$sync();
-      await statisticsReplicator.$sync();
-      await AccelerationRepository.$indexPastAccelerations();
-      await BlocksAuditsRepository.$migrateAuditsV0toV1();
-      await BlocksRepository.$migrateBlocks();
+      await step('blocks.$indexCoinbaseAddresses', () => blocks.$indexCoinbaseAddresses());
+      await step('mining.$indexDifficultyAdjustments', () => mining.$indexDifficultyAdjustments());
+      await step('mining.$generateNetworkHashrateHistory', () => mining.$generateNetworkHashrateHistory());
+      await step('mining.$generatePoolHashrateHistory', () => mining.$generatePoolHashrateHistory());
+      await step('blocks.$generateBlocksSummariesDatabase', () => blocks.$generateBlocksSummariesDatabase());
+      await step('blocks.$generateCPFPDatabase', () => blocks.$generateCPFPDatabase());
+      await step('blocks.$generateAuditStats', () => blocks.$generateAuditStats());
+      await step('blocks.$indexBlocksFirstSeen', () => blocks.$indexBlocksFirstSeen());
+      await step('auditReplicator.$sync', () => auditReplicator.$sync());
+      await step('statisticsReplicator.$sync', () => statisticsReplicator.$sync());
+      await step('AccelerationRepository.$indexPastAccelerations', () => AccelerationRepository.$indexPastAccelerations());
+      await step('BlocksAuditsRepository.$migrateAuditsV0toV1', () => BlocksAuditsRepository.$migrateAuditsV0toV1());
+      await step('BlocksRepository.$migrateBlocks', () => BlocksRepository.$migrateBlocks());
       // do not wait for classify blocks to finish
-      void blocks.$classifyBlocks();
+      void step('blocks.$classifyBlocks', () => blocks.$classifyBlocks());
       runSuccessful = true;
     } catch (e) {
       nextRunDelay = retryDelay;

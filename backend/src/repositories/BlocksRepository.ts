@@ -17,6 +17,7 @@ import transactionUtils from '../api/transaction-utils';
 import { parseDATUMTemplateCreator } from '../utils/bitcoin-script';
 import poolsUpdater from '../tasks/pools-updater';
 import OrdpoolBlocksRepository, { OrdpoolDatabaseBlock, ORDPOOL_ACTIVITY_DB_FIELDS, ORDPOOL_BLOCK_DB_FIELDS } from '../repositories/OrdpoolBlocksRepository';
+import { LoopYielder } from '../api/_ordpool/loop-yielder'; // HACK -- Ordpool: chunked loops in the hourly indexer
 
 interface DatabaseBlock extends OrdpoolDatabaseBlock {
   index_version: number;
@@ -307,7 +308,11 @@ class BlocksRepository {
       const indexedBlockHeights: number[] = [];
       rows.forEach((row: any) => { indexedBlockHeights.push(row.height); });
       const seekedBlocks: number[] = Array.from(Array(maxHeight - minHeight + 1).keys(), n => n + minHeight);
+      /* HACK -- Ordpool: a Set lookup instead of indexOf, the same result without scanning the chunk once per height
       const missingBlocksHeights = seekedBlocks.filter(x => indexedBlockHeights.indexOf(x) === -1);
+      */
+      const indexedBlockHeightSet = new Set(indexedBlockHeights);
+      const missingBlocksHeights = seekedBlocks.filter(x => !indexedBlockHeightSet.has(x));
 
       return missingBlocksHeights;
     } catch (e) {
@@ -725,7 +730,10 @@ class BlocksRepository {
       const blocksByHash = {};
       const blocksByHeight = {};
       let minHeight = Infinity;
+      // HACK -- Ordpool: this loop runs over every indexed block; it hands the event loop back between chunks
+      const yielder = new LoopYielder();
       for (const block of blocks) {
+        if (yielder.due()) { await yielder.yield(); }
         blocksByHash[block.hash] = block;
         if (!blocksByHeight[block.height]) {
           blocksByHeight[block.height] = [block];

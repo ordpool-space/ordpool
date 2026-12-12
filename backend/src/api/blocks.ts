@@ -46,6 +46,7 @@ import { parseDATUMTemplateCreator } from '../utils/bitcoin-script';
 import database from '../database';
 import { getBlockFirstSeenFromLogs, getOldestLogTimestampFromLogs, scanLogsForBlocksFirstSeen } from '../utils/file-read';
 import { ORDPOOL_PARSER_FLAG_GENERATION } from './ordpool-parser-flag-version';
+import { LoopYielder } from './_ordpool/loop-yielder'; // HACK -- Ordpool: chunked loops in the hourly indexer
 
 // HACK -- Ordpool: min summary version that carries ordpool flags. Older
 // rows fall through to a fresh classify. Tied to ORDPOOL_PARSER_FLAG_GENERATION
@@ -681,7 +682,10 @@ class Blocks {
       const indexedBlockSummariesHashesArray = await BlocksSummariesRepository.$getIndexedSummariesId();
 
       const indexedBlockSummariesHashes = {}; // Use a map for faster seek during the indexing loop
+      // HACK -- Ordpool: one entry per stored summary; the loop hands the event loop back between chunks
+      const yielder = new LoopYielder();
       for (const hash of indexedBlockSummariesHashesArray) {
+        if (yielder.due()) { await yielder.yield(); }
         indexedBlockSummariesHashes[hash] = true;
       }
 

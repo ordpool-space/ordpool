@@ -9,6 +9,7 @@ import loadingIndicators from '../loading-indicators';
 import { escape } from 'mysql2';
 import DifficultyAdjustmentsRepository from '../../repositories/DifficultyAdjustmentsRepository';
 import { SingleFlightCache } from '../_ordpool/single-flight-cache';
+import { LoopYielder } from '../_ordpool/loop-yielder'; // HACK -- Ordpool: chunked loops in the hourly indexer
 import config from '../../config';
 import BlocksAuditsRepository from '../../repositories/BlocksAuditsRepository';
 import PricesRepository from '../../repositories/PricesRepository';
@@ -511,7 +512,10 @@ class Mining {
     let totalBlockChecked = 0;
     let timer = new Date().getTime() / 1000;
 
+    // HACK -- Ordpool: this loop runs over every indexed block; it hands the event loop back between chunks
+    const yielder = new LoopYielder();
     for (const block of blocks) {
+      if (yielder.due()) { await yielder.yield(); }
       // skip until the first block after the oldest consecutive block
       if (block.height <= oldestConsecutiveBlock.height) {
         continue;
@@ -572,7 +576,10 @@ class Mining {
 
       const blocksPrices: BlockPrice[] = [];
 
+      // HACK -- Ordpool: each block scans the price list; the loop hands the event loop back between chunks
+      const yielder = new LoopYielder();
       for (const block of blocksWithoutPrices) {
+        if (yielder.due()) { await yielder.yield(); }
         // Quick optimisation, out mtgox feed only goes back to 2010-07-19 02:00:00, so skip the first 68951 blocks
         if (['mainnet', 'testnet'].includes(config.MEMPOOL.NETWORK) && block.height < 68951) {
           blocksPrices.push({
