@@ -1,12 +1,11 @@
 import { TxnOutput } from 'ordpool-sdk';
 
-import { CoinRow, coinCardOf } from './calm-form';
+import { CoinRow, coinCardOf, fiatOf } from './calm-form';
 
 /**
- * The coin card's fee line carries the fee's fiat value from the SDK, which
- * formats in dollars only: with the US dollar chosen the line adds it, with
- * another currency the card stays in sats rather than showing dollars beside a
- * cost line in that other currency.
+ * The coin card's fee line carries the fee in the page's chosen fiat currency,
+ * formatted by the SDK the same way as the cost line (`fiatOf`), and in sats
+ * alone without a live rate.
  */
 const TXID = 'ab'.repeat(32);
 const row: CoinRow = {
@@ -23,8 +22,13 @@ describe('coin card fee line and the chosen fiat currency', () => {
     expect(coinCardOf(row, snap, fee, () => null, { currency: 'USD', rate: 100_000 })?.feeLine).toBe('Fee\u00a0954\u00a0sat\u00a0($0.95)');
   });
 
-  it('stays in sats with another currency or without a rate', () => {
-    expect(coinCardOf(row, snap, fee, () => null, { currency: 'EUR', rate: 90_000 })?.feeLine).toBe('Fee 954 sat');
-    expect(coinCardOf(row, snap, fee, () => null, null)?.feeLine).toBe('Fee 954 sat');
+  it('adds the euro value, as the cost line writes it, when the chosen currency is EUR', () => {
+    const eur = { currency: 'EUR', rate: 90_000 };
+    expect(coinCardOf(row, snap, fee, () => null, eur)?.feeLine).toBe(`Fee\u00a0954\u00a0sat\u00a0(${fiatOf(eur, 954)})`);
+    expect(fiatOf(eur, 954)).toContain('€');
+  });
+
+  it('stays in sats without a rate', () => {
+    expect(coinCardOf(row, snap, fee, () => null, null)?.feeLine).toBe('Fee\u00a0954\u00a0sat');
   });
 });
