@@ -700,7 +700,11 @@ class WebsocketHandler {
 
     const deletedTransactions = recentlyDeletedTransactions.length ? recentlyDeletedTransactions[0] : [];
 
+    /* HACK -- Ordpool: replaced by the line below
     const transactionIds = (memPool.limitGBT && candidates) ? Object.keys(candidates?.txs || {}) : Object.keys(newMempool);
+    */
+    // HACK -- Ordpool: the cluster branch never reads the txid list, and Object.keys over the full mempool runs on every poll
+    const transactionIds = config.MEMPOOL.CLUSTER_MEMPOOL ? [] : ((memPool.limitGBT && candidates) ? Object.keys(candidates?.txs || {}) : Object.keys(newMempool));
     let added = newTransactions;
     let removed = deletedTransactions;
     if (memPool.limitGBT) {

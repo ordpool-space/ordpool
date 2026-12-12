@@ -382,6 +382,7 @@ class Mempool {
 
     if (this.mempoolProtection !== 1) {
       this.mempoolProtection = 0;
+      /* HACK -- Ordpool: a Set over the full txid list builds faster than an object with one key per txid
       // Index object for faster search
       const transactionsObject = {};
       transactions.forEach((txId) => transactionsObject[txId] = true);
@@ -389,6 +390,14 @@ class Mempool {
       // Delete evicted transactions from mempool
       for (const tx in this.mempoolCache) {
         if (!transactionsObject[tx]) {
+          deletedTransactions.push(this.mempoolCache[tx]);
+        }
+      }
+      */
+      // HACK -- Ordpool: same diff, indexed by a Set
+      const transactionsSet = new Set(transactions);
+      for (const tx in this.mempoolCache) {
+        if (!transactionsSet.has(tx)) {
           deletedTransactions.push(this.mempoolCache[tx]);
         }
       }
@@ -447,7 +456,10 @@ class Mempool {
 
     const end = new Date().getTime();
     const time = end - start;
-    logger.debug(`Mempool updated in ${time / 1000} seconds. New size: ${Object.keys(this.mempoolCache).length} (${diff > 0 ? '+' + diff : diff})`);
+    // HACK -- Ordpool: the message enumerates the whole mempool, so build it only when debug is logged
+    if (logger.isEnabled('debug')) {
+      logger.debug(`Mempool updated in ${time / 1000} seconds. New size: ${Object.keys(this.mempoolCache).length} (${diff > 0 ? '+' + diff : diff})`);
+    }
 
     this.clearTimer(timer);
   }
