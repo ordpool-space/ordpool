@@ -28,6 +28,17 @@ import ElectrsApi from '../api/bitcoin/esplora-api';
 const CAP_REFUSAL = 'scripthash join exceeds --max-sh-creates (67803 creates, cap 10000)';
 /** rbitcoin's 503 while a reorg holds the pool (`esplora_http_journey.rs:1923`). */
 const OTHER_503 = 'chain view moved';
+/**
+ * rbitcoin's other refusals that electrs answers instead, verbatim from rbitcoin
+ * `largeaddr/totals-fold` 6381380df, `crates/rbitcoin-store/src/error.rs`:
+ * `SH_TOTALS_SEEDING`, and `SH_SPEND_REFUSAL_PREFIX` with the causes of
+ * `ShSpendRefusal::Building` and `ShSpendRefusal::PageBudget`.
+ */
+const SEEDING = 'scripthash totals not yet kept, seeding';
+const BUILDING = 'scripthash spend index: building';
+const PAGE_BUDGET = 'scripthash spend index: page read budget exceeded';
+/** rbitcoin's `ShSpendRefusal::ViewAhead` refusal: transient, it passes through. */
+const VIEW_AHEAD = 'scripthash spend index: view too far ahead';
 const ADDRESS = '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa';
 const ELECTRS_BODY = JSON.stringify({ address: ADDRESS, chain_stats: { tx_count: 1 } });
 
@@ -101,6 +112,23 @@ describe('electrs proxy: rbitcoin max-sh-creates refusal', () => {
       expect(s.rbitcoin).toEqual([{ url: route }]);
       expect(s.electrs).toEqual([{ url: route }]);
       expect((logger.warn as jest.Mock).mock.calls.flat().join('\n')).toMatch(new RegExp(`answered by electrs \\(proxy\\) #\\d+: GET ${route.replace(/\//g, '\\/')}$`));
+    } finally { await s.stop(); }
+  });
+
+  test.each([SEEDING, BUILDING, PAGE_BUDGET])('the refusal "%s" from the socket is answered by electrs', async (refusal) => {
+    const s = await stack({ status: 503, body: refusal }, { status: 200, body: ELECTRS_BODY });
+    try {
+      expect(await viaProxy(s.electrsUrl, s.socketPath, '/address/' + ADDRESS)).toEqual({ status: 200, body: ELECTRS_BODY });
+      expect(s.rbitcoin).toEqual([{ url: '/address/' + ADDRESS }]);
+      expect(s.electrs).toEqual([{ url: '/address/' + ADDRESS }]);
+    } finally { await s.stop(); }
+  });
+
+  test('the transient "view too far ahead" refusal passes through and electrs is not asked', async () => {
+    const s = await stack({ status: 503, body: VIEW_AHEAD }, { status: 200, body: ELECTRS_BODY });
+    try {
+      expect(await viaProxy(s.electrsUrl, s.socketPath, '/address/' + ADDRESS)).toEqual({ status: 503, body: VIEW_AHEAD });
+      expect(s.electrs).toEqual([]);
     } finally { await s.stop(); }
   });
 
@@ -187,6 +215,16 @@ describe('esplora-api: rbitcoin max-sh-creates refusal', () => {
       const warnings = (logger.warn as jest.Mock).mock.calls.flat().join('\n');
       expect(warnings).toMatch(new RegExp(`answered by electrs \\(esplora-api\\) #\\d+: GET /address/${ADDRESS}$`));
       expect(warnings).not.toContain('esplora request failed');
+    } finally { await s.stop(); }
+  });
+
+  test.each([SEEDING, BUILDING, PAGE_BUDGET])('$getAddress refused with "%s" is answered by electrs, and is no host failure', async (refusal) => {
+    const s = await stack({ status: 503, body: refusal }, { status: 200, body: ELECTRS_BODY });
+    try {
+      const a = api(s.socketPath, s.electrsUrl);
+      expect(await a.$getAddress(ADDRESS)).toEqual(JSON.parse(ELECTRS_BODY));
+      expect(s.electrs).toEqual([{ url: '/address/' + ADDRESS }]);
+      expect(failures(a)).toBe(0);
     } finally { await s.stop(); }
   });
 
