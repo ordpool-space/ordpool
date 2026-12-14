@@ -26,6 +26,22 @@ for (const width of [390, 320]) {
       return { right: Math.round(note.right), rowRight: Math.round(box.right), rowScroll: row.scrollWidth - row.clientWidth };
     }));
     expect(overflow.length).toBeGreaterThan(0);
+    // The name stays on one line: no line ends in "CAT-" with "21" on the next.
+    const lineBoxesOfName = await notes.evaluateAll((els) => els.map((el) => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      let node: Node | null;
+      while ((node = walker.nextNode())) {
+        const i = (node.textContent ?? '').indexOf('CAT-21');
+        if (i >= 0) {
+          range.setStart(node, i);
+          range.setEnd(node, i + 'CAT-21'.length);
+          return new Set(Array.from(range.getClientRects()).map((r) => Math.round(r.top))).size;
+        }
+      }
+      return -1;
+    }));
+    expect(lineBoxesOfName.every((n) => n === 1), `lines "CAT-21" spans per note: ${lineBoxesOfName.join(',')}`).toBe(true);
     for (const o of overflow) {
       expect(o.right, JSON.stringify(o)).toBeLessThanOrEqual(o.rowRight);
       expect(o.rowScroll, JSON.stringify(o)).toBe(0);
