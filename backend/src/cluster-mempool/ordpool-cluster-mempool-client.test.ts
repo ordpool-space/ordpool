@@ -1,6 +1,7 @@
 import * as path from 'path';
 import { ClusterMempool, MempoolDiff } from './cluster-mempool';
 import { OrdpoolClusterMempoolClient } from './ordpool-cluster-mempool-client';
+import { seededRandom, setLinearizeRandom } from './linearize';
 import { MempoolTransactionExtended } from '../mempool.interfaces';
 import logger from '../logger';
 
@@ -153,6 +154,21 @@ function state(mempool: { [txid: string]: MempoolTransactionExtended }, cm: { ge
 describe('cluster mempool worker: byte-identical to the in-thread ClusterMempool', () => {
   jest.setTimeout(120_000);
 
+  // The linearization breaks ties at random. Where several optimal linearizations exist, two
+  // unseeded runs can place txs at a block boundary differently, so the worker and the in-thread
+  // ClusterMempool it is compared with draw the same seeded sequence: the worker from every
+  // build, the in-thread one from its construction.
+  const LINEARIZE_SEED = 21;
+  function seededClusterMempool(mempool: { [txid: string]: MempoolTransactionExtended }, accelerations: { [txid: string]: { feeDelta: number } } = {}): ClusterMempool {
+    setLinearizeRandom(seededRandom(LINEARIZE_SEED));
+    return new ClusterMempool(mempool, accelerations);
+  }
+  beforeEach(() => { OrdpoolClusterMempoolClient.linearizeSeed = LINEARIZE_SEED; });
+  afterEach(() => {
+    OrdpoolClusterMempoolClient.linearizeSeed = null;
+    setLinearizeRandom(Math.random);
+  });
+
   beforeAll(() => {
     // the worker loads config.ts itself, outside jest's module mocks
     process.env.MEMPOOL_CONFIG_FILE = path.resolve(__dirname, '../../mempool-config.test.json');
@@ -177,7 +193,7 @@ describe('cluster mempool worker: byte-identical to the in-thread ClusterMempool
     const byTxid = new Map(all.map(g => [g.txid, g]));
 
     let accelerations: { [txid: string]: { feeDelta: number } } = {};
-    const inThread = new ClusterMempool(memA, accelerations);
+    const inThread = seededClusterMempool(memA, accelerations);
     const worker = new OrdpoolClusterMempoolClient(memB, accelerations, BLOCKS);
     await worker.$ready();
     // ClusterMempool computes blocks on request, the worker after every change
@@ -290,7 +306,7 @@ describe('cluster mempool worker: byte-identical to the in-thread ClusterMempool
     // the rebuild reads the mempool object as the callers leave it during the round trip: the
     // removed tx is still in it. The oracle is an in-thread build of that state plus the same change.
     const oracleMempool = Object.fromEntries(Object.entries(memB).map(([k, v]) => [k, structuredClone(v)]));
-    const oracle = new ClusterMempool(oracleMempool, {});
+    const oracle = seededClusterMempool(oracleMempool);
     oracle.applyMempoolChange({ added: [], removed: [oracleMempool[lastTx]], accelerations: {} });
     delete oracleMempool[lastTx];
     inThread.applyMempoolChange({ added: [], removed: [memA[lastTx]], accelerations: {} });
@@ -330,7 +346,7 @@ describe('cluster mempool worker: byte-identical to the in-thread ClusterMempool
 
     it('an out-of-memory worker is replaced and the change still gives the in-thread result', async () => {
       const { all, memA, memB } = setup();
-      const inThread = new ClusterMempool(memA, {});
+      const inThread = seededClusterMempool(memA);
       const worker = new OrdpoolClusterMempoolClient(memB, {}, BLOCKS);
       await worker.$ready();
       await OrdpoolClusterMempoolClient.$terminate();
@@ -377,7 +393,7 @@ describe('cluster mempool worker: byte-identical to the in-thread ClusterMempool
       inThread.applyMempoolChange({ added: [], removed: [memA[lastTx]], accelerations: {} });
       delete memA[lastTx];
       const oracleMempool = Object.fromEntries(Object.entries(memB).map(([k, v]) => [k, structuredClone(v)]));
-      const oracle = new ClusterMempool(oracleMempool, {});
+      const oracle = seededClusterMempool(oracleMempool);
       oracle.applyMempoolChange({ added: [], removed: [oracleMempool[lastTx]], accelerations: {} });
       await worker.applyMempoolChange({ added: [], removed: [memB[lastTx]], accelerations: {} });
       delete memB[lastTx];
@@ -418,8 +434,45 @@ describe('cluster mempool worker: byte-identical to the in-thread ClusterMempool
     await worker.applyMempoolChange({ added: [], removed: [lost], accelerations: {} });
 
     const [memA] = twoMempools(all.filter(g => g.txid !== lastTx));
-    const fresh = new ClusterMempool(memA, {});
+    const fresh = seededClusterMempool(memA);
     expect(JSON.stringify(worker.getBlocks(BLOCKS))).toBe(JSON.stringify(fresh.getBlocks(BLOCKS)));
     expect(worker.getTxCount()).toBe(all.length - 1);
+  });
+});
+
+// The seed reaches the worker: on a mempool whose blocks depend on the tie-breaks (six different
+// block sets over the seeds 1 to 40, found with this generator at seed 3007 and 3000 txs), the
+// worker seeded with each of six seeds gives exactly the in-thread blocks of that seed, and the
+// six in-thread block sets differ from each other.
+describe('cluster mempool worker: the linearization seed reaches the worker', () => {
+  jest.setTimeout(120_000);
+  const SEEDS_WITH_DIFFERENT_BLOCKS = [1, 2, 11, 17, 18, 24];
+  afterEach(() => {
+    OrdpoolClusterMempoolClient.linearizeSeed = null;
+    setLinearizeRandom(Math.random);
+  });
+  afterAll(async () => {
+    await OrdpoolClusterMempoolClient.$terminate();
+  });
+
+  it('the same seed gives the in-thread blocks, different seeds give different blocks', async () => {
+    const saved = seed;
+    seed = 3007;
+    const all: GenTx[] = [];
+    while (all.length < 3000) {
+      all.push(...genCluster());
+    }
+    seed = saved;
+    const inThreadBlocks: string[] = [];
+    for (const s of SEEDS_WITH_DIFFERENT_BLOCKS) {
+      const [memA, memB] = twoMempools(all);
+      setLinearizeRandom(seededRandom(s));
+      inThreadBlocks.push(JSON.stringify(new ClusterMempool(memA, {}).getBlocks(BLOCKS)));
+      OrdpoolClusterMempoolClient.linearizeSeed = s;
+      const worker = new OrdpoolClusterMempoolClient(memB, {}, BLOCKS);
+      await worker.$ready();
+      expect([s, JSON.stringify(worker.getBlocks(BLOCKS)) === inThreadBlocks[inThreadBlocks.length - 1]]).toEqual([s, true]);
+    }
+    expect(new Set(inThreadBlocks).size).toBe(SEEDS_WITH_DIFFERENT_BLOCKS.length);
   });
 });

@@ -1,5 +1,26 @@
 import { ClusterTx } from './depgraph';
 
+// HACK -- Ordpool: the tie-breaks below draw from one random source. In production it is
+// Math.random; a test that compares two linearizations of the same mempool (the worker thread
+// against the in-thread ClusterMempool) gives both the same seeded source.
+let random: () => number = Math.random;
+
+/** Sets the random source of the tie-breaks; Math.random unless a test seeds it. */
+export function setLinearizeRandom(source: () => number): void {
+  random = source;
+}
+
+/** A seeded pseudo-random source (mulberry32), the same sequence in every thread for one seed. */
+export function seededRandom(seed: number): () => number {
+  let state = seed | 0;
+  return () => {
+    state = state + 0x6D2B79F5 | 0;
+    let t = Math.imul(state ^ state >>> 15, 1 | state);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
 function higherFeerate(aFee: number, aWeight: number, bFee: number, bWeight: number): boolean {
   return aFee * bWeight > bFee * aWeight;
 }
@@ -141,7 +162,7 @@ function pickRandomTx(txs: Set<ClusterTx>): ClusterTx | null {
   if (arr.length === 0) {
     return null;
   }
-  return arr[Math.floor(Math.random() * arr.length)];
+  return arr[Math.floor(random() * arr.length)];
 }
 
 interface SFLChunk {
@@ -308,7 +329,7 @@ function pickMergeCandidateUp(
         visited.add(parentChunkId);
         const pChunk = chunks.get(parentChunkId);
         if (pChunk && !higherFeerate(pChunk.fee, pChunk.weight, chunk.fee, chunk.weight)) {
-          const tiebreak = Math.random();
+          const tiebreak = random();
           if (bestChunkId === null
             || higherFeerate(bestFee, bestWeight, pChunk.fee, pChunk.weight)
             || (!higherFeerate(pChunk.fee, pChunk.weight, bestFee, bestWeight) && tiebreak > bestTiebreak)) {
@@ -400,7 +421,7 @@ function makeTopological(
   const onQueue = new Set<number>();
   for (const [chunkId] of chunks) {
     queue.push(chunkId);
-    const j = Math.floor(Math.random() * queue.length);
+    const j = Math.floor(random() * queue.length);
     if (j !== queue.length - 1) {
       [queue[queue.length - 1], queue[j]] = [queue[j], queue[queue.length - 1]];
     }
@@ -408,7 +429,7 @@ function makeTopological(
   }
 
   const mergedChunks = new Set<number>();
-  const initDir: MergeDir = Math.random() < 0.5 ? MergeDir.Up : MergeDir.Down;
+  const initDir: MergeDir = random() < 0.5 ? MergeDir.Up : MergeDir.Down;
   let numSteps = 0;
 
   while (queue.length > 0) {
@@ -423,7 +444,7 @@ function makeTopological(
     numSteps++;
 
     const dir = mergedChunks.has(chunkId) ? MergeDir.Both : initDir;
-    const first = Math.random() < 0.5 ? MergeDir.Up : MergeDir.Down;
+    const first = random() < 0.5 ? MergeDir.Up : MergeDir.Down;
     const second = first === MergeDir.Up ? MergeDir.Down : MergeDir.Up;
 
     let result: number | null = null;
@@ -482,7 +503,7 @@ function pickMergeCandidateDown(
         visited.add(childChunkId);
         const cChunk = chunks.get(childChunkId);
         if (cChunk && !higherFeerate(chunk.fee, chunk.weight, cChunk.fee, cChunk.weight)) {
-          const tiebreak = Math.random();
+          const tiebreak = random();
           if (bestChunkId === null
             || higherFeerate(cChunk.fee, cChunk.weight, bestFee, bestWeight)
             || (!higherFeerate(bestFee, bestWeight, cChunk.fee, cChunk.weight) && tiebreak > bestTiebreak)) {
@@ -525,7 +546,7 @@ function pickRandomCrossChunkDep(
   if (candidates.length === 0) {
     return null;
   }
-  return candidates[Math.floor(Math.random() * candidates.length)];
+  return candidates[Math.floor(random() * candidates.length)];
 }
 
 function mergeDownwards(
@@ -598,7 +619,7 @@ function optimizeSFL(
   const onQueue = new Set<number>();
   for (const [chunkId] of chunks) {
     queue.push(chunkId);
-    const j = Math.floor(Math.random() * queue.length);
+    const j = Math.floor(random() * queue.length);
     if (j !== queue.length - 1) {
       [queue[queue.length - 1], queue[j]] = [queue[j], queue[queue.length - 1]];
     }
@@ -693,7 +714,7 @@ function pickDependencyToSplit(
   for (const dep of deps) {
     const split = computeDepTopSet(dep, chunk, chunkId, deps, txToChunk);
     if (split && split.topFee * chunk.weight > chunk.fee * split.topWeight) {
-      const tiebreak = Math.random();
+      const tiebreak = random();
       if (tiebreak >= bestTiebreak) {
         bestTiebreak = tiebreak;
         best = { dep, parentSide: split.parentSide };
@@ -807,8 +828,8 @@ function minimizeSFL(
   for (const [chunkId, chunk] of chunks) {
     const pivot = pickRandomTx(chunk.txs);
     if (pivot) {
-      queue.push({ chunkId, pivot, movePivotDown: Math.random() < 0.5, secondStage: false });
-      const j = Math.floor(Math.random() * queue.length);
+      queue.push({ chunkId, pivot, movePivotDown: random() < 0.5, secondStage: false });
+      const j = Math.floor(random() * queue.length);
       if (j !== queue.length - 1) {
         [queue[queue.length - 1], queue[j]] = [queue[j], queue[queue.length - 1]];
       }
@@ -857,7 +878,7 @@ function minimizeChunkStep(
     if (split && split.topFee * chunk.weight === chunk.fee * split.topWeight) {
       haveAny = true;
       if (movePivotDown !== split.parentSide.has(pivot)) {
-        const tiebreak = Math.random();
+        const tiebreak = random();
         if (tiebreak > bestTiebreak) {
           bestTiebreak = tiebreak;
           bestDep = dep;
@@ -894,18 +915,18 @@ function minimizeChunkStep(
   if (movePivotDown) {
     const parentPivot = pickRandomTx(chunks.get(chunkId)?.txs ?? new Set());
     if (parentPivot) {
-      queue.push({ chunkId, pivot: parentPivot, movePivotDown: Math.random() < 0.5, secondStage: false });
+      queue.push({ chunkId, pivot: parentPivot, movePivotDown: random() < 0.5, secondStage: false });
     }
     queue.push({ chunkId: childChunkId, pivot, movePivotDown, secondStage });
   } else {
     queue.push({ chunkId, pivot, movePivotDown, secondStage });
     const childPivot = pickRandomTx(chunks.get(childChunkId)?.txs ?? new Set());
     if (childPivot) {
-      queue.push({ chunkId: childChunkId, pivot: childPivot, movePivotDown: Math.random() < 0.5, secondStage: false });
+      queue.push({ chunkId: childChunkId, pivot: childPivot, movePivotDown: random() < 0.5, secondStage: false });
     }
   }
 
-  if (queue.length >= 2 && Math.random() < 0.5) {
+  if (queue.length >= 2 && random() < 0.5) {
     const last = queue.length - 1;
     [queue[last], queue[last - 1]] = [queue[last - 1], queue[last]];
   }

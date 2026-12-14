@@ -18,6 +18,7 @@
 import { parentPort } from 'worker_threads';
 import { ClusterMempool, Cluster } from './cluster-mempool';
 import { ClusterTx } from './depgraph';
+import { seededRandom, setLinearizeRandom } from './linearize';
 import { CpfpClusterData } from '../mempool.interfaces';
 
 /** The fields of a mempool transaction that ClusterMempool reads. */
@@ -153,6 +154,9 @@ export function handleRequest(params: any): ClusterWorkerReply {
   writes = [];
   writtenClusters = new Set();
   if (params.type === 'build') {
+    // a seed (tests only) makes the linearization's tie-breaks the same sequence as in the
+    // main thread; without one they draw from Math.random
+    setLinearizeRandom(typeof params.seed === 'number' ? seededRandom(params.seed) : Math.random);
     mempool = {};
     mirrorTxCount = 0;
     idxOf.clear();
