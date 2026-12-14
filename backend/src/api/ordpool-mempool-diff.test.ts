@@ -55,10 +55,17 @@ describe('$updateMempool diff against the txid list', () => {
     const config = jest.requireActual('../config').default;
     const { OrdpoolClusterMempoolClient } = jest.requireActual('../cluster-mempool/ordpool-cluster-mempool-client');
     const saved = config.MEMPOOL.CLUSTER_MEMPOOL;
-    beforeAll(() => {
+    // Under ts-jest the worker thread compiles its TypeScript with ts-node
+    // before it can answer: about half a second on an idle machine, many
+    // seconds when the host is busy. That cost is paid here, once, by waiting
+    // for the shared worker's first answer ($setMempool awaits $ready()); the
+    // test below then waits only for the round trip it is about.
+    const WORKER_BOOT_TIMEOUT_MS = 60_000;
+    beforeAll(async () => {
       process.env.MEMPOOL_CONFIG_FILE = require('path').resolve(__dirname, '../../mempool-config.test.json');
       config.MEMPOOL.CLUSTER_MEMPOOL = true;
-    });
+      await memPool.$setMempool({});
+    }, WORKER_BOOT_TIMEOUT_MS);
     afterAll(async () => {
       config.MEMPOOL.CLUSTER_MEMPOOL = saved;
       await OrdpoolClusterMempoolClient.$terminate();
