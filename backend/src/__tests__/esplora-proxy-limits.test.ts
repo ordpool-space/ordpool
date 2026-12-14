@@ -374,7 +374,7 @@ describe('every error answer of the proxy carries the CORS headers of a 200', ()
     return { server, url: await listen(server), limiter };
   }
 
-  test('504, 503, 502 and 501 carry the same Access-Control-* headers as a 200 on their path', async () => {
+  test('503 busy, 503 upstream timeout, 502 and 501 carry the same Access-Control-* headers as a 200 on their path', async () => {
     const up = await holdingUpstream();
     const proxy = await corsProxyApp(up.url, limitsOf({ tx: { concurrency: 1, maxWaitMs: 50 } }, { upstreamTimeoutMs: 300 }));
     const closed = await corsProxyApp('http://127.0.0.1:9');
@@ -398,10 +398,10 @@ describe('every error answer of the proxy carries the CORS headers of a 200', ()
       const busy = await get(`${proxy.url}/api/tx/${'cd'.repeat(32)}`, { origin: ORIGIN });
       expect([busy.status, cors(busy.headers)]).toEqual([503, txOk]);
       const timedOut = await held;
-      expect([timedOut.status, timedOut.body, cors(timedOut.headers)]).toEqual([504, 'upstream timeout', txOk]);
+      expect([timedOut.status, timedOut.body, timedOut.headers['retry-after'], cors(timedOut.headers)]).toEqual([503, 'upstream timeout', '5', txOk]);
 
       const timeout = await get(`${proxy.url}/api/block-height/1`, { origin: ORIGIN });
-      expect([timeout.status, cors(timeout.headers)]).toEqual([504, blockOk]);
+      expect([timeout.status, timeout.headers['retry-after'], cors(timeout.headers)]).toEqual([503, '5', blockOk]);
       const unreachable = await get(`${closed.url}/api/block-height/1`, { origin: ORIGIN });
       expect([unreachable.status, cors(unreachable.headers)]).toEqual([502, blockOk]);
 
@@ -434,11 +434,11 @@ describe('the upstream deadline, on fake time', () => {
   beforeEach(() => { jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] }); });
   afterEach(() => { jest.useRealTimers(); });
 
-  test('no answer at the deadline minus 1 ms, 504 at the deadline; the upstream connection is closed and the slot freed', async () => {
+  test('no answer at the deadline minus 1 ms, 503 with Retry-After at the deadline; the upstream connection is closed and the slot freed', async () => {
     const up = await holdingUpstream();
     const proxy = await proxyApp(up.url, limitsOf({}, { upstreamTimeoutMs: DEADLINE }));
     try {
-      let answer: { status: number, body: string } | null = null;
+      let answer: { status: number, body: string, headers: http.IncomingHttpHeaders } | null = null;
       let failed: Error | null = null;
       // Caught here, so a request cut when this test closes its servers stays this test's error.
       get(`${proxy.url}/api/block-height/1`).then((r) => { answer = r; }, (e: Error) => { failed = e; });
@@ -447,8 +447,9 @@ describe('the upstream deadline, on fake time', () => {
       await turns();
       expect([answer, failed]).toEqual([null, null]);
       jest.advanceTimersByTime(1);
-      await settle(() => answer !== null, 'the 504');
-      expect(answer).toEqual(expect.objectContaining({ status: 504, body: 'upstream timeout' }));
+      await settle(() => answer !== null, 'the 503');
+      expect(answer).toEqual(expect.objectContaining({ status: 503, body: 'upstream timeout' }));
+      expect(answer?.headers['retry-after']).toBe('5');
       await settle(() => up.closedEarly.length === 1 && proxy.limiter.active('block') === 0, 'upstream closed, slot free');
       expect(up.closedEarly).toEqual(['/block-height/1']);
     } finally { await close(proxy.server); await close(up.server); }

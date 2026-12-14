@@ -383,7 +383,11 @@ export function createElectrsProxyMiddleware(
           timedOut = true;
           r.destroy(new Error(`upstream timeout after ${upstreamTimeoutMs} ms`));
           if (!res.headersSent) {
-            res.status(504).type('text/plain').send('upstream timeout');
+            // 503 with Retry-After, not 504: Cloudflare replaces an origin 504
+            // (and 502) with its own page without our CORS headers, and the
+            // browser then sees a CORS failure; an origin 503 reaches it whole.
+            res.setHeader('Retry-After', String(limits.retryAfterS));
+            res.status(503).type('text/plain').send('upstream timeout');
           } else {
             res.destroy();
           }
@@ -537,7 +541,7 @@ export function createElectrsProxyMiddleware(
       }));
       let bodyTooLarge = false;
       proxyReq.on('error', (err) => {
-        // A timeout has answered 504 already; a client that went away gets nothing.
+        // A timeout has answered 503 already; a client that went away gets nothing.
         if (bodyTooLarge || timedOut || res.destroyed) { return; }
         logger.warn(`electrs proxy error for ${req.method} ${req.url}: ${err.message}`);
         if (!res.headersSent) {
