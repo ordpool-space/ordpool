@@ -135,11 +135,25 @@ describe('OrdpoolStatisticsSnapshots', () => {
   });
 
   describe('the cost of each query, measured without changing the run', () => {
-    const busy = (ms: number) => { const end = performance.now() + ms; while (performance.now() < end) { /* spin */ } };
+    // Fake time, so host load moves no measurement. A wait is a timer the test
+    // advances past, on time. A synchronous block (rows parsed in the socket
+    // handler) moves the clock while no timer can run, so the monitor's drift
+    // tick fires that much late, as it does on a blocked loop.
+    const busy = (ms: number) => { jest.setSystemTime(Date.now() + ms); };
     const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
     let monitor: LoopStallMonitor;
-    beforeEach(() => { monitor = new LoopStallMonitor({ tickMs: 20, reportMs: 50, now: () => performance.now(), log: () => undefined }); monitor.start(); });
-    afterEach(() => monitor.stop());
+    beforeEach(() => {
+      jest.useFakeTimers({ now: 0 });
+      monitor = new LoopStallMonitor({ tickMs: 20, reportMs: 50, now: () => Date.now(), log: () => undefined });
+      monitor.start();
+    });
+    afterEach(() => { monitor.stop(); jest.useRealTimers(); });
+    /** One live run, its timers advanced until it has settled. */
+    const runLive = async (s: OrdpoolStatisticsSnapshots) => {
+      const done = s.refresh('live');
+      await jest.advanceTimersByTimeAsync(5000);
+      await done;
+    };
 
     /** One live chart whose query behaves as `query` does. */
     function oneChart(query: () => Promise<unknown[]>): OrdpoolStatisticsSnapshots {
@@ -156,7 +170,7 @@ describe('OrdpoolStatisticsSnapshots', () => {
 
     test('a query that only waits for the database is DB time, not a stall', async () => {
       const s = oneChart(async () => { await wait(150); return [{ a: 1 }, { a: 2 }]; });
-      await s.refresh('live');
+      await runLive(s);
       const c = cost(s.statsLine());
       expect(c.db).toBeGreaterThanOrEqual(140);
       expect(c.blocked).toBeLessThan(40);
@@ -166,7 +180,7 @@ describe('OrdpoolStatisticsSnapshots', () => {
 
     test('a query whose rows are parsed synchronously (busy loop in the parser) is a stall', async () => {
       const s = oneChart(async () => { await wait(10); busy(150); return [{ a: 1 }]; });
-      await s.refresh('live');
+      await runLive(s);
       expect(cost(s.statsLine()).blocked).toBeGreaterThanOrEqual(100);
     });
 
@@ -180,7 +194,7 @@ describe('OrdpoolStatisticsSnapshots', () => {
           ? { kind: 'live', sql: i } : { kind: 'rollup', table: 'x', sql: 'r', liveSql: 'r' }),
         query: jest.fn(async () => { await wait(5); busy(held[n++]); return []; }),
       }), monitor);
-      await s.refresh('live');
+      await runLive(s);
       const line = s.statsLine();
       const charts = [...line.matchAll(/(mints\|\w+\|block) db=/g)].map((m) => m[1]);
       expect(charts).toEqual(['mints|2h|block', 'mints|12h|block', 'mints|6h|block']);
