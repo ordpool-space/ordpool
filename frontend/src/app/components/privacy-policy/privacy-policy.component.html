@@ -10,6 +10,24 @@
     <br><br>
     -->
 
+    <!-- HACK: START Ordpool privacy policy. What ordpool.space does; the
+         upstream text below describes the upstream operator's site. -->
+    <div class="text-start mx-auto ordpool-privacy" data-testid="privacy-policy">
+      <h2 class="text-center">Privacy Policy</h2>
+
+      <p>ordpool.space has no accounts, sets no tracking cookies and never sees your keys.</p>
+
+      <p><strong>Cloudflare</strong> delivers the site and its API and processes your IP address to do so. We count visits with Cloudflare Web Analytics, which uses no cookies.</p>
+
+      <p><strong>Our server</strong> keeps technical logs for up to one year. They contain errors and the requested address, which may include a Bitcoin address or txid you looked up.</p>
+
+      <p><strong>Transactions</strong> you send through ordpool.space are recorded with their txid, time and the sending site. They are public on the blockchain anyway.</p>
+
+      <p><strong>Your browser</strong> stores your language choice and form inputs locally. They are not sent to us.</p>
+    </div>
+    <!-- HACK: END Ordpool privacy policy -->
+
+    <!-- HACK -- Ordpool: upstream privacy policy, it describes the upstream operator's site.
     <h2>Privacy Policy</h2>
     <h6>Updated: July 31, 2024</h6>
 
@@ -54,6 +72,7 @@
       <h4>USING MEMPOOL ACCELERATOR&reg;</h4>
 
       <p *ngIf="officialMempoolSpace">If you use Mempool Accelerator&reg; your acceleration request will be sent to us and relayed to Mempool's mining pool partners. We will store the TXID of the transactions you accelerate with us. We share this information with our mining pool partners, and publicly display accelerated transaction details on our website and APIs. No personal information or account identifiers will be shared with any third party including mining pool partners.</p>
+    (HACK -- Ordpool: the upstream comment continues after the next block) -->
 
       <!-- HACK -- Ordpool: hidden. This paragraph renders precisely when the
            build is NOT official mempool.space, i.e. always on ordpool, and tells
@@ -62,6 +81,7 @@
       <p *ngIf="!officialMempoolSpace">When using Mempool Accelerator&reg; the mempool.space privacy policy will apply: <a href="https://mempool.space/privacy-policy">https://mempool.space/privacy-policy</a>.</p>
       -->
 
+      <!-- HACK -- Ordpool: upstream privacy policy, continued.
       <br>
 
       <ng-container *ngIf="officialMempoolSpace">
@@ -121,6 +141,7 @@
       <p>EOF</p>
 
     </div>
+    (HACK -- Ordpool: end of the upstream privacy policy) -->
 
   </div>
 
