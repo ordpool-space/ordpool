@@ -3,7 +3,7 @@ import { visit } from './form-harness';
 
 /**
  * The privacy policy says what ordpool.space does, and nothing in another
- * operator's name: no nginx log, no matomo, no accelerator, no mempool.space.
+ * operator's name: no nginx log, no matomo, no accelerator, no upstream host.
  * The footer's Legal column links to it.
  */
 
