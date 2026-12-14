@@ -323,20 +323,6 @@ describe('the proxy with the limiter', () => {
     } finally { await close(proxy.server); await close(up.server); }
   });
 
-  test('an upstream past the deadline gives 504, its connection is closed and the slot freed', async () => {
-    const up = await holdingUpstream();
-    const proxy = await proxyApp(up.url, limitsOf({}, { upstreamTimeoutMs: 100 }));
-    try {
-      const started = Date.now();
-      const r = await get(`${proxy.url}/api/block-height/1`);
-      expect([r.status, r.body]).toEqual([504, 'upstream timeout']);
-      expect(Date.now() - started).toBeLessThan(2000);
-      await until(() => up.closedEarly.length === 1 && proxy.limiter.active('block') === 0, 'upstream closed, slot free');
-      expect(up.closedEarly).toEqual(['/block-height/1']);
-      expect(proxy.limiter.active('block')).toBe(0);
-    } finally { await close(proxy.server); await close(up.server); }
-  });
-
   test('a client that goes away during the upstream request ends it and frees the slot', async () => {
     const up = await holdingUpstream();
     const proxy = await proxyApp(up.url);
@@ -426,5 +412,81 @@ describe('every error answer of the proxy carries the CORS headers of a 200', ()
       up.releaseAll();
       await close(proxy.server); await close(closed.server); await close(up.server);
     }
+  });
+});
+
+// The upstream deadline is an idle timeout: it runs from the upstream request
+// and starts again with every sign of life from the upstream (its headers, each
+// body chunk), so a slow but streaming answer is never cut. It runs on the
+// global timers, so fake time drives it exactly; setImmediate and nextTick stay
+// real, so the loopback sockets keep working.
+describe('the upstream deadline, on fake time', () => {
+  const DEADLINE = 1000;
+  const turn = (): Promise<void> => new Promise((r) => setImmediate(r));
+  /** Wait until `cond` holds, by event-loop turns (no timer involved). */
+  async function settle(cond: () => boolean, what: string): Promise<void> {
+    for (let i = 0; i < 20_000 && !cond(); i++) { await turn(); }
+    if (!cond()) { throw new Error(`not reached: ${what}`); }
+  }
+  /** Event-loop turns enough for an answer already on its way to arrive. */
+  async function turns(n = 500): Promise<void> { for (let i = 0; i < n; i++) { await turn(); } }
+
+  beforeEach(() => { jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] }); });
+  afterEach(() => { jest.useRealTimers(); });
+
+  test('no answer at the deadline minus 1 ms, 504 at the deadline; the upstream connection is closed and the slot freed', async () => {
+    const up = await holdingUpstream();
+    const proxy = await proxyApp(up.url, limitsOf({}, { upstreamTimeoutMs: DEADLINE }));
+    try {
+      let answer: { status: number, body: string } | null = null;
+      let failed: Error | null = null;
+      // Caught here, so a request cut when this test closes its servers stays this test's error.
+      get(`${proxy.url}/api/block-height/1`).then((r) => { answer = r; }, (e: Error) => { failed = e; });
+      await settle(() => up.seen.length === 1, 'the request upstream');
+      jest.advanceTimersByTime(DEADLINE - 1);
+      await turns();
+      expect([answer, failed]).toEqual([null, null]);
+      jest.advanceTimersByTime(1);
+      await settle(() => answer !== null, 'the 504');
+      expect(answer).toEqual(expect.objectContaining({ status: 504, body: 'upstream timeout' }));
+      await settle(() => up.closedEarly.length === 1 && proxy.limiter.active('block') === 0, 'upstream closed, slot free');
+      expect(up.closedEarly).toEqual(['/block-height/1']);
+    } finally { await close(proxy.server); await close(up.server); }
+  });
+
+  test('an upstream that sends a chunk every deadline minus 1 ms for longer than 3 deadlines is not cut', async () => {
+    const held: http.ServerResponse[] = [];
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.flushHeaders();
+      held.push(res);
+    });
+    const upUrl = await listen(server);
+    const proxy = await proxyApp(upUrl, limitsOf({}, { upstreamTimeoutMs: DEADLINE }));
+    try {
+      let status = 0;
+      let received = '';
+      let ended = false;
+      let failed: Error | null = null;
+      http.get(`${proxy.url}/api/block-height/1`, (res) => {
+        status = res.statusCode || 0;
+        res.setEncoding('utf8');
+        res.on('data', (c: string) => { received += c; });
+        res.on('end', () => { ended = true; });
+        res.on('error', (e) => { failed = e; });
+      }).on('error', (e) => { failed = e; });
+      // The proxy passes the headers on with the first body chunk.
+      await settle(() => held.length === 1, 'the request upstream, its headers answered');
+      const CHUNKS = 4; // 4 x 999 ms, past 3 deadlines
+      for (let i = 0; i < CHUNKS; i++) {
+        jest.advanceTimersByTime(DEADLINE - 1);
+        held[0].write(`c${i};`);
+        await settle(() => received.endsWith(`c${i};`) || failed !== null || ended, `chunk ${i}`);
+        expect([failed, ended]).toEqual([null, false]);
+      }
+      held[0].end('done');
+      await settle(() => ended || failed !== null, 'the end');
+      expect([status, received, failed]).toEqual([200, 'c0;c1;c2;c3;done', null]);
+    } finally { await close(proxy.server); await close(server); }
   });
 });

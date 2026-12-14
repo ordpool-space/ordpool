@@ -364,16 +364,42 @@ export function createElectrsProxyMiddleware(
         for (const r of upstreamReqs) { r.destroy(); }
       }
     });
+    // The deadline is an idle timeout: it runs from the upstream request and
+    // starts again with every sign of life on that exchange (the upstream's
+    // headers, each body chunk either way), so a slow but streaming answer is
+    // never cut. It runs on the global timers, which tests drive with fake time.
+    const rearmUpstreamDeadline = new Map<http.ClientRequest, () => void>();
     const watch = (r: http.ClientRequest): http.ClientRequest => {
       upstreamReqs.push(r);
-      r.setTimeout(upstreamTimeoutMs, () => {
-        timedOut = true;
-        r.destroy(new Error(`upstream timeout after ${upstreamTimeoutMs} ms`));
-        if (!res.headersSent) {
-          res.status(504).type('text/plain').send('upstream timeout');
-        } else {
-          res.destroy();
-        }
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const disarm = (): void => {
+        if (timer) { clearTimeout(timer); }
+        timer = null;
+      };
+      const arm = (): void => {
+        disarm();
+        timer = setTimeout(() => {
+          timer = null;
+          timedOut = true;
+          r.destroy(new Error(`upstream timeout after ${upstreamTimeoutMs} ms`));
+          if (!res.headersSent) {
+            res.status(504).type('text/plain').send('upstream timeout');
+          } else {
+            res.destroy();
+          }
+        }, upstreamTimeoutMs);
+      };
+      arm();
+      rearmUpstreamDeadline.set(r, arm);
+      r.on('response', (upstreamRes: http.IncomingMessage) => {
+        arm();
+        upstreamRes.on('data', arm);
+        upstreamRes.on('end', disarm);
+        upstreamRes.on('close', disarm);
+      });
+      r.on('close', () => {
+        disarm();
+        rearmUpstreamDeadline.delete(r);
       });
       return r;
     };
@@ -532,6 +558,7 @@ export function createElectrsProxyMiddleware(
           req.resume();
           return;
         }
+        rearmUpstreamDeadline.get(proxyReq)?.();
         if (!proxyReq.write(chunk)) {
           req.pause();
           proxyReq.once('drain', () => req.resume());
