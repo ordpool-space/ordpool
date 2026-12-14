@@ -59,26 +59,48 @@ describe('the websocket handler enforces the share per client', () => {
     await new Promise((r) => server.close(() => r(undefined)));
   });
 
-  /** Connect as `ip`; resolves with the close code if the server closes within the wait, or 'open'. */
-  function connect(ip: string): Promise<number | 'open'> {
+  // The server's own count of admitted connections: the state each step waits
+  // on, instead of a time after which a connection is taken as kept.
+  const limiter = (): WebsocketConnectionLimiter => (websocketHandler as unknown as { connectionLimiter: WebsocketConnectionLimiter }).connectionLimiter;
+  const closeCodes = new Map<WebSocket, number>();
+  const turn = (): Promise<void> => new Promise((r) => setImmediate(r));
+  async function until(cond: () => boolean, what: string): Promise<void> {
+    for (let i = 0; i < 100_000 && !cond(); i++) { await turn(); }
+    if (!cond()) { throw new Error(`not reached: ${what}`); }
+  }
+
+  /** Connect as `ip`; resolves once the handshake is done. A close code, if the server sends one, lands in `closeCodes`. */
+  function connect(ip: string): Promise<WebSocket> {
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(url, { headers: { 'cf-connecting-ip': ip } });
       open.push(ws);
-      ws.on('open', () => { setTimeout(() => resolve('open'), 150); });
-      ws.on('close', (code) => resolve(code));
+      ws.on('open', () => resolve(ws));
+      ws.on('close', (code) => { closeCodes.set(ws, code); });
       ws.on('error', reject);
     });
   }
 
   test(`connection ${WEBSOCKET_LIMITS_DEFAULTS.MAX_PER_CLIENT + 1} of one client is closed with 1013, another client still connects; a closed one frees its place`, async () => {
-    const own = await Promise.all(Array.from({ length: WEBSOCKET_LIMITS_DEFAULTS.MAX_PER_CLIENT }, () => connect('203.0.113.50')));
-    expect(own.every((r) => r === 'open')).toBe(true);
-    expect(await connect('203.0.113.50')).toBe(WEBSOCKET_TRY_AGAIN_LATER);
-    expect(await connect('198.51.100.50')).toBe('open');
+    const MAX = WEBSOCKET_LIMITS_DEFAULTS.MAX_PER_CLIENT;
+    const own = await Promise.all(Array.from({ length: MAX }, () => connect('203.0.113.50')));
+    await until(() => limiter().openFor('203.0.113.50') === MAX, 'every connection of the client admitted');
+    expect(own.every((ws) => !closeCodes.has(ws))).toBe(true);
 
-    const first = open[0];
+    const extra = await connect('203.0.113.50');
+    await until(() => closeCodes.has(extra), 'the connection over the share closed');
+    expect(closeCodes.get(extra)).toBe(WEBSOCKET_TRY_AGAIN_LATER);
+    expect(limiter().openFor('203.0.113.50')).toBe(MAX);
+
+    const other = await connect('198.51.100.50');
+    await until(() => limiter().openFor('198.51.100.50') === 1, 'the other client admitted');
+    expect(closeCodes.has(other)).toBe(false);
+
+    const first = own[0];
     await new Promise<void>((r) => { first.once('close', () => r()); first.close(); });
-    await new Promise((r) => setTimeout(r, 100));
-    expect(await connect('203.0.113.50')).toBe('open');
+    await until(() => limiter().openFor('203.0.113.50') === MAX - 1, 'the closed connection released');
+    const again = await connect('203.0.113.50');
+    await until(() => limiter().openFor('203.0.113.50') === MAX, 'the new connection admitted');
+    expect(closeCodes.has(again)).toBe(false);
   });
+});
 });
