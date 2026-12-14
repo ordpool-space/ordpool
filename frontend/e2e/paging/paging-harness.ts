@@ -18,8 +18,12 @@ import template from './fixtures/tx_f606e93c310a9d5b3ba6f997632439fa12142656628b
  */
 
 export const ADDRESS = template.vout[0].scriptpubkey_address;
-/** An address without any transaction. */
-export const EMPTY_ADDRESS = 'bc1qm34lsc65zpw79lxes69zkqmk6ee3ewf0j77s3h';
+/**
+ * An address without any transaction: a synthetic P2WPKH whose hash is
+ * sha256('ordpool e2e paging: an address without transactions'), first 20
+ * bytes; no key exists for it.
+ */
+export const EMPTY_ADDRESS = 'bc1qpdld3l8zk35tux47c4td3ucf7l95e0gg4hxzel';
 export const CONFIRMED = 60;
 export const UNCONFIRMED = 2;
 

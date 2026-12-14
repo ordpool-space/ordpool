@@ -8,7 +8,8 @@ import { calcScriptHash$ } from '@app/bitcoin.utils';
  * params, `offset` only past the first page. HttpClient is replaced at the
  * service's boundary and records each URL with its params.
  */
-const ADDRESS = 'bc1qm34lsc65zpw79lxes69zkqmk6ee3ewf0j77s3h';
+// A synthetic P2WPKH address: its hash is sha256('ordpool e2e paging: an address without transactions'), first 20 bytes; no key exists for it.
+const ADDRESS = 'bc1qpdld3l8zk35tux47c4td3ucf7l95e0gg4hxzel';
 
 function setup() {
   const seen: string[] = [];

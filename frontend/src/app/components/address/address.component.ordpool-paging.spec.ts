@@ -9,7 +9,8 @@ import { AddressComponent } from './address.component';
  * replaced at the component's boundary; the address answer has the shape of
  * Esplora `/address/:a`, the transactions the fields the page reads.
  */
-const ADDRESS = 'bc1qm34lsc65zpw79lxes69zkqmk6ee3ewf0j77s3h';
+// A synthetic P2WPKH address: its hash is sha256('ordpool e2e paging: an address without transactions'), first 20 bytes; no key exists for it.
+const ADDRESS = 'bc1qpdld3l8zk35tux47c4td3ucf7l95e0gg4hxzel';
 const PUBKEY = '02' + '11'.repeat(32);
 const STATS = { funded_txo_count: 2, funded_txo_sum: 2000, spent_txo_count: 1, spent_txo_sum: 1000, tx_count: 2 };
 const EMPTY_STATS = { funded_txo_count: 0, funded_txo_sum: 0, spent_txo_count: 0, spent_txo_sum: 0, tx_count: 0 };

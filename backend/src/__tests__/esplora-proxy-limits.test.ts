@@ -2,6 +2,7 @@ import express from 'express';
 import * as http from 'http';
 import { AddressInfo } from 'net';
 import { createElectrsProxyMiddleware, publicQuery } from '../electrs-proxy-middleware';
+import { corsDecision, ordpoolCors } from '../ordpool-cors-middleware';
 import {
   ClassLimits, clientKey, EsploraProxyLimiter, EsploraProxyLimitsConfig, esploraProxyLimitsFromConfig, esploraRouteClass, EsploraRouteClass,
 } from '../api/_ordpool/esplora-proxy-limits';
@@ -368,5 +369,62 @@ describe('the proxy with the limiter', () => {
         expect(log.info.mock.calls.map((c: unknown[]) => c[0])).toEqual([expect.stringMatching(/^Esplora proxy: address active=0 waiting=0 granted=0 refused=0/)]);
       });
     } finally { jest.clearAllTimers(); jest.useRealTimers(); }
+  });
+});
+
+// The browser reads an error answer only when it carries the CORS headers; a
+// 5xx without them reaches the page as a CORS failure and the page cannot show
+// its error state. index.ts mounts ordpoolCors ahead of the proxy, as here.
+describe('every error answer of the proxy carries the CORS headers of a 200', () => {
+  const ORIGIN = 'https://ordpool.space';
+  const cors = (h: http.IncomingHttpHeaders) => Object.fromEntries(Object.entries(h).filter(([k]) => k.startsWith('access-control-')));
+
+  async function corsProxyApp(upstreamUrl: string, limits = limitsOf()) {
+    const limiter = new EsploraProxyLimiter(limits.classes);
+    const app = express();
+    app.use(ordpoolCors);
+    app.use('/api', createElectrsProxyMiddleware(upstreamUrl, () => undefined, null, limits, limiter));
+    const server = http.createServer(app);
+    return { server, url: await listen(server), limiter };
+  }
+
+  test('504, 503, 502 and 501 carry the same Access-Control-* headers as a 200 on their path', async () => {
+    const up = await holdingUpstream();
+    const proxy = await corsProxyApp(up.url, limitsOf({ tx: { concurrency: 1, maxWaitMs: 50 } }, { upstreamTimeoutMs: 300 }));
+    const closed = await corsProxyApp('http://127.0.0.1:9');
+    // The headers a 200 carries on `path`, the allow-origin as ordpoolCors decides it there.
+    const okHeaders = async (path: string) => {
+      const pending = get(`${proxy.url}${path}`, { origin: ORIGIN });
+      await until(() => up.seen.some((u) => path.endsWith(u)), `${path} upstream`);
+      up.releaseAll();
+      const ok = await pending;
+      expect(ok.status).toBe(200);
+      expect(ok.headers['access-control-allow-origin']).toBe(corsDecision(path, ORIGIN).allowOrigin);
+      return cors(ok.headers);
+    };
+    try {
+      const txPath = `/api/tx/${T}`;
+      const txOk = await okHeaders(txPath);
+      const blockOk = await okHeaders('/api/block-height/1');
+
+      const held = get(`${proxy.url}${txPath}`, { origin: ORIGIN });
+      await until(() => proxy.limiter.active('tx') === 1, 'the tx slot taken');
+      const busy = await get(`${proxy.url}/api/tx/${'cd'.repeat(32)}`, { origin: ORIGIN });
+      expect([busy.status, cors(busy.headers)]).toEqual([503, txOk]);
+      const timedOut = await held;
+      expect([timedOut.status, timedOut.body, cors(timedOut.headers)]).toEqual([504, 'upstream timeout', txOk]);
+
+      const timeout = await get(`${proxy.url}/api/block-height/1`, { origin: ORIGIN });
+      expect([timeout.status, cors(timeout.headers)]).toEqual([504, blockOk]);
+      const unreachable = await get(`${closed.url}/api/block-height/1`, { origin: ORIGIN });
+      expect([unreachable.status, cors(unreachable.headers)]).toEqual([502, blockOk]);
+
+      const unpaged = await get(`${proxy.url}/api/address/bc1q/txs/chain?offset=25`, { origin: ORIGIN });
+      expect(unpaged.status).toBe(501);
+      expect(unpaged.headers['access-control-allow-origin']).toBe(corsDecision('/api/address/bc1q/txs/chain', ORIGIN).allowOrigin);
+    } finally {
+      up.releaseAll();
+      await close(proxy.server); await close(closed.server); await close(up.server);
+    }
   });
 });
