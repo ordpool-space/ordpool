@@ -5,7 +5,7 @@
     <a class="tx-link" [routerLink]="['/tx/' | relativeUrl, tx.txid]">
       <app-truncate [text]="tx.txid"></app-truncate>
       <!-- HACK -->
-      <span *ngIf="tx.locktime === 21" class="text-white">😸 This transaction mints a CAT-21 ordinal! Click here to see it.</span>
+      <span *ngIf="tx.locktime === 21" class="text-white cat21-note" data-testid="tx-cat21-note">😸 This transaction mints a CAT-21 ordinal! Click here to see it.</span>
     </a>
     <div>
       <ng-template [ngIf]="tx.status.confirmed"><app-timestamp [customFormat]="'yyyy-MM-dd HH:mm:ss'" [unixTime]="tx.status.block_time" [hideTimeSince]="true"></app-timestamp></ng-template>
