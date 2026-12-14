@@ -1,26 +1,30 @@
 jest.mock('../../logger', () => ({ __esModule: true, default: { info: jest.fn(), err: jest.fn(), warn: jest.fn(), debug: jest.fn() } }));
 
-import { performance } from 'perf_hooks';
 import { LoopStallMonitor } from './loop-stall-monitor';
+
+// Fake time, so host load moves no measurement. A synchronous block (row
+// parsing, JSON building) moves the clock while no timer can run, so the drift
+// timer fires that much late, as on a blocked loop; a wait advances the timers
+// on time.
 
 /** Blocks the event loop for `ms`, as synchronous row parsing or JSON building does. */
 function busy(ms: number): void {
-  const end = performance.now() + ms;
-  while (performance.now() < end) { /* spin */ }
+  jest.setSystemTime(Date.now() + ms);
 }
 
-const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const wait = (ms: number): Promise<void> => jest.advanceTimersByTimeAsync(ms);
 
 describe('LoopStallMonitor', () => {
   let lines: string[];
   let monitor: LoopStallMonitor;
 
   beforeEach(() => {
+    jest.useFakeTimers({ now: 0 });
     lines = [];
-    monitor = new LoopStallMonitor({ tickMs: 20, reportMs: 50, now: () => performance.now(), log: (l) => lines.push(l) });
+    monitor = new LoopStallMonitor({ tickMs: 20, reportMs: 50, now: () => Date.now(), log: (l) => lines.push(l) });
     monitor.start();
   });
-  afterEach(() => monitor.stop());
+  afterEach(() => { monitor.stop(); jest.useRealTimers(); });
 
   test('a span that blocks the loop synchronously is charged the block, and the stall line names it', async () => {
     await wait(30);
@@ -72,7 +76,7 @@ describe('LoopStallMonitor', () => {
   });
 
   test('a monitor that was never started charges nothing', async () => {
-    const idle = new LoopStallMonitor({ tickMs: 20, reportMs: 50, now: () => performance.now(), log: (l) => lines.push(l) });
+    const idle = new LoopStallMonitor({ tickMs: 20, reportMs: 50, now: () => Date.now(), log: (l) => lines.push(l) });
     const id = idle.begin('job');
     busy(60);
     expect(idle.end(id).blockedMs).toBe(0);
