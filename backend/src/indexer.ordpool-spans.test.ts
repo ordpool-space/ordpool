@@ -4,18 +4,20 @@ const lines: string[] = [];
 
 jest.mock('./api/_ordpool/loop-stall-monitor', () => {
   const { LoopStallMonitor } = jest.requireActual('./api/_ordpool/loop-stall-monitor');
-  const { performance } = require('perf_hooks');
   return {
     __esModule: true,
     LoopStallMonitor,
-    default: new LoopStallMonitor({ tickMs: 5, reportMs: 50, now: () => performance.now(), log: (line: string) => lines.push(line) }),
+    default: new LoopStallMonitor({ tickMs: 5, reportMs: 50, now: () => Date.now(), log: (line: string) => lines.push(line) }),
   };
 });
 
+// Fake time, so host load moves no measurement: a step that blocks moves the
+// clock while no timer can run, so the drift timer fires that much late, as on
+// a blocked loop; nothing else moves the clock.
+
 /** Blocks the thread for `ms`, the way a long synchronous loop does. */
 function blockFor(ms: number): void {
-  const until = Date.now() + ms;
-  while (Date.now() < until) { /* busy */ }
+  jest.setSystemTime(Date.now() + ms);
 }
 
 const calls: string[] = [];
@@ -72,7 +74,8 @@ import loopStallMonitor from './api/_ordpool/loop-stall-monitor';
 import indexer from './indexer';
 
 describe('Indexer.$run stall journal spans (ordpool)', () => {
-  afterAll(() => loopStallMonitor.stop());
+  beforeAll(() => { jest.useFakeTimers({ now: 0 }); });
+  afterAll(() => { loopStallMonitor.stop(); jest.useRealTimers(); });
 
   it('runs every step under an indexer.* span and names the step a stall happened in', async () => {
     const spanSpy = jest.spyOn(loopStallMonitor, 'span');
@@ -80,7 +83,7 @@ describe('Indexer.$run stall journal spans (ordpool)', () => {
 
     await indexer.$run();
     // the fire-and-forget tasks (block prices, classification) settle on the next turns
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await jest.advanceTimersByTimeAsync(50);
 
     expect(spanSpy.mock.calls.map(([label]) => label)).toEqual([
       'indexer.priceUpdater.$run',
