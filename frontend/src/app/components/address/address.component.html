@@ -257,29 +257,35 @@
 
   <ng-template [ngIf]="error">
     <br>
-      <div class="text-center" role="alert">
+      <div class="text-center" role="alert" data-testid="address-error">
+        <!-- HACK -- Ordpool: the error state names the cause in words a visitor can act on.
+             The upstream heading and raw status text:
         <span i18n="address.error.loading-address-data">Error loading address data.</span>
         <br>
         <i class="small">({{ error | httpErrorMsg }})</i>
         <br>
-        <!-- HACK -- Ordpool: our server answers 503 when it is busy or the
-             history of this address is still being indexed. Both pass. -->
-        @if (error.status === 503) {
-          <br>
-          <i data-testid="address-error-busy">Our server is busy or still indexing the history of this address. Please try again in a moment.</i>
+        -->
+        <h5 class="mb-2" data-testid="address-error-heading">Could not load this address.</h5>
+        @if (error.status === 503 || error.status === 504) {
+          <p class="mb-2" data-testid="address-error-cause">Our server did not answer in time. Addresses with a very long history can take longer than our limit.</p>
+        } @else if (!error.status) {
+          <p class="mb-2" data-testid="address-error-cause">The connection to our server failed.</p>
+        } @else {
+          <p class="mb-2 small" data-testid="address-error-cause"><i>(HTTP {{ error.status }})</i></p>
         }
-        <br>
         <button type="button" class="btn btn-outline-info btn-sm mt-2" data-testid="address-error-retry" (click)="retryAfterError()">Try again</button>
-        <br>
+        <!-- HACK -- Ordpool: hidden. It speaks to someone running their own backend and
+             links the upstream FAQ; a visitor of ordpool.space has no backend to change.
         @if (!officialMempoolSpace && (error.status === 413 || error.status === 405 || error.status === 504)) {
         <ng-container i18n="Electrum server limit exceeded error">
           <br>
           <i>There are too many transactions on this address, more than your backend can handle. See more on <a href="/docs/faq#address-lookup-issues">setting up a stronger backend</a>.</i>
         </ng-container>
+        (HACK -- Ordpool: the hidden block continues after the next comment) -->
         <!-- HACK -- Ordpool: referral removed. The guard above is
              !officialMempoolSpace, so this fired only on forks: at the moment our
              own electrs gives up on a heavy address, upstream sent the user to a
-             competitor. The diagnosis above is kept; the advertisement is not.
+             competitor.
           <br><br>
           Consider viewing this address on the official Mempool website instead:
           <br>
@@ -287,7 +293,9 @@
           <br>
           <a href="http://mempoolhqx4isw62xs7abwphsq7ldayuidyx2v2oethdhhj6mlo2r6ad.onion/address/{{ addressString }}" target="_blank">http://mempoolhqx4isw62xs7abwphsq7ldayuidyx2v2oethdhhj6mlo2r6ad.onion/address/{{ addressString }}</a>
         -->
+        <!-- HACK -- Ordpool: end of the hidden block.
         }
+        -->
       </div>
   </ng-template>
 
