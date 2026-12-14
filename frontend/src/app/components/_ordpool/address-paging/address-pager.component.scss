@@ -7,14 +7,8 @@
   flex-wrap: wrap;
   gap: 8px 16px;
   align-items: center;
+  justify-content: space-between;
   margin-bottom: 12px;
-}
-
-.pager-size-label {
-  align-self: center;
-  margin-left: 8px;
-  color: var(--transparent-fg);
-  font-size: 0.875rem;
 }
 
 .pager-line {
@@ -33,16 +27,14 @@
   }
 }
 
-.pager-nav {
+.pager-settings ::ng-deep .pagination {
+  margin-bottom: 0;
+}
+
+.pager-bottom {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
   justify-content: center;
   margin: 12px 0;
-
-  .btn {
-    min-width: 88px;
-  }
 }
 
 // The toggles follow the brand (FAMILY_UX "White on Bitcoin orange is the
@@ -55,4 +47,9 @@
   color: #fff;
   background-color: var(--primary);
   border-color: var(--primary);
+}
+
+// The current page is a selection: white on Bitcoin orange, like the toggles.
+:host ::ng-deep .page-item.active .page-link {
+  color: #fff;
 }

@@ -15,14 +15,14 @@ import { seoDescriptionNetwork } from '@app/shared/common.utils';
 import { AddressInformation } from '@interfaces/node-api.interface';
 import { AddressTypeInfo } from '@app/shared/address-utils';
 import { extractTapLeaves, fillTapTree, convertTextToBuffer, PsbtKeyValue } from '@app/shared/transaction.utils';
-// HACK -- Ordpool: keyset paging of the history (ORDPOOL_ADDRESS_PAGING)
+// HACK -- Ordpool: numbered paging of the history (ORDPOOL_ADDRESS_PAGING)
 import {
-  PageNav, PagingProblem, PagingState, DEFAULT_PAGING_STATE, buildPageNav, checkChainPage, checkMempoolPart,
+  PagingProblem, PagingState, DEFAULT_PAGING_STATE, checkChainPage, checkMempoolPart,
   classifyPagingError, isNewestPage, parsePagingQuery, planPageRequest,
 } from '@components/_ordpool/address-paging/address-pager';
 
 // HACK -- Ordpool: the result of loading one page of the history
-type PageOutcome = { nav: PageNav; mempool: Transaction[] } | { problem: PagingProblem };
+type PageOutcome = { rows: Transaction[]; mempool: Transaction[] } | { problem: PagingProblem };
 
 class AddressStats implements ChainStats {
   address: string;
@@ -153,7 +153,7 @@ export class AddressComponent implements OnInit, OnDestroy {
   // HACK -- Ordpool: "Try again" after a failed load re-runs the whole load (retryAfterError).
   private reload$ = new Subject<void>();
 
-  // HACK -- Ordpool: keyset paging of the history behind ORDPOOL_ADDRESS_PAGING.
+  // HACK -- Ordpool: numbered paging of the history behind ORDPOOL_ADDRESS_PAGING.
   // Off: the upstream infinite scroll, the paging query params ignored. On:
   // the page named by the query string, loaded by pagingSubscription once the
   // address is known. A 501 (the upstream cannot page) switches this page view
@@ -161,7 +161,10 @@ export class AddressComponent implements OnInit, OnDestroy {
   readonly pagingEnabled = !!this.stateService.env.ORDPOOL_ADDRESS_PAGING;
   pagingFallback = false;
   pagingState: PagingState = DEFAULT_PAGING_STATE;
-  pageNav: PageNav | null = null;
+  /** Rows per page: the site's ITEMS_PER_PAGE, as on the block page. */
+  readonly pageSize = this.stateService.env.ITEMS_PER_PAGE;
+  /** The page's rows arrived; false while it loads or after it failed. */
+  pageLoaded = false;
   pagingProblem: PagingProblem | null = null;
   newTransactionsAvailable = false;
   /** The loaded address; null while another address loads. */
@@ -208,7 +211,7 @@ export class AddressComponent implements OnInit, OnDestroy {
 
     this.updateAccelerationSubscription();
 
-    // HACK -- Ordpool: keyset paging of the history, subscribed before the
+    // HACK -- Ordpool: numbered paging of the history, subscribed before the
     // main load because that load hands the address over synchronously
     // when its answers are synchronous
     if (this.pagingEnabled) {
@@ -217,7 +220,7 @@ export class AddressComponent implements OnInit, OnDestroy {
           filter(() => this.pagingActive),
           switchMap(([query]) => {
             this.pagingState = parsePagingQuery((key) => query.get(key));
-            this.pageNav = null;
+            this.pageLoaded = false;
             this.pagingProblem = null;
             this.newTransactionsAvailable = false;
             this.transactions = null;
@@ -620,7 +623,7 @@ export class AddressComponent implements OnInit, OnDestroy {
     this.reload$.next();
   }
 
-  // HACK -- Ordpool: keyset paging of the history (ORDPOOL_ADDRESS_PAGING).
+  // HACK -- Ordpool: numbered paging of the history (ORDPOOL_ADDRESS_PAGING).
   get pagingActive(): boolean {
     return this.pagingEnabled && !this.pagingFallback;
   }
@@ -636,8 +639,8 @@ export class AddressComponent implements OnInit, OnDestroy {
    * scripthash) with its first-seen times.
    */
   private loadPage$(address: Address, state: PagingState): Observable<PageOutcome> {
-    const request = planPageRequest(state);
-    const page = { order: request.order, limit: request.limit, afterTxid: request.afterTxid };
+    const request = planPageRequest(state, this.pageSize);
+    const page = { order: request.order, limit: request.limit, offset: request.offset };
     const script = address.is_pubkey ? (address.address.length === 66 ? '21' : '41') + address.address + 'ac' : null;
     const chain$ = script
       ? this.electrsApiService.getScriptHashChainTransactions$(script, page)
@@ -659,11 +662,11 @@ export class AddressComponent implements OnInit, OnDestroy {
       map(([chain, mempool]): PageOutcome => {
         const mismatch = checkChainPage(chain, request) ?? checkMempoolPart(mempool);
         if (mismatch) {
-          return { problem: { kind: 'mismatch', message: mismatch } };
+          return { problem: { kind: 'error', status: null, detail: mismatch } };
         }
-        return { nav: buildPageNav(state, chain), mempool };
+        return { rows: chain, mempool };
       }),
-      catchError((err) => of({ problem: classifyPagingError(err, Date.now()) })),
+      catchError((err) => of({ problem: classifyPagingError(err) })),
     );
   }
 
@@ -678,8 +681,8 @@ export class AddressComponent implements OnInit, OnDestroy {
       this.isLoadingTransactions = false;
       return;
     }
-    this.pageNav = outcome.nav;
-    this.transactions = [...outcome.mempool, ...outcome.nav.rows];
+    this.pageLoaded = true;
+    this.transactions = [...outcome.mempool, ...outcome.rows];
     this.isLoadingTransactions = false;
 
     const addressVin: Vin[] = [];

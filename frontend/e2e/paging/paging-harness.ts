@@ -3,8 +3,8 @@ import template from './fixtures/tx_f606e93c310a9d5b3ba6f997632439fa12142656628b
 
 /**
  * The address page's outside world for the paging checks, answered in the
- * browser: the address (`/api/address/<a>`), its keyset pages
- * (`/txs/chain[/<txid>]?order=&limit=`, the server contract the backend's
+ * browser: the address (`/api/address/<a>`), its numbered pages
+ * (`/txs/chain?order=&limit=&offset=`, the server contract the backend's
  * Esplora proxy forwards to rbitcoin), its unconfirmed part (`/txs/mempool`),
  * the upstream unpaged history (`/txs`, for the 501 fallback), the first-seen
  * times and the mempool websocket. The dev server has no proxy and the browser
@@ -40,12 +40,15 @@ export const MEMPOOL: Tx[] = Array.from({ length: UNCONFIRMED }, (_, i) => ({
   status: { confirmed: false },
 }));
 
-export type ChainAnswer = 'ok' | 'building' | 'budget' | 'ahead' | 'busy' | 'unpaged' | 'wrong-order';
+export type ChainAnswer = 'ok' | 'unavailable' | 'unpaged' | 'wrong-order';
+
+/** ITEMS_PER_PAGE as production sets it (config:defaults:ordpool). */
+export const PAGE_SIZE = 25;
 
 export interface PagingVisit {
   /** ORDPOOL_ADDRESS_PAGING; on by default. */
   paging?: boolean;
-  /** What `/txs/chain` answers: a page, a 503 with each body, a 501, or a page in the wrong order. */
+  /** What `/txs/chain` answers: a page, a 503, a 501, or a page in the wrong order. */
   chain?: ChainAnswer;
   /** Answer `chain` once, then pages. */
   once?: boolean;
@@ -61,18 +64,16 @@ export interface Harness {
   release: () => void;
 }
 
-const ANSWERS_503: Record<string, { body: string; retryAfter?: string }> = {
-  building: { body: 'scripthash spend index: building', retryAfter: '30' },
-  budget: { body: 'scripthash spend index: page read budget exceeded' },
-  ahead: { body: 'scripthash spend index: view too far ahead', retryAfter: '2' },
-  busy: { body: 'busy, retry shortly', retryAfter: '5' },
-};
+/** The upstream unpaged history's continuation: the rows after `after`, newest first, at most `limit`. */
+function rowsAfter(history: Tx[], limit: number, after: string): Tx[] {
+  const start = history.findIndex((t) => t.txid === after) + 1;
+  return history.slice(start, start + limit);
+}
 
-/** The keyset page the server contract defines: the rows after `after` in `order`, at most `limit`. */
-function keysetPage(history: Tx[], order: string, limit: number, after?: string): Tx[] {
+/** The page the server contract defines: `limit` rows from position `offset` in `order`. */
+function offsetPage(history: Tx[], order: string, limit: number, offset: number): Tx[] {
   const list = order === 'asc' ? history.slice().reverse() : history;
-  const start = after ? list.findIndex((t) => t.txid === after) + 1 : 0;
-  return list.slice(start, start + limit);
+  return list.slice(offset, offset + limit);
 }
 
 export async function setUpPaging(page: Page, { paging = true, chain = 'ok', once = false, hold = false }: PagingVisit = {}): Promise<Harness> {
@@ -86,8 +87,8 @@ export async function setUpPaging(page: Page, { paging = true, chain = 'ok', onc
   await page.addInitScript((on) => {
     const w = window as unknown as { __env?: Record<string, unknown> };
     // HISTORICAL_PRICE off: the fiat column is not what these checks look at.
-    w.__env = { ...(w.__env || {}), ORDPOOL_ADDRESS_PAGING: on, HISTORICAL_PRICE: false };
-  }, paging);
+    w.__env = { ...(w.__env || {}), ORDPOOL_ADDRESS_PAGING: on.paging, ITEMS_PER_PAGE: on.size, HISTORICAL_PRICE: false };
+  }, { paging, size: PAGE_SIZE });
 
   await page.routeWebSocket('**/api/v1/ws', (ws) => {
     ws.onMessage(() => undefined);
@@ -137,29 +138,27 @@ export async function setUpPaging(page: Page, { paging = true, chain = 'ok', onc
   // The upstream unpaged history (electrs `/txs`): unconfirmed first, then 25 confirmed, `after_txid` continues.
   await page.route(/\/api\/address\/[^/]+\/txs(\?.*)?$/, (route) => {
     const after = new URL(route.request().url()).searchParams.get('after_txid') ?? undefined;
-    return json(route, after ? keysetPage(HISTORY, 'desc', 25, after) : [...MEMPOOL, ...HISTORY.slice(0, 25)]);
+    return json(route, after ? rowsAfter(HISTORY, 25, after) : [...MEMPOOL, ...HISTORY.slice(0, 25)]);
   });
 
   await page.route(/\/api\/address\/[^/]+\/txs\/chain/, async (route) => {
     const url = new URL(route.request().url());
     harness.chainRequests.push(url.pathname.replace(/^.*\/txs\/chain/, '/txs/chain') + url.search);
     await gate;
-    const segments = url.pathname.split('/');
-    const address = segments[3];
-    const after = segments[6];
+    const address = url.pathname.split('/')[3];
     const order = url.searchParams.get('order') ?? 'desc';
     const limit = Number(url.searchParams.get('limit') ?? '25');
+    const offset = Number(url.searchParams.get('offset') ?? '0');
     const answer = failures > 0 ? chain : 'ok';
     if (answer !== 'ok') { failures--; }
     if (answer === 'unpaged') {
       return route.fulfill({ status: 501, contentType: 'text/plain', body: 'paging needs the rbitcoin upstream' });
     }
-    if (ANSWERS_503[answer]) {
-      const { body, retryAfter } = ANSWERS_503[answer];
-      return route.fulfill({ status: 503, contentType: 'text/plain', body, headers: retryAfter ? { 'Retry-After': retryAfter } : {} });
+    if (answer === 'unavailable') {
+      return route.fulfill({ status: 503, contentType: 'text/plain', body: 'scripthash spend index: page read budget exceeded' });
     }
     const history = address === EMPTY_ADDRESS ? [] : HISTORY;
-    const rows = keysetPage(history, order, limit, after);
+    const rows = offsetPage(history, order, limit, offset);
     return json(route, answer === 'wrong-order' ? rows.slice().reverse() : rows);
   });
 

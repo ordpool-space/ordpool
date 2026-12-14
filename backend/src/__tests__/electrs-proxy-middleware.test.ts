@@ -516,7 +516,22 @@ describe('upstream nginx access rules', () => {
     expect(publicQuery(`${p}?limit=50&max_txs=9&asof=5&order=asc`)).toBe(`${p}?limit=50&order=asc`);
   });
 
-  test('the rbitcoin socket receives limit and order on the paged history routes and nothing else', async () => {
+  test('publicQuery keeps one well-formed offset and drops a malformed or repeated one', () => {
+    const p = '/address/bc1q/txs/chain';
+    // kept byte-identical; rbitcoin checks the range itself (400 outside)
+    expect(publicQuery(`${p}?order=desc&limit=25&offset=50`)).toBe(`${p}?order=desc&limit=25&offset=50`);
+    expect(publicQuery(`${p}?offset=0`)).toBe(`${p}?offset=0`);
+    expect(publicQuery(`${p}?offset=999999999`)).toBe(`${p}?offset=999999999`);
+    // offset: digits only, at most nine
+    expect(publicQuery(`${p}?offset=1000000000&limit=25`)).toBe(`${p}?limit=25`);
+    expect(publicQuery(`${p}?offset=-25`)).toBe(p);
+    expect(publicQuery(`${p}?offset=2e3`)).toBe(p);
+    expect(publicQuery(`${p}?offset=25%26asof%3D5`)).toBe(p);
+    expect(publicQuery(`${p}?offset=`)).toBe(p);
+    expect(publicQuery(`${p}?offset=25&offset=50&limit=25`)).toBe(`${p}?limit=25`);
+  });
+
+  test('the rbitcoin socket receives limit, order and offset on the paged history routes and nothing else', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paging-'));
     const socketPath = path.join(dir, 'esplora.sock');
     const seen: string[] = [];
@@ -529,9 +544,11 @@ describe('upstream nginx access rules', () => {
     try {
       expect((await fetchText(`${url}/api/address/bc1q/txs/chain/${T}?order=asc&limit=100&max_txs=9`)).status).toBe(200);
       expect((await fetchText(`${url}/api/scripthash/${T}/txs/summary/${T}?limit=5000&order=sideways`)).status).toBe(200);
+      expect((await fetchText(`${url}/api/address/bc1q/txs/chain?order=desc&limit=25&offset=50&max_txs=9`)).status).toBe(200);
       expect(seen).toEqual([
         `/address/bc1q/txs/chain/${T}?order=asc&limit=100`,
         `/scripthash/${T}/txs/summary/${T}?limit=1000`,
+        '/address/bc1q/txs/chain?order=desc&limit=25&offset=50',
       ]);
     } finally {
       await close(server);
@@ -549,7 +566,7 @@ describe('upstream nginx access rules', () => {
     const { server, url } = await startServer(app);
     const T = 'cd'.repeat(32);
     try {
-      for (const q of ['?order=asc', '?limit=50', `?order=desc&limit=25`]) {
+      for (const q of ['?order=asc', '?limit=50', `?order=desc&limit=25`, '?offset=25']) {
         const r = await fetchText(`${url}/api/address/bc1q/txs/chain/${T}${q}`);
         expect([r.status, r.body, r.headers['content-type']]).toEqual([501, PAGING_NEEDS_RBITCOIN, 'text/plain; charset=utf-8']);
       }

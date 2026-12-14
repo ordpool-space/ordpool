@@ -11,6 +11,20 @@ import { environment } from '@environments/environment';
 import { map } from 'rxjs';
 import { dedupeUtxosByOutpoint } from 'ordpool-sdk';
 
+// HACK -- Ordpool address paging: one page of the confirmed history.
+export interface ChainPage {
+  order: 'asc' | 'desc';
+  limit: number;
+  /** Rows to skip in `order`; 0 is not sent. */
+  offset: number;
+}
+
+// HACK -- Ordpool address paging: the query of a page.
+function chainPageParams(page: ChainPage): HttpParams {
+  const params = new HttpParams().set('order', page.order).set('limit', String(page.limit));
+  return page.offset > 0 ? params.set('offset', String(page.offset)) : params;
+}
+
 @Injectable({
   providedIn: 'root'
 })
@@ -190,23 +204,22 @@ export class ElectrsApiService {
     );
   }
 
-  // HACK -- Ordpool address paging: one keyset page of the confirmed history,
-  // `/txs/chain[/<txid>]?order=&limit=` (the txid is the page's path cursor).
-  // `order` and `limit` are always sent, so an upstream that cannot page
-  // answers 501 instead of an unpaged list.
-  getAddressChainTransactions$(address: string, page: { order: 'asc' | 'desc', limit: number, afterTxid?: string }): Observable<Transaction[]> {
+  // HACK -- Ordpool address paging: one numbered page of the confirmed history,
+  // `/txs/chain?order=&limit=&offset=`. `order` and `limit` are always sent, so
+  // an upstream that cannot page answers 501 instead of an unpaged list.
+  getAddressChainTransactions$(address: string, page: ChainPage): Observable<Transaction[]> {
     return this.httpClient.get<Transaction[]>(
-      this.apiBaseUrl + this.apiBasePath + '/api/address/' + address + '/txs/chain' + (page.afterTxid ? '/' + page.afterTxid : ''),
-      { params: new HttpParams().set('order', page.order).set('limit', String(page.limit)) },
+      this.apiBaseUrl + this.apiBasePath + '/api/address/' + address + '/txs/chain',
+      { params: chainPageParams(page) },
     );
   }
 
   // HACK -- Ordpool address paging: the same page for a pubkey, by scripthash.
-  getScriptHashChainTransactions$(script: string, page: { order: 'asc' | 'desc', limit: number, afterTxid?: string }): Observable<Transaction[]> {
+  getScriptHashChainTransactions$(script: string, page: ChainPage): Observable<Transaction[]> {
     return from(calcScriptHash$(script)).pipe(
       switchMap(scriptHash => this.httpClient.get<Transaction[]>(
-        this.apiBaseUrl + this.apiBasePath + '/api/scripthash/' + scriptHash + '/txs/chain' + (page.afterTxid ? '/' + page.afterTxid : ''),
-        { params: new HttpParams().set('order', page.order).set('limit', String(page.limit)) },
+        this.apiBaseUrl + this.apiBasePath + '/api/scripthash/' + scriptHash + '/txs/chain',
+        { params: chainPageParams(page) },
       )),
     );
   }

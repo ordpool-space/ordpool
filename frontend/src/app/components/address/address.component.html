@@ -137,7 +137,7 @@
 
     <br>
     <div class="title-tx">
-      <!-- HACK -- Ordpool: with paging the heading carries the total alone; a cursor knows no position -->
+      <!-- HACK -- Ordpool: with paging the heading carries the total alone; the pages show the position -->
       @if (pagingActive) {
       <h2 class="text-start" data-testid="address-tx-total">
         {{ mempoolStats.tx_count + chainStats.tx_count | number }} {{ mempoolStats.tx_count + chainStats.tx_count === 1 ? 'transaction' : 'transactions' }}
@@ -151,18 +151,19 @@
       }
     </div>
 
-    <!-- HACK -- Ordpool: order, page size, notices and steps of the paged history -->
+    <!-- HACK -- Ordpool: order, notices and numbered pages of the paged history -->
     @if (pagingActive) {
-      <app-address-pager part="top" [state]="pagingState" [nav]="pageNav" [problem]="pagingProblem"
+      <app-address-pager part="top" [state]="pagingState" [pageSize]="pageSize" [total]="chainStats.tx_count"
+        [loaded]="pageLoaded" [problem]="pagingProblem"
         [unconfirmedCount]="mempoolStats.tx_count" [newTransactions]="newTransactionsAvailable"
         [rowCount]="transactions?.length || 0" (retry)="retryPage()"></app-address-pager>
     }
 
     <app-transactions-list [transactions]="transactions" [showConfirmations]="true" [addresses]="[address.address]" [acceleratedTxids]="acceleratedTxids" (loadMore)="loadMore()"></app-transactions-list>
 
-    <!-- HACK -- Ordpool: the steps again below the paged history -->
+    <!-- HACK -- Ordpool: the numbered pages again below the paged history -->
     @if (pagingActive && transactions?.length) {
-      <app-address-pager part="bottom" [state]="pagingState" [nav]="pageNav"></app-address-pager>
+      <app-address-pager part="bottom" [state]="pagingState" [pageSize]="pageSize" [total]="chainStats.tx_count"></app-address-pager>
     }
 
     <div class="text-center">

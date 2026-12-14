@@ -1,12 +1,14 @@
 import { expect, Page, test } from '@playwright/test';
-import { brandToggleProblem, settledPair } from '../shared/contrast';
-import { ADDRESS, CONFIRMED, EMPTY_ADDRESS, HISTORY, MEMPOOL, UNCONFIRMED, ids, setUpPaging, shownTxids } from './paging-harness';
+import { BITCOIN_ORANGE, brandToggleProblem, contrast, settledPair } from '../shared/contrast';
+import { ADDRESS, CONFIRMED, EMPTY_ADDRESS, HISTORY, MEMPOOL, PAGE_SIZE, UNCONFIRMED, ids, setUpPaging, shownTxids } from './paging-harness';
 
 /**
- * Keyset paging of the address history (ORDPOOL_ADDRESS_PAGING) on the real
+ * Numbered paging of the address history (ORDPOOL_ADDRESS_PAGING) on the real
  * page against a stubbed server (paging-harness.ts), at a phone, a tablet and
- * a desktop width. Each control is a link to its query string, so the checks
- * also read the URL: a view must be shareable and Back must restore it.
+ * a desktop width. Every view lives in the query string (`page`, `order`), so
+ * the checks also read the URL: a view must be shareable and Back must
+ * restore it. 60 confirmed rows at 25 per page are three pages, the last one
+ * short.
  */
 
 const VIEWPORTS = [
@@ -15,147 +17,127 @@ const VIEWPORTS = [
   { name: 'desktop', viewport: { width: 1440, height: 900 } },
 ];
 
-const top = (page: Page) => page.getByTestId('pager-nav-top');
-const step = (page: Page, which: 'start' | 'backward' | 'forward' | 'end') => top(page).getByTestId(`pager-${which}`);
+const pages = (page: Page, part: 'top' | 'bottom' = 'top') => page.getByTestId(`pager-pages-${part}`);
+const pageLink = (page: Page, label: string, part: 'top' | 'bottom' = 'top') =>
+  pages(page, part).locator('a.page-link').filter({ hasText: new RegExp(`^\\s*${label}\\s*$`) });
+const active = (page: Page, part: 'top' | 'bottom' = 'top') => pages(page, part).locator('li.page-item.active');
 const query = (page: Page) => new URL(page.url()).search;
 
 async function expectRows(page: Page, txids: string[]) {
   await expect.poll(() => shownTxids(page)).toEqual(txids);
 }
 
-async function expectEnabled(page: Page, which: 'start' | 'backward' | 'forward' | 'end', enabled: boolean) {
-  const el = step(page, which);
-  if (enabled) {
-    await expect(el).not.toHaveAttribute('aria-disabled', 'true');
-    await expect(el).toHaveAttribute('href', /.+/);
-  } else {
-    await expect(el).toHaveAttribute('aria-disabled', 'true');
-  }
+async function expectActivePage(page: Page, n: number) {
+  await expect(active(page)).toHaveCount(1);
+  await expect(active(page)).toContainText(String(n));
 }
 
 const DESC = ids(HISTORY);
 const ASC = DESC.slice().reverse();
 const NEWEST_UNCONFIRMED = ids(MEMPOOL).reverse(); // later first-seen first
+const FIRST = [...NEWEST_UNCONFIRMED, ...DESC.slice(0, PAGE_SIZE)];
 
 for (const { name, viewport } of VIEWPORTS) {
   test.describe(`address paging at ${name} ${viewport.width}x${viewport.height}`, () => {
     test.use({ viewport });
 
-    test('first page newest first, Older, Newer back, browser Back', async ({ page }) => {
+    test('first page newest first, a page number, the last page, browser Back', async ({ page }) => {
       const h = await setUpPaging(page);
       await page.goto(`/address/${ADDRESS}`);
-      await expectRows(page, [...NEWEST_UNCONFIRMED, ...DESC.slice(0, 25)]);
+      await expectRows(page, FIRST);
       await expect(page.getByTestId('address-tx-total')).toHaveText(`${CONFIRMED + UNCONFIRMED} transactions`);
-      expect(h.chainRequests).toEqual(['/txs/chain?order=desc&limit=26']);
-      await expectEnabled(page, 'start', false);
-      await expectEnabled(page, 'backward', false);
-      await expectEnabled(page, 'forward', true);
-      await expectEnabled(page, 'end', true);
-      await expect(step(page, 'backward')).toHaveText('‹ Newer');
-      await expect(step(page, 'forward')).toHaveText('Older ›');
+      expect(h.chainRequests).toEqual([`/txs/chain?order=desc&limit=${PAGE_SIZE}`]);
+      await expectActivePage(page, 1);
+      await expect(pages(page).locator('a.page-link')).toHaveText(['««', '«', /^\s*1/, '2', '3', '»', '»»']);
 
-      await step(page, 'forward').click();
-      await expect.poll(() => query(page)).toBe(`?after=${DESC[24]}`);
+      await pageLink(page, '2').click();
+      await expect.poll(() => query(page)).toBe('?page=2');
       await expectRows(page, DESC.slice(25, 50));
-      expect(h.chainRequests.at(-1)).toBe(`/txs/chain/${DESC[24]}?order=desc&limit=26`);
-      await expectEnabled(page, 'backward', true);
+      expect(h.chainRequests.at(-1)).toBe(`/txs/chain?order=desc&limit=${PAGE_SIZE}&offset=25`);
+      await expectActivePage(page, 2);
 
-      await step(page, 'backward').click();
-      await expect.poll(() => query(page)).toBe(`?before=${DESC[25]}`);
-      await expectRows(page, DESC.slice(0, 25));
-      expect(h.chainRequests.at(-1)).toBe(`/txs/chain/${DESC[25]}?order=asc&limit=26`);
-      // this page reaches the newest confirmed row: no step to an empty page
-      await expectEnabled(page, 'backward', false);
-      await expectEnabled(page, 'forward', true);
+      await pages(page).getByRole('link', { name: 'Last' }).click();
+      await expect.poll(() => query(page)).toBe('?page=3');
+      await expectRows(page, DESC.slice(50));
+      expect(h.chainRequests.at(-1)).toBe(`/txs/chain?order=desc&limit=${PAGE_SIZE}&offset=50`);
+      await expect(pages(page).locator('li.page-item', { has: page.getByRole('link', { name: 'Next' }) })).toHaveClass(/disabled/);
 
       await page.goBack();
-      await expect.poll(() => query(page)).toBe(`?after=${DESC[24]}`);
+      await expect.poll(() => query(page)).toBe('?page=2');
       await expectRows(page, DESC.slice(25, 50));
       await page.goBack();
       await expect.poll(() => query(page)).toBe('');
-      await expectRows(page, [...NEWEST_UNCONFIRMED, ...DESC.slice(0, 25)]);
+      await expectRows(page, FIRST);
       expect(h.unanswered).toEqual([]);
     });
 
-    test('Oldest and Newest jumps; the last page ends the way', async ({ page }) => {
+    test('the numbers below the list move the view as well', async ({ page }) => {
       await setUpPaging(page);
       await page.goto(`/address/${ADDRESS}`);
-      await expectRows(page, [...NEWEST_UNCONFIRMED, ...DESC.slice(0, 25)]);
-
-      // the far end is the first page of the other order, no extra query key
-      await step(page, 'end').click();
-      await expect.poll(() => query(page)).toBe('?order=asc');
-      await expectRows(page, ASC.slice(0, 25));
-      await expectEnabled(page, 'start', false);
-      await expectEnabled(page, 'backward', false);
-      await expectEnabled(page, 'forward', true);
-      await expectEnabled(page, 'end', true);
-      await expect(step(page, 'end')).toHaveText('Newest');
-
-      await step(page, 'end').click();
-      await expect.poll(() => query(page)).toBe('');
-      await expectRows(page, [...NEWEST_UNCONFIRMED, ...DESC.slice(0, 25)]);
-
-      // 60 rows at 25: the third page is short and ends the way
-      await step(page, 'forward').click();
-      await expectRows(page, DESC.slice(25, 50));
-      await expectEnabled(page, 'forward', true);
-      await step(page, 'forward').click();
+      await expectRows(page, FIRST);
+      await pageLink(page, '3', 'bottom').click();
+      await expect.poll(() => query(page)).toBe('?page=3');
       await expectRows(page, DESC.slice(50));
-      await expectEnabled(page, 'forward', false);
-      await expectEnabled(page, 'end', false);
+      await expect(active(page, 'bottom')).toContainText('3');
+      await pages(page, 'bottom').getByRole('link', { name: 'First' }).click();
+      await expect.poll(() => query(page)).toBe('');
+      await expectRows(page, FIRST);
     });
 
-    test('page size and direction; the URL restores the view on reload', async ({ page }) => {
+    test('oldest first: page 1 of the other order, its pages, the way back to the newest', async ({ page }) => {
       const h = await setUpPaging(page);
-      await page.goto(`/address/${ADDRESS}`);
-      await expectRows(page, [...NEWEST_UNCONFIRMED, ...DESC.slice(0, 25)]);
+      await page.goto(`/address/${ADDRESS}?page=2`);
+      await expectRows(page, DESC.slice(25, 50));
 
-      await page.getByTestId('pager-size-50').first().click();
-      await expect.poll(() => query(page)).toBe('?limit=50');
-      await expectRows(page, [...NEWEST_UNCONFIRMED, ...DESC.slice(0, 50)]);
-      await expect(page.getByTestId('pager-size-50').first()).toHaveAttribute('aria-current', 'true');
-
-      await page.getByTestId('pager-order-asc').first().click();
-      await expect.poll(() => query(page)).toBe('?order=asc&limit=50');
-      await expectRows(page, ASC.slice(0, 50));
+      await page.getByTestId('pager-order-asc').click();
+      await expect.poll(() => query(page)).toBe('?order=asc');
+      await expectRows(page, ASC.slice(0, PAGE_SIZE));
+      expect(h.chainRequests.at(-1)).toBe(`/txs/chain?order=asc&limit=${PAGE_SIZE}`);
+      await expect(page.getByTestId('pager-order-asc')).toHaveAttribute('aria-current', 'true');
       await expect(page.getByTestId('pager-unconfirmed-line')).toHaveText(/2 unconfirmed transactions are listed under\s+newest first\./);
-      await expect(step(page, 'forward')).toHaveText('Newer ›');
-      await expect(step(page, 'start')).toHaveText('Oldest');
 
-      await step(page, 'forward').click();
-      await expect.poll(() => query(page)).toBe(`?order=asc&limit=50&after=${ASC[49]}`);
+      await pageLink(page, '3').click();
+      await expect.poll(() => query(page)).toBe('?order=asc&page=3');
       await expectRows(page, ASC.slice(50));
 
       await page.reload();
       await expectRows(page, ASC.slice(50));
-      expect(h.chainRequests.at(-1)).toBe(`/txs/chain/${ASC[49]}?order=asc&limit=51`);
+      expect(h.chainRequests.at(-1)).toBe(`/txs/chain?order=asc&limit=${PAGE_SIZE}&offset=50`);
 
       await page.getByTestId('pager-unconfirmed-line').getByRole('link', { name: 'newest first' }).click();
-      await expect.poll(() => query(page)).toBe('?limit=50');
-      await expectRows(page, [...NEWEST_UNCONFIRMED, ...DESC.slice(0, 50)]);
+      await expect.poll(() => query(page)).toBe('');
+      await expectRows(page, FIRST);
     });
 
-    test('the toggles: white labels, the chosen one filled Bitcoin orange and plainly apart from the others', async ({ page }) => {
+    test('the chosen order and the current page are filled Bitcoin orange and plainly apart from the others', async ({ page }) => {
       await setUpPaging(page);
       await page.goto(`/address/${ADDRESS}`);
-      await expectRows(page, [...NEWEST_UNCONFIRMED, ...DESC.slice(0, 25)]);
-      for (const [chosen, other] of [['pager-order-desc', 'pager-order-asc'], ['pager-size-25', 'pager-size-50']]) {
-        const on = await settledPair(page.getByTestId(chosen).first());
-        const off = await settledPair(page.getByTestId(other).first());
-        expect(brandToggleProblem(on, off), `${chosen} vs ${other}`).toBeNull();
-      }
+      await expectRows(page, FIRST);
+      const on = await settledPair(page.getByTestId('pager-order-desc'));
+      const off = await settledPair(page.getByTestId('pager-order-asc'));
+      expect(brandToggleProblem(on, off), 'order toggle').toBeNull();
+
+      const current = await settledPair(active(page).locator('.page-link'));
+      const other = await settledPair(pageLink(page, '2'));
+      expect(current.bg.join(), `current page ${JSON.stringify(current)}`).toBe(BITCOIN_ORANGE.join());
+      expect(current.fg.every((v) => v >= 250), `current page label is white ${JSON.stringify(current)}`).toBe(true);
+      expect(contrast(current.bg, other.bg), `current page apart from page 2 ${JSON.stringify(other)}`).toBeGreaterThanOrEqual(3);
     });
 
-    test('a shared link opens its page; malformed values fall back to the first page', async ({ page }) => {
+    test('a shared link opens its page; a malformed value falls back to page 1; a page past the end lands on the last', async ({ page }) => {
       const h = await setUpPaging(page);
-      await page.goto(`/address/${ADDRESS}?order=asc&limit=100&before=${ASC[59]}`);
-      await expectRows(page, ASC.slice(0, 59));
-      expect(h.chainRequests).toEqual([`/txs/chain/${ASC[59]}?order=desc&limit=101`]);
+      await page.goto(`/address/${ADDRESS}?order=asc&page=2`);
+      await expectRows(page, ASC.slice(25, 50));
+      expect(h.chainRequests).toEqual([`/txs/chain?order=asc&limit=${PAGE_SIZE}&offset=25`]);
 
-      await page.goto(`/address/${ADDRESS}?order=sideways&limit=7&after=not-a-txid`);
-      await expectRows(page, [...NEWEST_UNCONFIRMED, ...DESC.slice(0, 25)]);
-      expect(h.chainRequests.at(-1)).toBe('/txs/chain?order=desc&limit=26');
+      await page.goto(`/address/${ADDRESS}?order=sideways&page=0`);
+      await expectRows(page, FIRST);
+      expect(h.chainRequests.at(-1)).toBe(`/txs/chain?order=desc&limit=${PAGE_SIZE}`);
+
+      await page.goto(`/address/${ADDRESS}?page=9`);
+      await expect.poll(() => query(page)).toBe('?page=3');
+      await expectRows(page, DESC.slice(50));
+      await expectActivePage(page, 3);
     });
 
     test('loading says so until the page arrives', async ({ page }) => {
@@ -165,64 +147,33 @@ for (const { name, viewport } of VIEWPORTS) {
       await expect(page.locator('.skeleton-loader').first()).toBeVisible();
       expect(await shownTxids(page)).toEqual([]);
       h.release();
-      await expectRows(page, [...NEWEST_UNCONFIRMED, ...DESC.slice(0, 25)]);
+      await expectRows(page, FIRST);
       await expect(page.locator('.skeleton-loader')).toHaveCount(0);
     });
 
-    test('still indexing: a calm notice with the retry time, and "Try again" loads the page', async ({ page }) => {
-      await setUpPaging(page, { chain: 'building', once: true });
-      await page.goto(`/address/${ADDRESS}`);
-      const notice = page.getByTestId('pager-notice-building');
-      await expect(notice).toContainText('History for this address is still being indexed.');
-      await expect(notice).toContainText('Try again in about 30 seconds.');
-      await expect(page.locator('[role=alert]')).toHaveCount(0);
-      await expect(notice.locator('xpath=ancestor::*[@aria-live="polite"]')).toHaveCount(1);
-      await notice.getByTestId('pager-retry').click();
-      await expectRows(page, [...NEWEST_UNCONFIRMED, ...DESC.slice(0, 25)]);
-      await expect(notice).toHaveCount(0);
-    });
-
-    test('page read budget: the notice offers a smaller page and the other direction', async ({ page }) => {
-      await setUpPaging(page, { chain: 'budget', once: true });
-      await page.goto(`/address/${ADDRESS}?limit=100`);
-      const notice = page.getByTestId('pager-notice-budget');
-      await expect(notice).toContainText('Choose a smaller page size or the other direction.');
-      await expect(page.locator('[role=alert]')).toHaveCount(0);
-      await notice.getByTestId('pager-size-25').click();
-      await expect.poll(() => query(page)).toBe('');
-      await expectRows(page, [...NEWEST_UNCONFIRMED, ...DESC.slice(0, 25)]);
-    });
-
-    test('view too far ahead: a notice and "Try again"', async ({ page }) => {
-      await setUpPaging(page, { chain: 'ahead', once: true });
-      await page.goto(`/address/${ADDRESS}`);
-      const notice = page.getByTestId('pager-notice-ahead');
-      await expect(notice).toContainText('Try again in about 2 seconds.');
-      await notice.getByTestId('pager-retry').click();
-      await expectRows(page, [...NEWEST_UNCONFIRMED, ...DESC.slice(0, 25)]);
-    });
-
-    test('server busy: an error with "Try again"', async ({ page }) => {
-      await setUpPaging(page, { chain: 'busy', once: true });
-      await page.goto(`/address/${ADDRESS}`);
-      const error = page.getByTestId('pager-error-busy');
+    test('a 503: one neutral error, and "Try again" loads the page', async ({ page }) => {
+      await setUpPaging(page, { chain: 'unavailable', once: true });
+      await page.goto(`/address/${ADDRESS}?page=2`);
+      const error = page.getByTestId('pager-error');
       await expect(error).toHaveAttribute('role', 'alert');
-      await expect(error).toContainText('Our server is busy. Try again in about 5 seconds.');
+      await expect(error).toContainText('Could not load this page of the history.');
+      expect(await shownTxids(page)).toEqual([]);
       await error.getByTestId('pager-retry').click();
-      await expectRows(page, [...NEWEST_UNCONFIRMED, ...DESC.slice(0, 25)]);
+      await expectRows(page, DESC.slice(25, 50));
+      await expect(error).toHaveCount(0);
     });
 
     test('an answer in the wrong order is an error, never shown as history', async ({ page }) => {
       await setUpPaging(page, { chain: 'wrong-order' });
       await page.goto(`/address/${ADDRESS}`);
-      await expect(page.getByTestId('pager-error-mismatch')).toContainText('do not match this page');
+      await expect(page.getByTestId('pager-error')).toContainText('the page is not in descending block order');
       expect(await shownTxids(page)).toEqual([]);
     });
 
     test('501: the full history without paging and without an error', async ({ page }) => {
       const h = await setUpPaging(page, { chain: 'unpaged' });
       await page.goto(`/address/${ADDRESS}?order=asc`);
-      await expectRows(page, [...NEWEST_UNCONFIRMED, ...DESC.slice(0, 25)]);
+      await expectRows(page, FIRST);
       expect(h.chainRequests).toHaveLength(1);
       await expect(page.getByTestId('pager-settings')).toHaveCount(0);
       await expect(page.locator('[role=alert]')).toHaveCount(0);
@@ -234,15 +185,14 @@ for (const { name, viewport } of VIEWPORTS) {
       await page.goto(`/address/${EMPTY_ADDRESS}`);
       await expect(page.getByTestId('pager-empty')).toHaveText('No transactions to show.');
       await expect(page.getByTestId('address-tx-total')).toHaveText('0 transactions');
-      for (const which of ['start', 'backward', 'forward', 'end'] as const) {
-        await expectEnabled(page, which, false);
-      }
+      await expect(pages(page)).toHaveCount(0);
+      await expect(pages(page, 'bottom')).toHaveCount(0);
     });
 
     test('flag off: the upstream history, the paging query ignored', async ({ page }) => {
       const h = await setUpPaging(page, { paging: false });
-      await page.goto(`/address/${ADDRESS}?order=asc&limit=50`);
-      await expectRows(page, [...NEWEST_UNCONFIRMED, ...DESC.slice(0, 25)]);
+      await page.goto(`/address/${ADDRESS}?order=asc&page=2`);
+      await expectRows(page, FIRST);
       expect(h.chainRequests).toEqual([]);
       await expect(page.getByTestId('pager-settings')).toHaveCount(0);
     });

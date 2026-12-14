@@ -1,171 +1,86 @@
 import { Transaction } from '@interfaces/electrs.interface';
 
 /**
- * Keyset paging of an address history (`ORDPOOL_ADDRESS_PAGING`), pure.
+ * Numbered paging of an address history (`ORDPOOL_ADDRESS_PAGING`), pure.
  *
  * The server pages the confirmed history with
- * `GET /api/address/<a>/txs/chain[/<txid>]?order=<asc|desc>&limit=<n>`: the
- * page after `<txid>` in that order. Ascending is the exact reverse of
- * descending, so a page BEFORE a txid is the page after it in the opposite
- * order, reversed. The far end of the history is the first page of the
- * opposite order. A cursor does not know its position, so nothing here
- * computes one.
- *
- * Every request asks one row more than the page shows. That row only tells
- * whether more rows follow in the asked direction, so no control leads to an
- * empty page.
+ * `GET /api/address/<a>/txs/chain?order=<asc|desc>&limit=<n>&offset=<k>`
+ * (rbitcoin): `limit` rows from position `offset` in that order. Page N
+ * of size S is offset (N-1)*S. The number of pages comes from the address's
+ * confirmed transaction count (`chain_stats.tx_count`), so the page knows
+ * its position and the last page. The unconfirmed part (`/txs/mempool`) is
+ * shown above the first page newest first and counts toward no offset.
  *
  * URL state (FAMILY_UX "list state", defaults omitted): `order=asc` (desc is
- * the default), `limit=50|100` (25 is the default), and one of `after=<txid>`,
- * `before=<txid>`. Anything else falls back to the default, so no unvalidated
- * value reaches a request.
+ * the default) and `page=<n>` (1 is the default). Anything else falls back to
+ * the default, so no unvalidated value reaches a request.
  */
 
 export type PagingOrder = 'asc' | 'desc';
-export const PAGE_SIZES = [25, 50, 100] as const;
-export type PageSize = typeof PAGE_SIZES[number];
-
-export type PagingCursor =
-  | { kind: 'after'; txid: string }
-  | { kind: 'before'; txid: string };
 
 export interface PagingState {
   order: PagingOrder;
-  limit: PageSize;
-  /** null: the first page in `order`. */
-  cursor: PagingCursor | null;
+  /** 1-based. */
+  page: number;
 }
 
-export const DEFAULT_PAGING_STATE: PagingState = { order: 'desc', limit: 25, cursor: null };
+export const DEFAULT_PAGING_STATE: PagingState = { order: 'desc', page: 1 };
 
-const TXID = /^[0-9a-f]{64}$/;
+/** A page number as the URL carries it: no sign, no leading zero, at most seven digits. */
+const PAGE = /^[1-9][0-9]{0,6}$/;
 
 /** Reads the paging state from the query string; `get` is `ParamMap.get`. */
 export function parsePagingQuery(get: (key: string) => string | null): PagingState {
   const order: PagingOrder = get('order') === 'asc' ? 'asc' : 'desc';
-  const limitRaw = get('limit');
-  const limit = PAGE_SIZES.find((n) => String(n) === limitRaw) ?? DEFAULT_PAGING_STATE.limit;
-  const after = get('after');
-  const before = get('before');
-  let cursor: PagingCursor | null = null;
-  if (after !== null && before === null && TXID.test(after)) {
-    cursor = { kind: 'after', txid: after };
-  } else if (before !== null && after === null && TXID.test(before)) {
-    cursor = { kind: 'before', txid: before };
-  }
-  return { order, limit, cursor };
+  const raw = get('page');
+  const page = raw !== null && PAGE.test(raw) ? Number(raw) : DEFAULT_PAGING_STATE.page;
+  return { order, page };
 }
 
-/** The query params of a state, defaults omitted; for `[queryParams]` of a router link. */
+/** The query params of a state, defaults omitted; for `[queryParams]` or `router.navigate`. */
 export function pagingQueryParams(state: PagingState): Record<string, string | number> {
   const params: Record<string, string | number> = {};
   if (state.order !== DEFAULT_PAGING_STATE.order) { params.order = state.order; }
-  if (state.limit !== DEFAULT_PAGING_STATE.limit) { params.limit = state.limit; }
-  if (state.cursor?.kind === 'after') { params.after = state.cursor.txid; }
-  if (state.cursor?.kind === 'before') { params.before = state.cursor.txid; }
+  if (state.page !== DEFAULT_PAGING_STATE.page) { params.page = state.page; }
   return params;
 }
 
 export interface PageRequest {
   order: PagingOrder;
-  /** The page size plus the one row that tells whether more follow. */
   limit: number;
-  /** The path cursor of `/txs/chain/<txid>`; absent on a first page. */
-  afterTxid?: string;
-  /** Reverse the answer into display order. */
-  reverse: boolean;
+  offset: number;
   /** Fetch the unconfirmed part (`/txs/mempool`) to show above the page. */
   withMempool: boolean;
 }
 
-const opposite = (order: PagingOrder): PagingOrder => (order === 'asc' ? 'desc' : 'asc');
-
-export function planPageRequest(state: PagingState): PageRequest {
-  const { order, cursor } = state;
-  const limit = state.limit + 1;
-  if (cursor === null) {
-    return { order, limit, reverse: false, withMempool: order === 'desc' };
-  }
-  if (cursor.kind === 'after') {
-    return { order, limit, afterTxid: cursor.txid, reverse: false, withMempool: false };
-  }
-  return { order: opposite(order), limit, afterTxid: cursor.txid, reverse: true, withMempool: false };
+export function planPageRequest(state: PagingState, pageSize: number): PageRequest {
+  return {
+    order: state.order,
+    limit: pageSize,
+    offset: (state.page - 1) * pageSize,
+    withMempool: isNewestPage(state),
+  };
 }
 
-export interface PageNav {
-  /** The confirmed rows in display order. */
-  rows: Transaction[];
-  /** The next page in the chosen order, null at the end. */
-  forward: PagingState | null;
-  /** The previous page, null at the start. */
-  backward: PagingState | null;
-  /** The first page, null when this is it. */
-  start: PagingState | null;
-  /** The far end (the first page of the opposite order), null when this page reaches it. */
-  end: PagingState | null;
-}
-
-/**
- * The rows of an answer in display order, and where each control leads. The
- * answer holds up to one row more than the page; that row is dropped and only
- * says that more rows follow in the direction the page was asked in.
- */
-export function buildPageNav(state: PagingState, answer: Transaction[]): PageNav {
-  const { order, limit, cursor } = state;
-  const request = planPageRequest(state);
-  const more = answer.length > limit;
-  const page = more ? answer.slice(0, limit) : answer;
-  const rows = request.reverse ? page.slice().reverse() : page;
-  const first = rows[0]?.txid;
-  const last = rows[rows.length - 1]?.txid;
-
-  let hasForward: boolean;
-  let hasBackward: boolean;
-  if (cursor === null) {
-    hasForward = more; hasBackward = false;
-  } else if (cursor.kind === 'after') {
-    hasForward = more; hasBackward = true;
-  } else {
-    hasForward = true; hasBackward = more;
-  }
-
-  const forward = hasForward && last ? { order, limit, cursor: { kind: 'after' as const, txid: last } } : null;
-  const backward = hasBackward && first ? { order, limit, cursor: { kind: 'before' as const, txid: first } } : null;
-  const start = cursor === null ? null : startState(state);
-  return { rows, forward, backward, start, end: hasForward ? endState(state) : null };
+/** The pages a history of `total` confirmed rows fills; an empty history still has one. */
+export function pageCount(total: number, pageSize: number): number {
+  return Math.max(1, Math.ceil(total / pageSize));
 }
 
 /** Only this page takes live rows; on every other page a new transaction is announced instead. */
 export function isNewestPage(state: PagingState): boolean {
-  return state.order === 'desc' && state.cursor === null;
+  return state.order === 'desc' && state.page === 1;
 }
 
-export function newestState(state: PagingState): PagingState {
-  return { order: 'desc', limit: state.limit, cursor: null };
-}
-
-export function startState(state: PagingState): PagingState {
-  return { order: state.order, limit: state.limit, cursor: null };
-}
-
-/** The far end: the first page of the opposite order. */
-export function endState(state: PagingState): PagingState {
-  return { order: opposite(state.order), limit: state.limit, cursor: null };
-}
-
-/** Button words: backward and forward steps, start and end jumps, in the chosen order. */
-export function directionLabels(order: PagingOrder): { backward: string; forward: string; start: string; end: string } {
-  return order === 'desc'
-    ? { backward: 'Newer', forward: 'Older', start: 'Newest', end: 'Oldest' }
-    : { backward: 'Older', forward: 'Newer', start: 'Oldest', end: 'Newest' };
+export function newestState(): PagingState {
+  return { ...DEFAULT_PAGING_STATE };
 }
 
 /**
  * Whether an answer is a page of the request: confirmed rows only, block
- * heights monotone in the asked order, at most `limit` rows, and not the
- * cursor itself. An upstream that ignores `order`, `limit` or the cursor fails
- * here, and the page shows an error instead of a wrong history. Returns what
- * is wrong, or null.
+ * heights monotone in the asked order, at most `limit` rows. An upstream that
+ * ignores `order` or `limit` fails here, and the page shows an error instead
+ * of a wrong history. Returns what is wrong, or null.
  */
 export function checkChainPage(answer: Transaction[], request: PageRequest): string | null {
   if (answer.length > request.limit) {
@@ -173,9 +88,6 @@ export function checkChainPage(answer: Transaction[], request: PageRequest): str
   }
   if (answer.some((t) => !t.status?.confirmed)) {
     return 'the confirmed history holds an unconfirmed row';
-  }
-  if (request.afterTxid && answer.some((t) => t.txid === request.afterTxid)) {
-    return 'the page repeats its own cursor';
   }
   for (let i = 1; i < answer.length; i++) {
     const prev = answer[i - 1].status.block_height;
@@ -191,61 +103,24 @@ export function checkMempoolPart(answer: Transaction[]): string | null {
   return answer.some((t) => t.status?.confirmed) ? 'the unconfirmed part holds a confirmed row' : null;
 }
 
-/** Seconds until a retry from a `Retry-After` value (delay seconds or an HTTP date), or null. */
-export function parseRetryAfter(value: string | null | undefined, nowMs: number): number | null {
-  if (value === null || value === undefined) { return null; }
-  const v = value.trim();
-  if (/^[0-9]+$/.test(v)) { return Number(v); }
-  const at = Date.parse(v);
-  if (!/[a-z]/i.test(v) || Number.isNaN(at)) { return null; }
-  return Math.max(0, Math.ceil((at - nowMs) / 1000));
-}
-
 export type PagingProblem =
   /** 501: the upstream cannot page; the full history is shown instead. */
   | { kind: 'fallback' }
-  /** The spend index is still being built: a calm notice, not an error. */
-  | { kind: 'building'; retryAfterS: number | null }
-  /** The page would read too much: a smaller page or the other direction helps. */
-  | { kind: 'budget' }
-  /** The index has not caught up with the view yet. */
-  | { kind: 'ahead'; retryAfterS: number | null }
-  /** Any other 503. */
-  | { kind: 'busy'; retryAfterS: number | null }
-  /** 400: our request was wrong; the server text says how. */
-  | { kind: 'defect'; message: string }
-  /** The answer is not a page of the request (`checkChainPage`). */
-  | { kind: 'mismatch'; message: string }
-  | { kind: 'error'; status: number | null };
-
-const SPEND_INDEX_PREFIX = 'scripthash spend index: ';
+  /** The page could not be loaded. `detail` is a 400's server text or what is wrong with the answer. */
+  | { kind: 'error'; status: number | null; detail: string | null };
 
 interface HttpLikeError {
   status?: number;
   error?: unknown;
-  headers?: { get(name: string): string | null };
 }
 
 /** Sorts a failed page request into what the page shows. */
-export function classifyPagingError(err: unknown, nowMs: number): PagingProblem {
+export function classifyPagingError(err: unknown): PagingProblem {
   const e = (err ?? {}) as HttpLikeError;
   const status = typeof e.status === 'number' ? e.status : null;
-  const body = typeof e.error === 'string' ? e.error.trim() : '';
-  const retryAfterS = parseRetryAfter(e.headers?.get?.('Retry-After'), nowMs);
   if (status === 501) {
     return { kind: 'fallback' };
   }
-  if (status === 503) {
-    if (body.startsWith(SPEND_INDEX_PREFIX)) {
-      const reason = body.slice(SPEND_INDEX_PREFIX.length);
-      if (reason === 'building') { return { kind: 'building', retryAfterS }; }
-      if (reason === 'page read budget exceeded') { return { kind: 'budget' }; }
-      if (reason === 'view too far ahead') { return { kind: 'ahead', retryAfterS }; }
-    }
-    return { kind: 'busy', retryAfterS };
-  }
-  if (status === 400) {
-    return { kind: 'defect', message: body };
-  }
-  return { kind: 'error', status };
+  const body = typeof e.error === 'string' ? e.error.trim() : '';
+  return { kind: 'error', status, detail: status === 400 && body ? body : null };
 }
