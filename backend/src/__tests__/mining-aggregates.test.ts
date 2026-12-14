@@ -138,11 +138,19 @@ describe('blocks/fees?from&to', () => {
 
 describe('aggregation cache', () => {
   test('concurrent requests for one interval share one query, another interval gets its own', async () => {
-    let release: (v: unknown[]) => void = () => undefined;
+    // The handler joins the shared query before its first await, so once all
+    // five requests have entered the route they all wait on the one query.
+    // The test waits on that state, not on a time.
+    let arrived = 0;
+    const counted = express();
+    counted.use((_req, _res, next) => { arrived++; next(); });
+    miningRoutes.initRoutes(counted);
+    let release: ((v: unknown[]) => void) | null = null;
     m.$getHistoricalBlockFees.mockImplementationOnce(() => new Promise((r) => { release = r; }));
-    const pending = Array.from({ length: 5 }, async () => request(await loopback(app)).get(prefix + 'mining/blocks/fees/1m').then((r) => r.status));
-    await new Promise((r) => setTimeout(r, 50));
-    release([]);
+    const pending = Array.from({ length: 5 }, async () => request(await loopback(counted)).get(prefix + 'mining/blocks/fees/1m').then((r) => r.status));
+    while (arrived < 5 || release === null) { await new Promise((r) => setImmediate(r)); }
+    expect(m.$getHistoricalBlockFees).toHaveBeenCalledTimes(1);
+    (release as (v: unknown[]) => void)([]);
     expect(await Promise.all(pending)).toEqual([200, 200, 200, 200, 200]);
     expect((await request(await loopback(app)).get(prefix + 'mining/blocks/fees/1m')).status).toBe(200);
     expect(m.$getHistoricalBlockFees.mock.calls).toEqual([['1m']]);
