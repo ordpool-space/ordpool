@@ -251,9 +251,17 @@ describe('cluster mempool worker: byte-identical to the in-thread ClusterMempool
     const leaf = chain.find(g => !chain.some(other => other.parents.some(input => input.txid === g.txid)));
     const before = worker.getClusterForApi(leaf.txid);
     expect(before).not.toBeNull();
+    // The worker's reply is held until the check below, so the check runs while the change is
+    // in flight however fast or slow the worker answers.
+    const request = (worker as any).request.bind(worker);
+    let replied = false;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    (worker as any).request = (message: object) => request(message).then(async (reply: unknown) => { replied = true; await held; return reply; });
     const pending = worker.applyMempoolChange({ added: [], removed: [memB[leaf.txid]], accelerations: {} });
-    await new Promise(resolve => setImmediate(resolve));
+    while (!replied) { await new Promise(resolve => setImmediate(resolve)); }
     expect(worker.getClusterForApi(leaf.txid)).toEqual(before);
+    release();
     await pending;
     delete memB[leaf.txid];
     expect(worker.getClusterForApi(leaf.txid)).toBeNull();
@@ -376,6 +384,21 @@ describe('cluster mempool worker: byte-identical to the in-thread ClusterMempool
       expect(JSON.stringify(worker.getBlocks(BLOCKS))).toBe(JSON.stringify(oracle.getBlocks(BLOCKS)));
       expect(worker.getTxCount()).toBe(inThread.getTxCount());
     });
+  });
+
+  // A failed worker reports 'error' and later 'exit'; the next request may already run on its
+  // replacement by then. The old worker's late events must not drop the replacement.
+  it("a replaced worker's late exit or error leaves the new worker in place", async () => {
+    const statics = OrdpoolClusterMempoolClient as unknown as { worker: unknown; getWorker(): import('worker_threads').Worker };
+    const old = statics.getWorker();
+    statics.worker = null; // what the old worker's 'error' does first
+    const replacement = statics.getWorker();
+    expect(replacement).not.toBe(old);
+    old.emit('exit', 1);
+    old.emit('error', new Error('late error of the old worker'));
+    expect(statics.worker === replacement ? 'replacement in place' : `worker is ${statics.worker === null ? 'null' : 'another'}`).toBe('replacement in place');
+    await old.terminate();
+    await OrdpoolClusterMempoolClient.$terminate();
   });
 
   it('a failed worker is rebuilt from the mempool on the next change', async () => {
