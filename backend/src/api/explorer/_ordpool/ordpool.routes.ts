@@ -23,6 +23,7 @@ import { ChartType, isAggregation, isInterval } from './ordpool-statistics-inter
 import ordpoolStatisticsApi from './ordpool-statistics.api';
 import { EsploraBusyError, esploraClientContext, esploraVisitorSlot, sendBusy } from '../../_ordpool/esplora-proxy-limits';
 import ordpoolStatisticsSnapshots from './ordpool-statistics-snapshots';
+import { probeUnavailable } from './ordpool-unavailable-probe';
 import { getOtsCalendarHosts, getOtsCalendars } from './ots-calendars-config';
 
 /**
@@ -51,6 +52,7 @@ class GeneralOrdpoolRoutes {
     app
       .get(config.MEMPOOL.API_URL_PREFIX + 'ordpool/statistics/:type/:interval/:aggregation', this.$getOrdpoolStatistics)
       .get(config.MEMPOOL.API_URL_PREFIX + 'health/indexer-progress', this.$getIndexerProgress)
+      .get(config.MEMPOOL.API_URL_PREFIX + 'ordpool/probe/unavailable', probeUnavailable)
       .get(config.MEMPOOL.API_URL_PREFIX + 'ordpool/ots/calendars', this.$getOtsCalendars)
       .get(config.MEMPOOL.API_URL_PREFIX + 'ordpool/ots/recent', this.$getOtsRecent)
       .get(config.MEMPOOL.API_URL_PREFIX + 'ordpool/ots/tx/:txid', this.$getOtsTx)
