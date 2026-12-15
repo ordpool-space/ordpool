@@ -16,7 +16,7 @@ import { logTxSize } from 'ordpool-parser';
 // the top of database.ts / bitcoin-client.ts. Factory mocks bypass that.
 jest.mock('../../blocks', () => ({
   __esModule: true,
-  default: { getCurrentBlockHeight: jest.fn(), $getStrippedBlockTransactions: jest.fn() },
+  default: { getCurrentBlockHeight: jest.fn(), getBlocks: jest.fn(), $getStrippedBlockTransactions: jest.fn() },
 }));
 jest.mock('../../ordpool-missing-stats', () => ({
   __esModule: true,
@@ -378,16 +378,26 @@ describe('$getBitmap route handler', () => {
     await generalOrdpoolRoutes.$getBitmap({ params: { height } } as unknown as Request, res);
     return res as Response & { status: jest.Mock; json: jest.Mock; send: jest.Mock; setHeader: jest.Mock };
   };
-  const tip = (h: number) => (blocks.getCurrentBlockHeight as jest.Mock).mockReturnValue(h);
+  // `newest` is the height of the newest block the backend has processed,
+  // or null when it has processed none yet.
+  const tip = (h: number, newest: number | null = h) => {
+    (blocks.getCurrentBlockHeight as jest.Mock).mockReturnValue(h);
+    (blocks.getBlocks as jest.Mock).mockReturnValue(newest === null ? [] : [{ height: newest }]);
+  };
   const getBlockHash = bitcoinApi.$getBlockHash as unknown as jest.Mock;
   const getTxs = blocks.$getStrippedBlockTransactions as unknown as jest.Mock;
 
   let errLog: jest.SpyInstance;
+  let warnLog: jest.SpyInstance;
   beforeEach(() => {
     jest.clearAllMocks();
     errLog = jest.spyOn(logger, 'err').mockImplementation(() => undefined);
+    warnLog = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
   });
-  afterEach(() => errLog.mockRestore());
+  afterEach(() => {
+    errLog.mockRestore();
+    warnLog.mockRestore();
+  });
 
   it('reads a mined block and caches it for good once it is six deep', async () => {
     tip(900_000);
@@ -412,8 +422,8 @@ describe('$getBitmap route handler', () => {
   });
 
   it('answers 503 while the tip is not known, instead of calling every block unmined', async () => {
-    // Right after a restart the tip reads 0 until the first block arrives.
-    tip(0);
+    // Right after a restart the tip reads 0 and no block has been processed.
+    tip(0, null);
 
     const res = await call('840000');
 
@@ -422,7 +432,29 @@ describe('$getBitmap route handler', () => {
     expect(res.json).not.toHaveBeenCalled();
   });
 
-  it('answers 503 when the RPC call fails, and logs why', async () => {
+  it('answers 503 while a disk-cached block is loaded but the tip is still unset', async () => {
+    tip(0, 899_990);
+
+    const res = await call('840000');
+
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(res.json).not.toHaveBeenCalled();
+  });
+
+  it('reads block 0 on a chain whose tip is the genesis block (fresh regtest)', async () => {
+    tip(0, 0);
+    getBlockHash.mockResolvedValue('genesis');
+    getTxs.mockResolvedValue([{ value: 5_000_000_000 }]);
+
+    const res = await call('0');
+
+    expect(getBlockHash).toHaveBeenCalledWith(0);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json).toHaveBeenCalledWith({ height: 0, hash: 'genesis', sizes: [logTxSize(5_000_000_000)] });
+    expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'public, max-age=60');
+  });
+
+  it('answers 503 when the RPC call fails, and logs height and cause once at warn level', async () => {
     tip(900_000);
     getBlockHash.mockRejectedValue(new Error('connect ECONNREFUSED 127.0.0.1:8332'));
 
@@ -430,7 +462,9 @@ describe('$getBitmap route handler', () => {
 
     expect(res.status).toHaveBeenCalledWith(503);
     expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
-    expect(errLog).toHaveBeenCalledWith('/bitmap/840000 error: connect ECONNREFUSED 127.0.0.1:8332');
+    expect(warnLog).toHaveBeenCalledTimes(1);
+    expect(warnLog).toHaveBeenCalledWith('/bitmap/840000 unavailable: connect ECONNREFUSED 127.0.0.1:8332', 'Ordpool');
+    expect(errLog).not.toHaveBeenCalled();
   });
 
   it('rejects a height that is not a non-negative integer with 400', async () => {
