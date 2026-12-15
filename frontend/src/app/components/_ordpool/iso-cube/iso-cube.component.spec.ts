@@ -1,8 +1,19 @@
+import { ChangeDetectionStrategy, Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { BehaviorSubject } from 'rxjs';
 
 import { defaultMempoolFeeColors } from '@app/app.constants';
 import { ThemeService } from '@app/services/theme.service';
 import { IsoCubeComponent } from './iso-cube.component';
+
+/** An OnPush parent, as on the timeline: only a marked view gets checked. */
+@Component({
+  template: '<app-iso-cube [feeRate]="1"></app-iso-cube>',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  standalone: true,
+  imports: [IsoCubeComponent],
+})
+class OnPushHostComponent {}
 
 /**
  * The cube's colour maths: the fee-palette lookup and the OKLab lift that
@@ -12,9 +23,12 @@ describe('IsoCubeComponent colour', () => {
 
   const setup = (palette: string[] = defaultMempoolFeeColors) => {
     TestBed.configureTestingModule({
-      providers: [{ provide: ThemeService, useValue: { mempoolFeeColors: palette } }],
+      providers: [{
+        provide: ThemeService,
+        useValue: { mempoolFeeColors: palette, themeState$: new BehaviorSubject({ theme: 'default', loading: false }) },
+      }],
     });
-    return TestBed.runInInjectionContext(() => new IsoCubeComponent(TestBed.inject(ThemeService)));
+    return TestBed.createComponent(IsoCubeComponent).componentInstance;
   };
 
   /** WCAG relative luminance of an `#rrggbb` string. */
@@ -42,12 +56,35 @@ describe('IsoCubeComponent colour', () => {
     expect(cube.topColor).not.toBe(raw);
     expect(luminance(cube.topColor)).toBeGreaterThan(luminance(raw));
   });
+
+  it('recolours a cube on screen when the theme switches, and stops listening once destroyed', () => {
+    const themeState$ = new BehaviorSubject({ theme: 'default', loading: false });
+    const theme = { mempoolFeeColors: ['000080'], themeState$ };
+    TestBed.configureTestingModule({ providers: [{ provide: ThemeService, useValue: theme }] });
+    const fixture = TestBed.createComponent(OnPushHostComponent);
+    fixture.detectChanges();
+    const host: HTMLElement = fixture.nativeElement.querySelector('app-iso-cube');
+    const before = host.style.getPropertyValue('--iso-top');
+    expect(before).toMatch(/^#[0-9a-f]{6}$/);
+
+    // ThemeService swaps the palette, then announces the loaded theme.
+    theme.mempoolFeeColors = ['800000'];
+    themeState$.next({ theme: 'contrast', loading: false });
+    fixture.detectChanges();
+
+    const after = host.style.getPropertyValue('--iso-top');
+    expect(after).toMatch(/^#[0-9a-f]{6}$/);
+    expect(after).not.toBe(before);
+
+    fixture.destroy();
+    expect(themeState$.observed).toBe(false);
+  });
 });
 
 /**
  * The fullness level on the right face: how much of the block is used,
  * drawn from the quantities upstream's block gradients use. The face is 80
- * SVG units tall at every x, so a level at fullness f rises 80·f from the
+ * SVG units tall at every x, so a level at fullness f rises 80 * f from the
  * bottom edge, parallel to it.
  */
 describe('IsoCubeComponent fullness', () => {

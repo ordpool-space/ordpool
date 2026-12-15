@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, Input, ViewEncapsulation } from '@angular/core';
+import { ChangeDetectionStrategy, ChangeDetectorRef, Component, Input, ViewEncapsulation } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { feeLevels } from '@app/app.constants';
 import { ThemeService } from '@app/services/theme.service';
 
@@ -53,15 +54,14 @@ export class IsoCubeComponent {
    * colour is lifted in OKLCH for the sun-lit top face: lightness up,
    * chroma up a little, hue untouched. That brightens without washing
    * out, unlike mixing with white. Left undefined, the cube keeps the
-   * brand orange.
+   * brand orange. A theme switch swaps the palette, so the colour is
+   * recomputed whenever ThemeService reports a loaded theme.
    */
   @Input() set feeRate(rate: number | undefined | null) {
-    if (rate == null) {
-      this.topColor = null;
-      return;
-    }
-    this.topColor = IsoCubeComponent.lift(this.feeColor(rate));
+    this._feeRate = rate ?? null;
+    this.updateTopColor();
   }
+  private _feeRate: number | null = null;
   topColor: string | null = null;
 
   /**
@@ -116,7 +116,21 @@ export class IsoCubeComponent {
   /** OKLCH chroma gain on a palette colour. */
   private static readonly chromaGain = 1.2;
 
-  constructor(private themeService: ThemeService) {}
+  constructor(private themeService: ThemeService, private cd: ChangeDetectorRef) {
+    // ThemeService fills `mempoolFeeColors` before it emits `loading: false`.
+    this.themeService.themeState$
+      .pipe(takeUntilDestroyed())
+      .subscribe(({ loading }) => {
+        if (!loading) {
+          this.updateTopColor();
+          this.cd.markForCheck();
+        }
+      });
+  }
+
+  private updateTopColor(): void {
+    this.topColor = this._feeRate === null ? null : IsoCubeComponent.lift(this.feeColor(this._feeRate));
+  }
 
   private feeColor(rate: number): string {
     // fee-level lookup as in mempool-blocks.component.ts getStyleForMempoolBlock
