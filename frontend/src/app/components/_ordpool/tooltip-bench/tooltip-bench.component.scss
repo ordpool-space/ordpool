@@ -1,0 +1,54 @@
+.bench {
+  padding-top: 1rem;
+  padding-bottom: 4rem;
+}
+
+.intro {
+  color: var(--transparent-fg);
+}
+
+.cases {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2rem 1.5rem;
+  align-items: flex-start;
+}
+
+.case {
+  h2 {
+    font-size: 0.95rem;
+    max-width: 400px;
+    small {
+      color: var(--transparent-fg);
+    }
+  }
+}
+
+// In the page flow instead of fixed against a cursor: the content section
+// measures the tooltip's own layout. The placement section keeps the real
+// fixed placement.
+.inline-tooltip ::ng-deep .block-overview-tooltip {
+  position: relative !important;
+  left: auto !important;
+  top: auto !important;
+  z-index: auto;
+}
+
+.place-links {
+  font-size: 0.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.6rem;
+  max-width: 400px;
+}
+
+.cursor-mark {
+  position: fixed;
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border-radius: 50%;
+  background: #ff3b30;
+  z-index: 10000;
+  pointer-events: none;
+}

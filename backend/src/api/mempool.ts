@@ -15,16 +15,25 @@ import accelerationApi from './services/acceleration';
 import redisCache from './redis-cache';
 import blocks from './blocks';
 import { ClusterMempool } from '../cluster-mempool/cluster-mempool';
+import { OrdpoolClusterMempoolClient } from '../cluster-mempool/ordpool-cluster-mempool-client'; // HACK -- Ordpool
 
 class Mempool {
   private inSync: boolean = false;
   private mempoolCacheDelta: number = -1;
   private mempoolCache: { [txId: string]: MempoolTransactionExtended } = {};
+  // HACK -- Ordpool: the keys of mempoolCache in the object's own enumeration order (insertion order;
+  // a txid is never an array index), maintained at every insert and delete. The poll reads the
+  // size and walks the keys from here instead of enumerating an object with one key per mempool tx.
+  private mempoolCacheKeys = new Set<string>();
+  private mempoolCacheKeysChecked = 0;
   private mempoolCandidates: { [txid: string ]: boolean } = {};
   private spendMap = new Map<string, MempoolTransactionExtended>();
   private recentlyDeleted: MempoolTransactionExtended[][] = []; // buffer of transactions deleted in recent mempool updates
   private mempoolInfo: IBitcoinApi.MempoolInfo;
+  /* HACK -- Ordpool: the cluster mempool runs in a worker thread (ordpool-cluster-mempool-client.ts)
   public clusterMempool: ClusterMempool | null = null;
+  */
+  public clusterMempool: OrdpoolClusterMempoolClient | null = null; // HACK -- Ordpool
   private mempoolChangedCallback: ((newMempool: {[txId: string]: MempoolTransactionExtended; }, newTransactions: MempoolTransactionExtended[],
     deletedTransactions: MempoolTransactionExtended[][], accelerationDelta: string[]) => void) | undefined;
   private $asyncMempoolChangedCallback: ((newMempool: {[txId: string]: MempoolTransactionExtended; }, mempoolSize: number, newTransactions: MempoolTransactionExtended[],
@@ -66,7 +75,10 @@ class Mempool {
     };
     this.txPerSecondInterval = setInterval(this.updateTxPerSecond.bind(this), 1000);
     if (config.MEMPOOL.CLUSTER_MEMPOOL) {
+      /* HACK -- Ordpool: worker thread
       this.clusterMempool = new ClusterMempool(this.mempoolCache, this.accelerations);
+      */
+      this.clusterMempool = new OrdpoolClusterMempoolClient(this.mempoolCache, this.accelerations, config.MEMPOOL.MEMPOOL_BLOCKS_AMOUNT); // HACK -- Ordpool
     }
   }
 
@@ -120,6 +132,37 @@ class Mempool {
     return this.mempoolCache;
   }
 
+  // HACK -- Ordpool: removes a tx from the mempool cache and its maintained key set.
+  // Every delete on the cache object goes through here (see mempoolCacheKeys).
+  public deleteFromMempoolCache(txid: string): void {
+    delete this.mempoolCache[txid];
+    this.mempoolCacheKeys.delete(txid);
+  }
+
+  // HACK -- Ordpool: every 100th poll, compares the maintained key set with the cache object.
+  // A mismatch means a code path changed the cache without going through the key set; the
+  // set is rebuilt from the object and the mismatch is logged as an error, so it gets fixed.
+  private verifyMempoolCacheKeys(): void {
+    if (++this.mempoolCacheKeysChecked % 100 !== 0) {
+      return;
+    }
+    const keys = Object.keys(this.mempoolCache);
+    let same = keys.length === this.mempoolCacheKeys.size;
+    if (same) {
+      let i = 0;
+      for (const key of this.mempoolCacheKeys) {
+        if (key !== keys[i++]) {
+          same = false;
+          break;
+        }
+      }
+    }
+    if (!same) {
+      logger.err(`mempoolCacheKeys out of step with the mempool cache (${this.mempoolCacheKeys.size} keys, ${keys.length} txs), rebuilt from the cache`);
+      this.mempoolCacheKeys = new Set(keys);
+    }
+  }
+
   public getSpendMap(): Map<string, MempoolTransactionExtended> {
     return this.spendMap;
   }
@@ -131,6 +174,7 @@ class Mempool {
   /** @asyncUnsafe */
   public async $setMempool(mempoolData: { [txId: string]: MempoolTransactionExtended }) {
     this.mempoolCache = mempoolData;
+    this.mempoolCacheKeys = new Set(Object.keys(mempoolData)); // HACK -- Ordpool
     let count = 0;
     const redisTimer = Date.now();
     if (config.MEMPOOL.CACHE_ENABLED && config.REDIS.ENABLED) {
@@ -162,7 +206,11 @@ class Mempool {
       logger.debug(`Finished migrating cache transactions in ${((Date.now() - redisTimer) / 1000).toFixed(2)} seconds`);
     }
     if (config.MEMPOOL.CLUSTER_MEMPOOL) {
+      /* HACK -- Ordpool: worker thread
       this.clusterMempool = new ClusterMempool(this.mempoolCache, this.accelerations);
+      */
+      this.clusterMempool = new OrdpoolClusterMempoolClient(this.mempoolCache, this.accelerations, config.MEMPOOL.MEMPOOL_BLOCKS_AMOUNT); // HACK -- Ordpool
+      await this.clusterMempool.$ready(); // HACK -- Ordpool
     }
     if (this.mempoolChangedCallback) {
       this.mempoolChangedCallback(this.mempoolCache, [], [], []);
@@ -192,6 +240,7 @@ class Mempool {
 
               newTransactions.push(extendedTransaction);
               this.mempoolCache[extendedTransaction.txid] = extendedTransaction;
+              this.mempoolCacheKeys.add(extendedTransaction.txid); // HACK -- Ordpool
             }
             count++;
           }
@@ -260,7 +309,11 @@ class Mempool {
 
     const start = new Date().getTime();
     let hasChange: boolean = false;
+    /* HACK -- Ordpool: the maintained key set has the same size
     const currentMempoolSize = Object.keys(this.mempoolCache).length;
+    */
+    this.verifyMempoolCacheKeys(); // HACK -- Ordpool
+    const currentMempoolSize = this.mempoolCacheKeys.size; // HACK -- Ordpool
     this.updateTimerProgress(timer, 'got raw mempool');
     const diff = transactions.length - currentMempoolSize;
     let newTransactions: MempoolTransactionExtended[] = [];
@@ -311,6 +364,7 @@ class Mempool {
 
         for (const transaction of txs) {
           this.mempoolCache[transaction.txid] = transaction;
+          this.mempoolCacheKeys.add(transaction.txid); // HACK -- Ordpool
           if (this.inSync) {
             this.txPerSecondArray.push(new Date().getTime());
             this.vBytesPerSecondArray.push({
@@ -379,9 +433,16 @@ class Mempool {
     }
 
     const deletedTransactions: MempoolTransactionExtended[] = [];
+    // HACK -- Ordpool: with the cluster mempool in its worker, the deleted txs stay in the cache
+    // until the worker has answered. A reader during that round trip then sees what it sees during
+    // the esplora fetch above (previous membership and cluster fields, plus the new txs), never
+    // deletions without the cluster change that belongs to them. LIMIT_GBT's getNextCandidates
+    // reads the cache, so with LIMIT_GBT the deletion stays where upstream has it.
+    const deferDeletion = config.MEMPOOL.CLUSTER_MEMPOOL && !this.limitGBT;
 
     if (this.mempoolProtection !== 1) {
       this.mempoolProtection = 0;
+      /* HACK -- Ordpool: a Set over the full txid list builds faster than an object with one key per txid
       // Index object for faster search
       const transactionsObject = {};
       transactions.forEach((txId) => transactionsObject[txId] = true);
@@ -392,9 +453,29 @@ class Mempool {
           deletedTransactions.push(this.mempoolCache[tx]);
         }
       }
+      */
+      // HACK -- Ordpool: same diff and order, indexed by a Set, walking the maintained key set
+      const transactionsSet = new Set(transactions);
+      for (const tx of this.mempoolCacheKeys) {
+        if (!transactionsSet.has(tx)) {
+          deletedTransactions.push(this.mempoolCache[tx]);
+        }
+      }
+      /* HACK -- Ordpool: deleted in deleteFromCache below, after the worker when deferDeletion
       for (const tx of deletedTransactions) {
         delete this.mempoolCache[tx.txid];
       }
+      */
+    }
+    // HACK -- Ordpool
+    const deleteFromCache = (): void => {
+      for (const tx of deletedTransactions) {
+        delete this.mempoolCache[tx.txid];
+        this.mempoolCacheKeys.delete(tx.txid);
+      }
+    };
+    if (!deferDeletion) {
+      deleteFromCache();
     }
 
     const candidates = await this.getNextCandidates(minFeeMempool, minFeeTip, deletedTransactions);
@@ -409,11 +490,20 @@ class Mempool {
     }
 
     if (config.MEMPOOL.CLUSTER_MEMPOOL && (newTransactions.length || deletedTransactions.length || accelerationDelta.length)) {
-      this.clusterMempool?.applyMempoolChange({
-        added: newTransactions,
-        removed: deletedTransactions.map(tx => tx.txid),
-        accelerations: this.getAccelerations(),
-      });
+      // HACK -- Ordpool: awaited, the worker computes it (upstream calls it without await)
+      try {
+        await this.clusterMempool?.applyMempoolChange({
+          added: newTransactions,
+          removed: deletedTransactions,
+          accelerations: this.getAccelerations(),
+        });
+      } finally {
+        if (deferDeletion) {
+          deleteFromCache(); // HACK -- Ordpool
+        }
+      }
+    } else if (deferDeletion) {
+      deleteFromCache(); // HACK -- Ordpool
     }
 
     this.mempoolCacheDelta = Math.abs(transactions.length - newMempoolSize);
@@ -447,7 +537,10 @@ class Mempool {
 
     const end = new Date().getTime();
     const time = end - start;
-    logger.debug(`Mempool updated in ${time / 1000} seconds. New size: ${Object.keys(this.mempoolCache).length} (${diff > 0 ? '+' + diff : diff})`);
+    // HACK -- Ordpool: the message enumerates the whole mempool, so build it only when debug is logged
+    if (logger.isEnabled('debug')) {
+      logger.debug(`Mempool updated in ${time / 1000} seconds. New size: ${Object.keys(this.mempoolCache).length} (${diff > 0 ? '+' + diff : diff})`);
+    }
 
     this.clearTimer(timer);
   }

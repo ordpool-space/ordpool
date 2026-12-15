@@ -244,4 +244,50 @@ describe('OrdpoolOtsRepository (integration, live MariaDB)', () => {
       expect(row!.merkleRoot).toBe(MERKLE_ROOT_A);
     });
   });
+
+  describe('fee repair (mapping OTSAPI-06)', () => {
+    async function confirmed(txid: string, fee: number, feerate: string, blockheight: number) {
+      await ordpoolOtsRepository.upsertConfirmed({
+        txid, calendar: 'catallaxy', merkleRoot: MERKLE_ROOT_A,
+        blockhash: '0'.repeat(64), blockheight, blocktime: 1778100000, fee, feerate,
+      });
+    }
+
+    it('lists confirmed rows at fee 0 in (blockheight, txid) order, and leaves pending and paid rows out', async () => {
+      await confirmed(TXID_A, 0, '0.00', 948200);
+      await confirmed(TXID_B, 0, '0.00', 948100);
+      await confirmed(TXID_C, 182, '1.20', 948000);
+      await ordpoolOtsRepository.upsertPending({ txid: 'd'.repeat(64), calendar: 'alice', merkleRoot: MERKLE_ROOT_B });
+
+      await expect(ordpoolOtsRepository.getConfirmedZeroFeeRows(10)).resolves.toEqual([
+        { blockheight: 948100, txid: TXID_B }, { blockheight: 948200, txid: TXID_A },
+      ]);
+      await expect(ordpoolOtsRepository.getConfirmedZeroFeeRows(1)).resolves.toEqual([{ blockheight: 948100, txid: TXID_B }]);
+    });
+
+    it('continues after a cursor, by height and then by txid within a height', async () => {
+      await confirmed(TXID_A, 0, '0.00', 948100);
+      await confirmed(TXID_B, 0, '0.00', 948100);
+      await confirmed(TXID_C, 0, '0.00', 948200);
+      const [first, second] = [TXID_A, TXID_B].sort();
+
+      await expect(ordpoolOtsRepository.getConfirmedZeroFeeRows(10, { blockheight: 948100, txid: first })).resolves.toEqual([
+        { blockheight: 948100, txid: second }, { blockheight: 948200, txid: TXID_C },
+      ]);
+      await expect(ordpoolOtsRepository.getConfirmedZeroFeeRows(10, { blockheight: 948200, txid: TXID_C })).resolves.toEqual([]);
+    });
+
+    it('repairFee sets fee and rate on a fee-0 row and never touches a paid one', async () => {
+      await confirmed(TXID_A, 0, '0.00', 948200);
+      await confirmed(TXID_C, 150, '0.99', 948000);
+
+      await expect(ordpoolOtsRepository.repairFee(TXID_A, 182, '1.20')).resolves.toBe(true);
+      await expect(ordpoolOtsRepository.repairFee(TXID_C, 182, '1.20')).resolves.toBe(false);
+
+      const a = await ordpoolOtsRepository.getByTxid(TXID_A);
+      const c = await ordpoolOtsRepository.getByTxid(TXID_C);
+      expect([a!.fee, a!.feerate]).toEqual([182, '1.20']);
+      expect([c!.fee, c!.feerate]).toEqual([150, '0.99']);
+    });
+  });
 });

@@ -193,7 +193,7 @@ test('cat21 mint round-trip on regtest via the Angular /cat21-mint page + OKX', 
   await page.bringToFront();
 
   // ─── 7. Success card → broadcast txid ──────────────────────────
-  const successAlert = page.locator('.alert.alert-success').first();
+  const successAlert = page.getByTestId('mint-success');
   await expect(successAlert).toBeVisible();
   const successHref = await successAlert.locator('a').first().getAttribute('href');
   const txidMatch = successHref!.match(/\/tx\/([0-9a-f]{64})/);

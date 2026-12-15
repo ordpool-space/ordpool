@@ -20,7 +20,7 @@ const NBSP = ' ';
 const FALLBACK = '¤'; // ord's ¤ for a rune with no symbol
 
 describe('runeLabel', () => {
-  it('renders a whole-number amount (ord /output number shape) as figure, symbol, name', () => {
+  it('PIL-07: renders a whole-number amount (ord /output number shape) as figure, symbol, name', () => {
     expect(runeLabel('ANARCHY', { amount: 12600000, divisibility: 0, symbol: '⬛' }))
       .toBe(`12600000${NBSP}⬛ ANARCHY`);
   });

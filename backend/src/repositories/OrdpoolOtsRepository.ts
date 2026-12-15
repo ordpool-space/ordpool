@@ -90,6 +90,42 @@ class OrdpoolOtsRepository {
     }
   }
 
+  /**
+   * Confirmed rows stored with fee 0, in (blockheight, txid) order, starting
+   * after `after` when given. A calendar commit always pays a fee, so 0 is the
+   * stand-in the poller once took from a calendar's JSON (catallaxy reports 0;
+   * mapping OTSAPI-06). The repair pass rereads these from the transaction and
+   * walks on with `after`, so rows it cannot repair never block the rest.
+   */
+  async getConfirmedZeroFeeRows(limit: number, after?: { blockheight: number; txid: string }): Promise<{ blockheight: number; txid: string }[]> {
+    const [rows] = await DB.query(
+      after
+        ? `SELECT blockheight, txid FROM ordpool_stats_ots
+            WHERE confirmed_at IS NOT NULL AND fee = 0
+              AND (blockheight > ? OR (blockheight = ? AND txid > ?))
+            ORDER BY blockheight ASC, txid ASC
+            LIMIT ?`
+        : `SELECT blockheight, txid FROM ordpool_stats_ots
+            WHERE confirmed_at IS NOT NULL AND fee = 0
+            ORDER BY blockheight ASC, txid ASC
+            LIMIT ?`,
+      after ? [after.blockheight, after.blockheight, after.txid, limit] : [limit],
+    ) as any;
+    return (rows as Array<{ blockheight: number; txid: string }>).map(r => ({ blockheight: r.blockheight, txid: r.txid }));
+  }
+
+  /**
+   * Set the fee a commit paid, read from the transaction. Only a row still at
+   * fee 0 is touched, so a concurrent poller write is never overwritten.
+   */
+  async repairFee(txid: string, fee: number, feerate: string): Promise<boolean> {
+    const [result] = await DB.query(
+      `UPDATE ordpool_stats_ots SET fee = ?, feerate = ? WHERE txid = ? AND fee = 0`,
+      [fee, feerate, txid],
+    ) as any;
+    return (result?.affectedRows ?? 0) > 0;
+  }
+
   async getByTxid(txid: string): Promise<OrdpoolOtsRow | null> {
     const [rows] = await DB.query(
       `SELECT txid, calendar, merkle_root, first_seen_at, confirmed_at,

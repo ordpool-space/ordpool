@@ -1,3 +1,4 @@
+import { getFirstInscriptionHeight } from 'ordpool-parser';
 import OrdpoolStatisticsApi from './ordpool-statistics.api';
 import DB from '../../../database';
 import ordpoolStatsDaily from './ordpool-stats-daily';
@@ -28,6 +29,31 @@ describe('OrdpoolStatisticsApi', () => {
   });
 
   describe('getOrdpoolStatistics', () => {
+    // `all` grows with the chain: its window starts at the first inscription's
+    // block (ordpool-parser), never at a date written into the query.
+    it('all reads from the first inscription block on, with no date bound', async () => {
+      (DB.query as jest.Mock).mockResolvedValueOnce([[]]);
+      await OrdpoolStatisticsApi.getOrdpoolStatistics('mints', 'all', 'day');
+      const sql = (DB.query as jest.Mock).mock.calls[0][0] as string;
+      expect(getFirstInscriptionHeight('mainnet')).toBe(767430);
+      expect(sql).toContain(`b.height >= ${getFirstInscriptionHeight('mainnet')}`);
+      expect(sql).not.toMatch(/DATE_SUB|INTERVAL|\d{4}-\d{2}-\d{2}/);
+    });
+
+    it('all over the rollup reads every day, block and hour coarsened to day as for 1y', async () => {
+      (ordpoolStatsDaily.isReady as jest.Mock).mockResolvedValue(true);
+      for (const aggregation of ['day', 'block', 'hour'] as const) {
+        (DB.query as jest.Mock).mockResolvedValueOnce([[]]);
+        await OrdpoolStatisticsApi.getOrdpoolStatistics('mints', 'all', aggregation);
+      }
+      for (const [sql] of (DB.query as jest.Mock).mock.calls as [string][]) {
+        expect(sql).toContain('FROM ordpool_stats_daily d');
+        expect(sql).toContain('WHERE TRUE');
+        expect(sql).toContain('GROUP BY d.day');
+        expect(sql).not.toMatch(/DATE_SUB|\d{4}-\d{2}-\d{2}/);
+      }
+    });
+
     it('should call the correct query for mints', async () => {
       (DB.query as jest.Mock).mockResolvedValueOnce([[{ cat21Mints: 5, inscriptionMints: 10 }]]);
 
@@ -101,6 +127,8 @@ describe('OrdpoolStatisticsApi', () => {
       // ordpool_stats_ots is the satellite, joined on sat.blockhash = b.hash
       // so pending rows (NULL blockhash) get filtered automatically.
       expect(DB.query).toHaveBeenCalledWith(expect.stringContaining('JOIN ordpool_stats_ots sat ON sat.blockhash = b.hash'));
+      // Best-chain blocks only: a stale block's rows are not a second block of that day.
+      expect(DB.query).toHaveBeenCalledWith(expect.stringContaining('WHERE b.stale = 0 AND b.height >='));
       // No discriminator -- single COUNT(*) per period, not per-calendar
       expect(DB.query).toHaveBeenCalledWith(expect.stringContaining('COUNT(*) AS count'));
       // The same interval filter applies as on the main path
@@ -151,7 +179,13 @@ describe('OrdpoolStatisticsApi', () => {
       );
 
       expect(DB.query).toHaveBeenCalledWith(
-        expect.stringContaining('WHERE b.height >=')
+        expect.stringContaining('AND b.height >=')
+      );
+
+      // Only best-chain blocks count: a stale block at the same height is not
+      // a second block of that day.
+      expect(DB.query).toHaveBeenCalledWith(
+        expect.stringContaining('WHERE b.stale = 0 AND')
       );
 
       expect(DB.query).toHaveBeenCalledWith(
@@ -197,5 +231,22 @@ describe('OrdpoolStatisticsApi', () => {
 
       expect(DB.query).toHaveBeenCalledWith(expect.stringContaining('FROM blocks b'));
     });
+
+  // Several rows per period (one per operation or message type) must come in a
+  // fixed order, or the same data gives other bytes (and another ETag) on
+  // every run. Pinned live and on the rollup.
+  describe('per-discriminator charts have a fixed row order', () => {
+    it.each([
+      ['atomical-ops', 'sat.operation', 'd.operation'],
+      ['counterparty-messages', 'sat.message_type', 'd.message_type'],
+    ] as const)('%s: newest period first, then by discriminator', (type, liveCol, rollupCol) => {
+      const live = OrdpoolStatisticsApi.planOrdpoolStatistics(type, '24h', 'hour');
+      expect(live.kind).toBe('live');
+      expect(live.sql.replace(/\s+/g, ' ')).toContain(`ORDER BY MAX(b.blockTimestamp) DESC, ${liveCol}`);
+      const rollup = OrdpoolStatisticsApi.planOrdpoolStatistics(type, '1y', 'day');
+      expect(rollup.kind).toBe('rollup');
+      expect(rollup.sql.replace(/\s+/g, ' ')).toContain(`ORDER BY minTime DESC, ${rollupCol}`);
+    });
+  });
   });
 });

@@ -46,6 +46,7 @@ import { parseDATUMTemplateCreator } from '../utils/bitcoin-script';
 import database from '../database';
 import { getBlockFirstSeenFromLogs, getOldestLogTimestampFromLogs, scanLogsForBlocksFirstSeen } from '../utils/file-read';
 import { ORDPOOL_PARSER_FLAG_GENERATION } from './ordpool-parser-flag-version';
+import { LoopYielder } from './_ordpool/loop-yielder'; // HACK -- Ordpool: chunked loops in the hourly indexer
 
 // HACK -- Ordpool: min summary version that carries ordpool flags. Older
 // rows fall through to a fresh classify. Tied to ORDPOOL_PARSER_FLAG_GENERATION
@@ -545,15 +546,19 @@ class Blocks {
     memPool.removeFromSpendMap(transactions);
 
     if (config.MEMPOOL.CLUSTER_MEMPOOL) {
-      memPool.clusterMempool?.applyMempoolChange({
+      // HACK -- Ordpool: awaited, the worker computes it (upstream calls it without await)
+      await memPool.clusterMempool?.applyMempoolChange({
         added: [],
-        removed: txIds,
+        removed: transactions,
         accelerations: mempool.getAccelerations(),
       });
     }
 
     for (const txId of txIds) {
+      /* HACK -- Ordpool: deleted through memPool so its key set stays in step
       delete _memPool[txId];
+      */
+      memPool.deleteFromMempoolCache(txId); // HACK -- Ordpool
       rbfCache.mined(txId);
     }
 
@@ -677,7 +682,10 @@ class Blocks {
       const indexedBlockSummariesHashesArray = await BlocksSummariesRepository.$getIndexedSummariesId();
 
       const indexedBlockSummariesHashes = {}; // Use a map for faster seek during the indexing loop
+      // HACK -- Ordpool: one entry per stored summary; the loop hands the event loop back between chunks
+      const yielder = new LoopYielder();
       for (const hash of indexedBlockSummariesHashesArray) {
+        if (yielder.due()) { await yielder.yield(); }
         indexedBlockSummariesHashes[hash] = true;
       }
 
@@ -1394,9 +1402,9 @@ class Blocks {
    * Index a block if it's missing from the database. Returns the block after indexing
    * @asyncUnsafe
    */
-  public async $indexBlockByHeight(height: number, skipDb = false): Promise<BlockExtended> {
+  public async $indexBlockByHeight(height: number, skipDb = false, ordpoolActivity = true): Promise<BlockExtended> { // HACK -- Ordpool: ordpoolActivity, see BlocksRepository.$getBlockByHeight
     if (Common.indexingEnabled() && !skipDb) {
-      const dbBlock = await blocksRepository.$getBlockByHeight(height);
+      const dbBlock = await blocksRepository.$getBlockByHeight(height, ordpoolActivity);
       if (dbBlock !== null) {
         return dbBlock;
       }
@@ -1409,7 +1417,7 @@ class Blocks {
   /** @asyncUnsafe */
   private async $handleReorgs(blockExtended: BlockExtended, timer: any): Promise<void> {
     let forkTail = blockExtended;
-    let currentlyIndexed = await blocksRepository.$getBlockByHeight(forkTail.height - 1);
+    let currentlyIndexed = await blocksRepository.$getBlockByHeight(forkTail.height - 1, false); // HACK -- Ordpool: only .id is read
     this.updateTimerProgress(timer, `got block by height at previous tip ${forkTail.height - 1}`);
 
     // previous blockhash is not what we expected: there has been a reorg
@@ -1432,7 +1440,7 @@ class Blocks {
         this.updateTimerProgress(timer, `reindexed block summary`);
 
         forkTail = newBlock;
-        currentlyIndexed = await blocksRepository.$getBlockByHeight(forkTail.height - 1);
+        currentlyIndexed = await blocksRepository.$getBlockByHeight(forkTail.height - 1, false); // HACK -- Ordpool: only .id is read
         this.updateTimerProgress(timer, `got block by height for ${forkTail.height - 1}`);
       }
 
@@ -1481,9 +1489,9 @@ class Blocks {
    *
    * @asyncUnsafe
    */
-  public async $indexBlock(hash: string, block?: IEsploraApi.Block, skipDb = false): Promise<BlockExtended> {
+  public async $indexBlock(hash: string, block?: IEsploraApi.Block, skipDb = false, ordpoolActivity = true): Promise<BlockExtended> { // HACK -- Ordpool: ordpoolActivity, see BlocksRepository.$getBlockByHash
     if (Common.indexingEnabled() && !skipDb) {
-      const dbBlock = await blocksRepository.$getBlockByHash(hash);
+      const dbBlock = await blocksRepository.$getBlockByHash(hash, ordpoolActivity);
       if (dbBlock !== null) {
         return dbBlock;
       }

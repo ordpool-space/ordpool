@@ -19,14 +19,15 @@
 /api/v1/* https://api.ordpool.space/api/v1/:splat 301
 /api/* https://api.ordpool.space/api/:splat 301
 
-# Recursion endpoints — sent to ordinals.com. cat21-ord runs with
-# --index-cat21 and only indexes cats, so it can't answer non-cat
-# recursive lookups. /r/* is the modern form; the four below are the
+# Recursion endpoints, sent to ord.ordpool.space (our ord instance).
+# cat21-ord runs with --index-cat21 and only indexes cats, so it can't
+# answer non-cat recursive lookups; ordinals.com answers browser
+# recursion with a 403 challenge. /r/* is the modern form; the four below are the
 # backwards-compat plain-text endpoints (see
 # docs.ordinals.com/inscriptions/recursion.html). NOT /block* — that
 # would collide with the SPA's /block/<height> route.
-/r/* https://ordinals.com/r/:splat 301
-/blockheight https://ordinals.com/blockheight 301
-/blockhash https://ordinals.com/blockhash 301
-/blockhash/* https://ordinals.com/blockhash/:splat 301
-/blocktime https://ordinals.com/blocktime 301
+/r/* https://ord.ordpool.space/r/:splat 301
+/blockheight https://ord.ordpool.space/blockheight 301
+/blockhash https://ord.ordpool.space/blockhash 301
+/blockhash/* https://ord.ordpool.space/blockhash/:splat 301
+/blocktime https://ord.ordpool.space/blocktime 301

@@ -29,7 +29,7 @@ module.exports = [
   },
   {
     context: ['/r/**', '/blockheight', '/blockhash', '/blockhash/**', '/blocktime'],
-    target: 'https://ordinals.com',
+    target: 'https://ord.ordpool.space',
     secure: false,
     changeOrigin: true,
     proxyTimeout: 30000,

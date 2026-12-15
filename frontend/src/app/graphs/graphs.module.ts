@@ -48,6 +48,8 @@ import { AddressesTreemap } from '@components/addresses-treemap/addresses-treema
 import { TaprootAddressScriptsComponent } from '@components/taproot-address-scripts/taproot-address-scripts.component';
 import { CommonModule } from '@angular/common';
 import { AsmStylerPipe } from '@app/shared/pipes/asm-styler/asm-styler.pipe';
+// HACK -- Ordpool: the controls of the paged address history
+import { AddressPagerComponent } from '@components/_ordpool/address-paging/address-pager.component';
 
 @NgModule({
   declarations: [
@@ -100,6 +102,7 @@ import { AsmStylerPipe } from '@app/shared/pipes/asm-styler/asm-styler.pipe';
     CommonModule,
     SharedModule,
     GraphsRoutingModule,
+    AddressPagerComponent, // HACK -- Ordpool: address paging
     NgxEchartsModule.forRoot({
       echarts: () => import('@app/graphs/echarts').then(m => m.echarts),
     })

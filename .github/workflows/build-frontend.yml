@@ -58,6 +58,16 @@ jobs:
         grep -oE '<title>[^<]+</title>' dist/mempool/browser/index.html
         grep -q 'ordpool.space' dist/mempool/browser/index.html
 
+    # The mempool Accelerator is mempool.space's paid service: its button and
+    # checkout POST to mempool.space/api/v1/services. ordpool never calls
+    # mempool.space from shipped code, so the deployed config must switch the
+    # button off (ACCELERATOR_BUTTON defaults to true in state.service.ts).
+    - name: Sanity-check the accelerator button is off
+      working-directory: frontend
+      run: |
+        grep -n 'ACCELERATOR_BUTTON' dist/mempool/browser/resources/config.js
+        grep -q "window.__env.ACCELERATOR_BUTTON = false;" dist/mempool/browser/resources/config.js
+
     - name: Sanity-check the deploy artifact
       working-directory: frontend
       run: |
@@ -68,7 +78,8 @@ jobs:
         test -s dist/mempool/browser/_redirects
         grep -q 'api.ordpool.space/content' dist/mempool/browser/_redirects
         grep -q 'api.ordpool.space/preview' dist/mempool/browser/_redirects
-        grep -q 'ordinals.com/r' dist/mempool/browser/_redirects
+        grep -q '^/r/\* https://ord.ordpool.space/r/' dist/mempool/browser/_redirects
+        if grep -n 'https://ordinals\.com' dist/mempool/browser/_redirects; then echo 'recursion must go to ord.ordpool.space'; exit 1; fi
 
     - name: Deploy to ordpool-space/ordpool-frontend-build
       env:
@@ -79,7 +90,7 @@ jobs:
       # stage_prod; the stage_test branch is for a Pages preview/test
       # domain that shares the same api.ordpool.space backend.
       run: |
-        npx angular-cli-ghpages \
+        npx angular-cli-ghpages@3.1.2 \
           --repo=https://github.com/ordpool-space/ordpool-frontend-build.git \
           --branch=${{ github.ref_name }} \
           --dir=dist/mempool/browser \

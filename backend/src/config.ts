@@ -1,3 +1,6 @@
+import { ESPLORA_PROXY_DEFAULTS } from './api/_ordpool/esplora-proxy-defaults'; // HACK -- Ordpool
+import { WEBSOCKET_LIMITS_DEFAULTS } from './api/_ordpool/websocket-connection-limits'; // HACK -- Ordpool
+
 const configFromFile = require(
     process.env.MEMPOOL_CONFIG_FILE ? process.env.MEMPOOL_CONFIG_FILE : '../mempool-config.json'
 );
@@ -55,6 +58,14 @@ interface IConfig {
     FALLBACK_TIMEOUT: number;
     FALLBACK: string[];
     MAX_BEHIND_TIP: number;
+    // HACK -- Ordpool: where an address query goes that the socket server
+    // (rbitcoin) refuses with its --max-sh-creates 503 (sh-creates-fallback.ts).
+    // Empty: no fallback, the 503 reaches the caller.
+    SH_CREATES_FALLBACK_URL: string;
+    // HACK -- Ordpool: rbitcoin's GET /readyz on its health listener; asked
+    // only when UNIX_SOCKET_PATH is set (rbitcoin-readiness.ts). Empty means
+    // rbitcoin's default http://127.0.0.1:9332/readyz.
+    READYZ_URL: string;
   };
   LIGHTNING: {
     ENABLED: boolean;
@@ -181,6 +192,31 @@ interface IConfig {
   HIDDEN: {
     INSCRIPTIONS: string[];
   }
+  // HACK -- Ordpool: limits of the public websocket (api/_ordpool/websocket-connection-limits.ts).
+  WEBSOCKET_LIMITS: {
+    MAX_CONNECTIONS: number;
+    MAX_PER_CLIENT: number;
+    MAX_BUFFERED_BYTES: number;
+  }
+  // HACK -- Ordpool: limits of the public Esplora proxy (api/_ordpool/esplora-proxy-limits.ts).
+  ESPLORA_PROXY: {
+    ADDRESS_CONCURRENCY: number;
+    ADDRESS_PER_CLIENT: number;
+    ADDRESS_MAX_WAIT_MS: number;
+    TX_CONCURRENCY: number;
+    TX_PER_CLIENT: number;
+    TX_MAX_WAIT_MS: number;
+    BLOCK_CONCURRENCY: number;
+    BLOCK_PER_CLIENT: number;
+    BLOCK_MAX_WAIT_MS: number;
+    BROADCAST_CONCURRENCY: number;
+    BROADCAST_PER_CLIENT: number;
+    BROADCAST_MAX_WAIT_MS: number;
+    MAX_QUEUE: number;
+    RETRY_AFTER_S: number;
+    UPSTREAM_TIMEOUT_MS: number;
+    STATS_LOG_INTERVAL_MS: number;
+  }
 }
 
 const defaults: IConfig = {
@@ -236,6 +272,8 @@ const defaults: IConfig = {
     'FALLBACK_TIMEOUT': 5000,
     'FALLBACK': [],
     'MAX_BEHIND_TIP': 2,
+    'SH_CREATES_FALLBACK_URL': '', // HACK -- Ordpool: off unless set
+    'READYZ_URL': '', // HACK -- Ordpool: rbitcoin's default health listener
   },
   'ELECTRUM': {
     'HOST': '127.0.0.1',
@@ -312,8 +350,12 @@ const defaults: IConfig = {
     'PASSWORD': ''
   },
   'EXTERNAL_DATA_SERVER': {
+    /* HACK -- Ordpool: mempool's data server is not ours; ordpool never calls mempool.space.
     'MEMPOOL_API': 'https://mempool.space/api/v1',
     'MEMPOOL_ONION': 'http://mempoolhqx4isw62xs7abwphsq7ldayuidyx2v2oethdhhj6mlo2r6ad.onion/api/v1',
+    */
+    'MEMPOOL_API': '',
+    'MEMPOOL_ONION': '',
     'LIQUID_API': 'https://liquid.network/api/v1',
     'LIQUID_ONION': 'http://liquidmom47f6s3m53ebfxn47p76a6tlnxib3wp6deux7wuzotdr6cyd.onion/api/v1'
   },
@@ -360,7 +402,11 @@ const defaults: IConfig = {
   // HACK -- Ordpool: hidden inscriptions (empty default; real list is server-only)
   'HIDDEN': {
     'INSCRIPTIONS': [],
-  }
+  },
+  // HACK -- Ordpool: Esplora proxy limits (api/_ordpool/esplora-proxy-defaults.ts).
+  'ESPLORA_PROXY': { ...ESPLORA_PROXY_DEFAULTS },
+  // HACK -- Ordpool: websocket limits (api/_ordpool/websocket-connection-limits.ts).
+  'WEBSOCKET_LIMITS': { ...WEBSOCKET_LIMITS_DEFAULTS },
 };
 
 class Config implements IConfig {
@@ -385,6 +431,8 @@ class Config implements IConfig {
   WALLETS: IConfig['WALLETS'];
   STRATUM: IConfig['STRATUM'];
   HIDDEN: IConfig['HIDDEN']; // HACK -- Ordpool: hidden inscriptions
+  ESPLORA_PROXY: IConfig['ESPLORA_PROXY']; // HACK -- Ordpool: Esplora proxy limits
+  WEBSOCKET_LIMITS: IConfig['WEBSOCKET_LIMITS']; // HACK -- Ordpool: websocket limits
 
   constructor() {
     const configs = this.merge(configFromFile, defaults);
@@ -409,6 +457,8 @@ class Config implements IConfig {
     this.WALLETS = configs.WALLETS;
     this.STRATUM = configs.STRATUM;
     this.HIDDEN = configs.HIDDEN; // HACK -- Ordpool: hidden inscriptions
+    this.ESPLORA_PROXY = configs.ESPLORA_PROXY; // HACK -- Ordpool: Esplora proxy limits
+    this.WEBSOCKET_LIMITS = configs.WEBSOCKET_LIMITS; // HACK -- Ordpool: websocket limits
   }
 
   merge = (...objects: object[]): IConfig => {

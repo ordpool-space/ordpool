@@ -14,7 +14,10 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { of } from 'rxjs';
 
-import { cleanOutputFixture, ContentScanPort, inscribedOutputFixture, recommendedFeesFixture, TxnOutput, WalletInfo } from 'ordpool-sdk';
+import { catOutputFixture, cleanOutputFixture, ContentScanPort, coinsUnavailableFailure, describeTxFailure, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatFiatAmount, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate } from 'ordpool-sdk';
+/** cat21.space's page for a sat and for a cat, where the SDK's card and notice link them. */
+const cat21SatUrl = (sat: number | string): string => `https://cat21.space/sat/${sat}`;
+const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${catNumber}`;
 
 import { fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 import { SeoService } from '../../../services/seo.service';
@@ -22,8 +25,10 @@ import { StateService } from '../../../services/state.service';
 import {
   CoinScan, electrsUtxo, FakeNetwork, inputOutpoint, installLeatherSigner, oneAddressWallet, outpointOf, sdkProviders,
   separateAddressLeatherWallet, separateAddressWallet, settle, textOf,
+  shortId,
 } from '../funding-panel.spec-harness';
 import { Cat21MintComponent } from './cat21-mint.component';
+import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
 
 /** mempool's router-prefix pipe; identity here, the funding panel only reads the link target. */
 @Pipe({ name: 'relativeUrl' })
@@ -33,31 +38,24 @@ class RelativeUrlStubPipe implements PipeTransform {
 
 const INSCRIPTION_ID = 'c'.repeat(64) + 'i0';
 
-/** The three warning texts, as a reader sees them. */
-const NAMED_ASSETS_TEXT =
-  'We found funds, but every coin big enough to cover the fee also carries an asset ' +
-  '(an inscription, rune, rare sat, or cat). Minting with one would send that asset to the ' +
-  "miner as fee, so we won't auto-select it. The best fit carries: " +
-  `Inscription: ${INSCRIPTION_ID} ` +
-  "Open Choose a different funding source below and pick a coin yourself if you're sure it is safe to spend. 😼";
-const UNNAMED_ASSETS_TEXT =
-  'We found funds, but a coin that covers the fee carries something the scan could not ' +
-  "identify. Minting with it could send that to the miner as fee, so we won't auto-select it. " +
-  "Open Choose a different funding source below and pick a coin yourself if you're sure it is safe to spend. 😼";
-const UNKNOWN_CONTENT_TEXT =
-  "We found funds, but we couldn't check what the coins big enough to cover the fee are " +
-  'carrying, because the scan got no answer. An unchecked coin can hold an inscription, rune, ' +
-  'rare sat, or cat, and minting with it would send that to the miner as fee, so we won\'t ' +
-  'auto-select it. Retry scan, or open Choose a different funding source ' +
-  "below and pick a coin yourself if you're sure it is safe to spend. 😼";
+/** The notice box as a reader sees it: the SDK's fundingNoticeView wording (HQ FORM-CONCEPT.md, the notice box). */
+const LEAVE_SENTENCE = 'They leave the coin and go to whoever this transaction pays, back to you as change, or to the miners.';
+const UNKNOWN_SENTENCE = 'Whatever it carries leaves the coin and goes to whoever this transaction pays, back to you as change, or to the miners.';
+const SEPARATE_LINE = 'Your wallet pays from a separate payment address.';
+const ONE_ADDRESS_LINE = 'Your wallet keeps bitcoin and assets at one address.';
+const INSCRIPTION_LINE = `Inscription ${shortenIdentifier(INSCRIPTION_ID)}`;
+const NAMED_ASSETS_TEXT = (layout: string): string =>
+  `This payment uses a coin that carries assets ${INSCRIPTION_LINE} ${LEAVE_SENTENCE} ${layout} Choose a coin`;
+const UNNAMED_ASSETS_TEXT = (layout: string): string =>
+  `This payment uses a coin with assets that could not be named ${UNKNOWN_SENTENCE} ${layout} Choose a coin`;
+const UNKNOWN_CONTENT_TEXT = (layout: string): string =>
+  `This payment uses a coin whose contents could not be checked ${UNKNOWN_SENTENCE} ${layout} Try again Choose a coin`;
 
 /**
- * The total line for a priced coin. The figure is the SDK's simulation; the
- * fiat half is mempool's <app-fiat>, not rendered in this harness. Angular
- * drops whitespace-only text between elements, so figure and unit touch in
- * textContent.
+ * The cost line for a priced coin: the SDK's simulation in sats and vB. The
+ * fiat half shows only with a live rate, and this harness has none.
  */
-const TOTAL_LINE = /^You'll pay \d+sat \(\) in total: miner fees plus the 546 sat your cat lives on\.$/;
+const TOTAL_LINE = /^You pay [\d ]+ sat [\d ]+ vB$/;
 
 /** Covers the mint at the fixture's fee rate, and is at or below the auto-scan ceiling, so the row is scanned too. */
 const COVERING_SCANNED = 20_000;
@@ -81,19 +79,26 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
    * funding panel past scanning. `scanPort` replaces the orchestrator's
    * funding port for the unnamed-assets cases.
    */
-  async function boot(wallet: WalletInfo, coin: TxnOutput, scan: CoinScan | null, scanPort?: ContentScanPort): Promise<void> {
+  /** The live rates and the visitor's currency the StateService stub answers. */
+  let conversions: Record<string, number> | null = null;
+  let fiatCurrency = 'USD';
+  afterEach(() => { conversions = null; fiatCurrency = 'USD'; });
+
+  async function boot(wallet: WalletInfo, coin: TxnOutput, scan: CoinScan | null, scanPort?: ContentScanPort, catNumbers?: ReadonlyMap<string, number>, utxoReadStatus?: number): Promise<void> {
     net = new FakeNetwork();
     net.utxosByAddress.set(wallet.paymentAddress, [coin]);
+    if (utxoReadStatus !== undefined) { net.utxoReadStatus = utxoReadStatus; }
     if (scan) { net.scans.set(outpointOf(coin), scan); }
+    catNumbers?.forEach((number, id) => net.catNumbers.set(id, number));
     net.install();
     TestBed.configureTestingModule({
-      declarations: [Cat21MintComponent],
+      declarations: [Cat21MintComponent, ShortenStringPipe],
       imports: [CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
       schemas: [NO_ERRORS_SCHEMA],
       providers: [
         ...sdkProviders(wallet),
         ...(scanPort ? [{ provide: fundingContentScan, useValue: scanPort }] : []),
-        { provide: StateService, useValue: { recommendedFees$: of(recommendedFeesFixture()) } },
+        { provide: StateService, useValue: { recommendedFees$: of(recommendedFeesFixture()), conversions$: of(conversions), fiatCurrency$: of(fiatCurrency) } },
         { provide: SeoService, useValue: { setTitle: () => undefined, setDescription: () => undefined } },
       ],
     }).overrideComponent(Cat21MintComponent, {
@@ -101,7 +106,11 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
     });
     fixture = TestBed.createComponent(Cat21MintComponent);
     component = fixture.componentInstance;
-    await settle(() => fixture.detectChanges(), () => component.fundingCta().kind !== 'scanning' && !component.utxoLoading());
+    await settle(() => fixture.detectChanges(), () => (component.fundingCta().kind !== 'scanning' && !component.utxoLoading()) || component.utxoError() !== '');
+    // The coin cards render once the list is open ("Change" in Details); the
+    // row assertions below read them, so a null here is never a closed list.
+    component.openCoinList();
+    fixture.detectChanges();
   }
 
   const q = (sel: string): HTMLElement | null => (fixture.nativeElement as HTMLElement).querySelector(sel);
@@ -128,35 +137,57 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
     it('renders the named-assets warning, naming the inscription, with the CTA disabled', () => {
       const warning = q('[data-testid="funding-warning"]');
       expect(warning?.getAttribute('data-cause')).toBe('named-assets');
-      expect(textOf(warning)).toBe(NAMED_ASSETS_TEXT);
+      expect(textOf(warning)).toBe(NAMED_ASSETS_TEXT(ONE_ADDRESS_LINE));
       expect(mintButton().disabled).toBe(true);
     });
 
     it('justifies the block: the warning names what the coin carries', () => {
-      expect(textOf(q('[data-testid="funding-warning-assets"]'))).toBe(`Inscription: ${INSCRIPTION_ID}`);
+      expect(textOf(q('[data-testid="funding-warning-assets"]'))).toBe(INSCRIPTION_LINE);
+      expect(q('[data-testid="funding-warning-assets"] a')?.getAttribute('title')).toBe(INSCRIPTION_ID);
+    });
+
+    // The one-address branch of the notice (audit F3). Picking the flagged coin resolves the
+    // pick to asset-notice on this wallet too, and there the separate-address
+    // reassurance is false: the ordinals share the spending address.
+    it('after picking the flagged coin the notice says the ordinals share the spending address, never that they are separate', async () => {
+      const pick = q('[data-testid="utxo-row"][data-bucket="assets"] [data-testid="utxo-row-pick"]');
+      if (!(pick instanceof HTMLInputElement) || pick.disabled) { throw new Error('no pickable radio on the flagged coin'); }
+      pick.click();
+      await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'notice');
+
+      const notice = q('[data-testid="funding-asset-notice"]');
+      expect(textOf(notice?.querySelector('[data-testid="funding-notice-layout"]') ?? null)).toBe(ONE_ADDRESS_LINE);
+      expect(textOf(notice)).not.toContain('separate payment address');
+      expect(textOf(notice?.querySelector('[data-testid="funding-notice-assets"]') ?? null)).toBe(INSCRIPTION_LINE);
     });
 
     it('does not mark the blocked coin as recommended, nor price it as the total', () => {
       expect(q('[data-testid="utxo-recommended"]')).toBeNull();
       expect(q('[data-testid="mint-total-cost"]')).toBeNull();
-      expect(textOf(q('.utxo-bucket-badge'))).toBe('⚠ asset found');
+      expect(textOf(q('[data-testid="utxo-row"][data-bucket="assets"] [data-testid="utxo-row-assets"]'))).toBe(`Inscription ${shortenIdentifier(INSCRIPTION_ID)}`);
     });
   });
 
   describe('unnamed-assets: the port says has-assets and names nothing', () => {
+    it('the open coin list says, above the cards, that no plain coin covers and how to go on', async () => {
+      const coin = electrsUtxo('b', COVERING_UNSCANNED);
+      await boot(separateAddressWallet(), coin, null, bareHasAssetsPort(outpointOf(coin)));
+      expect(textOf(q('[data-testid="coin-list-expert-line"]'))).toBe('No plain coin covers this. Pick one of the coins below to pay with it anyway, or send plain bitcoin to your payment address.');
+    });
+
     it('renders the unnamed-assets warning with the CTA disabled, on a separate-address wallet', async () => {
       const coin = electrsUtxo('b', COVERING_UNSCANNED);
       await boot(separateAddressWallet(), coin, null, bareHasAssetsPort(outpointOf(coin)));
       const warning = q('[data-testid="funding-warning"]');
       expect(warning?.getAttribute('data-cause')).toBe('unnamed-assets');
-      expect(textOf(warning)).toBe(UNNAMED_ASSETS_TEXT);
+      expect(textOf(warning)).toBe(UNNAMED_ASSETS_TEXT(SEPARATE_LINE));
       expect(mintButton().disabled).toBe(true);
     });
 
     it('justifies the block: the warning says the scan could not identify what the coin carries', async () => {
       const coin = electrsUtxo('b', COVERING_UNSCANNED);
       await boot(oneAddressWallet(), coin, null, bareHasAssetsPort(outpointOf(coin)));
-      expect(textOf(q('[data-testid="funding-warning"]'))).toContain('carries something the scan could not identify');
+      expect(textOf(q('[data-testid="funding-warning"]'))).toContain('assets that could not be named');
     });
 
     it('does not mark the blocked coin as recommended, nor price it as the total', async () => {
@@ -168,27 +199,33 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
   });
 
   describe('unknown-content: the only covering coin\'s scan fails', () => {
+    it('the open coin list says, above the cards, that the coins could not be checked and how to go on', async () => {
+      const coin = electrsUtxo('d', COVERING_SCANNED);
+      await boot(separateAddressWallet(), coin, 'ord-unavailable');
+      expect(textOf(q('[data-testid="coin-list-expert-line"]'))).toBe('What these coins carry could not be checked. Check again, or pick one below to pay with it anyway.');
+    });
+
     it('blocks a SEPARATE-address wallet too: unknown-content warning, CTA disabled', async () => {
       const coin = electrsUtxo('d', COVERING_SCANNED);
       await boot(separateAddressWallet(), coin, 'ord-unavailable');
       const warning = q('[data-testid="funding-warning"]');
       expect(warning?.getAttribute('data-cause')).toBe('unknown-content');
-      expect(textOf(warning)).toBe(UNKNOWN_CONTENT_TEXT);
+      expect(textOf(warning)).toBe(UNKNOWN_CONTENT_TEXT(SEPARATE_LINE));
       expect(mintButton().disabled).toBe(true);
     });
 
     it('renders the same warning on a one-address wallet', async () => {
       const coin = electrsUtxo('d', COVERING_SCANNED);
       await boot(oneAddressWallet(), coin, 'ord-unavailable');
-      expect(textOf(q('[data-testid="funding-warning"]'))).toBe(UNKNOWN_CONTENT_TEXT);
+      expect(textOf(q('[data-testid="funding-warning"]'))).toBe(UNKNOWN_CONTENT_TEXT(ONE_ADDRESS_LINE));
       expect(mintButton().disabled).toBe(true);
     });
 
     it('justifies the block: the warning says the scan got no answer and offers the retry', async () => {
       const coin = electrsUtxo('d', COVERING_SCANNED);
       await boot(separateAddressWallet(), coin, 'ord-unavailable');
-      expect(textOf(q('[data-testid="funding-warning"]'))).toContain('because the scan got no answer');
-      expect(textOf(q('[data-testid="funding-warning-retry"]'))).toBe('Retry scan');
+      expect(textOf(q('[data-testid="funding-warning"]'))).toContain('could not be checked');
+      expect(textOf(q('[data-testid="funding-warning-retry"]'))).toBe('Try again');
     });
 
     it('does not mark the blocked coin as recommended, nor price it as the total', async () => {
@@ -196,7 +233,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       await boot(separateAddressWallet(), coin, 'ord-unavailable');
       expect(q('[data-testid="utxo-recommended"]')).toBeNull();
       expect(q('[data-testid="mint-total-cost"]')).toBeNull();
-      expect(textOf(q('.utxo-bucket-badge'))).toBe('scan failed');
+      expect(textOf(q('[data-testid="utxo-row"][data-bucket="failed"]'))).toContain('What it carries could not be checked.');
     });
 
     it('Retry scan re-decides once ord answers: the coin is clean, recommended, priced, and the CTA enables', async () => {
@@ -208,7 +245,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       retry.click();
       await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'ready');
       expect(mintButton().disabled).toBe(false);
-      expect(textOf(q('[data-testid="utxo-recommended"]'))).toBe('recommended');
+      expect(textOf(q('[data-testid="utxo-recommended"]'))).toBe('Recommended');
       expect(textOf(q('[data-testid="mint-total-cost"]'))).toMatch(TOTAL_LINE);
     });
   });
@@ -218,9 +255,9 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       const coin = electrsUtxo('e', COVERING_SCANNED);
       await boot(oneAddressWallet(), coin, cleanOutputFixture());
       expect(component.fundingCta().kind).toBe('ready');
-      expect(textOf(q('[data-testid="utxo-recommended"]'))).toBe('recommended');
+      expect(textOf(q('[data-testid="utxo-recommended"]'))).toBe('Recommended');
       expect(q('[data-testid="utxo-recommended"]')?.getAttribute('title'))
-        .toBe("The safest, best-fit coin we'd pay with automatically. You can still pick another.");
+        .toBeNull(); // the badge is the SDK's word alone, no tooltip of the page's own
       expect(textOf(q('[data-testid="mint-total-cost"]'))).toMatch(TOTAL_LINE);
       expect(mintButton().disabled).toBe(false);
     });
@@ -229,9 +266,17 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       const coin = electrsUtxo('f', COVERING_SCANNED);
       await boot(separateAddressWallet(), coin, inscribedOutputFixture(INSCRIPTION_ID));
       expect(component.fundingCta().kind).toBe('notice');
-      expect(textOf(q('[data-testid="utxo-recommended"]'))).toBe('recommended');
+      expect(textOf(q('[data-testid="utxo-recommended"]'))).toBe('Recommended');
       expect(textOf(q('[data-testid="mint-total-cost"]'))).toMatch(TOTAL_LINE);
       expect(mintButton().disabled).toBe(false);
+    });
+
+    // The separate-address branch of the notice (audit F3).
+    it('asset-notice on a separate-address wallet keeps the reassurance and names the coin\'s assets', async () => {
+      await boot(separateAddressWallet(), electrsUtxo('f', COVERING_SCANNED), inscribedOutputFixture(INSCRIPTION_ID));
+      expect(textOf(q('[data-testid="funding-asset-notice"] [data-testid="funding-notice-layout"]'))).toBe(SEPARATE_LINE);
+      expect(textOf(q('[data-testid="funding-asset-notice"]'))).not.toContain(ONE_ADDRESS_LINE);
+      expect(textOf(q('[data-testid="funding-asset-notice"] [data-testid="funding-notice-assets"]'))).toBe(INSCRIPTION_LINE);
     });
   });
 
@@ -244,7 +289,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       const coin = electrsUtxo('f', COVERING_SCANNED);
       await boot(separateAddressLeatherWallet(), coin, inscribedOutputFixture(INSCRIPTION_ID));
       expect(component.fundingCta().kind).toBe('notice');
-      expect(textOf(q('.alert.alert-warning'))).toContain(`Inscription: ${INSCRIPTION_ID}`);
+      expect(textOf(q('[data-testid="funding-asset-notice"]'))).toContain(INSCRIPTION_LINE);
 
       mintButton().click();
       await settle(() => fixture.detectChanges(), () => net.broadcasts.length > 0 || component.mintCat21Error() !== '');
@@ -256,7 +301,314 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       expect(minted.lockTime).toBe(21);
       await settle(() => fixture.detectChanges(), () => component.mintCat21Success() !== undefined);
       expect(component.mintCat21Success()).toEqual({ txId: minted.id });
-      expect(textOf(q('.alert.alert-success'))).toContain('Your CAT-21 transaction has now been submitted to the mempool.');
+      expect(textOf(q('[data-testid="mint-success"]'))).toContain('Your CAT-21 transaction has now been submitted to the mempool.');
+    });
+  });
+  // mint() reads the rate at the click but the pick from the last finished
+  // recompute; the button waits for the recompute of a new rate.
+  describe('a fee rate change', () => {
+    it('disables Mint until the recompute for the new rate has landed', async () => {
+      await boot(separateAddressWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      expect(mintButton().disabled).toBe(false);
+
+      component.onFeeRateInput('3');
+      fixture.detectChanges();
+      expect(mintButton().disabled).toBe(true);
+      expect(q('[data-testid="funding-scanning-reason"]')).not.toBeNull();
+
+      await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'ready');
+      expect(component.verdictFeeRate()).toBe(3);
+      expect(mintButton().disabled).toBe(false);
+    });
+  });
+
+  // A coin read that fails is not a transaction that failed: the line is the
+  // SDK's coins-unavailable sentence and never says something "was not sent".
+  describe('a coin read that fails', () => {
+    it('says the coins could not be loaded, not that a transaction was not sent', async () => {
+      await boot(separateAddressWallet(), electrsUtxo('f', COVERING_SCANNED), cleanOutputFixture(), undefined, undefined, 503);
+
+      const line = textOf(q('[data-testid="utxo-error"]'));
+      expect(line).toBe(coinsUnavailableFailure('').userMessage);
+      expect(line).not.toContain('sent');
+      expect(line).not.toContain('not have been sent');
+      expect(q('[data-testid="mint-error"]')).toBeNull();
+    });
+  });
+
+  // A click at a fractional rate reaches the wallet's signature: nothing between
+  // the click and mint() touches an input, which would mark the preview stale
+  // and make the SDK refuse every click (preview-stale).
+  // A coin whose change would be below dust (ordpool-sdk b41e0d9): the card
+  // names everything the coin does not keep as the cat's postage as the fee,
+  // and that is the fee of the transaction broadcast, which has no change.
+  describe('a coin whose change would be below dust', () => {
+    let leather: ReturnType<typeof installLeatherSigner>;
+    afterEach(() => leather.uninstall());
+
+    it('the card fee is the coin minus the postage, the fee broadcast, and names the leftover over the rate', async () => {
+      leather = installLeatherSigner();
+      await boot(separateAddressLeatherWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      const total = component.totalMintSpendSats() ?? 0;
+      expect(total).toBeGreaterThan(0);
+      fixture.destroy();
+      TestBed.resetTestingModule();
+
+      const coin = electrsUtxo('f', total + 1);
+      await boot(separateAddressLeatherWallet(), coin, cleanOutputFixture());
+      await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'ready');
+      const postage = Number(component.activeSimulationView()?.amountToRecipient ?? 0);
+      expect(postage).toBeGreaterThan(0);
+      component.openCoinList();
+      fixture.detectChanges();
+      // "Fee N sat, including M sat of change too small to send back"
+      const line = textOf(q('[data-testid="utxo-row-fee"]')).match(/^Fee ([\d\s]+) sat, including ([\d\s]+) sat of change too small to send back$/);
+      if (!line) { throw new Error(`fee line: ${textOf(q('[data-testid="utxo-row-fee"]'))}`); }
+      const [cardFee, cardLeftover] = [line[1], line[2]].map((n) => Number(n.replace(/\s/g, '')));
+      expect(cardFee).toBe(coin.value - postage);
+
+      // FORM-CONCEPT afbbcac: Details names the leftover as an indented part
+      // of the network fee, and the main rows add up to "You pay".
+      q('[data-testid="mint-cost-details"] summary')?.dispatchEvent(new Event('click'));
+      fixture.detectChanges();
+      const leftover = q('[data-testid="mint-leftover"]');
+      expect(leftover?.classList.contains('mint-ledger-part')).toBe(true);
+      const rows = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.mint-ledger > .mint-ledger-row'));
+      expect(textOf(rows[rows.indexOf(leftover as Element) - 1]?.firstElementChild ?? null)).toBe(LEDGER_LABELS.networkFee);
+      const sats = (el: Element): number => Number(textOf(el.children[1]).replace(/ sat$/, '').replace(/\s/g, ''));
+      expect(sats(leftover as Element)).toBe(cardLeftover);
+      const mainSum = rows.filter((r) => !r.classList.contains('mint-ledger-part')).reduce((sum, r) => sum + sats(r), 0);
+      expect(mainSum).toBe(component.totalMintSpendSats());
+      expect(textOf(q('[data-testid="cost-price"]'))).toMatch(new RegExp(`^You pay ${formatSats(mainSum).replace(/\s+/g, ' ')} sat`));
+
+      mintButton().click();
+      await settle(() => fixture.detectChanges(), () => net.broadcasts.length > 0 || component.mintCat21Error() !== '');
+      expect(component.mintCat21Error()).toBe('');
+      const minted = btc.Transaction.fromRaw(hex.decode(net.broadcasts[0]));
+      expect(minted.outputsLength).toBe(1);
+      expect(Number(BigInt(coin.value) - (minted.getOutput(0).amount ?? 0n))).toBe(cardFee);
+      // The leftover is what that fee pays beyond the rate at the size built.
+      expect(cardLeftover).toBe(cardFee - feeSatsAtRate(minted.vsize, component.verdictFeeRate() ?? 0));
+    });
+  });
+
+  describe('a normal mint at 1.5 sat/vB', () => {
+    let leather: ReturnType<typeof installLeatherSigner>;
+    afterEach(() => leather.uninstall());
+
+    it('reaches the signature and broadcasts a mint at that rate', async () => {
+      leather = installLeatherSigner();
+      const coin = electrsUtxo('e', COVERING_SCANNED);
+      await boot(separateAddressLeatherWallet(), coin, cleanOutputFixture());
+      component.onFeeRateInput('1.5');
+      await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'ready' && component.verdictFeeRate() === 1.5);
+
+      mintButton().click();
+      await settle(() => fixture.detectChanges(), () => net.broadcasts.length > 0 || component.mintCat21Error() !== '');
+      expect(component.mintCat21Error()).toBe('');
+      expect(leather.requests.map((r) => inputOutpoint(r.psbt, r.signAtIndex))).toEqual([outpointOf(coin)]);
+    });
+  });
+
+  // The fee the person reads is the fee the transaction pays: the SDK signs
+  // the fee of the preview row of the chosen coin (one way of measuring).
+  describe('the fee shown is the fee signed', () => {
+    let leather: ReturnType<typeof installLeatherSigner>;
+    afterEach(() => leather.uninstall());
+
+    it('the network fee in Details equals the fee of the broadcast mint', async () => {
+      leather = installLeatherSigner();
+      const coin = electrsUtxo('e', COVERING_SCANNED);
+      await boot(separateAddressLeatherWallet(), coin, cleanOutputFixture());
+      component.onFeeRateInput('1.5');
+      await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'ready' && component.verdictFeeRate() === 1.5);
+
+      // The Network fee row of the Details grid: label, sats, fiat, vB.
+      const feeCells = Array.from(q('[data-testid="mint-fee-row"]')?.children ?? []).map((c) => textOf(c));
+      expect(feeCells[0]).toBe('Network fee');
+      const shownFee = Number(feeCells[1].replace(/ sat$/, '').replace(/\s/g, ''));
+      expect(shownFee).toBeGreaterThan(0);
+      // SEAM (load-bearing): the coin card names the same fee, from the SDK's
+      // candidateFees row of the coin the mint spends.
+      component.openCoinList();
+      fixture.detectChanges();
+      const cardFee = textOf(q('[data-testid="utxo-row-fee"]'));
+      expect(cardFee).toBe(`Fee ${shownFee.toLocaleString('en-US').replace(/,/g, ' ')} sat`);
+
+      mintButton().click();
+      await settle(() => fixture.detectChanges(), () => net.broadcasts.length > 0 || component.mintCat21Error() !== '');
+      expect(component.mintCat21Error()).toBe('');
+      const minted = btc.Transaction.fromRaw(hex.decode(net.broadcasts[0]));
+      expect(minted.inputsLength).toBe(1);
+      let outputs = 0n;
+      for (let i = 0; i < minted.outputsLength; i++) { outputs += minted.getOutput(i).amount ?? 0n; }
+      expect(Number(BigInt(coin.value) - outputs)).toBe(shownFee);
+    });
+  });
+
+  // SEAM (load-bearing): the cost line's lead, its Details toggle, the toggle's
+  // accessible name, the Paid from link and the coin list heading are the SDK's COST_LINE_LABELS, the same words cat21.space, cubes and cat21-wallet show.
+  describe('cost line labels', () => {
+    it('leads the cost line with COST_LINE_LABELS.pay and names the toggle COST_LINE_LABELS.details, its accessible name COST_LINE_LABELS.payDetailsAria', async () => {
+      await boot(separateAddressWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      expect(textOf(q('[data-testid="cost-price"] .mint-nw'))?.startsWith(`${COST_LINE_LABELS.pay} `)).toBe(true);
+      expect(textOf(q('[data-testid="mint-cost-details"] > summary'))).toBe(COST_LINE_LABELS.details);
+      expect(q('[data-testid="mint-cost-details"] > summary')?.getAttribute('aria-label')).toBe(COST_LINE_LABELS.payDetailsAria);
+      expect([COST_LINE_LABELS.pay, COST_LINE_LABELS.details, COST_LINE_LABELS.payDetailsAria]).toEqual(['You pay', 'Details', 'Cost details']);
+    });
+
+    it('names the Paid from link COST_LINE_LABELS.changeCoin and the coin list it opens COST_LINE_LABELS.payFromHeading', async () => {
+      await boot(separateAddressWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      q('[data-testid="mint-cost-details"] summary')?.dispatchEvent(new Event('click'));
+      fixture.detectChanges();
+      // boot() leaves the coin list open, so the link first closes it and then reopens it.
+      const link = (): HTMLButtonElement | null => q('[data-testid="coin-list-toggle"]') as HTMLButtonElement | null;
+      const heading = (): HTMLElement | null => q('[data-testid="coin-list-title"]');
+      expect(textOf(heading())).toBe(COST_LINE_LABELS.payFromHeading);
+      expect(textOf(link())).toBe(COST_LINE_LABELS.changeCoin);
+      link()?.click();
+      fixture.detectChanges();
+      expect(heading()).toBeNull();
+      expect(textOf(link())).toBe(COST_LINE_LABELS.changeCoin);
+      link()?.click();
+      await settle(() => fixture.detectChanges(), () => heading() !== null);
+      expect(textOf(heading())).toBe(COST_LINE_LABELS.payFromHeading);
+      // The link keeps its label while the list is open.
+      expect(textOf(link())).toBe(COST_LINE_LABELS.changeCoin);
+      expect([COST_LINE_LABELS.changeCoin, COST_LINE_LABELS.payFromHeading]).toEqual(['Change', 'Pay from']);
+    });
+  });
+
+  // SEAM (load-bearing): the Details rows are named by the SDK's LEDGER_LABELS,
+  // the same words cat21.space and cubes put on the same rows.
+  describe('ledger labels', () => {
+    it('names every Details row with the SDK\'s LEDGER_LABELS', async () => {
+      await boot(separateAddressWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      q('[data-testid="mint-cost-details"] summary')?.dispatchEvent(new Event('click'));
+      fixture.detectChanges();
+      const labels = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.mint-ledger > .mint-ledger-row > span:first-child, .mint-ledger > .mint-ledger-full > span:first-child')).map((c) => textOf(c));
+      expect(labels).toEqual([LEDGER_LABELS.networkFee, LEDGER_LABELS.newAsset('cat'), LEDGER_LABELS.change, LEDGER_LABELS.paidFrom]);
+      expect(labels).toEqual(['Network fee', 'Your new cat', 'Change back to you', 'Paid from']);
+    });
+  });
+
+  // SEAM (load-bearing): every fiat amount of the form is the SDK's
+  // formatFiatAmount at the live rate in the visitor's currency, the same
+  // figure cat21.space and cubes show for the same sats.
+  describe('fiat amounts', () => {
+    it('the cost line and the Details column show formatFiatAmount at the live rate, in the visitor\'s currency', async () => {
+      conversions = { USD: 90_000, EUR: 80_000 };
+      fiatCurrency = 'EUR';
+      await boot(separateAddressWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      const total = component.totalMintSpendSats();
+      expect(total).toBeGreaterThan(0);
+      const eur = (sats: number): string => (formatFiatAmount(sats, 80_000, { currency: 'EUR' }) ?? '').replace(/\s+/g, ' ');
+      expect(textOf(q('[data-testid="cost-price"]'))).toBe(`You pay ${formatSats(total ?? 0).replace(/\s+/g, ' ')} sat (${eur(total ?? 0)})`);
+
+      q('[data-testid="mint-cost-details"] summary')?.dispatchEvent(new Event('click'));
+      fixture.detectChanges();
+      const feeCells = Array.from(q('[data-testid="mint-fee-row"]')?.children ?? []).map((c) => textOf(c));
+      const fee = Number(feeCells[1].replace(/ sat$/, '').replace(/\s/g, ''));
+      expect(feeCells[2]).toBe(eur(fee));
+    });
+
+    it('without a live rate the form shows sats alone', async () => {
+      await boot(separateAddressWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      expect(textOf(q('[data-testid="cost-price"]'))).toMatch(/^You pay [\d ]+ sat$/);
+    });
+  });
+
+  // A refused broadcast says what to do, never the node's raw text (HQ
+  // FORM-CONCEPT.md: an error is one plain line above the button).
+  describe('a refused broadcast', () => {
+    let leather: ReturnType<typeof installLeatherSigner>;
+    afterEach(() => leather.uninstall());
+
+    it('shows the SDK\'s userMessage above the button, not the node\'s reject text', async () => {
+      leather = installLeatherSigner();
+      const coin = electrsUtxo('f', COVERING_SCANNED);
+      await boot(separateAddressLeatherWallet(), coin, cleanOutputFixture());
+      const raw = 'sendrawtransaction RPC error: {"code":-26,"message":"min relay fee not met, 100 < 141"}';
+      net.broadcastReject = raw;
+
+      mintButton().click();
+      await settle(() => fixture.detectChanges(), () => component.mintCat21Error() !== '');
+
+      const line = textOf(q('[data-testid="mint-error"]'));
+      expect(line).toBe(describeTxFailure(raw).userMessage);
+      expect(line).not.toContain('{"code"');
+      expect(line).not.toContain('sendrawtransaction');
+      expect(q('[data-testid="mint-success"]')).toBeNull();
+    });
+  });
+
+  // The picker row names each flagged asset by the identifier its owner knows
+  // and links where it resolves (audit F2, FAMILY_UX): cats by a count plus
+  // their cat21.space sat page, a rare sat by its sat number linked the same way.
+  // The expected sat numbers are read off the SDK fixtures, never retyped.
+  describe('the picker row links what a flagged coin carries', () => {
+    it('a cat coin whose number is unknown keeps the count and links the cat21.space page of the sat its cats sit on', async () => {
+      const scan = catOutputFixture();
+      await boot(oneAddressWallet(), electrsUtxo('d', COVERING_SCANNED), scan);
+      const link = q('[data-testid="utxo-cat-sat-link"]');
+      expect(link?.getAttribute('href')).toBe(cat21SatUrl(scan.cat21Ord.sat_ranges[0][0]));
+      expect(link?.getAttribute('target')).toBe('_blank');
+      expect(link?.getAttribute('rel')).toBe('noopener');
+    });
+
+    // The picker row and the warning's list decide the cat fallback the same
+    // way for every input: the sat is compared with null, so sat 0 links too.
+    it('a cat on sat 0 is linked to its sat page in the picker row and in the warning alike', async () => {
+      const cat = catOutputFixture();
+      const onSatZero: ReadonlyArray<readonly [number, number]> = [[0, 546]];
+      const scan = { ...cat, cat21Ord: { ...cat.cat21Ord, sat_ranges: onSatZero } };
+      await boot(oneAddressWallet(), electrsUtxo('d', COVERING_SCANNED), scan);
+      expect(q('[data-testid="utxo-cat-sat-link"]')?.getAttribute('href')).toBe(cat21SatUrl(0));
+      expect(q('[data-testid="funding-warning-assets"] a')?.getAttribute('href')).toBe(cat21SatUrl(0));
+    });
+
+    it('a cat coin whose number cat21-ord answers names the cat "Cat #N", linked to its cat21.space page, cat #0 included', async () => {
+      const scan = catOutputFixture();
+      const catId = scan.cat21Ord.cats[0];
+      await boot(oneAddressWallet(), electrsUtxo('d', COVERING_SCANNED), scan, undefined, new Map([[catId, 0]]));
+      const link = q('[data-testid="utxo-cat-link"]');
+      expect(link?.getAttribute('href')).toBe(cat21CatUrl(0));
+      expect(textOf(link)).toBe('Cat #0');
+      expect(link?.getAttribute('rel')).toBe('noopener');
+      expect(q('[data-testid="utxo-cat-sat-link"]')).toBeNull();
+      expect(textOf(q('[data-testid="funding-warning-assets"]'))).toBe('Cat #0');
+    });
+
+    it('a rare-sat coin links the sat by its number', async () => {
+      const scan = rareSatOutputFixture();
+      await boot(oneAddressWallet(), electrsUtxo('e', COVERING_SCANNED), scan);
+      const sat = scan.ord.sat_ranges[0][0];
+      const link = q('[data-testid="utxo-rare-sat-link"]');
+      expect(link?.getAttribute('href')).toBe(cat21SatUrl(sat));
+      expect(textOf(link)).toMatch(/^Rare sat\b.*\bblock \d+$/);
+      expect(link?.getAttribute('title')).toContain(String(sat));
+      expect(link?.getAttribute('rel')).toBe('noopener');
+    });
+  });
+  // The insufficient line names the fee rate its verdict was computed at (audit
+  // N8). An empty fee field never reaches the orchestrator, so the verdict stays
+  // the one at the last valid rate; the line must name that rate and never print
+  // a made-up "1 sat/vB" in its place.
+  describe('insufficient names the fee rate its verdict was computed at', () => {
+    it('after the fee field is cleared it still names the last valid rate', async () => {
+      await boot(separateAddressWallet(), electrsUtxo('9', 600), cleanOutputFixture());
+      const fee = q('[data-testid="cat21-fee-rate"]');
+      if (!(fee instanceof HTMLInputElement)) { throw new Error('fee input not rendered'); }
+      fee.value = '7';
+      fee.dispatchEvent(new Event('input'));
+      await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'insufficient' && component.verdictFeeRate() === 7);
+      expect(textOf(q('[data-testid="funding-insufficient-rate"]'))).toBe('7 sat/vB');
+
+      fee.value = '';
+      fee.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      expect(component.verdictFeeRate()).toBe(7);
+      expect(textOf(q('[data-testid="funding-insufficient-rate"]'))).toBe('7 sat/vB');
     });
   });
 });

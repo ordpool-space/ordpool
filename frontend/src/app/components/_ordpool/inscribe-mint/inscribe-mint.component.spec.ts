@@ -31,6 +31,8 @@ jest.mock('ordpool-sdk', () => {
   return {
     ...core,
     AUTO_SCAN_MAX_VALUE_SAT: scannerModule.AUTO_SCAN_MAX_VALUE_SAT,
+    // The scan content as a card's assets, from the same module.
+    toAssetDetail: scannerModule.toAssetDetail,
     Cat21Service: class Cat21Service {},
     UtxoContentScanner: class UtxoContentScanner {},
     WalletService: class WalletService {},
@@ -54,7 +56,7 @@ import { secp256k1 } from '@noble/curves/secp256k1';
 import { hex } from '@scure/base';
 import * as btc from '@scure/btc-signer';
 import {
-  Cat21Service, UtxoContentScanner, WalletService, assessCompression, encodeCborDeterministic, simulateInscribeFees, singleAddressCaveat, validateInscribeOperation,
+  Cat21Service, InscribeRevealPendingError, UtxoContentScanner, WalletService, assessCompression, revealWeightVerdict, encodeCborDeterministic, simulateInscribeFees, singleAddressCaveat, validateInscribeOperation, formatSats, getDummyKeypair, prepareInscribeFundingInput, toScureNetwork, InscribeInputError, inscribeUserMessage,
   type CompressionAssessment, type InscribeBroadcastTransport, type InscribeMintOrchestrator, type InscribeSnapshot, type SimulateInscribeFeesResult, type TxnOutput, type UtxoClassification, type WalletInfo,
 } from 'ordpool-sdk';
 import { bitcoinNetwork, cat21Config } from '@app/services/ordinals/sdk-tokens';
@@ -64,6 +66,7 @@ import { RelativeUrlPipe } from '@app/shared/pipes/relative-url/relative-url.pip
 import { SafeResourceUrlPipe } from '../safe-url.pipe';
 import { SeoService } from '../../../services/seo.service';
 import { StateService } from '../../../services/state.service';
+import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
 
 // Real keys, so the real gate, simulator and taproot derivation accept them.
 const PAYMENT_PRIV = new Uint8Array(32).fill(1);
@@ -163,6 +166,16 @@ describe('InscribeMintComponent', () => {
     fixture.detectChanges();
   }
 
+  /**
+   * Waits until the orchestrator's recompute for the last change has landed,
+   * as a person must before the Inscribe button enables (the component's
+   * `repricing` lock).
+   */
+  async function priced(): Promise<void> {
+    for (let i = 0; i < 50 && component.repricing(); i++) { await new Promise((r) => setTimeout(r, 0)); }
+    fixture.detectChanges();
+  }
+
   beforeEach(async () => {
     checkInscriptionsExistImpl = async (ids: ReadonlyArray<string>) =>
       new Map(ids.map((id) => [id, 'exists' as Existence]));
@@ -194,6 +207,9 @@ describe('InscribeMintComponent', () => {
     };
     const stateService = {
       recommendedFees$: of({ fastestFee: 5, halfHourFee: 4, hourFee: 3, economyFee: 2, minimumFee: 1 }),
+      // The live fiat rate (none here: the form shows sats alone).
+      conversions$: of(null),
+      fiatCurrency$: of('USD'),
       // Read by the real `relativeUrl` pipe on the asset links.
       network: 'mainnet',
       env: { ROOT_NETWORK: '', BASE_MODULE: 'ordpool' },
@@ -201,7 +217,7 @@ describe('InscribeMintComponent', () => {
     const seo = { setTitle: jest.fn(), setDescription: jest.fn() };
 
     await TestBed.configureTestingModule({
-      declarations: [InscribeMintComponent, RelativeUrlPipe],
+      declarations: [InscribeMintComponent, RelativeUrlPipe, ShortenStringPipe],
       imports: [SafeResourceUrlPipe],
       providers: [
         { provide: Cat21Service, useValue: cat21 },
@@ -266,16 +282,9 @@ describe('InscribeMintComponent', () => {
     expect(component.pickedFile?.contentType).toBe('application/octet-stream');
   });
 
-  it('computes a pre-connect cost estimate once a file is picked', async () => {
-    await (component as any).handleFile(pngFile());
-    // The estimate is the real simulator's funding requirement, unaltered.
-    const sim = simulateSpy.mock.results[simulateSpy.mock.results.length - 1].value as SimulateInscribeFeesResult;
-    expect(sim.fundingRequirementSats).toBeGreaterThan(0);
-    expect(component.preConnectMintSats).toBe(sim.fundingRequirementSats);
-  });
-
   it('runs the gate before minting; ok → orchestrator.mint()', async () => {
     await (component as any).handleFile(pngFile());
+    await priced();
     component.inscribe(wallet());
     expect(validateSpy.mock.results[0].value).toEqual(expect.objectContaining({ ok: true }));
     expect(mintSpy).toHaveBeenCalled();
@@ -285,6 +294,7 @@ describe('InscribeMintComponent', () => {
   it('gate rejection → mintGateError set, mint NOT called', async () => {
     await (component as any).handleFile(pngFile());
     // A testnet recipient on this mainnet page: the real gate refuses it.
+    await priced();
     component.inscribe(wallet({ ordinalsAddress: TESTNET_ADDRESS }));
     expect(mintSpy).not.toHaveBeenCalled();
     expect(component.mintGateError).toContain('recipient-wrong-network');
@@ -292,6 +302,7 @@ describe('InscribeMintComponent', () => {
 
   it('single-address wallet → gate ownPaymentAddress is undefined', async () => {
     await (component as any).handleFile(pngFile());
+    await priced();
     component.inscribe(singleAddressWallet());
     const cfg = validateSpy.mock.calls[0][0].config;
     expect(cfg.ownPaymentAddress).toBeUndefined();
@@ -299,6 +310,7 @@ describe('InscribeMintComponent', () => {
 
   it('dual-address wallet → gate ownPaymentAddress is the payment address', async () => {
     await (component as any).handleFile(pngFile());
+    await priced();
     component.inscribe(wallet());
     const cfg = validateSpy.mock.calls[0][0].config;
     expect(cfg.ownPaymentAddress).toBe(PAYMENT_ADDRESS);
@@ -306,13 +318,6 @@ describe('InscribeMintComponent', () => {
 
   it('derives the inscription id as revealTxId + i0', () => {
     expect(component.inscriptionId('r'.repeat(64))).toBe('r'.repeat(64) + 'i0');
-  });
-
-  it('txidFromInscriptionId strips the i<index> suffix (single- and multi-digit)', () => {
-    const txid = 'a'.repeat(64);
-    expect(component.txidFromInscriptionId(`${txid}i0`)).toBe(txid);
-    expect(component.txidFromInscriptionId(`${txid}i15`)).toBe(txid);
-    expect(component.txidFromInscriptionId(txid)).toBe(txid);
   });
 
   it('inscribeAnother resets orchestrator + local file state', () => {
@@ -354,6 +359,50 @@ describe('InscribeMintComponent', () => {
     expect(last.source.body).toBe(assessment?.compressed);
     expect(last.source.body.length).toBeLessThan(component.pickedFile?.sizeBytes ?? 0);
     expect(last.contentEncoding).toBe(assessment?.bestEncoding);
+  });
+
+  // A reveal too heavy to relay says so before the click: the SDK's verdict
+  // (revealWeight.tooHeavy) with its userMessage, as one line above the button.
+  it('a too-heavy reveal shows the SDK sentence above the button, before any click', async () => {
+    walletSubject.next(wallet());
+    await (component as any).handleFile(pngFile());
+    await settle();
+    const message = 'This inscription is too large for Bitcoin nodes to pass on (over 400,000 weight units). Use a smaller file, or compress it.';
+    emit({ revealWeight: revealWeightVerdict(400_001), userMessage: message });
+    fixture.detectChanges();
+    const line = (fixture.nativeElement as HTMLElement).querySelector('[data-testid="inscribe-weight-message"]');
+    expect((line?.textContent ?? '').trim()).toBe(message);
+
+    emit({ revealWeight: revealWeightVerdict(399_999), userMessage: null });
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).querySelector('[data-testid="inscribe-weight-message"]')).toBeNull();
+  });
+
+  it('compression lowers the shown size to what the SDK prices for the compressed body', async () => {
+    utxos = [coin('a', 100_000)];
+    walletSubject.next(wallet());
+    fixture.detectChanges();
+    await settle();
+    component.setFeeRate(2);
+    gzipAssessmentOnce();
+    await (component as any).handleFile(textFile());
+    const n = (v: number): string => formatSats(v).replace(/\u00A0/g, ' ');
+    const shown = (): string => ((fixture.nativeElement as HTMLElement).querySelector('[data-testid="inscribe-total-cost"]')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+
+    component.toggleCompression(false);
+    await settle();
+    await priced();
+    const plain = component.costView();
+    expect(plain).not.toBeNull();
+    expect(shown()).toBe(`You pay ${n(plain!.totalSats)} sat ${n(plain!.vsize)} vB`);
+
+    component.toggleCompression(true);
+    await settle();
+    await priced();
+    const compressed = component.costView();
+    expect(compressed!.vsize).toBeLessThan(plain!.vsize);
+    expect(compressed!.totalSats).toBeLessThan(plain!.totalSats);
+    expect(shown()).toBe(`You pay ${n(compressed!.totalSats)} sat ${n(compressed!.vsize)} vB`);
   });
 
   it('not-worthIt (already compressed) → toggle off, raw body, no content_encoding', async () => {
@@ -521,9 +570,10 @@ describe('InscribeMintComponent', () => {
     expect(c.metadata).toEqual(cbor({ k: 'v' }));
   });
 
-  it('inscribe() in delegate mode → gate intent has empty body + no contentType, mint runs', () => {
+  it('inscribe() in delegate mode → gate intent has empty body + no contentType, mint runs', async () => {
     component.switchInscribeMode('delegate');
     component.onDelegateIdChange(DELEGATE_ID);
+    await priced();
     component.inscribe(wallet());
     const intent = validateSpy.mock.calls[validateSpy.mock.calls.length - 1][0].operation.intent;
     expect(intent.body.length).toBe(0);
@@ -547,25 +597,10 @@ describe('InscribeMintComponent', () => {
     // 400 KB of metadata pushes body+metadata+note past the 350 KB cap even
     // though the file itself is tiny (the SDK gate only sees the 8-byte file).
     component.metadataBytes = new Uint8Array(400_000);
+    await priced();
     component.inscribe(wallet());
     expect(component.mintGateError).toMatch(/cap|350/);
     expect(mintSpy).not.toHaveBeenCalled();
-  });
-
-  it('pre-connect cost sim includes the note + metadata envelope fields', async () => {
-    await (component as any).handleFile(pngFile());   // note defaults to 'ordpool.space'
-    component.addMetadataRow();
-    component.setMetadataRow(0, 'k', 'v');
-    const lastSim = simulateSpy.mock.calls[simulateSpy.mock.calls.length - 1][0];
-    const tags = (lastSim.envelopeFields ?? []).map((f: { tag: number }) => f.tag);
-    expect(tags).toContain(15); // note
-    expect(tags).toContain(5);  // metadata
-  });
-
-  it('non-finite Infinity fee-rate does not produce a pre-connect estimate', async () => {
-    await (component as any).handleFile(pngFile());
-    component.cfeeRate.setValue(Infinity);
-    expect(component.preConnectMintSats).toBeNull();
   });
 
   // The fee input is text (not type=number) so its DISPLAY is always dots,
@@ -600,6 +635,29 @@ describe('InscribeMintComponent', () => {
       expect(component.cfeeRate.hasError('max')).toBe(true);
     });
 
+    // Seam with the SDK gate and orchestrator: a fractional rate the node
+    // relays (Core v30.2 floor 0.1 sat/vB) reaches signing, one below the
+    // floor stops at the gate with its reason. Both run the real SDK code.
+    it('a fractional rate (1.5 sat/vB) passes the real gate and reaches signing', async () => {
+      await (component as any).handleFile(pngFile());
+      component.onFeeRateInput('1.5');
+      expect(component.cfeeRate.valid).toBe(true);
+      await priced();
+      component.inscribe(wallet());
+      expect(component.mintGateError).toBe('');
+      expect(mintSpy).toHaveBeenCalled();
+      expect(orchestrator.getSnapshot().feeRate).toBe(1.5);
+    });
+
+    it('a rate below the relay floor (0.05 sat/vB) stops at the real gate, mint NOT called', async () => {
+      await (component as any).handleFile(pngFile());
+      component.onFeeRateInput('0.05');
+      await priced();
+      component.inscribe(wallet());
+      expect(mintSpy).not.toHaveBeenCalled();
+      expect(component.mintGateError).toContain('fee-rate-below-min-relay');
+    });
+
     it('clicking a fee preset syncs the display to a dot string', () => {
       component.setFeeRate(1.71);
       expect(component.cfeeRate.value).toBe(1.71);
@@ -615,7 +673,7 @@ describe('InscribeMintComponent', () => {
     const INSCRIPTION_ON_COIN = 'e'.repeat(64) + 'i0';
     const carriesInscription: UtxoClassification = {
       verdict: 'has-assets',
-      assets: { inscriptionIds: [INSCRIPTION_ON_COIN], runeNames: [], catIds: [], rareSat: null },
+      assets: { inscriptionIds: [INSCRIPTION_ON_COIN], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null },
     };
     const outpoint = (u: TxnOutput) => `${u.txid}:${u.vout}`;
 
@@ -637,7 +695,7 @@ describe('InscribeMintComponent', () => {
       expect(component.fundingStatus()).toBe('auto');
       expect(component.fundingCta().kind).toBe('ready');
       expect(component.hasFundingSource()).toBe(true);
-      expect(component.assetNotice()).toBeNull();
+      expect(component.noticeView(null)).toBeNull();
     });
 
     it('only a dirty coin covers, separate payment address: CTA enabled WITH a notice naming the inscription', async () => {
@@ -645,7 +703,7 @@ describe('InscribeMintComponent', () => {
       await fund(wallet(), [dirty], [dirty]);
       expect(component.fundingCta().kind).toBe('notice');
       expect(component.hasFundingSource()).toBe(true);
-      expect(component.assetNotice()?.inscriptionIds).toEqual([INSCRIPTION_ON_COIN]);
+      expect(component.noticeView(null)?.assetLines.filter((l) => l.text.startsWith('Inscription')).map((l) => l.title)).toEqual([INSCRIPTION_ON_COIN]);
     });
 
     it('only a dirty coin covers, one address for everything: CTA disabled with the warning', async () => {
@@ -677,6 +735,27 @@ describe('InscribeMintComponent', () => {
       expect(component.hasFundingSource()).toBe(false);
     });
 
+    // The disabled button states its reason while the content scan runs (audit
+    // F4; money path: nothing covers or still scanning -> disabled, with why).
+    it('a scan that has not answered names its reason beside the disabled button', async () => {
+      const pending = coin('f', 100_000);
+      const scanner = TestBed.inject(UtxoContentScanner) as unknown as { classify: (outpoint: string) => Promise<UtxoClassification> };
+      scanner.classify = () => new Promise<UtxoClassification>(() => undefined);
+      await fund(wallet(), [pending]);
+      fixture.detectChanges();
+      expect(component.fundingCta().kind).toBe('scanning');
+      const reason = (fixture.nativeElement as HTMLElement).querySelector('[data-testid="funding-scanning-reason"]');
+      expect((reason?.textContent ?? '').replace(/\s+/g, ' ').trim())
+        .toBe('Checking your coins…');
+    });
+
+    it('a settled verdict shows no scanning reason', async () => {
+      await fund(wallet(), [coin('a', 100_000)]);
+      fixture.detectChanges();
+      expect(component.fundingCta().kind).toBe('ready');
+      expect((fixture.nativeElement as HTMLElement).querySelector('[data-testid="funding-scanning-reason"]')).toBeNull();
+    });
+
     it('the CTA follows the RESOLVED coin, not the recommendation: a hand-picked dirty coin on a one-address wallet is enabled WITH the assets named', async () => {
       const dirty = coin('a', 100_000);
       await fund(singleAddressWallet(), [dirty], [dirty]);
@@ -691,76 +770,35 @@ describe('InscribeMintComponent', () => {
       expect(orchestrator.getSnapshot().resolvedFundingStatus).toBe('asset-notice');
       expect(component.hasFundingSource()).toBe(true);
       expect(component.fundingCta().kind).toBe('notice');
-      expect(component.assetNotice()?.inscriptionIds).toEqual([INSCRIPTION_ON_COIN]);
+      expect(component.noticeView(null)?.assetLines.filter((l) => l.text.startsWith('Inscription')).map((l) => l.title)).toEqual([INSCRIPTION_ON_COIN]);
     });
-  });
 
-  // The per-coin fee column (FAMILY_UX): the inscribe row marks, in place, the
-  // coin selection would auto-pick (joined by outpoint), AND carries the over-pay
-  // note, read off the per-row simulation's commitAbsorbedSubDustSats (the
-  // inscribe orchestrator exposes no candidateFees map). Only the commit folds
-  // sub-dust change; the reveal's fee is reserved in the commit output.
-  describe('per-coin fee column (recommended mark + over-pay)', () => {
-    const out = (v: number): TxnOutput =>
-      ({ txid: String(v).repeat(64).slice(0, 64), vout: 0, value: v, status: { confirmed: true } } as TxnOutput);
-    const row = (u: TxnOutput, commitAbsorbedSubDustSats = 0): ViableInscribeSimulation =>
-      ({ paymentOutput: u, simulation: { fundingRequirementSats: 4321, totalFeeSats: 3000, commitAbsorbedSubDustSats } as SimulateInscribeFeesResult, available: true, scan: { kind: 'scanned-clean' }, bucket: 'clean' });
+    // Seam for the SDK's resolved-coin assets (audit B1): after an explicit
+    // pick, the coin that will be spent differs from the recommendation. The
+    // notice must name what is on the SPENT coin; naming the recommended coin's
+    // inscription would inform the reader about a coin that is not spent.
+    it('after an explicit pick the notice names the inscription on the coin that will be spent, not the recommended coin', async () => {
+      const onRecommended = 'a'.repeat(64) + 'i0';
+      const onPicked = 'b'.repeat(64) + 'i0';
+      const small = coin('a', 60_000);
+      const large = coin('b', 100_000);
+      verdicts.set(outpoint(small), { verdict: 'has-assets', assets: { inscriptionIds: [onRecommended], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null } });
+      verdicts.set(outpoint(large), { verdict: 'has-assets', assets: { inscriptionIds: [onPicked], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null } });
+      await fund(wallet(), [small, large]);
 
-    it('marks the auto-pick coin, and only that one, by outpoint', async () => {
-      // Both cover; ord's best fit (the SDK's selection) takes the smaller one.
-      const recCoin = out(40_000);
-      const other = out(50_000);
-      utxos = [other, recCoin];
-      walletSubject.next(wallet());
-      fixture.detectChanges();
+      const recommended = orchestrator.getSnapshot().fundingRecommendation.recommended;
+      expect(recommended ? outpoint(recommended) : null).toBe(outpoint(small));
+      expect(component.noticeView(null)?.assetLines.filter((l) => l.text.startsWith('Inscription')).map((l) => l.title)).toEqual([onRecommended]);
+
+      const sim = orchestrator.getSnapshot().simulations.find((r) => outpoint(r.utxo) === outpoint(large));
+      expect(sim?.simulation).toBeTruthy();
+      component.selectPaymentOutput({ paymentOutput: large, simulation: sim?.simulation ?? null, available: true, scan: { kind: 'scanned-with-assets', content: {} } as never, bucket: 'assets' });
       await settle();
-      component.switchInscribeMode('delegate');
-      component.onDelegateIdChange('6fb976ab49dcec017f1e201e84395983204ae1a7c2abf7ced0a85d692e442799i0');
-      component.setFeeRate(2);
-      await settle();
-      expect(orchestrator.getSnapshot().fundingRecommendation.recommended?.txid).toBe(recCoin.txid);
-      expect(component.isRecommendedRow(row(recCoin))).toBe(true);
-      expect(component.isRecommendedRow(row(other))).toBe(false);
-    });
 
-    it('marks nothing when there is no recommendation', () => {
-      expect(orchestrator.getSnapshot().fundingRecommendation.recommended).toBeNull();
-      expect(component.isRecommendedRow(row(out(50_000)))).toBe(false);
-    });
-
-    it('overPaidSats is the folded sats when the commit over-pays (commitAbsorbedSubDustSats > 0)', () => {
-      expect(component.overPaidSats(row(out(50_000), 1_200))).toBe(1_200);
-    });
-
-    it('overPaidSats is null when the commit emits change (commitAbsorbedSubDustSats === 0) — NOT 0', () => {
-      // The 0-vs-positive boundary: returning 0 here (the mutation) would misfire
-      // the "change folded into the fee" note on every roomy coin. Assert null.
-      expect(component.overPaidSats(row(out(50_000), 0))).toBeNull();
-    });
-
-    it('feeClass routes through the shared classifier (normal / overpay / unavailable)', () => {
-      // Inscribe builds a CandidateFeeRow from the per-row simulation and classifies
-      // it with the same SDK function the mint page uses, so the two can't drift.
-      expect(component.feeClass(row(out(50_000), 0))).toBe('normal');
-      expect(component.feeClass(row(out(50_000), 1_200))).toBe('overpay');
-      const unavailable: ViableInscribeSimulation = { paymentOutput: out(500), simulation: null, available: false, scan: { kind: 'not-scanned' }, bucket: 'unscanned' };
-      expect(component.feeClass(unavailable)).toBe('unavailable');
-    });
-
-    it('overPaidSats is null on an unavailable row (null simulation), never a crash', () => {
-      const unavailable: ViableInscribeSimulation = { paymentOutput: out(500), simulation: null, available: false, scan: { kind: 'not-scanned' }, bucket: 'unscanned' };
-      expect(component.overPaidSats(unavailable)).toBeNull();
-      expect(component.changeSats(unavailable)).toBe(0);
-    });
-
-    // show-the-row (FAMILY_UX): a coin that can't fund the inscription at the
-    // current rate is unpickable, and the rule lives in the HANDLER, not only the
-    // hidden button. Mutation-checkable: dropping the guard lets the pick land.
-    it('selectPaymentOutput REFUSES an unavailable row (handler is the authority)', () => {
-      const unavailable: ViableInscribeSimulation = { paymentOutput: out(500), simulation: null, available: false, scan: { kind: 'not-scanned' }, bucket: 'unscanned' };
-      component.selectPaymentOutput(unavailable);
-      expect(component.selectedPaymentOutput).toBeUndefined();
-      expect(orchestrator.getSnapshot().selectedUtxo).toBeNull();
+      const spent = orchestrator.getSnapshot().resolvedFundingUtxo;
+      expect(spent ? outpoint(spent) : null).toBe(outpoint(large));
+      expect(component.fundingCta().kind).toBe('notice');
+      expect(component.noticeView(null)?.assetLines.filter((l) => l.text.startsWith('Inscription')).map((l) => l.title)).toEqual([onPicked]);
     });
   });
 
@@ -780,8 +818,12 @@ describe('InscribeMintComponent', () => {
       expect(note).toBeTruthy();
       // Mutation-worthy on the wallet name: if the component dropped the label the
       // note would open "This wallet keeps..." and not contain the UniSat sentence.
-      expect(note!.textContent).toContain(singleAddressCaveat('cats', 'UniSat'));
-      expect(note!.textContent).toContain('Your UniSat wallet keeps');
+      // One muted line, the caveat's first sentence; the rest behind "Why?";
+      // the two together are the SDK text unchanged.
+      const first = (note!.querySelector('[data-testid="caveat-first"]')?.textContent ?? '').trim();
+      const rest = (note!.querySelector('details [data-testid="caveat-rest"]')?.textContent ?? '').trim();
+      expect(first).toBe('Your UniSat wallet keeps your coins and your cats at one address.');
+      expect(`${first} ${rest}`).toBe(singleAddressCaveat('cats', 'UniSat'));
     });
 
     it('does NOT render the note for a dual-address wallet', () => {
@@ -1150,6 +1192,27 @@ describe('InscribeMintComponent', () => {
       expect(lastBatch().inscriptions.length).toBe(1);
     });
 
+    it('350 KB is the cap for all files together: a file that would push the batch over it is skipped', async () => {
+      component.toggleBatchMode(true);
+      await (component as any).addBatchFiles([pngFile(200_000, 'a.png'), pngFile(150_000, 'b.png'), pngFile(1, 'c.png')]);
+      expect(component.batchFiles.map((f) => f.name)).toEqual(['a.png', 'b.png']);
+      expect(component.batchTotalBytes).toBe(350_000);
+      expect(component.batchError).toContain('Skipped c.png');
+      expect(component.batchError).toContain('350 KB');
+      expect(lastBatch().inscriptions.length).toBe(2);
+    });
+
+    it('inscribeBatch refuses a batch over 350 KB in total and does not mint', async () => {
+      component.toggleBatchMode(true);
+      await (component as any).addBatchFiles([pngFile(200_000, 'a.png')]);
+      // A batch assembled past the add-time check (two entries of 200 KB).
+      component.batchFiles = [...component.batchFiles, { ...component.batchFiles[0], name: 'b.png' }];
+      await priced();
+      component.inscribe(wallet());
+      expect(component.mintGateError).toContain('350 KB');
+      expect(mintSpy).not.toHaveBeenCalled();
+    });
+
     it('removeBatchFile and clearBatch shrink / empty the batch', async () => {
       component.toggleBatchMode(true);
       await (component as any).addBatchFiles([pngFile(8, 'a.png'), pngFile(8, 'b.png')]);
@@ -1173,6 +1236,7 @@ describe('InscribeMintComponent', () => {
     it('inscribeBatch gates every entry: minting proceeds when the gate passes', async () => {
       component.toggleBatchMode(true);
       await (component as any).addBatchFiles([pngFile(8, 'a.png')]);
+      await priced();
       component.inscribe(wallet());
       expect(mintSpy).toHaveBeenCalled();
     });
@@ -1182,6 +1246,7 @@ describe('InscribeMintComponent', () => {
       await (component as any).addBatchFiles([pngFile(8, 'a.png')]);
       // The entry's destination is a testnet address on a mainnet page.
       component.setBatchEntryDestination(0, TESTNET_ADDRESS);
+      await priced();
       component.inscribe(wallet());
       expect(component.mintGateError).toContain('refused');
       expect(mintSpy).not.toHaveBeenCalled();
@@ -1225,6 +1290,18 @@ describe('InscribeMintComponent', () => {
     });
   });
 
+  describe('picking a coin', () => {
+    const out = (v: number): TxnOutput =>
+      ({ txid: String(v).repeat(64).slice(0, 64), vout: 0, value: v, status: { confirmed: true } } as TxnOutput);
+
+    it('selectPaymentOutput REFUSES an unavailable row (handler is the authority)', () => {
+      const unavailable: ViableInscribeSimulation = { paymentOutput: out(500), simulation: null, available: false, scan: { kind: 'not-scanned' }, bucket: 'unscanned' };
+      component.selectPaymentOutput(unavailable);
+      expect(component.selectedPaymentOutput).toBeUndefined();
+      expect(orchestrator.getSnapshot().selectedUtxo).toBeNull();
+    });
+  });
+
   describe('Parents resolution, signing indicator, userMessage', () => {
     it('threads ordinalsPublicKey onto the wallet context (parent resolution needs it)', () => {
       walletSubject.next(wallet());
@@ -1263,6 +1340,40 @@ describe('InscribeMintComponent', () => {
       expect(component.signingMessage()).toContain('confirm in your wallet'); // single-sig stays generic
     });
 
+    // A coin too small for the inscription is the SDK's typed
+    // insufficient-funds error; the form shows its userMessage sentence,
+    // never the developer message.
+    it('a coin too small for the inscription shows the SDK\'s insufficient-funds sentence above the button', () => {
+      // The page's own network, as its pre-connect simulation uses it.
+      const network = (component as unknown as { network: Parameters<typeof toScureNetwork>[0] }).network;
+      const dummy = getDummyKeypair(toScureNetwork(network));
+      let thrown: unknown;
+      try {
+        simulateInscribeFees({
+          feeRatePerVbyte: 10,
+          postageSats: 546,
+          body: new Uint8Array(400),
+          contentType: 'text/plain',
+          fundingInput: prepareInscribeFundingInput({
+            utxo: { txid: 'f'.repeat(64), vout: 0, value: 600, status: { confirmed: true } } as TxnOutput,
+            paymentPublicKey: dummy.dummyPublicKey, paymentAddress: dummy.addressP2WPKH, isSimulation: true, network,
+          }),
+          senderChangeAddress: dummy.addressP2WPKH,
+          recipientAddress: dummy.addressP2TR,
+          ephemeralPubkeyXonly: dummy.xOnlyDummyPublicKey,
+          network,
+        });
+      } catch (err) { thrown = err; }
+      expect(thrown instanceof InscribeInputError && thrown.code).toBe('insufficient-funds');
+      const sentence = inscribeUserMessage(thrown);
+      expect(sentence).not.toBe((thrown as Error).message);
+
+      (component as any).mintAttempted = true;
+      emit({ state: 'error', errorMessage: (thrown as Error).message, userMessage: sentence });
+      fixture.detectChanges();
+      expect(((fixture.nativeElement as HTMLElement).querySelector('[data-testid="inscribe-error-message"]')?.textContent ?? '').trim()).toBe(sentence);
+    });
+
     it('mintError shows the person-facing userMessage, not the developer errorMessage', () => {
       (component as any).mintAttempted = true;
       emit({ state: 'error', errorMessage: 'sat-offset-needs-padding', userMessage: 'No single coin covers the padding shortfall.' });
@@ -1297,18 +1408,37 @@ describe('InscribeMintComponent', () => {
       await (component as any).addBatchFiles([pngFile(8, 'a.png')]);
       component.setBatchEntryDestination(0, TAPROOT);
       validateSpy.mockClear();
+      await priced();
       component.inscribe(wallet());
-      const intent = validateSpy.mock.calls[validateSpy.mock.calls.length - 1][0].operation.intent;
-      expect(intent.recipient).toBe(TAPROOT);                    // the entry's destination, gated
+      const operation = validateSpy.mock.calls[validateSpy.mock.calls.length - 1][0].operation;
+      expect(operation.kind).toBe('inscribe_batch');
+      expect(operation.intent.inscriptions[0].recipient).toBe(TAPROOT);  // the entry's destination, gated
+    });
+
+    // The batch gate checks each entry's own recipient: one bad destination
+    // among good ones refuses the whole batch before anything is built.
+    it('a batch with mixed destinations, one on the wrong network, is refused by the batch gate and does not mint', async () => {
+      component.toggleBatchMode(true);
+      await (component as any).addBatchFiles([pngFile(8, 'a.png'), pngFile(8, 'b.png')]);
+      component.setBatchEntryDestination(0, TAPROOT);
+      component.setBatchEntryDestination(1, TESTNET_ADDRESS);
+      await priced();
+      component.inscribe(wallet());
+      const operation = validateSpy.mock.calls[validateSpy.mock.calls.length - 1][0].operation;
+      expect(operation.intent.inscriptions.map((e: { recipient?: string }) => e.recipient)).toEqual([TAPROOT, TESTNET_ADDRESS]);
+      expect(component.mintGateError).toContain('recipient-wrong-network');
+      expect(mintSpy).not.toHaveBeenCalled();
     });
 
     it('inscribeBatch gates the ordinals address when an entry has no destination', async () => {
       component.toggleBatchMode(true);
       await (component as any).addBatchFiles([pngFile(8, 'a.png')]);
       validateSpy.mockClear();
+      await priced();
       component.inscribe(wallet({ ordinalsAddress: 'bc1p-ord-default' }));
       const intent = validateSpy.mock.calls[validateSpy.mock.calls.length - 1][0].operation.intent;
       expect(intent.recipient).toBe('bc1p-ord-default');
+      expect(intent.inscriptions[0].recipient).toBeUndefined();   // inherits the intent's recipient
     });
 
     it('batchEntryDestinationInvalid is network-agnostic and rejects bad charset/garbage', () => {
@@ -1338,6 +1468,112 @@ describe('InscribeMintComponent', () => {
       expect(component.galleryRows.length).toBe(0);
       expect(component.postageControl.value).toBe(546);
       expect(component.selectedRareSat).toBeNull();
+    });
+  });
+
+  // The commit can be out and paid for while its reveal is not. The SDK then
+  // throws InscribeRevealPendingError carrying the fully signed reveal; only
+  // that reveal can spend the commit output, so the page keeps it and offers a
+  // resend through the same transport the orchestrator broadcasts through.
+  describe('a reveal left behind (InscribeRevealPendingError)', () => {
+    const REVEAL_HEX = '02000000' + 'ab'.repeat(60);
+    let pending: InscribeRevealPendingError;
+    let sendSpy: jest.SpyInstance;
+
+    const el = (id: string): HTMLElement | null =>
+      (fixture.nativeElement as HTMLElement).querySelector(`[data-testid="${id}"]`);
+    const resendButton = (): HTMLButtonElement => {
+      const b = el('inscribe-reveal-resend');
+      if (!(b instanceof HTMLButtonElement)) { throw new Error('resend button not rendered'); }
+      return b;
+    };
+    const flush = async (): Promise<void> => {
+      await new Promise((r) => setTimeout(r, 0));
+      fixture.detectChanges();
+    };
+
+    beforeEach(async () => {
+      pending = new InscribeRevealPendingError({
+        commitTxId: 'c'.repeat(64),
+        revealTxId: 'e'.repeat(64),
+        commitAddress: ORDINALS_ADDRESS,
+        // the signed commit's hex: the SDK hands both transactions to the
+        // page together, so a pending reveal can be broadcast with its commit
+        commitHex: '02000000' + '00'.repeat(60),
+        revealHex: REVEAL_HEX,
+        ephemeral: { privKey: new Uint8Array(32).fill(9), pubkeyXonly: new Uint8Array(32).fill(8) },
+        reason: 'reveal not accepted after 3 attempts',
+      });
+      const transport = (component as unknown as { transport: InscribeBroadcastTransport }).transport;
+      sendSpy = jest.spyOn(transport, 'sendTransaction').mockResolvedValue('e'.repeat(64));
+      mintSpy.mockRejectedValueOnce(pending);
+      // The outcome alerts render inside the connected-wallet branch.
+      walletSubject.next(wallet());
+      await (component as any).handleFile(pngFile());
+      await priced();
+      component.inscribe(wallet());
+      await flush();
+    });
+
+    it('keeps the signed reveal and shows the commit it belongs to, with a resend button', () => {
+      expect(component.revealPending()).toBe(pending);
+      expect(el('inscribe-reveal-pending')).not.toBeNull();
+      // Shortened in the middle, the full txid one hover away (FAMILY_UX).
+      expect(el('inscribe-reveal-pending-commit')?.textContent?.trim()).toBe('cccccccc...cccccccc');
+      expect(el('inscribe-reveal-pending-commit')?.getAttribute('title')).toBe('c'.repeat(64));
+      expect(el('inscribe-reveal-pending-reveal')?.textContent?.trim()).toBe('eeeeeeee...eeeeeeee');
+      expect(el('inscribe-reveal-pending-reveal')?.getAttribute('title')).toBe('e'.repeat(64));
+      expect(resendButton().disabled).toBe(false);
+      expect(sendSpy).not.toHaveBeenCalled();
+    });
+
+    it('resend sends that exact signed reveal through our transport, once, and reports it in the mempool', async () => {
+      resendButton().click();
+      await flush();
+
+      expect(sendSpy).toHaveBeenCalledTimes(1);
+      expect(sendSpy).toHaveBeenCalledWith(REVEAL_HEX);
+      expect(component.revealResendState()).toBe('sent');
+      expect(el('inscribe-reveal-resend-sent')).not.toBeNull();
+      expect(resendButton().disabled).toBe(true);
+
+      await component.resendReveal();
+      expect(sendSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('a node that already holds the reveal (txn-already-in-mempool) counts as sent', async () => {
+      sendSpy.mockRejectedValueOnce(new Error('sendrawtransaction RPC error: {"code":-27,"message":"txn-already-in-mempool"}'));
+      resendButton().click();
+      await flush();
+
+      expect(component.revealResendState()).toBe('sent');
+      expect(el('inscribe-reveal-resend-failed')).toBeNull();
+    });
+
+    it('a refused resend says why, keeps the reveal and allows another try', async () => {
+      sendSpy.mockRejectedValueOnce(new Error('bad-txns-inputs-missingorspent'));
+      resendButton().click();
+      await flush();
+
+      expect(component.revealResendState()).toBe('failed');
+      expect(el('inscribe-reveal-resend-failed')?.textContent).toContain('bad-txns-inputs-missingorspent');
+      expect(component.revealPending()).toBe(pending);
+      expect(resendButton().disabled).toBe(false);
+
+      resendButton().click();
+      await flush();
+      expect(sendSpy).toHaveBeenCalledTimes(2);
+      expect(component.revealResendState()).toBe('sent');
+    });
+
+    it('a later failed inscribe attempt does not discard the kept reveal', async () => {
+      mintSpy.mockRejectedValueOnce(new Error('wallet closed the popup'));
+      await priced();
+      component.inscribe(wallet());
+      await flush();
+
+      expect(component.revealPending()).toBe(pending);
+      expect(el('inscribe-reveal-pending')).not.toBeNull();
     });
   });
 });

@@ -1,0 +1,55 @@
+:host {
+  display: block;
+}
+
+.pager-settings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.pager-line {
+  margin-bottom: 12px;
+  color: var(--transparent-fg);
+}
+
+.pager-notice {
+  margin-bottom: 12px;
+  padding: 12px 16px;
+  background: var(--bg);
+  border: 1px solid var(--transparent-fg);
+
+  p {
+    margin-bottom: 8px;
+  }
+}
+
+.pager-settings ::ng-deep .pagination {
+  margin-bottom: 0;
+}
+
+.pager-bottom {
+  display: flex;
+  justify-content: center;
+  margin: 12px 0;
+}
+
+// The toggles follow the brand (FAMILY_UX "White on Bitcoin orange is the
+// brand"): white labels, the chosen option filled orange, the others outlined.
+.pager-toggle .btn {
+  color: #fff;
+}
+
+.pager-toggle .btn.active {
+  color: #fff;
+  background-color: var(--primary);
+  border-color: var(--primary);
+}
+
+// The current page is a selection: white on Bitcoin orange, like the toggles.
+:host ::ng-deep .page-item.active .page-link {
+  color: #fff;
+}

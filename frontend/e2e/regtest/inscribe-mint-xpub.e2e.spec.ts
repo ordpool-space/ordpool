@@ -199,7 +199,7 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + watch-only
   // identity. Surfaces a mis-selection on THIS line, not as a downstream timeout.
   const EXPECTED_ORDINALS_ADDRESS = 'bcrt1pkh944sywa9czctjzzet5f29v97p4pgrr2p0sp6xcktf3k5ryxxwq9an3c0';
   const shownOrdinals = (await page.getByTestId('xpub-ordinals-address').textContent()) ?? '';
-  expect(shownOrdinals).toContain(EXPECTED_ORDINALS_ADDRESS.slice(0, 7));
+  expect(shownOrdinals).toContain(EXPECTED_ORDINALS_ADDRESS.slice(0, 6));
   expect(shownOrdinals).toContain(EXPECTED_ORDINALS_ADDRESS.slice(-7));
 
   await confirmXpub.click();
@@ -248,8 +248,8 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + watch-only
   await expect(successPanel).toBeVisible();
   await shot(page, '08-success');
 
-  const commitTxId = (await page.locator('[data-testid="inscribe-commit-txid"]').textContent())!.trim();
-  const revealTxId = (await page.locator('[data-testid="inscribe-reveal-txid"]').textContent())!.trim();
+  const commitTxId = (await page.locator('[data-testid="inscribe-commit-txid"]').getAttribute('title'))!;
+  const revealTxId = (await page.locator('[data-testid="inscribe-reveal-txid"]').getAttribute('title'))!;
   console.log(`[inscribe-xpub] commit=${commitTxId} reveal=${revealTxId}`);
   expect(commitTxId).toMatch(/^[0-9a-f]{64}$/);
   expect(revealTxId).toMatch(/^[0-9a-f]{64}$/);

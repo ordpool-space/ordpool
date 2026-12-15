@@ -11,8 +11,11 @@ import { lookupRuneEtching } from 'ordpool-sdk';
  * safe (per FAMILY_UX.md's coin-safety rule). `lookupRuneEtching` says which of
  * four cases a name is in:
  * - `etched`      → the etching txid; permanent, cache forever (renders a link).
- * - `not-etched`  → the rune is reserved, never etched (UNCOMMON•GOODS, the
- *                   commonest on a coin); permanent, cache as "no link" forever
+ * - `not-etched`  → the rune has no etching transaction: UNCOMMON•GOODS, the
+ *                   commonest on a coin, is hardcoded into ord's index with an
+ *                   all-zero etching txid (ord index.rs:384). It is not a
+ *                   reserved rune; a reserved (unnamed) rune has a real
+ *                   etching. Permanent, cache as "no link" forever
  *                   so it is asked exactly ONCE and never re-asked (renders
  *                   plain text). This is the whole reason to use the four-case
  *                   lookup over the collapsed one.

@@ -1,5 +1,7 @@
 import config from '../../config';
 import axios, { isAxiosError } from 'axios';
+import { isAddressRoute, isShCreatesCapRefusal, logShCreatesFallback } from '../_ordpool/sh-creates-fallback';
+import { assertEsploraReady } from '../_ordpool/rbitcoin-readiness';
 import http from 'http';
 import https from 'https';
 import { AbstractBitcoinApi, HealthCheckHost } from './bitcoin-api-abstract-factory';
@@ -414,6 +416,9 @@ class FailoverRouter {
     let axiosConfig;
     let url;
     if (host.socket) {
+      // HACK -- Ordpool: nothing is asked of rbitcoin before its /readyz is ok
+      // (rbitcoin-readiness.ts); the caller gets EsploraNotReadyError and retries.
+      assertEsploraReady();
       axiosConfig = { socketPath: host.host, timeout: config.ESPLORA.REQUEST_TIMEOUT, responseType };
       url = 'http://api' + path;
     } else {
@@ -428,6 +433,19 @@ class FailoverRouter {
         : this.requestConnection.get<T>(url, axiosConfig)
     ).then((response) => { host.failures = Math.max(0, host.failures - 1); return response.data; })
       .catch((e) => {
+        // HACK -- Ordpool: rbitcoin's `--max-sh-creates` refusal is not a host
+        // failure. With `ESPLORA.SH_CREATES_FALLBACK_URL` set, that one request
+        // goes there over TCP (see `sh-creates-fallback.ts`); without it the
+        // refusal is thrown to the caller as it is.
+        const shFallbackUrl = config.ESPLORA.SH_CREATES_FALLBACK_URL;
+        if (host.socket && shFallbackUrl && method === 'get' && isAddressRoute(path) && isShCreatesCapRefusal(e?.response?.status, e?.response?.data)) {
+          logShCreatesFallback('esplora-api', path);
+          return this.requestConnection.get<T>(shFallbackUrl.replace(/\/+$/, '') + path, { ...axiosConfig, socketPath: undefined })
+            .then((response) => response.data);
+        }
+        if (host.socket && isShCreatesCapRefusal(e?.response?.status, e?.response?.data)) {
+          throw e;
+        }
         let fallbackHost = this.fallbackHost;
         if (e?.response?.status !== 404) {
           logger.warn(`esplora request failed ${e?.response?.status} ${host.host}${path}`);
@@ -512,6 +530,21 @@ class ElectrsApi implements AbstractBitcoinApi {
   async $getTxsForBlock(hash: string, fallbackToCore = false): Promise<IEsploraApi.Transaction[]> {
     try {
       const txs = await this.failoverRouter.$get<IEsploraApi.Transaction[]>('/internal/block/' + hash + '/txs');
+      // HACK -- Ordpool: electrs in lightmode answers a block outside its best
+      // chain with 200 and silently drops transactions it cannot look up
+      // (observed: stale block 971345, 5749 of 5789 txs). Every transaction of
+      // such a block carries `status.confirmed: false`, so only then is the
+      // header asked for its transaction count; an answer short of it is
+      // replaced by Core's `getblock <hash> 2`, which has them all. Without
+      // this the missing ones are fetched by txid, which Core cannot do for a
+      // transaction outside the active chain, and the stale block never indexes.
+      if (fallbackToCore && txs.length > 0 && txs[0].status?.confirmed === false) {
+        const coreBlock = await bitcoinCoreApi.$getBlock(hash);
+        if (coreBlock?.stale && txs.length < coreBlock.tx_count) {
+          logger.debug(`electrs returned ${txs.length} of ${coreBlock.tx_count} txs for stale block ${hash}, reading the block from Core`);
+          return bitcoinCoreApi.$getTxsForBlock(hash);
+        }
+      }
       return txs;
     } catch (e) {
       if (fallbackToCore && isAxiosError(e) && e.response?.status === 404) {

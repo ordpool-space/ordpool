@@ -1,7 +1,11 @@
 import express, { Express } from 'express';
+import * as fs from 'fs';
 import * as http from 'http';
 import { AddressInfo } from 'net';
-import { applyImmutableBlockCacheHeader, createElectrsProxyMiddleware, isImmutableEsploraBlockPath, MAX_PROXIED_BODY_BYTES, stripMaxTxs } from '../electrs-proxy-middleware';
+import * as os from 'os';
+import * as path from 'path';
+import { ordpoolCors } from '../ordpool-cors-middleware';
+import { applyImmutableBlockCacheHeader, createElectrsProxyMiddleware, TX_CACHE_CONTROL, isImmutableEsploraBlockPath, MAX_PROXIED_BODY_BYTES, PAGING_NEEDS_RBITCOIN, publicQuery } from '../electrs-proxy-middleware';
 
 jest.mock('../logger', () => ({
   __esModule: true,
@@ -30,6 +34,7 @@ type FakeHandler = (req: http.IncomingMessage, res: http.ServerResponse) => void
 function startServer(app: Express): Promise<{ server: http.Server, url: string }> {
   return new Promise((resolve) => {
     const server = http.createServer(app);
+    // Bound to 127.0.0.1 itself: on macOS a dual-stack server can share its port number with any process listening on 127.0.0.1, which then takes the connections.
     server.listen(0, '127.0.0.1', () => {
       const { port } = server.address() as AddressInfo;
       resolve({ server, url: `http://127.0.0.1:${port}` });
@@ -95,12 +100,12 @@ describe('electrs-proxy-middleware', () => {
 
     const { server, url } = await startServer(app);
     try {
-      const r = await fetchText(`${url}/api/address/bc1q?since=12345`);
+      const r = await fetchText(`${url}/api/address/bc1q/txs?after_txid=${'ab'.repeat(32)}`);
       expect(r.status).toBe(200);
       expect(r.body).toBe('{"address":"bc1q...","balance":42}');
       expect(r.headers['x-electrs-marker']).toBe('fake');
       // electrs sees the path WITHOUT the leading /api (Express strips the mount path).
-      expect(receivedPath).toBe('/address/bc1q?since=12345');
+      expect(receivedPath).toBe(`/address/bc1q/txs?after_txid=${'ab'.repeat(32)}`);
     } finally {
       await close(server);
       await close(electrs.server);
@@ -277,14 +282,9 @@ describe('electrs-proxy-middleware', () => {
 // of the proxy; a request method of OPTIONS must stop at the proxy, never reach
 // electrs.
 describe('CORS preflight (OPTIONS) termination', () => {
-  // Mirror the global CORS-header middleware index.ts mounts ahead of the proxy,
-  // so the preflight response under test carries the same headers it does in prod.
-  function corsHeaders(_req: express.Request, res: express.Response, next: express.NextFunction): void {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Accept,Authorization,Cache-Control,Content-Type,DNT,If-Modified-Since,Keep-Alive,Origin,User-Agent,X-Requested-With');
-    next();
-  }
+  // The CORS middleware index.ts mounts ahead of the proxy, so the preflight
+  // response under test carries the headers it does in prod.
+  const corsHeaders = ordpoolCors;
 
   // A fake electrs that records the method+url of everything it receives, so a
   // test can prove the OPTIONS never got forwarded. It answers 200 to every
@@ -309,10 +309,10 @@ describe('CORS preflight (OPTIONS) termination', () => {
     const { server, url } = await startServer(app);
     try {
       for (const path of ['/api/txs/package', '/api/txs/test', '/api/tx']) {
-        const r = await fetchText(`${url}${path}`, { method: 'OPTIONS' });
+        const r = await fetchText(`${url}${path}`, { method: 'OPTIONS', headers: { origin: 'https://ordpool.space' } });
         expect(r.status).toBe(204);
         // The preflight response carries the headers the browser checks.
-        expect(r.headers['access-control-allow-origin']).toBe('*');
+        expect(r.headers['access-control-allow-origin']).toBe('https://ordpool.space');
         expect(r.headers['access-control-allow-methods']).toContain('POST');
         expect(r.headers['access-control-allow-headers']).toContain('Content-Type');
         expect(r.headers['access-control-max-age']).toBe('86400');
@@ -390,7 +390,7 @@ describe('immutable esplora block cache', () => {
     }
   });
 
-  test('end-to-end: proxy does NOT overwrite Cache-Control for /api/block/<hash>/status (reorg-mutable)', async () => {
+  test('end-to-end: proxy does NOT overwrite Cache-Control for /api/block-height/<h> (reorg-mutable)', async () => {
     const h = '0'.repeat(64);
     const electrs = await startFakeElectrs((_req, res) => {
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'public, max-age=10' });
@@ -400,7 +400,7 @@ describe('immutable esplora block cache', () => {
     app.use('/api', createElectrsProxyMiddleware(electrs.url));
     const { server, url } = await startServer(app);
     try {
-      const r = await fetchText(`${url}/api/block/${h}/status`);
+      const r = await fetchText(`${url}/api/block-height/800000`);
       expect(r.status).toBe(200);
       expect(r.headers['cache-control']).toBe('public, max-age=10'); // electrs's own, preserved
     } finally {
@@ -470,10 +470,10 @@ describe('upstream nginx access rules', () => {
       expect((await fetchText(`${url}/api/v1/internal/blocks/definition/current`)).status).toBe(403);
       expect((await fetchText(`${url}/API/V1/Internal/blocks/definition/current`)).status).toBe(403);
       // Allowed neighbours, to prove the block is not a blanket one.
-      expect((await fetchText(`${url}/api/internalized/x`)).status).toBe(200);
+      expect((await fetchText(`${url}/api/block-height/1`)).status).toBe(200);
       expect((await fetchText(`${url}/api/v1/blocks/tip/height`)).status).toBe(200);
 
-      expect(electrs.seen.map(s => s.url)).toEqual(['/internalized/x']);
+      expect(electrs.seen.map(s => s.url)).toEqual(['/block-height/1']);
       expect(v1Hits).toEqual(['/api/v1/blocks/tip/height']);
     } finally {
       await close(server);
@@ -481,13 +481,105 @@ describe('upstream nginx access rules', () => {
     }
   });
 
-  test('stripMaxTxs removes max_txs, including a percent-encoded key, and leaves every other URL byte-identical', () => {
-    expect(stripMaxTxs('/address/bc1q/txs?max_txs=100000000&after_txid=ab')).toBe('/address/bc1q/txs?after_txid=ab');
-    expect(stripMaxTxs('/address/bc1q/txs?max_txs=100000000')).toBe('/address/bc1q/txs');
-    expect(stripMaxTxs('/addresses/txs?max%5Ftxs=9&x=1')).toBe('/addresses/txs?x=1');
-    expect(stripMaxTxs('/address/bc1q?since=12345')).toBe('/address/bc1q?since=12345');
-    expect(stripMaxTxs('/q?a=b%20c&d=e+f')).toBe('/q?a=b%20c&d=e+f');
-    expect(stripMaxTxs('/blocks/tip/height')).toBe('/blocks/tip/height');
+  test('publicQuery keeps after_txid, txids and maxfeerate byte-identical and drops every other key, also percent-encoded', () => {
+    expect(publicQuery('/address/bc1q/txs?max_txs=100000000&after_txid=ab')).toBe('/address/bc1q/txs?after_txid=ab');
+    expect(publicQuery('/address/bc1q/txs?max_txs=100000000')).toBe('/address/bc1q/txs');
+    expect(publicQuery('/address/bc1q/txs?max%5Ftxs=9&after_txid=ab')).toBe('/address/bc1q/txs?after_txid=ab');
+    expect(publicQuery('/address/bc1q/txs?asof=5')).toBe('/address/bc1q/txs');
+    expect(publicQuery('/txs/outspends?txids=a%2Cb')).toBe('/txs/outspends?txids=a%2Cb');
+    expect(publicQuery('/txs/test?maxfeerate=0.1')).toBe('/txs/test?maxfeerate=0.1');
+    expect(publicQuery('/block-height/1')).toBe('/block-height/1');
+  });
+
+  test('publicQuery keeps one well-formed limit and order and drops a malformed or repeated one', () => {
+    const p = '/address/bc1q/txs/chain';
+    // kept byte-identical
+    expect(publicQuery(`${p}?limit=100&order=asc`)).toBe(`${p}?limit=100&order=asc`);
+    expect(publicQuery(`${p}?order=desc`)).toBe(`${p}?order=desc`);
+    expect(publicQuery(`/address/bc1q/txs?limit=1&after_txid=ab`)).toBe(`/address/bc1q/txs?limit=1&after_txid=ab`);
+    expect(publicQuery(`${p}?limit=99`)).toBe(`${p}?limit=99`);
+    // limit: digits only, at most four
+    expect(publicQuery(`${p}?limit=10000&order=asc`)).toBe(`${p}?order=asc`);
+    expect(publicQuery(`${p}?limit=-1`)).toBe(p);
+    expect(publicQuery(`${p}?limit=1e3`)).toBe(p);
+    expect(publicQuery(`${p}?limit=%2050`)).toBe(p);
+    expect(publicQuery(`${p}?limit=`)).toBe(p);
+    expect(publicQuery(`${p}?limit=50%26asof%3D5`)).toBe(p);
+    // order: exactly asc or desc
+    expect(publicQuery(`${p}?order=ASC&limit=50`)).toBe(`${p}?limit=50`);
+    expect(publicQuery(`${p}?order=ascending`)).toBe(p);
+    expect(publicQuery(`${p}?order=asc%0A`)).toBe(p);
+    // repeated: dropped entirely, the server never picks between two values
+    expect(publicQuery(`${p}?limit=50&limit=60`)).toBe(p);
+    expect(publicQuery(`${p}?order=asc&order=desc&limit=50`)).toBe(`${p}?limit=50`);
+    // foreign keys still fall out next to the new ones
+    expect(publicQuery(`${p}?limit=50&max_txs=9&asof=5&order=asc`)).toBe(`${p}?limit=50&order=asc`);
+  });
+
+  test('publicQuery keeps one well-formed offset and drops a malformed or repeated one', () => {
+    const p = '/address/bc1q/txs/chain';
+    // kept byte-identical; rbitcoin checks the range itself (400 outside)
+    expect(publicQuery(`${p}?order=desc&limit=25&offset=50`)).toBe(`${p}?order=desc&limit=25&offset=50`);
+    expect(publicQuery(`${p}?offset=0`)).toBe(`${p}?offset=0`);
+    expect(publicQuery(`${p}?offset=999999999`)).toBe(`${p}?offset=999999999`);
+    // offset: digits only, at most nine
+    expect(publicQuery(`${p}?offset=1000000000&limit=25`)).toBe(`${p}?limit=25`);
+    expect(publicQuery(`${p}?offset=-25`)).toBe(p);
+    expect(publicQuery(`${p}?offset=2e3`)).toBe(p);
+    expect(publicQuery(`${p}?offset=25%26asof%3D5`)).toBe(p);
+    expect(publicQuery(`${p}?offset=`)).toBe(p);
+    expect(publicQuery(`${p}?offset=25&offset=50&limit=25`)).toBe(`${p}?limit=25`);
+  });
+
+  test('the rbitcoin socket receives limit, order and offset on the paged history routes and nothing else', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paging-'));
+    const socketPath = path.join(dir, 'esplora.sock');
+    const seen: string[] = [];
+    const rbitcoin = http.createServer((req, res) => { seen.push(req.url || ''); res.writeHead(200); res.end('[]'); });
+    await new Promise<void>((r) => rbitcoin.listen(socketPath, () => r()));
+    const app = express();
+    app.use('/api', createElectrsProxyMiddleware('http://127.0.0.1:9', () => undefined, socketPath));
+    const { server, url } = await startServer(app);
+    const T = 'cd'.repeat(32);
+    try {
+      expect((await fetchText(`${url}/api/address/bc1q/txs/chain/${T}?order=asc&limit=100&max_txs=9`)).status).toBe(200);
+      expect((await fetchText(`${url}/api/scripthash/${T}/txs/summary/${T}?limit=5000&order=sideways`)).status).toBe(200);
+      expect((await fetchText(`${url}/api/address/bc1q/txs/chain?order=desc&limit=25&offset=50&max_txs=9`)).status).toBe(200);
+      expect(seen).toEqual([
+        `/address/bc1q/txs/chain/${T}?order=asc&limit=100`,
+        `/scripthash/${T}/txs/summary/${T}?limit=1000`,
+        '/address/bc1q/txs/chain?order=desc&limit=25&offset=50',
+      ]);
+    } finally {
+      await close(server);
+      await close(rbitcoin);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // electrs reads only after_txid and max_txs on the history routes
+  // (ordpool-electrs 28118ac, src/rest.rs:939-946 and the /txs/chain arm).
+  test('with electrs as the upstream a paged request is 501 and never reaches it; a cursor alone or a malformed value still passes', async () => {
+    const electrs = await recordingElectrs();
+    const app = express();
+    app.use('/api', createElectrsProxyMiddleware(electrs.url, () => undefined, null));
+    const { server, url } = await startServer(app);
+    const T = 'cd'.repeat(32);
+    try {
+      for (const q of ['?order=asc', '?limit=50', `?order=desc&limit=25`, '?offset=25']) {
+        const r = await fetchText(`${url}/api/address/bc1q/txs/chain/${T}${q}`);
+        expect([r.status, r.body, r.headers['content-type']]).toEqual([501, PAGING_NEEDS_RBITCOIN, 'text/plain; charset=utf-8']);
+      }
+      expect((await fetchText(`${url}/api/scripthash/${T}/txs?order=asc`)).status).toBe(501);
+      expect(electrs.seen).toEqual([]);
+
+      expect((await fetchText(`${url}/api/address/bc1q/txs/chain/${T}`)).status).toBe(200);
+      expect((await fetchText(`${url}/api/address/bc1q/txs?order=ASC&limit=99999`)).status).toBe(200);
+      expect(electrs.seen.map(s => s.url)).toEqual([`/address/bc1q/txs/chain/${T}`, '/address/bc1q/txs']);
+    } finally {
+      await close(server);
+      await close(electrs.server);
+    }
   });
 
   test('electrs receives the history request without max_txs', async () => {
@@ -527,5 +619,256 @@ describe('upstream nginx access rules', () => {
       await close(server);
       await close(electrs.server);
     }
+  });
+});
+
+// rbitcoin's Esplora keys a per-client join cache on `x-rbitcoin-client`; a
+// visitor must not be able to choose that key through the public proxy.
+describe('client headers sent on to Esplora', () => {
+  test('drops x-rbitcoin-client and forwards the other client headers', async () => {
+    let received: http.IncomingHttpHeaders | undefined;
+    const electrs = await startFakeElectrs((req, res) => {
+      received = req.headers;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('[]');
+    });
+    const app = express();
+    app.use('/api', createElectrsProxyMiddleware(electrs.url, () => undefined, null));
+    const { server, url } = await startServer(app);
+    try {
+      const r = await fetchText(`${url}/api/address/bc1q/txs`, {
+        headers: { 'x-rbitcoin-client': 'attacker-chosen-id', 'x-visitor-marker': 'kept' },
+      });
+      expect(r.status).toBe(200);
+      expect(received?.['x-visitor-marker']).toBe('kept');
+      expect(received?.['x-rbitcoin-client']).toBeUndefined();
+    } finally {
+      await close(server);
+      await close(electrs.server);
+    }
+  });
+});
+
+// Only the Esplora routes our own apps call are public. Each allowed sample
+// below names a real call site; the refused ones are Esplora routes no app of
+// ours uses, and they must never reach the server behind the proxy.
+describe('public Esplora route allowlist', () => {
+  const T = 'ab'.repeat(32);
+  const allowed: Array<[string, string]> = [
+    ['GET', `/tx/${T}`],                       // ordpool-fe electrs-api.service getTransaction$
+    ['GET', `/tx/${T}/hex`],                   // ordpool-sdk Cat21Service.getUtxos
+    ['GET', `/tx/${T}/status`],                // ordpool-fe api.service getTransactionStatus$
+    ['GET', `/tx/${T}/outspend/3`],            // cat21-indexer backend electrs-client
+    ['GET', `/txs/outspends?txids=${T}`],      // ordpool-fe cachedGetOutspends$
+    ['POST', '/tx'],                           // push-tx, SDK postTransaction
+    ['POST', '/txs/test'],                     // SDK inscribe transport testPackage
+    ['POST', '/txs/package'],                  // SDK inscribe transport submitPackage
+    ['GET', '/address/bc1qxyz'],
+    ['GET', '/address/bc1qxyz/txs'],
+    ['GET', '/address/bc1qxyz/txs/summary'],
+    ['GET', '/address/bc1qxyz/txs/mempool'],   // SDK pendingMints$
+    ['GET', '/address/bc1qxyz/utxo'],          // SDK getUtxos, watch-only probe
+    ['GET', `/scripthash/${T}`],
+    ['GET', `/scripthash/${T}/txs`],
+    ['GET', `/scripthash/${T}/txs/summary`],
+    ['GET', `/scripthash/${T}/utxo`],
+    ['GET', `/scripthash/${T}/txs/mempool`],   // ordpool-fe address paging, the unconfirmed part of a pubkey address
+    // ordpool-fe address-history paging (rbitcoin keyset cursor)
+    ['GET', '/address/bc1qxyz/txs/chain'],
+    ['GET', `/address/bc1qxyz/txs/chain/${T}`],
+    ['GET', `/address/bc1qxyz/txs/summary/${T}`],
+    ['GET', `/scripthash/${T}/txs/chain`],
+    ['GET', `/scripthash/${T}/txs/chain/${T}`],
+    ['GET', `/scripthash/${T}/txs/summary/${T}`],
+    ['GET', '/address-prefix/bc1qx'],          // search-form autocomplete
+    ['GET', `/block/${T}`],
+    ['GET', `/block/${T}/txs/25`],
+    ['GET', `/block/${T}/txid/0`],
+    ['GET', `/block/${T}/txids`],             // ordpool-parser testdata tool, block txid lists
+    ['GET', `/block/${T}/header`],
+    ['GET', '/block-height/840000'],
+  ];
+  const refused: Array<[string, string]> = [
+    ['GET', '/blocks/tip/height'],
+    ['GET', '/mempool'],
+    ['GET', '/mempool/txids'],
+    ['GET', `/tx/${T}/raw`],
+    ['GET', `/tx/${T}/merkle-proof`],
+    ['GET', `/tx/${T}/outspends`],
+    ['GET', `/block/${T}/raw`],
+    ['GET', `/block/${T}/status`],
+    // a cursor is a full txid, nothing else and nothing after it
+    ['GET', '/address/bc1qxyz/txs/chain/abc'],
+    ['GET', `/address/bc1qxyz/txs/chain/${T}/extra`],
+    ['GET', `/address/bc1qxyz/txs/mempool/${T}`],
+    ['GET', `/scripthash/${T}/txs/mempool/${T}`],
+    ['GET', `/scripthash/${T}/txs/chain/${T}ff`],
+    ['GET', `/scripthash/${T}/txs/summary/xyz`],
+    ['POST', '/addresses/txs'],
+    ['POST', '/scripthashes/txs/summary'],
+    ['GET', '/asset/abc'],
+    ['GET', '/tx'],
+    ['DELETE', `/tx/${T}`],
+  ];
+
+  async function run(cases: Array<[string, string]>) {
+    const seen: string[] = [];
+    const electrs = await startFakeElectrs((req, res) => {
+      seen.push(`${req.method} ${req.url}`);
+      req.resume();
+      req.on('end', () => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('ok'); });
+    });
+    const app = express();
+    app.use('/api', createElectrsProxyMiddleware(electrs.url, () => undefined, null));
+    const { server, url } = await startServer(app);
+    try {
+      const statuses: string[] = [];
+      for (const [method, path] of cases) {
+        const r = await fetchText(`${url}/api${path}`, { method });
+        statuses.push(`${method} ${path} ${r.status}`);
+      }
+      return { statuses, seen };
+    } finally {
+      await close(server);
+      await close(electrs.server);
+    }
+  }
+
+  test('every route our apps call reaches the server unchanged', async () => {
+    const { statuses, seen } = await run(allowed);
+    expect(statuses).toEqual(allowed.map(([m, p]) => `${m} ${p} 200`));
+    expect(seen).toEqual(allowed.map(([m, p]) => `${m} ${p}`));
+  });
+
+  test('every other Esplora route answers 404 and never reaches the server', async () => {
+    const { statuses, seen } = await run(refused);
+    expect(statuses).toEqual(refused.map(([m, p]) => `${m} ${p} 404`));
+    expect(seen).toEqual([]);
+  });
+
+  test('a refused route answers 404 with Cache-Control no-store', async () => {
+    const electrs = await startFakeElectrs((_req, res) => { res.writeHead(200); res.end('ok'); });
+    const app = express();
+    app.use('/api', createElectrsProxyMiddleware(electrs.url, () => undefined, null));
+    const { server, url } = await startServer(app);
+    try {
+      const r = await fetchText(`${url}/api/block/${T}/raw`);
+      expect(r.status).toBe(404);
+      expect(r.headers['cache-control']).toBe('no-store');
+    } finally {
+      await close(server);
+      await close(electrs.server);
+    }
+  });
+});
+
+// Block 170 (2 transactions). The txids are electrs's answers to
+// GET https://api.ordpool.space/api/block/<hash>/txid/0 and /txid/1, captured
+// 2026-12-12; electrs serves /txids as `json_response(txids, TTL_LONG)`
+// (ordpool-electrs src/rest.rs, GET block/<hash>/txids), a JSON array in
+// block order with `Cache-Control: public, max-age=157784630`.
+describe('GET /api/block/<hash>/txids', () => {
+  const BLOCK_170 = '00000000d1145790a8694403d4063f323d499e655c83426834d4ce2f8dd4a2ee';
+  const BLOCK_170_TXIDS = [
+    'b1fea52486ce0c62bb442b530a3f0132b826c74e473d1f2c220bfa78111c5082',
+    'f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16',
+  ];
+
+  test('reaches electrs and returns its txid list with the immutable block Cache-Control', async () => {
+    const seen: string[] = [];
+    const electrs = await startFakeElectrs((req, res) => {
+      seen.push(`${req.method} ${req.url}`);
+      if (req.url === `/block/${BLOCK_170}/txids`) {
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'public, max-age=157784630' });
+        res.end(JSON.stringify(BLOCK_170_TXIDS));
+        return;
+      }
+      res.writeHead(404, { 'content-type': 'text/plain' });
+      res.end('Block not found');
+    });
+    const app = express();
+    app.use('/api', createElectrsProxyMiddleware(electrs.url, () => undefined, null));
+    const { server, url } = await startServer(app);
+    try {
+      const r = await fetchText(`${url}/api/block/${BLOCK_170}/txids`);
+      expect(r.status).toBe(200);
+      expect(JSON.parse(r.body)).toEqual(BLOCK_170_TXIDS);
+      expect(r.headers['content-type']).toBe('application/json');
+      expect(r.headers['cache-control']).toBe('public, max-age=86400, s-maxage=2592000');
+      expect(seen).toEqual([`GET /block/${BLOCK_170}/txids`]);
+    } finally {
+      await close(server);
+      await close(electrs.server);
+    }
+  });
+});
+
+// rbitcoin sends no Cache-Control; once /api/tx/ is in the Cloudflare Cache
+// Rule every transaction path needs its own, or Cloudflare's default TTL
+// would apply to a status or an outspend that changes.
+describe('Cache-Control on the transaction routes', () => {
+  const T = 'ab'.repeat(32);
+  const txJson = (confirmed: boolean) => JSON.stringify({ txid: T, status: { confirmed } });
+
+  async function through(path: string, answer: { status: number, body: string, headers?: http.OutgoingHttpHeaders }, method = 'GET') {
+    const seenEncodings: Array<string | undefined> = [];
+    const electrs = await startFakeElectrs((req, res) => {
+      seenEncodings.push(req.headers['accept-encoding'] as string | undefined);
+      req.resume();
+      res.writeHead(answer.status, { 'content-type': 'application/json', 'cache-control': 'public, max-age=999999', ...answer.headers });
+      res.end(answer.body);
+    });
+    const app = express();
+    app.use('/api', createElectrsProxyMiddleware(electrs.url, () => undefined, null));
+    const { server, url } = await startServer(app);
+    try {
+      const r = await fetchText(`${url}/api${path}`, { method, headers: { 'accept-encoding': 'gzip, br' } });
+      return { status: r.status, cc: r.headers['cache-control'], body: r.body, seenEncodings };
+    } finally {
+      await close(server);
+      await close(electrs.server);
+    }
+  }
+
+  test('the values', () => {
+    expect(TX_CACHE_CONTROL).toEqual({
+      confirmed: 'public, max-age=60, s-maxage=3600',
+      unconfirmed: 'public, max-age=5, s-maxage=5',
+      hex: 'public, max-age=3600, s-maxage=86400',
+      mutable: 'public, max-age=5, s-maxage=5',
+      error: 'no-store',
+    });
+  });
+
+  test('a confirmed tx: an hour at the edge; unconfirmed: 5 s; the server\'s own header never wins', async () => {
+    const c = await through(`/tx/${T}`, { status: 200, body: txJson(true) });
+    expect([c.status, c.cc]).toEqual([200, 'public, max-age=60, s-maxage=3600']);
+    expect(JSON.parse(c.body).txid).toBe(T);
+    const u = await through(`/tx/${T}`, { status: 200, body: txJson(false) });
+    expect([u.status, u.cc]).toEqual([200, 'public, max-age=5, s-maxage=5']);
+  });
+
+  test('the tx detail is asked for uncompressed, so its confirmation can be read', async () => {
+    const c = await through(`/tx/${T}`, { status: 200, body: txJson(true) });
+    expect(c.seenEncodings).toEqual(['identity']);
+  });
+
+  test('hex a day at the edge, status and outspend 5 s', async () => {
+    expect((await through(`/tx/${T}/hex`, { status: 200, body: '0200' })).cc).toBe('public, max-age=3600, s-maxage=86400');
+    expect((await through(`/tx/${T}/status`, { status: 200, body: '{"confirmed":true}' })).cc).toBe('public, max-age=5, s-maxage=5');
+    expect((await through(`/tx/${T}/outspend/0`, { status: 200, body: '{"spent":false}' })).cc).toBe('public, max-age=5, s-maxage=5');
+  });
+
+  test('a not-found or failing answer is no-store on every transaction path', async () => {
+    for (const path of [`/tx/${T}`, `/tx/${T}/hex`, `/tx/${T}/status`, `/tx/${T}/outspend/1`]) {
+      const r = await through(path, { status: 404, body: 'Transaction not found' });
+      expect([path, r.status, r.cc]).toEqual([path, 404, 'no-store']);
+    }
+    expect((await through(`/tx/${T}`, { status: 503, body: 'busy' })).cc).toBe('no-store');
+  });
+
+  test('other routes keep what the server sent', async () => {
+    expect((await through(`/address/bc1q/utxo`, { status: 200, body: '[]' })).cc).toBe('public, max-age=999999');
+    expect((await through('/txs/outspends?txids=' + T, { status: 200, body: '[]' })).cc).toBe('public, max-age=999999');
   });
 });

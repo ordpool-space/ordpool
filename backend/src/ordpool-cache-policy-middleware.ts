@@ -21,7 +21,7 @@ import { NextFunction, Request, Response } from 'express';
 //
 // The header is set inside a `res.writeHead` hook so it wins over whatever the
 // upstream handler already set, WITHOUT editing any upstream route file — zero
-// merge surface. Only 2xx responses are stamped (a transient 5xx must not get
+// merge surface. Only 2xx and 304 responses are stamped (a transient 5xx must not get
 // pinned at the edge); non-GET, non-allowlisted paths are passed through
 // untouched, so `POST /api/tx`, the WebSocket, and address/tx lookups stay
 // DYNAMIC by construction.
@@ -31,6 +31,8 @@ export interface CachePolicy {
   edge: number;
   /** Browser TTL in seconds (via max-age); <= edge. */
   browser: number;
+  /** Seconds a stale copy may still be served while one fetch refreshes it. */
+  staleWhileRevalidate?: number;
 }
 
 const POLICIES: ReadonlyArray<{ match: (path: string) => boolean; policy: CachePolicy }> = [
@@ -44,6 +46,10 @@ const POLICIES: ReadonlyArray<{ match: (path: string) => boolean; policy: CacheP
   { match: (p) => p.startsWith('/api/v1/mining/') && !p.startsWith('/api/v1/mining/pool/'), policy: { edge: 120, browser: 60 } },
   { match: (p) => p.startsWith('/api/v1/statistics/'), policy: { edge: 120, browser: 60 } },
   { match: (p) => p === '/api/v1/difficulty-adjustment', policy: { edge: 120, browser: 60 } },
+  // Ordpool statistics: answered from precomputed charts that move with every
+  // block and every minute (ordpool-statistics-snapshots.ts); at most about a
+  // minute behind at the edge, a stale copy served while one fetch refreshes.
+  { match: (p) => p.startsWith('/api/v1/ordpool/statistics/'), policy: { edge: 60, browser: 30, staleWhileRevalidate: 60 } },
 ];
 
 // NOTE: /api/v1/block/<hash> is intentionally NOT here. Unlike the raw-consensus
@@ -73,8 +79,10 @@ export function ordpoolCachePolicy(req: Request, res: Response, next: NextFuncti
   const originalWriteHead = res.writeHead.bind(res) as (...a: unknown[]) => Response;
   (res as unknown as { writeHead: (...a: unknown[]) => Response }).writeHead = (...args: unknown[]) => {
     const status = (typeof args[0] === 'number' ? args[0] : res.statusCode) || 0;
-    if (status >= 200 && status < 300) {
-      res.setHeader('Cache-Control', `public, max-age=${policy.browser}, s-maxage=${policy.edge}`);
+    // A 304 carries the same Cache-Control as the 200 it confirms.
+    if ((status >= 200 && status < 300) || status === 304) {
+      const swr = policy.staleWhileRevalidate ? `, stale-while-revalidate=${policy.staleWhileRevalidate}` : '';
+      res.setHeader('Cache-Control', `public, max-age=${policy.browser}, s-maxage=${policy.edge}${swr}`);
       // Correct for compressed variants; never Vary on Cookie (that disables edge
       // caching). Append rather than replace, so we don't drop a Vary an upstream
       // handler already set (e.g. Origin/Accept from a future merge).

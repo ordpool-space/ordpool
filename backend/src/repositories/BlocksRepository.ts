@@ -16,7 +16,8 @@ import BlocksAuditsRepository from './BlocksAuditsRepository';
 import transactionUtils from '../api/transaction-utils';
 import { parseDATUMTemplateCreator } from '../utils/bitcoin-script';
 import poolsUpdater from '../tasks/pools-updater';
-import OrdpoolBlocksRepository, { OrdpoolDatabaseBlock, ORDPOOL_BLOCK_DB_FIELDS } from '../repositories/OrdpoolBlocksRepository';
+import OrdpoolBlocksRepository, { OrdpoolDatabaseBlock, ORDPOOL_ACTIVITY_DB_FIELDS, ORDPOOL_BLOCK_DB_FIELDS } from '../repositories/OrdpoolBlocksRepository';
+import { LoopYielder } from '../api/_ordpool/loop-yielder'; // HACK -- Ordpool: chunked loops in the hourly indexer
 
 interface DatabaseBlock extends OrdpoolDatabaseBlock {
   index_version: number;
@@ -123,8 +124,13 @@ class BlocksRepository {
     const truncatedCoinbaseSignatureAscii = block?.extras?.coinbaseSignatureAscii?.substring(0, 500);
 
     // HACK -- Ordpool Stats
-    // storing ordpool stats before storing to the `blocks` table, ER_DUP_ENTRY could occur, but that would also skip our code
-    await OrdpoolBlocksRepository.saveBlockOrdpoolStatsInDatabase(block);
+    // storing ordpool stats before storing to the `blocks` table, ER_DUP_ENTRY could occur, but that would also skip our code.
+    // A stale block (outside the best chain, `stale = 1` below) writes no ordpool
+    // stats: they describe what the chain carries, and the canonical block at the
+    // same height already has its own row.
+    if (!block.stale) {
+      await OrdpoolBlocksRepository.saveBlockOrdpoolStatsInDatabase(block);
+    }
 
     try {
       const query = `INSERT INTO blocks(
@@ -302,7 +308,11 @@ class BlocksRepository {
       const indexedBlockHeights: number[] = [];
       rows.forEach((row: any) => { indexedBlockHeights.push(row.height); });
       const seekedBlocks: number[] = Array.from(Array(maxHeight - minHeight + 1).keys(), n => n + minHeight);
+      /* HACK -- Ordpool: a Set lookup instead of indexOf, the same result without scanning the chunk once per height
       const missingBlocksHeights = seekedBlocks.filter(x => indexedBlockHeights.indexOf(x) === -1);
+      */
+      const indexedBlockHeightSet = new Set(indexedBlockHeights);
+      const missingBlocksHeights = seekedBlocks.filter(x => !indexedBlockHeightSet.has(x));
 
       return missingBlocksHeights;
     } catch (e) {
@@ -448,7 +458,9 @@ class BlocksRepository {
     const query = `
       SELECT AVG(blocks_audits.match_rate) AS avg_match_rate
       FROM blocks
-      JOIN blocks_audits ON blocks.height = blocks_audits.height
+      /* HACK -- Ordpool: blocks_audits is keyed by hash; an audited stale block at the same height counted twice
+      JOIN blocks_audits ON blocks.height = blocks_audits.height */
+      JOIN blocks_audits ON blocks.hash = blocks_audits.hash
       WHERE blocks.pool_id = ? AND stale = 0
     `;
     params.push(poolId);
@@ -527,23 +539,12 @@ class BlocksRepository {
 
     const params: any[] = [];
     let query = `
-      SELECT ${BLOCK_DB_FIELDS}
+      SELECT ${BLOCK_DB_FIELDS}, ${ORDPOOL_ACTIVITY_DB_FIELDS} -- HACK -- Ordpool activity lists
       FROM blocks
       JOIN pools ON blocks.pool_id = pools.id
 
       -- HACK -- Ordpool Stats
       LEFT JOIN ordpool_stats ON blocks.hash = ordpool_stats.hash
-
-      -- HACK -- Ordpool Stats Mint Activity Tables
-      LEFT JOIN ordpool_stats_rune_mint    rune_mint    ON rune_mint.hash  = blocks.hash
-      LEFT JOIN ordpool_stats_brc20_mint   brc20_mint   ON brc20_mint.hash = blocks.hash
-      LEFT JOIN ordpool_stats_src20_mint   src20_mint   ON src20_mint.hash = blocks.hash
-      LEFT JOIN ordpool_stats_cat21_mint   cat21_mint   ON cat21_mint.hash = blocks.hash
-
-      -- HACK -- Ordpool Stats Etch/Deploy Tables
-      LEFT JOIN ordpool_stats_rune_etch    rune_etch    ON rune_etch.hash    = blocks.hash
-      LEFT JOIN ordpool_stats_brc20_deploy brc20_deploy ON brc20_deploy.hash = blocks.hash
-      LEFT JOIN ordpool_stats_src20_deploy src20_deploy ON src20_deploy.hash = blocks.hash
 
       WHERE pool_id = ? AND stale = 0`;
     params.push(pool.id);
@@ -553,8 +554,7 @@ class BlocksRepository {
       params.push(startHeight);
     }
 
-    query += ` GROUP BY blocks.hash -- HACK: combine ordpool activity rows
-      ORDER BY height DESC
+    query += ` ORDER BY height DESC
       LIMIT 100`;
 
     try {
@@ -574,31 +574,22 @@ class BlocksRepository {
 
   /**
    * Get one block by height
+   * @param ordpoolActivity HACK -- Ordpool: false skips the seven activity lists
+   *   (the block then carries no ordpool stats), for callers that read only
+   *   ids, heights, the pool or the fee fields.
    * @asyncSafe
    */
-  public async $getBlockByHeight(height: number): Promise<BlockExtended | null> {
+  public async $getBlockByHeight(height: number, ordpoolActivity = true): Promise<BlockExtended | null> {
     try {
       const [rows]: any[] = await DB.query(`
-        SELECT ${BLOCK_DB_FIELDS}
+        SELECT ${BLOCK_DB_FIELDS}${ordpoolActivity ? `, ${ORDPOOL_ACTIVITY_DB_FIELDS}` : ''} -- HACK -- Ordpool activity lists, only where a block is shown
         FROM blocks
         JOIN pools ON blocks.pool_id = pools.id
 
         -- HACK -- Ordpool Stats
         LEFT JOIN ordpool_stats ON blocks.hash = ordpool_stats.hash
 
-        -- HACK -- Ordpool Stats Mint Activity Tables
-        LEFT JOIN ordpool_stats_rune_mint    rune_mint    ON rune_mint.hash  = blocks.hash
-        LEFT JOIN ordpool_stats_brc20_mint   brc20_mint   ON brc20_mint.hash = blocks.hash
-        LEFT JOIN ordpool_stats_src20_mint   src20_mint   ON src20_mint.hash = blocks.hash
-        LEFT JOIN ordpool_stats_cat21_mint   cat21_mint   ON cat21_mint.hash = blocks.hash
-
-        -- HACK -- Ordpool Stats Etch/Deploy Tables
-        LEFT JOIN ordpool_stats_rune_etch    rune_etch    ON rune_etch.hash    = blocks.hash
-        LEFT JOIN ordpool_stats_brc20_deploy brc20_deploy ON brc20_deploy.hash = blocks.hash
-        LEFT JOIN ordpool_stats_src20_deploy src20_deploy ON src20_deploy.hash = blocks.hash
-
-        WHERE blocks.height = ? AND stale = 0
-        GROUP BY blocks.hash -- HACK: combine ordpool activity rows`,
+        WHERE blocks.height = ? AND stale = 0`,
         [height]
       );
 
@@ -615,30 +606,21 @@ class BlocksRepository {
 
   /**
    * Get one block by hash
+   * @param ordpoolActivity HACK -- Ordpool: false skips the seven activity lists
+   *   (the block then carries no ordpool stats), for callers that read only
+   *   ids, heights, the pool or the fee fields.
    */
-  public async $getBlockByHash(hash: string): Promise<BlockExtended | null> {
+  public async $getBlockByHash(hash: string, ordpoolActivity = true): Promise<BlockExtended | null> {
     try {
       const [rows]: any[] = await DB.query(`
-        SELECT ${BLOCK_DB_FIELDS}
+        SELECT ${BLOCK_DB_FIELDS}${ordpoolActivity ? `, ${ORDPOOL_ACTIVITY_DB_FIELDS}` : ''} -- HACK -- Ordpool activity lists, only where a block is shown
         FROM blocks
         JOIN pools ON blocks.pool_id = pools.id
 
         -- HACK -- Ordpool Stats
         LEFT JOIN ordpool_stats ON blocks.hash = ordpool_stats.hash
 
-        -- HACK -- Ordpool Stats Mint Activity Tables
-        LEFT JOIN ordpool_stats_rune_mint    rune_mint    ON rune_mint.hash  = blocks.hash
-        LEFT JOIN ordpool_stats_brc20_mint   brc20_mint   ON brc20_mint.hash = blocks.hash
-        LEFT JOIN ordpool_stats_src20_mint   src20_mint   ON src20_mint.hash = blocks.hash
-        LEFT JOIN ordpool_stats_cat21_mint   cat21_mint   ON cat21_mint.hash = blocks.hash
-
-        -- HACK -- Ordpool Stats Etch/Deploy Tables
-        LEFT JOIN ordpool_stats_rune_etch    rune_etch    ON rune_etch.hash    = blocks.hash
-        LEFT JOIN ordpool_stats_brc20_deploy brc20_deploy ON brc20_deploy.hash = blocks.hash
-        LEFT JOIN ordpool_stats_src20_deploy src20_deploy ON src20_deploy.hash = blocks.hash
-
-        WHERE blocks.hash = ?
-        GROUP BY blocks.hash -- HACK: combine ordpool activity rows`,
+        WHERE blocks.hash = ?`,
         [hash]
       );
 
@@ -748,7 +730,10 @@ class BlocksRepository {
       const blocksByHash = {};
       const blocksByHeight = {};
       let minHeight = Infinity;
+      // HACK -- Ordpool: this loop runs over every indexed block; it hands the event loop back between chunks
+      const yielder = new LoopYielder();
       for (const block of blocks) {
+        if (yielder.due()) { await yielder.yield(); }
         blocksByHash[block.hash] = block;
         if (!blocksByHeight[block.height]) {
           blocksByHeight[block.height] = [block];

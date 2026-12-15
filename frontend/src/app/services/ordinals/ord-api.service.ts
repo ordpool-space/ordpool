@@ -1,9 +1,14 @@
-import { HttpClient, HttpHeaders } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse, HttpHeaders } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
-import { catchError, Observable, of, shareReplay, tap, throwError } from 'rxjs';
+import { catchError, map, Observable, of, shareReplay, tap, throwError } from 'rxjs';
 
 import { environment } from '../../../environments/environment';
-import { WalletService } from 'ordpool-sdk';
+import { parseOrdJson, WalletService } from 'ordpool-sdk';
+
+/** See OrdApiService.getRuneLookup. */
+export interface RuneLookup {
+  rune: OrdApiRune | null;
+}
 
 export interface BlockData {
   hash: string;
@@ -13,24 +18,30 @@ export interface BlockData {
   inscriptions: string[];
 }
 
+/**
+ * ord's `/rune/<id>` JSON (ord 0.27.0, src/index/entry.rs,
+ * crates/ordinals/src/terms.rs), read with the SDK's parseOrdJson: an integer
+ * above `Number.MAX_SAFE_INTEGER` arrives as an exact `bigint`, a smaller one
+ * as `number`. `Option` fields arrive as `null`. Mapping GEN-03, RUN-01.
+ */
 export interface RuneEntryTerms {
-  amount: bigint; // u128
-  cap: bigint;    // u128
-  height: [number | null, number | null]; // runestone-lib uses bigint here?!
-  offset: [number | null, number | null]; // runestone-lib uses bigint here?!
+  amount: number | bigint | null; // Option<u128>
+  cap: number | bigint | null;    // Option<u128>
+  height: [number | null, number | null]; // (Option<u64>, Option<u64>)
+  offset: [number | null, number | null]; // (Option<u64>, Option<u64>)
 }
 
 export interface RuneEntry {
-  block: number; // runestone-lib uses bigint here?!
-  burned: bigint; // u182
+  block: number; // u64
+  burned: number | bigint; // u128
   divisibility: number; // u8
   etching: string;
-  mints: number;
-  number: number;  // ???
-  premine: bigint; // u182
+  mints: number; // u128, a count that stays far below 2^53
+  number: number; // u64
+  premine: number | bigint; // u128
   spaced_rune: string;
-  symbol: string;
-  terms: RuneEntryTerms;
+  symbol: string | null; // Option<char>
+  terms: RuneEntryTerms | null; // Option<Terms>
   timestamp: number;
   turbo: boolean;
 }
@@ -87,20 +98,26 @@ export class OrdApiService {
    *
    * See audit findings M7 + companion rule in workspace CLAUDE.md.
    */
-  private getOrdJson<T>(path: string, options: { trusted?: boolean } = {}): Observable<T> {
+  private getOrdJson<T>(path: string, options: { trusted?: boolean; lossless?: boolean } = {}): Observable<T> {
     const headers = new HttpHeaders().set('Accept', 'application/json');
     const [first, ...rest] = this.upstreams;
     if (!first) {
       return throwError(() => new Error('No ord upstreams configured'));
     }
+    // `lossless`: ord writes u128 as bare JSON numbers, which JSON.parse rounds
+    // above Number.MAX_SAFE_INTEGER; the SDK's parseOrdJson keeps them exact as
+    // bigint (mapping GEN-03, PIL-05).
+    const get = (base: string): Observable<T> => options.lossless
+      ? this.http.get(`${base}${path}`, { headers, responseType: 'text' }).pipe(map((text) => parseOrdJson(text) as T))
+      : this.http.get<T>(`${base}${path}`, { headers });
     const trusted = options.trusted === true;
-    let chain: Observable<T> = this.http.get<T>(`${first}${path}`, { headers });
+    let chain: Observable<T> = get(first);
     if (trusted) {
       // Hard-fail on primary; no fallback walk.
       return chain;
     }
     for (const base of rest) {
-      chain = chain.pipe(catchError(() => this.http.get<T>(`${base}${path}`, { headers })));
+      chain = chain.pipe(catchError(() => get(base)));
     }
     return chain;
   }
@@ -146,7 +163,7 @@ export class OrdApiService {
     }
 
     // Fetch data from the API and cache it
-    return this.getOrdJson<OrdApiRune>(`/rune/${blockHeight}:${transactionNumber}`).pipe(
+    return this.getOrdJson<OrdApiRune>(`/rune/${blockHeight}:${transactionNumber}`, { lossless: true }).pipe(
       tap(rune => {
         this.runeCache.set(cacheKey, { timestamp: now, rune });
       })
@@ -181,6 +198,47 @@ export class OrdApiService {
       this.runeDetailsMap.set(key, runeDetails$);
       return runeDetails$;
     }
+  }
+
+  /**
+   * The rune a rune id names, or `rune: null` when no ord knows it.
+   *
+   * A runestone can mint or transfer an id that was never etched: in block
+   * 840000, tx 0f37c664…d196 mints `8400000:1` (a typo of 840000:1). ord mints
+   * nothing for it and answers 404 on `/rune/<id>`. That 404 is the answer
+   * "no such rune", so it becomes `rune: null`; any other failure still errors.
+   */
+  getRuneLookup(block: number | bigint, tx: number): Observable<RuneLookup> {
+    return this.getRuneDetails(block, tx).pipe(
+      map((rune): RuneLookup => ({ rune })),
+      catchError((e: unknown) => e instanceof HttpErrorResponse && e.status === 404
+        ? of<RuneLookup>({ rune: null })
+        : throwError(() => e)),
+    );
+  }
+
+  private txEtchingMap = new Map<string, Observable<string | null>>();
+
+  /**
+   * The rune a transaction etched, as ord's `/tx/<txid>` names it, or `null`
+   * when it etched none. Display read: ord decides whether an etching was
+   * accepted, and for an unnamed etching this is the reserved name it got.
+   */
+  getTxEtching(txid: string): Observable<string | null> {
+    let etching$ = this.txEtchingMap.get(txid);
+    if (!etching$) {
+      etching$ = this.getOrdJson<{ etching: string | null }>(`/tx/${txid}`).pipe(
+        map((tx) => tx.etching ?? null),
+        shareReplay({ refCount: false, bufferSize: 1 }),
+      );
+      this.txEtchingMap.set(txid, etching$);
+    }
+    return etching$;
+  }
+
+  /** The height ord has indexed (`/blockheight`). Display read. */
+  getIndexedHeight(): Observable<number> {
+    return this.getOrdJson<number>('/blockheight');
   }
 
   static splitRuneId(id : { block: number | bigint, tx: number} | string) : { 

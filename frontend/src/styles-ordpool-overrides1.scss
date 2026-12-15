@@ -47,6 +47,17 @@ body {
   min-width: 375px;
 }
 
+// The stats page fits down to a 320 px screen (its chart-type tabs and period
+// buttons wrap, the chart scales to the width), so it drops the 375 px
+// minimum the way the forms do (calm-form.scss).
+body:has(app-ordpool-stats) {
+  min-width: 0;
+}
+
+main:has(app-ordpool-stats) {
+  min-width: 0 !important;
+}
+
 .pagination-container {
  background: none !important;
 }

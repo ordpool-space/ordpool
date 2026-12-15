@@ -3,7 +3,9 @@ import { getFirstInscriptionHeight } from 'ordpool-parser';
 import config from '../../../config';
 import DB from '../../../database';
 import logger from '../../../logger';
-import { ChartType } from './ordpool-statistics-interface';
+import { ChartType, Interval } from './ordpool-statistics-interface';
+import { windowCondition } from './get-sql-interval';
+import loopStallMonitor from '../../_ordpool/loop-stall-monitor';
 
 /**
  * Daily pre-aggregation for the ordpool-stats charts.
@@ -45,7 +47,9 @@ const DOUBLE_COLS = new Set<string>([
  * table shape, the backfill query and the rollup read query are all generated
  * from this, so they cannot drift.
  */
-export const CHART_METRICS: Record<string, ChartMetric[]> = {
+// Built on a null prototype: the chart type comes from the URL, and on a plain
+// object `constructor` or `__proto__` would resolve to Object's members.
+export const CHART_METRICS: Record<string, ChartMetric[]> = Object.assign(Object.create(null) as Record<string, ChartMetric[]>, {
   'mints': [
     { alias: 'cat21Mints', col: 'amounts_cat21_mint', agg: 'SUM' },
     { alias: 'inscriptionMints', col: 'amounts_inscription_mint', agg: 'SUM' },
@@ -123,12 +127,18 @@ export const CHART_METRICS: Record<string, ChartMetric[]> = {
     { alias: 'topMintCount', col: 'runes_top_mint_count', agg: 'MAX' },
     { alias: 'topMintCountNonUncommon', col: 'runes_top_mint_count_non_uncommon', agg: 'MAX' },
   ],
-};
+});
 
 /** True for chart types served by the daily rollup (everything except the
  *  satellite-table charts, which have their own tables + read paths). */
 export function isRollupChart(type: ChartType): boolean {
   return Object.prototype.hasOwnProperty.call(CHART_METRICS, type);
+}
+
+/** True for every chart type the statistics route serves: the rollup charts
+ *  and the satellite-table charts. Anything else from the URL is refused. */
+export function isChartType(type: string): type is ChartType {
+  return isRollupChart(type as ChartType) || SATELLITE_ROLLUPS.some((c) => c.chartType === type);
 }
 
 /** The base MIN/MAX height + time columns every chart response carries. */
@@ -232,7 +242,7 @@ export function buildUpsertQuery(firstInscriptionHeight: number, extraWhere: str
     SELECT ${selectCols.join(',\n      ')}
     FROM blocks b
     LEFT JOIN ordpool_stats bos ON b.hash = bos.hash
-    WHERE b.height >= ${firstInscriptionHeight}${extraWhere}
+    WHERE b.stale = 0 AND b.height >= ${firstInscriptionHeight}${extraWhere}
     GROUP BY DATE(b.blockTimestamp)
     ON DUPLICATE KEY UPDATE
     ${updates};`;
@@ -348,14 +358,15 @@ export function buildSatelliteUpsert(cfg: SatelliteRollup, firstInscriptionHeigh
     SELECT ${selectCols.join(',\n      ')}
     FROM blocks b
     JOIN ${cfg.sourceTable} sat ON ${cfg.joinKey} = b.hash
-    WHERE b.height >= ${firstInscriptionHeight}${extraWhere}
+    WHERE b.stale = 0 AND b.height >= ${firstInscriptionHeight}${extraWhere}
     GROUP BY ${groupBy.join(', ')}
     ON DUPLICATE KEY UPDATE ${updates};`;
 }
 
 /** Read a satellite chart from its daily rollup (SUM the daily COUNTs), or null
- *  if `chartType` is not a satellite chart. */
-export function getSatelliteRollupRead(chartType: ChartType, sqlInterval: string, aggregation: string): string | null {
+ *  if `chartType` is not a satellite chart. Rows of one period are ordered by
+ *  the discriminator, so the same data always gives the same bytes. */
+export function getSatelliteRollupRead(chartType: ChartType, interval: Interval, aggregation: string): string | null {
   const cfg = SATELLITE_ROLLUPS.find((c) => c.chartType === chartType);
   if (!cfg) {
     return null;
@@ -375,27 +386,42 @@ export function getSatelliteRollupRead(chartType: ChartType, sqlInterval: string
   return `
     SELECT ${selectCols.join(',\n      ')}
     FROM ${cfg.rollupTable} d
-    WHERE d.day >= DATE_SUB(CURDATE(), INTERVAL ${sqlInterval})
+    WHERE ${windowCondition(interval, 'd.day', 'CURDATE()')}
     GROUP BY ${groupBy.join(', ')}
-    ORDER BY minTime DESC`;
+    ORDER BY minTime DESC${cfg.discriminator ? `, d.${cfg.discriminator.col}` : ''}`;
 }
 
-const REFRESH_INTERVAL_MS = 3 * 60 * 1000;
+export const REFRESH_INTERVAL_MS = 3 * 60 * 1000;
 /** Recompute this many trailing days each tick: today's bucket always moves,
  *  and a small window absorbs late-arriving reorged/re-indexed blocks. */
 const REFRESH_TRAILING_DAYS = 3;
 
-class OrdpoolStatsDaily {
+export class OrdpoolStatsDaily {
   private timer: NodeJS.Timeout | null = null;
   private running = false;
   private inFlight = false;
+  /** Tables whose full backfill is complete. */
+  private readonly backfilled = new Set<string>();
+  /** When each table's last refresh (backfill or trailing days) succeeded. */
+  private readonly refreshedAt = new Map<string, number>();
+  /** Tables whose rows were looked for at their first read after boot. */
+  private readonly probed = new Set<string>();
+  /** When this process started: the reference for a table not yet refreshed. */
+  private readonly bootAt: number;
+  /** Called after every refresh of all rollups that succeeded. */
+  private readonly refreshedListeners: Array<() => void> = [];
+
+  constructor(private readonly now: () => number = Date.now) {
+    this.bootAt = now();
+  }
 
   start(): void {
     if (this.running) return;
     this.running = true;
-    this.tick().catch((e) => logger.err('ordpool daily rollup first tick failed: ' + errMsg(e), 'Ordpool'));
+    this.refreshAll().catch((e) => logger.err('ordpool daily rollup first tick failed: ' + errMsg(e), 'Ordpool'));
     this.timer = setInterval(() => {
-      this.tick().catch((e) => logger.err('ordpool daily rollup tick failed: ' + errMsg(e), 'Ordpool'));
+      loopStallMonitor.span('ordpoolStatsDaily.refreshAll', () => this.refreshAll())
+        .catch((e) => logger.err('ordpool daily rollup tick failed: ' + errMsg(e), 'Ordpool'));
     }, REFRESH_INTERVAL_MS);
   }
 
@@ -405,7 +431,13 @@ class OrdpoolStatsDaily {
     this.running = false;
   }
 
-  private async tick(): Promise<void> {
+  /** Run `fn` after every refresh of all rollups that succeeded. */
+  onRefreshed(fn: () => void): void {
+    this.refreshedListeners.push(fn);
+  }
+
+  /** One refresh of every rollup, the main table first. */
+  async refreshAll(): Promise<void> {
     if (this.inFlight) return;
     this.inFlight = true;
     try {
@@ -417,6 +449,7 @@ class OrdpoolStatsDaily {
     } finally {
       this.inFlight = false;
     }
+    for (const fn of this.refreshedListeners) { fn(); }
   }
 
   /** Full backfill the first time a table is empty, else refresh the trailing
@@ -427,6 +460,7 @@ class OrdpoolStatsDaily {
     first: number,
   ): Promise<void> {
     if (await this.isEmpty(table)) {
+      this.backfilled.delete(table);
       logger.info(`ordpool daily rollup ${table} empty -> full backfill`, 'Ordpool');
       await DB.query({ sql: build(first, ''), timeout: 3600_000 });
       logger.notice(`ordpool daily rollup ${table} backfill complete`, 'Ordpool');
@@ -434,6 +468,11 @@ class OrdpoolStatsDaily {
       const extraWhere = `\n        AND b.blockTimestamp >= DATE_SUB(CURDATE(), INTERVAL ${REFRESH_TRAILING_DAYS} DAY)`;
       await DB.query({ sql: build(first, extraWhere), timeout: 600_000 });
     }
+    // The backfill is one INSERT ... SELECT, which InnoDB applies whole or not
+    // at all: a table that has rows holds a complete backfill, whether this
+    // process wrote it or an earlier one did.
+    this.backfilled.add(table);
+    this.refreshedAt.set(table, this.now());
   }
 
   private async isEmpty(table: string): Promise<boolean> {
@@ -441,18 +480,32 @@ class OrdpoolStatsDaily {
     return (rows[0]?.c ?? 0) === 0;
   }
 
-  /** A rollup is trustworthy for reads only once backfilled AND kept current
-   *  (its newest day is within the last two days). Otherwise the API falls back
-   *  to the live query. `table` is always an internal constant, never request input. */
+  /**
+   * A rollup is trustworthy for reads once its full backfill is complete AND
+   * its last refresh is recent (within two refresh intervals). Otherwise the
+   * API falls back to the live query. Readiness comes from the refresh, not
+   * from the data: a chart with sparse activity (atomicals, some days without
+   * a single operation) has no row for recent days and is still current.
+   *
+   * Right after a restart no refresh has run yet, and the live queries cost up
+   * to ~20 s each, just when a database restart has pulled the backend along.
+   * A table that has rows holds a complete backfill (one atomic INSERT ...
+   * SELECT) whose data is as fresh as before the restart, so it counts as
+   * refreshed at boot: it is read until two intervals after boot, by which
+   * time the first refresh has to have run.
+   */
   async isReady(table = 'ordpool_stats_daily'): Promise<boolean> {
-    try {
-      const [rows]: any[] = await DB.query(
-        `SELECT MAX(\`day\`) AS maxDay FROM ${table} WHERE \`day\` >= DATE_SUB(CURDATE(), INTERVAL 2 DAY);`,
-      );
-      return rows[0]?.maxDay != null;
-    } catch {
-      return false;
+    if (!this.probed.has(table) && !this.refreshedAt.has(table)) {
+      try {
+        if (!(await this.isEmpty(table))) this.backfilled.add(table);
+        this.probed.add(table);
+      } catch {
+        return false;
+      }
     }
+    const since = this.refreshedAt.get(table) ?? this.bootAt;
+    return this.backfilled.has(table)
+      && this.now() - since <= 2 * REFRESH_INTERVAL_MS;
   }
 }
 

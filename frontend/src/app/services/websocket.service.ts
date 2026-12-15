@@ -1,4 +1,5 @@
 import { Injectable } from '@angular/core';
+import { deployReloadDelayMs, reconnectDelayMs } from './websocket-backoff.ordpool'; // HACK -- Ordpool
 import { webSocket, WebSocketSubject } from 'rxjs/webSocket';
 import { WebsocketResponse } from '@interfaces/websocket.interface';
 import { StateService } from '@app/services/state.service';
@@ -12,7 +13,7 @@ import { uncompressDeltaChange, uncompressTx } from '@app/shared/common.utils';
 // HACK -- Ordpool absolute URL
 import { environment } from '@environments/environment';
 
-const OFFLINE_RETRY_AFTER_MS = 2000;
+const OFFLINE_RETRY_AFTER_MS = 2000; // HACK -- Ordpool: unused, see websocket-backoff.ordpool.ts
 const OFFLINE_PING_CHECK_AFTER_MS = 30000;
 const EXPECT_PING_RESPONSE_AFTER_MS = 5000;
 
@@ -32,6 +33,8 @@ export class WebsocketService {
 
   private websocketSubject: WebSocketSubject<WebsocketResponse>;
   private goneOffline = false;
+  // HACK -- Ordpool: failed reconnects in a row, for the backoff (websocket-backoff.ordpool.ts).
+  private reconnectAttempts = 0;
   private lastWant: string | null = null;
   private isTrackingTx = false;
   private trackingTxId: string;
@@ -124,6 +127,7 @@ export class WebsocketService {
 
         if (this.goneOffline === true) {
           this.goneOffline = false;
+          this.reconnectAttempts = 0; // HACK -- Ordpool: connected again, the backoff starts over
           if (this.lastWant) {
             this.want(JSON.parse(this.lastWant), true);
           }
@@ -328,7 +332,9 @@ export class WebsocketService {
   }
 
   goOffline() {
-    const retryDelay = OFFLINE_RETRY_AFTER_MS + (Math.random() * OFFLINE_RETRY_AFTER_MS);
+    // HACK -- Ordpool: exponential backoff with jitter up to a minute; upstream:
+    // const retryDelay = OFFLINE_RETRY_AFTER_MS + (Math.random() * OFFLINE_RETRY_AFTER_MS);
+    const retryDelay = reconnectDelayMs(this.reconnectAttempts++);
     console.log(`trying to reconnect websocket in ${retryDelay} seconds`);
     this.goneOffline = true;
     this.stateService.connectionState$.next(0);
@@ -455,9 +461,10 @@ export class WebsocketService {
         this.latestGitCommit = response.backendInfo.gitCommit;
       } else {
         if (this.latestGitCommit !== response.backendInfo.gitCommit) {
+          // HACK -- Ordpool: spread over 1 to 10 minutes; upstream: Math.floor(Math.random() * 60000) + 60000
           setTimeout(() => {
             window.location.reload();
-          }, Math.floor(Math.random() * 60000) + 60000);
+          }, deployReloadDelayMs());
         }
       }
     }

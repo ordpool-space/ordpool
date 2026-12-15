@@ -1,50 +1,3 @@
-
-.shape-border {
-  background-color: var(--panel-bg);
-}
-
-.shape-border.selected {
-
-    background-color: #276134;
-
-}
-
-.shape-border.utxo-row-assets {
-  border: 1px solid rgba(220, 53, 69, 0.6);
-}
-
-.shape-border.utxo-row-clean {
-  border: 1px solid rgba(40, 167, 69, 0.4);
-}
-
-// A coin that can't cover the fee at the current rate: shown (not hidden) but
-// dimmed and unpickable, so it reads as "too small at this rate", not missing.
-// 0.7 is the measured floor: the amber "Can't fund at this rate" text (small,
-// so WCAG AA wants 4.5:1) is 9.2:1 at full opacity and drops with the row's
-// dimming; at 0.7 the composited pair is 5.25:1 (AA), at 0.55 it was 3.78:1
-// (fail). Do not lower this without re-measuring — the label is the one thing on
-// the row that must stay legible.
-.shape-border.utxo-row-unavailable {
-  opacity: 0.7;
-}
-
-.utxo-bucket-badge .badge {
-  font-size: 0.7rem;
-  vertical-align: middle;
-}
-
-.utxo-assets-detail {
-  background: rgba(220, 53, 69, 0.08);
-  border-left: 3px solid rgba(220, 53, 69, 0.6);
-  font-size: 0.85rem;
-  word-break: break-all;
-
-  a {
-    color: inherit;
-    text-decoration: underline;
-  }
-}
-
 // Always exactly 2 rows of cat thumbnails.
 // Column count adapts to breakpoint; we fetch 12 cats and clip the rest with
 // overflow:hidden so the row count stays at 2 regardless of viewport width.
@@ -65,17 +18,8 @@
     width: 96px;
     height: 96px;
     image-rendering: pixelated;
-    border-radius: 4px;
     display: block;
   }
-}
-
-// wallet-ux-round3 §12: the single-address note is INFO in a quiet register,
-// never fine print. Full body colour (--fg, the same white as the paragraph
-// copy above it) at help-text size — "quiet" is the absence of alert chrome
-// (no amber, no triangle, no banner), NOT a contrast reduction (§9 / §12.3).
-.single-address-note {
-  color: var(--fg);
 }
 
 // wallet-ux-round3 §12.4 / SDK addressVerificationChunks: the "Fund this
@@ -84,30 +28,13 @@
 // yields the RAW address (no space character is in the DOM; the gap is the
 // margin below).
 //
-// display: inline is LOAD-BEARING — do NOT make these flex or grid items or
+// display: inline is LOAD-BEARING, do NOT make these flex or grid items or
 // inline-block. The browser's copy serialiser inserts line breaks by LAYOUT,
 // so flex/grid/inline-block chunks reach the clipboard newline-separated
-// ("bc1p\n3z9k\n…") — a broken address a person pastes into a send field —
+// ("bc1p\n3z9k\n…"), a broken address a person pastes into a send field , 
 // even though the DOM never held a newline and textContent reports it clean.
 // Verified by actually copying in a browser, not by textContent.
 .addr-chunk {
   display: inline;
   margin-right: 0.35em;
-}
-
-// The retry inside the light warning alert: the alert's own dark text colour,
-// bold and underlined, because the link orange on the alert's pale yellow
-// does not reach a readable contrast.
-.funding-warning-retry {
-  color: inherit;
-  font-weight: 700;
-  text-decoration: underline;
-  vertical-align: baseline;
-}
-
-// Asset links inside the notice and the warning (both pale-yellow alerts) take
-// the alert's dark text colour, underlined, for the same contrast reason.
-.alert-warning a {
-  color: inherit;
-  text-decoration: underline;
 }

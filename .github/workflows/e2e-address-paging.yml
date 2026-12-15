@@ -1,0 +1,121 @@
+name: E2E (address paging)
+
+# Keyset paging of the address history (ORDPOOL_ADDRESS_PAGING, set on by the
+# specs): order, page size, the steps and jumps, URL state, Back, every 503
+# notice, the 501 fallback, the empty and loading states, at 390, 768 and 1440.
+# Playwright drives the real page against the dev server (no proxy, browser
+# offline); the server's answers come from frontend/e2e/paging/paging-harness.ts,
+# rows shaped like a captured Esplora transaction. No regtest stack.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/e2e-address-paging.yml'
+      - 'frontend/e2e/paging/**'
+      - 'frontend/playwright.config.ts'
+      - 'frontend/package.json'
+      - 'frontend/package-lock.json'
+      - 'frontend/src/app/components/_ordpool/address-paging/**'
+      - 'frontend/src/app/components/address/**'
+      - 'frontend/src/app/components/transactions-list/**'
+      - 'frontend/src/app/services/electrs-api.service.ts'
+      - 'frontend/src/app/services/state.service.ts'
+      - 'frontend/src/styles.scss'
+      - 'frontend/src/theme*.scss'
+  pull_request:
+    paths:
+      - '.github/workflows/e2e-address-paging.yml'
+      - 'frontend/e2e/paging/**'
+      - 'frontend/playwright.config.ts'
+      - 'frontend/package.json'
+      - 'frontend/package-lock.json'
+      - 'frontend/src/app/components/_ordpool/address-paging/**'
+      - 'frontend/src/app/components/address/**'
+      - 'frontend/src/app/components/transactions-list/**'
+      - 'frontend/src/app/services/electrs-api.service.ts'
+      - 'frontend/src/app/services/state.service.ts'
+      - 'frontend/src/styles.scss'
+      - 'frontend/src/theme*.scss'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-address-paging-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  npm_config_fetch_retries: "5"
+  npm_config_fetch_retry_mintimeout: "20000"
+  npm_config_fetch_retry_maxtimeout: "120000"
+  npm_config_fetch_timeout: "600000"
+
+jobs:
+  address-paging:
+    name: Address paging (390, 768 and 1440)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "26.12.1"
+          registry-url: "https://registry.npmjs.org"
+          cache: 'npm'
+          cache-dependency-path: 'frontend/package-lock.json'
+
+      - name: Install npm deps
+        run: npm ci
+        working-directory: frontend
+
+      - name: Resolve Playwright version
+        id: pw-version
+        run: |
+          v=$(node -p "require('@playwright/test/package.json').version")
+          echo "version=$v" >> $GITHUB_OUTPUT
+        working-directory: frontend
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ steps.pw-version.outputs.version }}
+
+      - name: Install Playwright Chromium (with system deps)
+        run: npx playwright install --with-deps chromium
+        working-directory: frontend
+
+      - name: Generate ordpool config + themes
+        run: |
+          npm run generate-themes
+          npm run generate-config
+        working-directory: frontend
+
+      - name: Run the address paging checks
+        run: npm run ordpool-e2e -- --project paging
+        working-directory: frontend
+        env:
+          CI: 'true'
+          ORDPOOL_E2E_NET_LOG_DIR: ${{ github.workspace }}/net-log
+
+      - name: Check the net logs for requests that left the machine
+        if: always()
+        working-directory: frontend
+        run: node node_modules/ordpool-sdk/scripts/check-net-log.mjs "${{ github.workspace }}/net-log"
+
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: address-paging-report
+          path: |
+            frontend/playwright-report/
+            frontend/test-results/
+            net-log
+          retention-days: 14

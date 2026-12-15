@@ -3,7 +3,6 @@
   border: 1px solid rgba(255, 153, 0, 0.5);
   color: #ffcf80;
   padding: 0.75rem 1rem;
-  border-radius: 4px;
 
   div + div {
     margin-top: 0.4rem;
@@ -26,6 +25,9 @@
 
 .menu {
   flex-grow: 1;
+  // The chart-type tabs wrap onto further lines where they do not fit, so the
+  // page never scrolls sideways.
+  flex-wrap: wrap;
   padding: 0 35px;
   @media (min-width: 576px) {
     max-width: 600px;
@@ -88,6 +90,19 @@
     flex-direction: row;
     float: right;
     margin-top: 0px;
+  }
+  // The period buttons wrap where the row does not fit (a 320 px phone), so
+  // every period, ALL included, stays on screen.
+  .btn-group-toggle {
+    flex-wrap: wrap;
+    // Narrow side padding below 830 px (where the labels are 9 px), so the
+    // eleven periods fit one line from 390 px up.
+    @media (max-width: 829.98px) {
+      .btn-sm {
+        padding-left: 0.3rem;
+        padding-right: 0.3rem;
+      }
+    }
   }
   .btn-sm {
     font-size: 9px;

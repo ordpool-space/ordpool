@@ -2,6 +2,7 @@ import express, { Application } from 'express';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import request from 'supertest';
+import { loopback } from '../../../__tests__/loopback-test-utils';
 
 /**
  * Real-infra integration proof for the /stamp-content + /atomical-content SSR
@@ -37,7 +38,11 @@ jest.mock('../../../repositories/OrdpoolOtsRepository', () => ({ __esModule: tru
 jest.mock('./ordpool-statistics.api', () => ({ __esModule: true, default: {} }));
 jest.mock('../../../config', () => ({
   __esModule: true,
-  default: { MEMPOOL: { NETWORK: 'mainnet', API_URL_PREFIX: '/api/v1/' }, HIDDEN: { INSCRIPTIONS: ['f'.repeat(64)] } },
+  default: {
+    MEMPOOL: { NETWORK: 'mainnet', API_URL_PREFIX: '/api/v1/' }, HIDDEN: { INSCRIPTIONS: ['f'.repeat(64)] },
+    // The content routes take Esplora slots of the shared limiter, built from this section.
+    ESPLORA_PROXY: jest.requireActual('../../_ordpool/esplora-proxy-defaults').ESPLORA_PROXY_DEFAULTS,
+  },
 }));
 // ordpool-stamps.api + ordpool-atomicals.api are intentionally NOT mocked here:
 // they ARE the real decode path under test. They run the real ordpool-parser
@@ -48,7 +53,7 @@ import generalOrdpoolRoutes from './ordpool.routes';
 import bitcoinApi from '../../bitcoin/bitcoin-api-factory';
 
 const FIX = path.resolve(__dirname, '__fixtures__');
-const CSP = "default-src 'self' https://ordinals.com 'unsafe-eval' 'unsafe-inline' data: blob:";
+const CSP = "default-src 'self' https://ord.ordpool.space https://ordinals.com 'unsafe-eval' 'unsafe-inline' data: blob:";
 
 // Stamp #1383565 — PNG pixel art, OLGA P2WSH encoding, 1393 bytes decoded.
 const STAMP_PNG_TXID = '516e62beeffb26fb37f8e95e809274e5bbde76eb75a28357f6bbcd4eedbfe8ca';
@@ -87,7 +92,7 @@ describe('backend /stamp-content + /atomical-content SSR: real decode + serve ov
 
   it('/stamp-content: decodes a REAL captured stamp tx and serves the EXACT image bytes + content-type + CSP', async () => {
     (bitcoinApi.$getRawTransaction as jest.Mock).mockResolvedValue(readTx(STAMP_PNG_TXID));
-    const res = await request(app).get(`/stamp-content/${STAMP_PNG_TXID}`).buffer(true).parse(binaryParser as any);
+    const res = await request(await loopback(app)).get(`/stamp-content/${STAMP_PNG_TXID}`).buffer(true).parse(binaryParser as any);
 
     expect(res.status).toBe(200);
     expect(String(res.headers['content-type'])).toContain('image/png');
@@ -99,7 +104,7 @@ describe('backend /stamp-content + /atomical-content SSR: real decode + serve ov
   });
 
   it('/stamp-content: refuses a hidden tx with 451 BEFORE any tx fetch', async () => {
-    const res = await request(app).get(`/stamp-content/${HIDDEN_TXID}`);
+    const res = await request(await loopback(app)).get(`/stamp-content/${HIDDEN_TXID}`);
 
     expect(res.status).toBe(451);
     expect(bitcoinApi.$getRawTransaction).not.toHaveBeenCalled();
@@ -107,13 +112,13 @@ describe('backend /stamp-content + /atomical-content SSR: real decode + serve ov
 
   it('/stamp-content: 404 when the tx carries no stamp / is unknown', async () => {
     (bitcoinApi.$getRawTransaction as jest.Mock).mockResolvedValue(undefined);
-    const res = await request(app).get(`/stamp-content/${'a'.repeat(64)}`);
+    const res = await request(await loopback(app)).get(`/stamp-content/${'a'.repeat(64)}`);
 
     expect(res.status).toBe(404);
   });
 
   it('/stamp-content: 400 on an invalid txid (no fetch)', async () => {
-    const res = await request(app).get('/stamp-content/not-a-valid-txid');
+    const res = await request(await loopback(app)).get('/stamp-content/not-a-valid-txid');
 
     expect(res.status).toBe(400);
     expect(bitcoinApi.$getRawTransaction).not.toHaveBeenCalled();
@@ -121,7 +126,7 @@ describe('backend /stamp-content + /atomical-content SSR: real decode + serve ov
 
   it('/atomical-content: decodes a REAL captured atomical tx and serves the EXACT first-image bytes + content-type + CSP', async () => {
     (bitcoinApi.$getRawTransaction as jest.Mock).mockResolvedValue(readTx(ATOMICAL_TXID));
-    const res = await request(app).get(`/atomical-content/${ATOMICAL_TXID}`).buffer(true).parse(binaryParser as any);
+    const res = await request(await loopback(app)).get(`/atomical-content/${ATOMICAL_TXID}`).buffer(true).parse(binaryParser as any);
 
     expect(res.status).toBe(200);
     expect(String(res.headers['content-type'])).toContain('image/png');
@@ -133,7 +138,7 @@ describe('backend /stamp-content + /atomical-content SSR: real decode + serve ov
   });
 
   it('/atomical-content: refuses a hidden tx with 451 BEFORE any tx fetch', async () => {
-    const res = await request(app).get(`/atomical-content/${HIDDEN_TXID}`);
+    const res = await request(await loopback(app)).get(`/atomical-content/${HIDDEN_TXID}`);
 
     expect(res.status).toBe(451);
     expect(bitcoinApi.$getRawTransaction).not.toHaveBeenCalled();
@@ -141,7 +146,7 @@ describe('backend /stamp-content + /atomical-content SSR: real decode + serve ov
 
   it('/atomical-content: 404 when the tx carries no image-bearing file / is unknown', async () => {
     (bitcoinApi.$getRawTransaction as jest.Mock).mockResolvedValue(undefined);
-    const res = await request(app).get(`/atomical-content/${'a'.repeat(64)}`);
+    const res = await request(await loopback(app)).get(`/atomical-content/${'a'.repeat(64)}`);
 
     expect(res.status).toBe(404);
   });

@@ -9,3 +9,6 @@ target
 docker/backend/start_ci.sh
 # macOS
 .DS_Store
+
+# Ordpool: npm output at the repo root is never tracked
+/node_modules/

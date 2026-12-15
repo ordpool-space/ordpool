@@ -93,7 +93,7 @@ export const clampPitch = (rotX: number, margin: number = 0.01): number => {
 /**
  * Target FOV for the FOV-on-sprint ease. Sprinting + on-floor lifts FOV
  * to the wider sprint value; otherwise (idle, walking, in-air) stays at
- * the resting PFP value. Air sprint is intentionally excluded — sprinting
+ * the resting PFP value. Air sprint is intentionally excluded, sprinting
  * mid-jump shouldn't visually punch the world out.
  */
 export const fovTarget = (
@@ -109,7 +109,7 @@ export const fovTarget = (
  * Lerp alpha for the FOV ease (and similar exponential-decay smoothing).
  * `rate * frameDt` capped at 1 so a 60Hz frame at rate=10 gives ~0.16
  * per frame (≈100ms settle). At rate=10 with a 200ms hitch the alpha
- * saturates at 1 — we snap rather than over-shoot.
+ * saturates at 1, we snap rather than over-shoot.
  */
 export const easeAlpha = (frameDt: number, rate: number): number => {
   const a = rate * frameDt;

@@ -24,6 +24,21 @@ const POLL_INTERVAL_MS = 60_000;
 const MULTI_ANCHOR_GRACE_MS = 90_000;     // after first publish, keep polling siblings this long
 const STUCK_TIMEOUT_MS = 48 * 60 * 60 * 1000;
 
+/**
+ * A calendar answers "Not found" for a commitment it does not hold, and also,
+ * briefly, for one it has only written to its journal (opentimestamps-server
+ * 1e955ea3, otsserver/rpc.py:172-188, issue #10); it marks that answer
+ * cacheable for 60 s. Five poll intervals is our choice of how long "Not
+ * found" still counts as pending after the stamp was submitted.
+ */
+export const NOT_FOUND_GRACE_MS = 5 * POLL_INTERVAL_MS;
+
+/** What one calendar's JSON answer from our upgrade proxy means for a stamp. */
+export function calendarResultFromProxy(status: unknown, submittedAt: number, now: number): 'pending' | 'not-found' {
+  if (status === 'not-found' && now - submittedAt >= NOT_FOUND_GRACE_MS) return 'not-found';
+  return 'pending';
+}
+
 @Injectable({ providedIn: 'root' })
 export class OtsPollerService implements OnDestroy {
 
@@ -107,7 +122,7 @@ export class OtsPollerService implements OnDestroy {
     })();
     const url = `${apiBase}/api/v1/ordpool/ots/upgrade/${calendarHost}/${cal.commitmentHex}`;
     let bodyB64: string | null = null;
-    let result: 'pending' | 'published' | 'error' = 'error';
+    let result: 'pending' | 'published' | 'not-found' | 'error' = 'error';
     let errorMessage: string | null = null;
     try {
       const resp = await fetch(url, { method: 'GET' });
@@ -117,7 +132,8 @@ export class OtsPollerService implements OnDestroy {
       // = upgraded.
       const ct = resp.headers.get('content-type') || '';
       if (resp.status === 200 && ct.includes('json')) {
-        result = 'pending';
+        const body = await resp.json().catch(() => null) as { status?: unknown } | null;
+        result = calendarResultFromProxy(body?.status, stamp.submittedAt, Date.now());
       } else if (resp.status === 200) {
         const buf = new Uint8Array(await resp.arrayBuffer());
         bodyB64 = bytesToBase64(buf);

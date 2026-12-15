@@ -1,23 +1,20 @@
 name: E2E (regtest mint)
 
 # Full-stack mint round-trip on Bitcoin regtest:
-#   bitcoind + electrs + mariadb (from ordpool-sdk's consumer-environment)
-#   + ordpool-backend (this repo) + ordpool/frontend serving locally
-#   + Xverse extension headed in xvfb
+#   bitcoind + electrs + mariadb + cat21-ord + ord-stock (ordpool-sdk's
+#     consumer-environment)
+#   + ordpool-sdk's fees-electrs-stub, which answers the frontend's /api/v1
+#     fees, prices and WebSocket snapshot and passes the Esplora /api/* paths
+#     through to electrs
+#   + the ordpool frontend built as a static bundle and served locally
+#   + the wallet extensions (Xverse, Unisat, Wizz, Leather, OKX, Alby) headed
+#     in xvfb, plus the watch-only xpub path
 #   + Playwright drives /cat21-mint AND /inscribe end-to-end through to a
 #     real mint / a real single-file inscription (commit + reveal),
-#     reusing the one stack for both specs
+#     reusing the one stack for every spec
 #
-# Iteration ladder (matches PLAN-cat21-mint-port.md):
-#   1. bring the backend stack up, confirm /api/v1/fees/recommended +
-#      /api/v1/blocks/tip/height answer                              [done]
-#   2. add frontend serve + Playwright smoke (page loads, wallet picker
-#      visible)                                                      [done]
-#   3. add Xverse extension + full mint click-through + 1-block mine +
-#      pending feed transition assertion                             [done]
-#
-# Subsequent iterations extend the same workflow file rather than
-# creating new ones — keeps the CI surface stable.
+# New page-driven specs for these two routes go into this workflow as further
+# steps, which keeps the CI surface stable.
 
 on:
   workflow_dispatch:
@@ -25,7 +22,6 @@ on:
     - cron: '17 3 * * *'   # nightly at 03:17 UTC
   push:
     paths:
-      - 'e2e/docker-compose.ordpool-backend.yml'
       - '.github/workflows/e2e-regtest-mint.yml'
       # An SDK pin bump changes the app bundle these page-driven specs
       # boot — exactly the breakage vector that produced the NG0201
@@ -67,6 +63,9 @@ on:
       - 'frontend/e2e/regtest/funding-guard-warning-block-unisat.e2e.spec.ts'
       - 'frontend/e2e/regtest/cat21-mint-dirty-matrix.e2e.spec.ts'
       - 'frontend/e2e/regtest/inscribe-mint.e2e.spec.ts'
+      - 'frontend/e2e/regtest/start-page-redirect.e2e.spec.ts'
+      - 'frontend/src/app/app-routing.module.ts'
+      - 'frontend/src/app/bitcoin-graphs.module.ts'
       - 'frontend/e2e/regtest/inscribe-mint-unisat.e2e.spec.ts'
       - 'frontend/e2e/regtest/inscribe-mint-wizz.e2e.spec.ts'
       - 'frontend/e2e/regtest/cat21-mint-wizz.e2e.spec.ts'
@@ -79,6 +78,11 @@ on:
       - 'frontend/src/app/services/ordinals/sdk-tokens.ts'
       - 'frontend/e2e/regtest/fixtures/**'
       - 'frontend/e2e/regtest/payment-address.ts'
+      - 'frontend/e2e/regtest/coin-list.ts'
+      # One sat, several assets: the inscribe specs read both ords; the
+      # Unisat one checks the coin card, whose strings calm-form.ts holds.
+      - 'frontend/e2e/regtest/multi-asset-sat.ts'
+      - 'frontend/src/app/components/_ordpool/calm-form.ts'
 
 permissions:
   contents: read
@@ -574,6 +578,16 @@ jobs:
             npx playwright test e2e/regtest/cat21-mint.e2e.spec.ts \
             --config=playwright.regtest.config.ts \
             --output=test-results/cat21-mint
+
+      # The start page redirect (logo click from another page), no wallet.
+      - name: Run the start-page redirect spec
+        if: always()
+        working-directory: frontend
+        run: |
+          xvfb-run --auto-servernum --server-args='-screen 0 1280x900x24' \
+            npx playwright test e2e/regtest/start-page-redirect.e2e.spec.ts \
+            --config=playwright.regtest.config.ts \
+            --output=test-results/start-page-redirect
 
       # THE funding-safety guard proof. The only funding candidate is a REAL
       # inscribed coin (seedInscribedCoin, 2M sat so it's a covering candidate).

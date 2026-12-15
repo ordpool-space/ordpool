@@ -350,3 +350,69 @@ body .time-toggle {
   border: 1px solid rgba(255, 255, 255, 0.25);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
 }
+
+// On a phone the header row holds the brand, the labelled wallet button
+// ("Connect", or the wallet's logo and name) and the burger; the burger sheds
+// horizontal padding so the row fits 390 px with every system font.
+@media (max-width: 480px) {
+  .navbar .navbar-toggler {
+    padding-left: 0.375rem;
+    padding-right: 0.375rem;
+  }
+}
+
+// Below 390 px the brand is set in the body size without its superscript
+// "v2" and the burger sheds padding, so the row holds brand, icon plus
+// "Connect" and the burger without a side scroll. The threshold is measured
+// with the CI runner's fonts, which set the row about 14 to 20 px wider than
+// macOS: at 360 without these rules the page measured 378 to 380 px.
+@media (max-width: 389.98px) {
+  .navbar app-wallet-connect {
+    margin-right: 0.25rem !important;
+  }
+
+  .navbar .navbar-brand h4 sup {
+    display: none;
+  }
+
+  .navbar .navbar-toggler {
+    padding-left: 0.25rem;
+    padding-right: 0.25rem;
+  }
+
+  .navbar .navbar-brand {
+    margin-right: 0.25rem;
+
+    h4 {
+      font-size: 1rem;
+    }
+
+    img {
+      width: 24px;
+      height: 24px;
+      margin-right: 4px !important;
+    }
+  }
+}
+
+// The spend forms' one stylesheet (HQ FORM-CONCEPT.md, "Classes, not one-off
+// styles"): /cat21-mint, /inscribe, the fee bar and the connect dialog all use
+// its classes, loaded once for the whole app and after Bootstrap, so a form
+// class wins over Bootstrap's own at equal specificity.
+@import "app/components/_ordpool/calm-form";
+
+// Outline buttons (FAMILY_UX "White on Bitcoin orange is the brand"): on hover
+// and when active they fill with Bitcoin orange and keep a white label; the
+// Bootstrap default turns the label black on that fill.
+.btn-outline-info,
+.btn-outline-primary {
+  --bs-btn-hover-color: #fff;
+  --bs-btn-active-color: #fff;
+}
+
+// Grey outline buttons ("+ Add trait", "Choose a different file", the
+// unselected metadata segment): the label in --transparent-fg reads at 4.5:1
+// or better on the page grounds; Bootstrap's #6c757d measures 3.84:1 to 3.94:1.
+.btn-outline-secondary {
+  --bs-btn-color: var(--transparent-fg);
+}

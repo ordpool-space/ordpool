@@ -31,7 +31,8 @@ export interface OtsKnownCalendar {
 export const OTS_FALLBACK_CALENDARS: ReadonlyArray<OtsKnownCalendar> = DEFAULT_OTS_CALENDARS;
 
 export type OtsStampStatus = 'queued' | 'ready' | 'failed';
-export type OtsCalendarResult = 'pending' | 'published' | 'error' | 'never-checked';
+/** `not-found`: the calendar does not hold the commitment (its 404 body is "Not found"). */
+export type OtsCalendarResult = 'pending' | 'published' | 'not-found' | 'error' | 'never-checked';
 
 export interface OtsLocalCalendar {
   nickname: string;                 // display name; also the stable identifier

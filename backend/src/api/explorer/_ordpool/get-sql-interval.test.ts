@@ -1,4 +1,4 @@
-import { getSqlInterval } from './get-sql-interval';
+import { getSqlInterval, windowCondition } from './get-sql-interval';
 import { Interval } from './ordpool-statistics-interface';
 
 describe('getSqlInterval', () => {
@@ -60,5 +60,16 @@ describe('getSqlInterval', () => {
       const result = getSqlInterval(interval as Interval);
       expect(result).toMatch(/^\d+ (HOUR|DAY|WEEK|MONTH|YEAR)$/);
     });
+  });
+});
+
+describe('windowCondition', () => {
+  test('a numbered interval reaches back from the anchor', () => {
+    expect(windowCondition('4y', 'b.blockTimestamp', 'NOW()')).toBe('b.blockTimestamp >= DATE_SUB(NOW(), INTERVAL 4 YEAR)');
+    expect(windowCondition('24h', 'd.day', 'CURDATE()')).toBe('d.day >= DATE_SUB(CURDATE(), INTERVAL 24 HOUR)');
+  });
+
+  test('`all` sets no time bound: the height bound of every query is its start', () => {
+    expect(windowCondition('all', 'b.blockTimestamp', 'NOW()')).toBe('TRUE');
   });
 });

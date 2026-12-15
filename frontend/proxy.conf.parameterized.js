@@ -9,13 +9,15 @@ const addApiKeyHeader = (proxyReq) => {
 PROXY_CONFIG.forEach((entry) => {
   const mempoolHostname = process.env.MEMPOOL_HOSTNAME
     ? process.env.MEMPOOL_HOSTNAME
-    : 'mempool.space';
+    // HACK -- Ordpool: our own API instead of mempool.space (HQ CLAUDE.md, never call mempool.space); upstream: : 'mempool.space';
+    : 'api.ordpool.space';
 
   const liquidHostname = process.env.LIQUID_HOSTNAME
     ? process.env.LIQUID_HOSTNAME
     : 'liquid.network';
 
-  entry.target = entry.target.replace('mempool.space', mempoolHostname);
+  // HACK -- Ordpool: our own API instead of mempool.space (HQ CLAUDE.md, never call mempool.space); upstream: entry.target = entry.target.replace('mempool.space', mempoolHostname);
+  entry.target = entry.target.replace('api.ordpool.space', mempoolHostname);
   entry.target = entry.target.replace('liquid.network', liquidHostname);
 
   if (entry.onProxyReq) {

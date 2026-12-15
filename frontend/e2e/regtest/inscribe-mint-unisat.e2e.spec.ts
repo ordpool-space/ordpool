@@ -29,6 +29,8 @@ import {
   regtestServiceUrls,
 } from 'ordpool-sdk/e2e';
 import { connectedWalletButton, readPaymentAddress } from './payment-address';
+import { readMultiAssetSat } from './multi-asset-sat';
+import { coinCard, openCoinList } from './coin-list';
 
 /**
  * E2E (regtest inscribe) - ordpool /inscribe via Unisat.
@@ -224,8 +226,8 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + Unisat', a
   await expect(successPanel).toBeVisible();
   await shot(page, '06-success');
 
-  const commitTxId = (await page.locator('[data-testid="inscribe-commit-txid"]').textContent())!.trim();
-  const revealTxId = (await page.locator('[data-testid="inscribe-reveal-txid"]').textContent())!.trim();
+  const commitTxId = (await page.locator('[data-testid="inscribe-commit-txid"]').getAttribute('title'))!;
+  const revealTxId = (await page.locator('[data-testid="inscribe-reveal-txid"]').getAttribute('title'))!;
   console.log(`[inscribe-unisat] commit=${commitTxId} reveal=${revealTxId}`);
   expect(commitTxId).toMatch(/^[0-9a-f]{64}$/);
   expect(revealTxId).toMatch(/^[0-9a-f]{64}$/);
@@ -253,4 +255,25 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + Unisat', a
   expect(onChain.length).toBeLessThan(EXPECTED_BODY.length); // actually compressed
   const decoded = Buffer.from(await parsed[0].getData(), 'base64');
   expect(decoded.equals(EXPECTED_BODY)).toBe(true);          // clean decode to original
+
+  // ─── 9. One sat, several assets ────────────────────────────────
+  const multi = await readMultiAssetSat(commitTxId, revealTxId, 'unisat');
+  console.log(`[inscribe-unisat] sat=${multi.sat} inscription=${multi.inscriptionId} cats=${multi.catNumbers.join(',')}`);
+
+  // ─── 10. The coin cannot fund an inscribe, so it is never at risk ─
+  // Unisat uses one address for everything, so the new 546-sat coin shows in
+  // the funding list. It cannot pay for an inscribe: the card says so and
+  // offers no check (the SDK's `coinCardView` gives a coin that cannot be
+  // picked no scan action). That its assets are named once scanned is pinned
+  // by the jsdom spec on the answers captured below.
+  const knownPagesBeforeRecheck = new Set(context.pages());
+  await page.goto(`${FRONTEND_URL}${MINT_PATH}`, { waitUntil: 'domcontentloaded' });
+  await approveUnisatConnect(knownPagesBeforeRecheck, { reloadedPage: page });
+  await page.bringToFront();
+  await page.setInputFiles('[data-testid="inscribe-file-input"]', FIXTURE_PATH);
+  await openCoinList(page);
+  const card = coinCard(page, `${revealTxId}:0`);
+  await expect(card.getByTestId('utxo-cant-fund')).toHaveText(/^Can’t be picked: /);
+  await expect(card.getByTestId('utxo-row-scan')).toHaveCount(0);
+  await shot(page, '07-asset-coin-cannot-fund');
 });

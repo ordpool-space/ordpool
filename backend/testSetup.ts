@@ -8,6 +8,7 @@ jest.mock('./src/logger.ts', () => ({
   notice: jest.fn(),
   info: jest.fn(),
   debug: jest.fn(),
+  isEnabled: jest.fn(() => true), // HACK -- Ordpool: logger.isEnabled
   updateNetwork: jest.fn(),
   tags: {
     mining: 'mining',

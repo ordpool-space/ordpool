@@ -26,6 +26,7 @@ import { calculateMempoolTxCpfp } from '../cpfp';
 import { handleError } from '../../utils/api';
 import poolsUpdater from '../../tasks/pools-updater';
 import chainTips from '../chain-tips';
+import { esploraVisitorSlot } from '../_ordpool/esplora-proxy-limits'; // HACK -- Ordpool
 
 const TXID_REGEX = /^[a-f0-9]{64}$/i;
 const BLOCK_HASH_REGEX = /^[a-f0-9]{64}$/i;
@@ -34,6 +35,13 @@ const SCRIPT_HASH_REGEX = /^([a-f0-9]{2})+$/i;
 
 class BitcoinRoutes {
   public initRoutes(app: Application) {
+    // HACK -- Ordpool: the block routes below call Esplora per visitor request;
+    // each runs holding a slot of the shared Esplora limiter, class block
+    // (api/_ordpool/esplora-proxy-limits.ts).
+    app.get([
+      'blocks', 'blocks/:height', 'block/:hash', 'block/:hash/summary', 'block/:hash/tx/:txid/summary',
+      'blocks-bulk/:from', 'blocks-bulk/:from/:to',
+    ].map((p) => config.MEMPOOL.API_URL_PREFIX + p), esploraVisitorSlot('block'));
     app
       .get(config.MEMPOOL.API_URL_PREFIX + 'transaction-times', this.getTransactionTimes)
       .get(config.MEMPOOL.API_URL_PREFIX + 'cpfp/:txId', this.$getCpfpInfo)
@@ -57,7 +65,9 @@ class BitcoinRoutes {
       .get(config.MEMPOOL.API_URL_PREFIX + 'block/:hash/audit-summary', this.getBlockAuditSummary)
       .get(config.MEMPOOL.API_URL_PREFIX + 'block/:hash/tx/:txid/audit', this.$getBlockTxAuditSummary)
       .get(config.MEMPOOL.API_URL_PREFIX + 'blocks/tip/height', this.getBlockTipHeight)
+      /* HACK -- Ordpool: no ordpool frontend calls psbt/addparents, and it does one tx lookup per PSBT input with no input cap.
       .post(config.MEMPOOL.API_URL_PREFIX + 'psbt/addparents', this.postPsbtCompletion)
+      */
       .get(config.MEMPOOL.API_URL_PREFIX + 'blocks-bulk/:from', this.getBlocksByBulk.bind(this))
       .get(config.MEMPOOL.API_URL_PREFIX + 'blocks-bulk/:from/:to', this.getBlocksByBulk.bind(this))
       .get(config.MEMPOOL.API_URL_PREFIX + 'chain-tips', this.getChainTips.bind(this))

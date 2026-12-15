@@ -38,6 +38,8 @@ import bitcoinSecondClient from './bitcoin/bitcoin-second-client';
 import { calculateMempoolTxCpfp } from './cpfp';
 import stratumApi, { StratumJob } from './services/stratum';
 import { mapCat21MintsToMinimal } from '../repositories/OrdpoolBlocksRepository.helper';
+import { clientKey, lookupTrackedTx } from './_ordpool/esplora-proxy-limits'; // HACK -- Ordpool
+import { WebsocketConnectionLimiter, WEBSOCKET_TRY_AGAIN_LATER } from './_ordpool/websocket-connection-limits'; // HACK -- Ordpool
 
 // valid 'want' subscriptions
 const wantable = [
@@ -63,7 +65,10 @@ class WebsocketHandler {
 
   private accelerations: Record<string, Acceleration> = {};
 
-  private MAX_BUFFERED_AMOUNT = 10_000_000;
+  // HACK -- Ordpool: from config WEBSOCKET_LIMITS (1 MB by default); upstream: 10_000_000
+  private MAX_BUFFERED_AMOUNT = config.WEBSOCKET_LIMITS.MAX_BUFFERED_BYTES;
+  // HACK -- Ordpool: global and per-client connection limits (websocket-connection-limits.ts).
+  private connectionLimiter = new WebsocketConnectionLimiter(config.WEBSOCKET_LIMITS.MAX_CONNECTIONS, config.WEBSOCKET_LIMITS.MAX_PER_CLIENT);
   public MAX_MESSAGE_SIZE = 50_000;
   private MAX_TRACKED_TXS = 100;
   private MSG_RATE_LIMIT = 100;
@@ -148,6 +153,17 @@ class WebsocketHandler {
     server.on('connection', (client: WebSocket, req) => {
       this.numConnected++;
       client['remoteAddress'] = req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown';
+      // HACK -- Ordpool: the visitor for the shared Esplora limiter (esplora-proxy-limits.ts).
+      client['esploraClient'] = clientKey(req.headers['cf-connecting-ip'], req.socket?.remoteAddress);
+      // HACK -- Ordpool: over the global limit or the client's share, the
+      // connection is closed at once with 1013 and gets no listeners.
+      const releaseConnection = this.connectionLimiter.admit(client['esploraClient']);
+      if (!releaseConnection) {
+        this.numDisconnected++;
+        client.close(WEBSOCKET_TRY_AGAIN_LATER, 'too many connections');
+        return;
+      }
+      client.on('close', releaseConnection);
       client['msgTimestamps'] = [];
       client.on('error', (e) => {
         logger.info(`websocket client error from ${client['remoteAddress']}: ` + (e instanceof Error ? e.message : e));
@@ -248,7 +264,10 @@ class WebsocketHandler {
                     }
                   } else {
                     try {
-                      const fullTx = await transactionUtils.$getMempoolTransactionExtended(client['track-tx'], true);
+                      // HACK -- Ordpool: a txid outside the mempool is looked up in Esplora
+                      // holding a slot of the shared limiter, class tx; upstream line kept below.
+                      // const fullTx = await transactionUtils.$getMempoolTransactionExtended(client['track-tx'], true);
+                      const fullTx = await lookupTrackedTx(client['esploraClient'], () => transactionUtils.$getMempoolTransactionExtended(client['track-tx'], true));
                       // HACK -- Ordpool: strip-path -- attach OTS-commit tristate.
                       attachIsOtsCommit(fullTx);
                       response['tx'] = JSON.stringify(fullTx);
@@ -681,7 +700,11 @@ class WebsocketHandler {
 
     const deletedTransactions = recentlyDeletedTransactions.length ? recentlyDeletedTransactions[0] : [];
 
+    /* HACK -- Ordpool: replaced by the line below
     const transactionIds = (memPool.limitGBT && candidates) ? Object.keys(candidates?.txs || {}) : Object.keys(newMempool);
+    */
+    // HACK -- Ordpool: the cluster branch never reads the txid list, and Object.keys over the full mempool runs on every poll
+    const transactionIds = config.MEMPOOL.CLUSTER_MEMPOOL ? [] : ((memPool.limitGBT && candidates) ? Object.keys(candidates?.txs || {}) : Object.keys(newMempool));
     let added = newTransactions;
     let removed = deletedTransactions;
     if (memPool.limitGBT) {
@@ -1595,7 +1618,7 @@ class WebsocketHandler {
       const trackAddressesUpdatesAvg =
         numAddressesSubs > 0 ? trackAddressesUpdatesTotal / numAddressesSubs : 0;
       logger.debug(
-        `${count} websocket clients | ${this.numConnected} connected | ${this.numDisconnected} disconnected | (${diff >= 0 ? '+' : ''}${diff}) | tracked txs: total=${trackedTxsTotal}, avg=${trackedTxsAvg.toFixed(2)}, max=${trackedTxsMax} | tracked addresses: total=${trackedAddressesTotal}, avg=${trackedAddressesAvg.toFixed(2)}, max=${trackedAddressesMax} | ws-subscriptions: tx=${numTxSubs},txs=${numTxsSubs},address=${numAddressSubs},addresses=${numAddressesSubs},txs-tracked-avg=${trackTxsTrackedAvg.toFixed(2)},txs-tracked-max=${trackTxsTrackedMax},addresses-tracked-avg=${trackAddressesTrackedAvg.toFixed(2)},addresses-tracked-max=${trackAddressesTrackedMax},txs-updates-avg=${trackTxsUpdatesAvg.toFixed(2)},txs-updates-max=${trackTxsUpdatesMax},addresses-updates-avg=${trackAddressesUpdatesAvg.toFixed(2)},addresses-updates-max=${trackAddressesUpdatesMax}`
+        `${count} websocket clients | ${this.numConnected} connected | ${this.numDisconnected} disconnected | (${diff >= 0 ? '+' : ''}${diff}) | tracked txs: total=${trackedTxsTotal}, avg=${trackedTxsAvg.toFixed(2)}, max=${trackedTxsMax} | tracked addresses: total=${trackedAddressesTotal}, avg=${trackedAddressesAvg.toFixed(2)}, max=${trackedAddressesMax} | ws-subscriptions: tx=${numTxSubs},txs=${numTxsSubs},address=${numAddressSubs},addresses=${numAddressesSubs},txs-tracked-avg=${trackTxsTrackedAvg.toFixed(2)},txs-tracked-max=${trackTxsTrackedMax},addresses-tracked-avg=${trackAddressesTrackedAvg.toFixed(2)},addresses-tracked-max=${trackAddressesTrackedMax},txs-updates-avg=${trackTxsUpdatesAvg.toFixed(2)},txs-updates-max=${trackTxsUpdatesMax},addresses-updates-avg=${trackAddressesUpdatesAvg.toFixed(2)},addresses-updates-max=${trackAddressesUpdatesMax} | refused (connection limits, HACK -- Ordpool): ${this.connectionLimiter.takeRefused()}`
       );
       logger.debug(`websocket subscriptions: track-tx: ${numTxSubs}, track-txs: ${numTxsSubs}, track-address: ${numAddressSubs}, track-addresses: ${numAddressesSubs}, track-mempool-block: ${numProjectedSubs} track-rbf: ${numRbfSubs}`);
       this.numConnected = 0;

@@ -40,12 +40,14 @@
           <p class="category">Legal</p>
           <p><a [routerLink]="['/about']">About Ordpool</a></p>
           <p><a [routerLink]="['/terms-of-service']" i18n="shared.terms-of-service|Terms of Service">Terms of Service</a></p>
+          <!-- HACK -- Ordpool: privacy policy link -->
+          <p><a [routerLink]="['/privacy-policy']" data-testid="footer-privacy-policy">Privacy Policy</a></p>
         </div>
     </div>
     <div class="row social-links mt-5">
       <div class="col-sm-12 bitcoin">
         <a href="https://twitter.com/OrdpoolSpace" target="_blank" class="m-0 me-2 bitcoin">X&nbsp;&#64;OrdpoolSpace</a>
-        <span>by</span>
+        &ngsp;<span>by</span>&ngsp;
         <a href="https://twitter.com/haushoppe" target="_blank" class="m-0 ms-2 bitcoin">X&nbsp;&#64;haushoppe</a>
         <br><br>
       </div>

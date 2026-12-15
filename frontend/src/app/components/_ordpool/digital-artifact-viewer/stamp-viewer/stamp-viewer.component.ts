@@ -3,9 +3,9 @@ import { ParsedStamp } from 'ordpool-parser';
 
 /**
  * Test cases:
- * https://ordpool.space/tx/50aeb77245a9483a5b077e4e7506c331dc2f628c22046e7d2b4c6ad6c6236ae1
- *   (pre-OLGA stamps appear as Counterparty issuance; the Stamp parser
- *    only fires for OLGA / P2WSH-encoded stamps from block 833000+)
+ * https://ordpool.space/tx/516e62beeffb26fb37f8e95e809274e5bbde76eb75a28357f6bbcd4eedbfe8ca
+ *   (a classic stamp: the Counterparty issuance is the first artifact, the
+ *    stamp image the second)
  */
 @Component({
   selector: 'app-stamp-viewer',

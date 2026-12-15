@@ -1,0 +1,57 @@
+{
+  "source": "regtest electrs GET /api/tx/<reveal>, written by frontend/e2e/regtest/inscribe-mint.e2e.spec.ts",
+  "run": "https://github.com/ordpool-space/ordpool/actions/runs/48246355340",
+  "capturedAt": "2026-12-09T07:05:49.543Z",
+  "sat": 5000103276,
+  "cats": [
+    9,
+    10
+  ],
+  "tx": {
+    "txid": "6950a6b95fffd1943629df1bcc736139a1ae6479a61d6c63ceb8fc05d610db0b",
+    "version": 2,
+    "locktime": 21,
+    "vin": [
+      {
+        "txid": "1baef5527d4120c11db500967836efbfbf87f9aadacef841717e0ac23b6308f5",
+        "vout": 0,
+        "prevout": {
+          "scriptpubkey": "512003e0d936880b81a61b38b6776fe4378eafd41a2793928830fe5f3e110375bd9a",
+          "scriptpubkey_asm": "OP_PUSHNUM_1 OP_PUSHBYTES_32 03e0d936880b81a61b38b6776fe4378eafd41a2793928830fe5f3e110375bd9a",
+          "scriptpubkey_type": "v1_p2tr",
+          "scriptpubkey_address": "bcrt1pq0sdjd5gpwq6vxeckemkleph36hagx38jwfgsv87tulpzqm4hkdqfh424w",
+          "value": 717
+        },
+        "scriptsig": "",
+        "scriptsig_asm": "",
+        "witness": [
+          "b78df8b45febb5b7afcb06f4a1d1330feda2cd862b0e5ab07a0aa8aadf1b9a41e313d047aea35aaccb82071f45c0b8f60682d9558ed5de1f2ef35019bafa719f",
+          "209edee0fed6806ab7625ce557361339c8bf423e07c7c5e61256103fc34eb94322ac0063036f726401010d696d6167652f7376672b786d6c0109026272010f0d6f7264706f6f6c2e7370616365004c791fbe0020c4dadcb49fb3bcff0a22bc37ed227d7b451184ed86c301ea5e76eba2ba320f2cc008a218fb8678b8dc1a87e625c5e9f77b1e893f261a3371e85ff52e0596a2140edc9a197ea719e8d7b11f396f5bfc98a28faa0bc2210431d3fc29edcb4a73e768016a8ed39c4815fe3ff34811019aba60a39b560868",
+          "c09edee0fed6806ab7625ce557361339c8bf423e07c7c5e61256103fc34eb94322"
+        ],
+        "is_coinbase": false,
+        "sequence": 4294967295,
+        "inner_witnessscript_asm": "OP_PUSHBYTES_32 9edee0fed6806ab7625ce557361339c8bf423e07c7c5e61256103fc34eb94322 OP_CHECKSIG OP_0 OP_IF OP_PUSHBYTES_3 6f7264 OP_PUSHBYTES_1 01 OP_PUSHBYTES_13 696d6167652f7376672b786d6c OP_PUSHBYTES_1 09 OP_PUSHBYTES_2 6272 OP_PUSHBYTES_1 0f OP_PUSHBYTES_13 6f7264706f6f6c2e7370616365 OP_0 OP_PUSHDATA1 1fbe0020c4dadcb49fb3bcff0a22bc37ed227d7b451184ed86c301ea5e76eba2ba320f2cc008a218fb8678b8dc1a87e625c5e9f77b1e893f261a3371e85ff52e0596a2140edc9a197ea719e8d7b11f396f5bfc98a28faa0bc2210431d3fc29edcb4a73e768016a8ed39c4815fe3ff34811019aba60a39b5608 OP_ENDIF"
+      }
+    ],
+    "vout": [
+      {
+        "scriptpubkey": "51203b82b2b2a9185315da6f80da5f06d0440d8a5e1457fa93387c2d919c86ec8786",
+        "scriptpubkey_asm": "OP_PUSHNUM_1 OP_PUSHBYTES_32 3b82b2b2a9185315da6f80da5f06d0440d8a5e1457fa93387c2d919c86ec8786",
+        "scriptpubkey_type": "v1_p2tr",
+        "scriptpubkey_address": "bcrt1p8wpt9v4frpf3tkn0srd97pksgsxc5hs52lafxwru9kgeephvs7rqjeprhg",
+        "value": 546
+      }
+    ],
+    "size": 399,
+    "weight": 681,
+    "sigops": 0,
+    "fee": 171,
+    "status": {
+      "confirmed": true,
+      "block_height": 144,
+      "block_hash": "7eb917e341c48236da4a21c0722476f1cfe8c4bcd11018d71d840b66c80a0322",
+      "block_time": 1796799949
+    }
+  }
+}

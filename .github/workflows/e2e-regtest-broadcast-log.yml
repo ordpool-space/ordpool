@@ -1,0 +1,188 @@
+name: E2E (regtest broadcast log)
+
+# The backend's broadcast log against real nodes: the ordpool backend built
+# from this checkout runs against a regtest bitcoind + ordpool-electrs +
+# MariaDB (the SDK's consumer-environment), and
+# frontend/e2e/regtest/broadcast-log.e2e.spec.ts sends a real inscription's
+# commit and reveal through its /api routes, then reads ordpool_broadcast_txs
+# straight from MariaDB. No browser, no wallet extension.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'backend/src/electrs-proxy-middleware.ts'
+      - 'backend/src/api/_ordpool/ordpool-broadcast-log.ts'
+      - 'backend/src/api/ordpool-database-migration.ts'
+      - 'backend/src/index.ts'
+      - 'backend/package.json'
+      - 'backend/package-lock.json'
+      - 'frontend/e2e/regtest/broadcast-log.e2e.spec.ts'
+      - 'frontend/playwright.regtest.config.ts'
+      - 'frontend/package-lock.json'
+      - '.github/workflows/e2e-regtest-broadcast-log.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ordpool-e2e-regtest-broadcast-log-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  npm_config_fetch_retries: "5"
+  npm_config_fetch_retry_mintimeout: "20000"
+  npm_config_fetch_retry_maxtimeout: "120000"
+  npm_config_fetch_timeout: "600000"
+
+jobs:
+  broadcast-log:
+    name: Broadcast log against regtest electrs + MariaDB
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout ordpool
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 26
+          cache: 'npm'
+          cache-dependency-path: |
+            frontend/package-lock.json
+            backend/package-lock.json
+
+      - name: Install frontend npm deps (ordpool-sdk, the spec's harness)
+        run: npm ci
+        working-directory: frontend
+
+      # Every host port, the compose prefix and the container names come from
+      # the slot (ordpool-sdk e2e/README.md, "Slots"); the teardown releases it.
+      - name: Acquire a regtest stack slot
+        working-directory: frontend
+        run: node node_modules/ordpool-sdk/scripts/e2e-slots.mjs acquire --kind consumer --owner-pid "$PPID" --format github >> "$GITHUB_ENV"
+
+      - name: Read the SDK's build pins
+        working-directory: frontend
+        run: grep -E '^[A-Z0-9_]+=' node_modules/ordpool-sdk/e2e/build-pins.env >> "$GITHUB_ENV"
+
+      - name: Checkout ordpool-electrs (for the electrs container)
+        uses: actions/checkout@v4
+        with:
+          repository: ordpool-space/ordpool-electrs
+          ref: ${{ env.ORDPOOL_ELECTRS_SHA }}
+          path: ordpool-electrs
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Export GitHub Actions runtime for the gha cache backend
+        uses: crazy-max/ghaction-github-runtime@v3
+
+      - name: Stabilise the electrs build context for layer caching
+        run: printf '.git\ntarget\n' > ordpool-electrs/.dockerignore
+
+      - name: Bring up consumer-environment (bitcoind + electrs + mariadb)
+        env:
+          ELECTRS_SRC: ${{ github.workspace }}/ordpool-electrs
+        run: |
+          chmod +x frontend/node_modules/ordpool-sdk/e2e/consumer-environment-bootstrap.sh
+          frontend/node_modules/ordpool-sdk/e2e/consumer-environment-bootstrap.sh --buildx-cache > stack.json
+          cat stack.json
+
+      # The backend's `preinstall` builds the rust GBT module, as in the
+      # backend integration workflow.
+      - name: Install the Rust toolchain the backend's GBT module pins
+        id: gettoolchain
+        run: echo "toolchain=$(cat ./rust/gbt/rust-toolchain)" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@f7ccc83f9ed1e5b9c81d8a67d7ad1a747e22a561
+        with:
+          toolchain: ${{ steps.gettoolchain.outputs.toolchain }}
+
+      - name: Install + build the backend
+        working-directory: backend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Start the backend against the slot's nodes and MariaDB
+        working-directory: backend
+        run: |
+          cat > broadcast-log-e2e.config.json <<EOF
+          {
+            "MEMPOOL": {
+              "NETWORK": "mainnet",
+              "BACKEND": "esplora",
+              "HTTP_PORT": ${E2E_ORDPOOL_BACKEND_HOST_PORT},
+              "SPAWN_CLUSTER_PROCS": 0,
+              "INDEXING_BLOCKS_AMOUNT": 0,
+              "CACHE_ENABLED": false,
+              "AUTOMATIC_POOLS_UPDATE": false,
+              "AUDIT": false,
+              "RUST_GBT": false,
+              "STDOUT_LOG_MIN_PRIORITY": "info"
+            },
+            "CORE_RPC": { "HOST": "127.0.0.1", "PORT": ${E2E_BITCOIND_RPC_HOST_PORT}, "USERNAME": "ordpool", "PASSWORD": "ordpool" },
+            "ESPLORA": { "REST_API_URL": "http://127.0.0.1:${E2E_ELECTRS_HOST_PORT}" },
+            "DATABASE": { "ENABLED": true, "HOST": "127.0.0.1", "PORT": ${E2E_MARIADB_HOST_PORT}, "DATABASE": "mempool", "USERNAME": "mempool", "PASSWORD": "mempool" },
+            "STATISTICS": { "ENABLED": false },
+            "FIAT_PRICE": { "ENABLED": false }
+          }
+          EOF
+          MEMPOOL_CONFIG_FILE="$PWD/broadcast-log-e2e.config.json" nohup node dist/index.js > ../backend.log 2>&1 &
+          echo $! > ../backend.pid
+          for i in $(seq 1 90); do
+            if curl -fsS "http://localhost:${E2E_ORDPOOL_BACKEND_HOST_PORT}/api/v1/backend-info" >/dev/null 2>&1; then
+              echo "backend up"; exit 0
+            fi
+            if ! kill -0 "$(cat ../backend.pid)" 2>/dev/null; then
+              echo "backend exited"; tail -200 ../backend.log; exit 1
+            fi
+            sleep 2
+          done
+          echo "backend never answered"; tail -200 ../backend.log; exit 1
+
+      - name: Run the broadcast-log spec
+        working-directory: frontend
+        run: |
+          npx playwright test e2e/regtest/broadcast-log.e2e.spec.ts \
+            --config=playwright.regtest.config.ts \
+            --output=test-results/broadcast-log
+
+      - name: Backend log
+        if: always()
+        run: tail -300 backend.log || true
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: regtest-broadcast-log-${{ github.run_id }}
+          path: |
+            frontend/test-results
+            frontend/playwright-report-regtest
+            backend.log
+            stack.json
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Dump container logs on failure
+        if: failure()
+        run: |
+          for c in "$E2E_PREFIX-consumer-bitcoind" "$E2E_PREFIX-consumer-electrs" "$E2E_PREFIX-consumer-mariadb"; do
+            echo "=== $c ==="
+            docker logs "$c" 2>&1 | tail -200 || true
+          done
+
+      - name: Tear down stack
+        if: always()
+        run: |
+          if [ -f backend.pid ]; then
+            kill "$(cat backend.pid)" 2>/dev/null || true
+          fi
+          if [ -n "${E2E_SLOT:-}" ]; then
+            node frontend/node_modules/ordpool-sdk/scripts/e2e-slots.mjs down "$E2E_SLOT" --force
+          fi

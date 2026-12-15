@@ -1,0 +1,46 @@
+<div class="container-xl bench">
+  <h1>Tooltip bench</h1>
+  <p class="intro">
+    The block graph's hover tooltip with real transactions. Not linked from the site.
+    Placement: <code>?place=&lt;case&gt;&amp;at=&lt;top-left | top | … | bottom-right&gt;</code>.
+  </p>
+
+  @if (error(); as e) {
+    <p role="alert">{{ e }}</p>
+  }
+
+  @if (placed(); as p) {
+    <div class="cursor-mark" data-testid="bench-cursor" [style.left.px]="p.cursor.x" [style.top.px]="p.cursor.y"></div>
+    <app-block-overview-tooltip
+      data-testid="bench-placed"
+      [attr.data-case]="p.c.id"
+      [attr.data-at]="p.at"
+      [tx]="p.c.tx"
+      [relativeTime]="p.c.relativeTime"
+      [auditEnabled]="p.c.auditEnabled ?? false"
+      [cursorPosition]="p.cursor"
+      [clickable]="true"
+    ></app-block-overview-tooltip>
+  }
+
+  <div class="cases" data-testid="bench-cases" [attr.data-count]="cases().length">
+    @for (c of cases(); track c.id) {
+      <section class="case" [attr.data-testid]="'bench-case-' + c.id">
+        <h2>{{ c.label }} <small>{{ c.id }}</small></h2>
+        <div class="inline-tooltip">
+          <app-block-overview-tooltip
+            [tx]="c.tx"
+            [relativeTime]="c.relativeTime"
+            [auditEnabled]="c.auditEnabled ?? false"
+            [clickable]="true"
+          ></app-block-overview-tooltip>
+        </div>
+        <p class="place-links">
+          @for (pl of placements; track pl.id) {
+            <a [routerLink]="[]" [queryParams]="{ place: c.id, at: pl.id }">{{ pl.id }}</a>
+          }
+        </p>
+      </section>
+    }
+  </div>
+</div>

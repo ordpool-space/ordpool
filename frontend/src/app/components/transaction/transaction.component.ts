@@ -1,4 +1,5 @@
 import { Component, OnInit, AfterViewInit, OnDestroy, HostListener, ViewChild, ElementRef, Inject, ChangeDetectorRef } from '@angular/core';
+import { repeatWithBackoff, retryWithBackoff } from '@app/shared/ordpool-backoff'; // HACK -- Ordpool
 import { ElectrsApiService } from '@app/services/electrs-api.service';
 import { OtsKnowledgeService } from '@app/services/ordinals/ots-knowledge.service';
 import { ActivatedRoute, ParamMap, Router } from '@angular/router';
@@ -347,9 +348,12 @@ export class TransactionComponent implements OnInit, AfterViewInit, OnDestroy {
         this.isLoadingFirstSeen = true;
       }),
       switchMap((txid) => this.apiService.getTransactionTimes$([txid]).pipe(
-        retry({ count: 2, delay: 2000 }),
+        // HACK -- Ordpool: bounded, with backoff (shared/ordpool-backoff.ts); upstream:
+        // retry({ count: 2, delay: 2000 }),
+        // repeat({ delay: 2000 }),
+        retryWithBackoff({ maxAttempts: 2, baseMs: 2_000, maxMs: 8_000 }),
         // Try again until we either get a valid response, or the transaction is confirmed
-        repeat({ delay: 2000 }),
+        repeatWithBackoff({ maxAttempts: 12, baseMs: 2_000, maxMs: 60_000 }),
         filter((transactionTimes) => transactionTimes?.[0] > 0 || this.tx.status?.confirmed),
         take(1),
       )),
@@ -366,16 +370,9 @@ export class TransactionComponent implements OnInit, AfterViewInit, OnDestroy {
         switchMap((txId) =>
           this.apiService
             .getCpfpinfo$(txId)
-            .pipe(retryWhen((errors) => errors.pipe(
-              mergeMap((error) => {
-                if (!this.tx?.status || this.tx.status.confirmed) {
-                  return throwError(error);
-                } else {
-                  return of(null);
-                }
-              }),
-              delay(2000)
-            )),
+            // HACK -- Ordpool: bounded, with backoff, given up once confirmed
+            // (shared/ordpool-backoff.ts); upstream: retryWhen every 2 s while unconfirmed.
+            .pipe(retryWithBackoff({ maxAttempts: 8, baseMs: 2_000, maxMs: 60_000, giveUp: () => !this.tx?.status || this.tx.status.confirmed }),
             catchError(() => {
               return of(null);
             })

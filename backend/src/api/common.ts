@@ -2,6 +2,7 @@ import * as bitcoinjs from 'bitcoinjs-lib';
 import { Request } from 'express';
 import { DigitalArtifactAnalyserService } from 'ordpool-parser';
 import { getOtsFlag } from './ordpool-ots-flag';
+import { lookupVariableFlags, storeVariableFlags } from './ordpool-variable-flags-memo'; // HACK -- Ordpool
 import { EffectiveFeeStats, MempoolBlockWithTransactions, TransactionExtended, MempoolTransactionExtended, TransactionStripped, WorkingEffectiveFeeStats, TransactionClassified, TransactionFlags } from '../mempool.interfaces';
 import config from '../config';
 import { NodeSocket } from '../repositories/NodesSocketsRepository';
@@ -616,6 +617,12 @@ export class Common {
   // bits. Consumers reconstruct with BigInt(tx.flags). See the coexistence
   // regression in __tests__/ordpool-flags-bigint-gotcha.test.ts.
   static async getTransactionFlags(tx: TransactionExtended, height?: number): Promise<string> {
+    // HACK -- Ordpool: same inputs on the early-return path, same result (ordpool-variable-flags-memo.ts)
+    const memoised = lookupVariableFlags(tx);
+    if (memoised !== undefined) {
+      return memoised;
+    }
+
     let flags = tx.flags ? BigInt(tx.flags) : 0n;
 
     // Update variable flags (CPFP, RBF)
@@ -651,7 +658,13 @@ export class Common {
 
     // Already processed static flags, no need to do it again
     if (tx.flags) {
+      // HACK -- Ordpool: remember the result for these inputs (ordpool-variable-flags-memo.ts)
+      const result = flags.toString();
+      storeVariableFlags(tx, result);
+      return result;
+      /* HACK -- Ordpool: returned above, after storing it in the memo
       return flags.toString();
+      */
     }
 
     // Process static flags

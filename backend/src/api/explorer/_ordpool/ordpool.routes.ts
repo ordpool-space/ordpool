@@ -1,5 +1,5 @@
 import express, { Application, Request, Response } from 'express';
-import { AtomicalFile, getFirstInscriptionHeight, InscriptionPreviewService, isValidTxid, logTxSize, ParsedInscription, ParsedStamp, PreviewInstructions } from 'ordpool-parser';
+import { AtomicalFile, getFirstInscriptionHeight, InscriptionPreviewService, isValidInscriptionId, isValidTxid, logTxSize, ParsedInscription, ParsedStamp, PreviewInstructions } from 'ordpool-parser';
 
 import config from '../../../config';
 import logger from '../../../logger';
@@ -14,11 +14,25 @@ import { OTS_OUTBOUND_USER_AGENT } from '../../ordpool-ots-user-agent';
 import ordpoolSkippedBlocksRepository from '../../../repositories/OrdpoolSkippedBlocksRepository';
 import { isHidden } from './hidden-content';
 import ordpoolAtomicalsApi from './ordpool-atomicals.api';
+import {
+  contentNotFoundMessage, contentTypeHeader, decideContentEncoding, notAcceptableMessage, requestAcceptEncoding,
+} from './ordpool-content-encoding';
 import ordpoolInscriptionsApi from './ordpool-inscriptions.api';
 import ordpoolStampsApi from './ordpool-stamps.api';
-import { Aggregation, ChartType, Interval } from './ordpool-statistics-interface';
+import { ChartType, isAggregation, isInterval } from './ordpool-statistics-interface';
 import ordpoolStatisticsApi from './ordpool-statistics.api';
+import { EsploraBusyError, esploraClientContext, esploraVisitorSlot, sendBusy } from '../../_ordpool/esplora-proxy-limits';
+import ordpoolStatisticsSnapshots from './ordpool-statistics-snapshots';
 import { getOtsCalendarHosts, getOtsCalendars } from './ots-calendars-config';
+
+/**
+ * Answers 500 without telling the client why: the cause (often a database
+ * error naming tables or columns) goes to the log only.
+ */
+function sendInternalError(res: Response, handler: string, e: unknown): void {
+  logger.err(`${handler} failed: ${e instanceof Error ? e.message : String(e)}`, 'Ordpool');
+  res.status(500).send('Internal server error.');
+}
 
 /** If the indexer hasn't recorded a per-block success in this many minutes,
  *  /api/v1/health/indexer-progress returns 503 and the heartbeat script
@@ -43,7 +57,12 @@ class GeneralOrdpoolRoutes {
       .get(config.MEMPOOL.API_URL_PREFIX + 'ordpool/ots/block/:height', this.$getOtsBlock)
       .get(config.MEMPOOL.API_URL_PREFIX + 'ordpool/ots/upgrade/:calendar/:hash', this.$proxyOtsUpgrade)
       // Route-local express.raw so we receive the digest as a Buffer (not
-      // body-parser-mangled text). 256-byte cap; real OTS digests are 32 bytes.
+      // body-parser-mangled text). Its 256-byte cap (real OTS digests are 32
+      // bytes) holds for application/octet-stream, which the frontend sends.
+      // A JSON, urlencoded, text/plain or application/base64 body is parsed
+      // first by the global parsers in index.ts (10 MB each); express.raw then
+      // leaves it alone and $proxyOtsDigest refuses it with 400, because the
+      // body is not a Buffer.
       .post(
         config.MEMPOOL.API_URL_PREFIX + 'ordpool/ots/digest/:calendar',
         express.raw({ type: '*/*', limit: 256 }),
@@ -51,11 +70,11 @@ class GeneralOrdpoolRoutes {
       )
       .get(config.MEMPOOL.API_URL_PREFIX + 'ordpool/ots/stamp-calendars', this.$getOtsStampCalendars)
       .get(config.MEMPOOL.API_URL_PREFIX + 'ordpool/alkanes/:block/:tx', this.$getAlkaneMetadata)
-      .get(config.MEMPOOL.API_URL_PREFIX + 'ordpool/bitmap/:height', this.$getBitmap)
-      .get('/content/:inscriptionId', this.getInscriptionContent)
-      .get('/preview/:inscriptionId', this.getInscriptionPreview)
-      .get('/stamp-content/:txid', this.getStampContent)
-      .get('/atomical-content/:txid', this.getAtomicalContent);
+      .get(config.MEMPOOL.API_URL_PREFIX + 'ordpool/bitmap/:height', esploraVisitorSlot('block'), this.$getBitmap)
+      .get('/content/:inscriptionId', esploraClientContext, this.getInscriptionContent)
+      .get('/preview/:inscriptionId', esploraClientContext, this.getInscriptionPreview)
+      .get('/stamp-content/:txid', esploraClientContext, this.getStampContent)
+      .get('/atomical-content/:txid', esploraClientContext, this.getAtomicalContent);
   }
 
   /** Per-calendar summary for the /ots/calendars dashboard. */
@@ -66,7 +85,7 @@ class GeneralOrdpoolRoutes {
       res.setHeader('Cache-Control', 'public, max-age=60');
       res.json(stats);
     } catch (e) {
-      res.status(500).send(e instanceof Error ? e.message : String(e));
+      sendInternalError(res, '$getOtsCalendars', e);
     }
   }
 
@@ -80,7 +99,7 @@ class GeneralOrdpoolRoutes {
       res.setHeader('Cache-Control', 'public, max-age=30');
       res.json(rows);
     } catch (e) {
-      res.status(500).send(e instanceof Error ? e.message : String(e));
+      sendInternalError(res, '$getOtsRecent', e);
     }
   }
 
@@ -123,6 +142,7 @@ class GeneralOrdpoolRoutes {
       // Always return HTTP 200 and distinguish via Content-Type:
       //   200 + application/vnd.opentimestamps.v1 + binary body  -> upgraded
       //   200 + application/json + {"status":"pending"}          -> not yet published
+      //   200 + application/json + {"status":"not-found"}        -> the calendar does not hold it
       // This avoids Chrome auto-logging "Failed to load resource: 404"
       // every minute for every still-pending stamp -- the response IS
       // expected and successful from our perspective.
@@ -133,9 +153,14 @@ class GeneralOrdpoolRoutes {
         res.setHeader('Content-Type', 'application/vnd.opentimestamps.v1');
         res.status(200).end(body);
       } else if (upstream.status === 404) {
+        // The calendar answers 404 both for a commitment it holds as pending
+        // (body: the pending reason) and for one it does not hold at all
+        // (body: exactly "Not found"); opentimestamps-server 1e955ea3,
+        // otsserver/rpc.py:158-190. Mapping OTSAPI-01 / X-14.
+        const reason = (await upstream.text()).trim();
         res.setHeader('Cache-Control', 'public, max-age=60');
         res.setHeader('Content-Type', 'application/json');
-        res.status(200).end('{"status":"pending"}');
+        res.status(200).end(reason === 'Not found' ? '{"status":"not-found"}' : '{"status":"pending"}');
       } else {
         res.setHeader('Cache-Control', 'no-store');
         res.status(502).send(`upstream returned ${upstream.status}`);
@@ -228,7 +253,7 @@ class GeneralOrdpoolRoutes {
       res.setHeader('Cache-Control', 'public, max-age=300');
       res.json(rows);
     } catch (e) {
-      res.status(500).send(e instanceof Error ? e.message : String(e));
+      sendInternalError(res, '$getOtsBlock', e);
     }
   }
 
@@ -268,7 +293,7 @@ class GeneralOrdpoolRoutes {
       }
       res.json({ found: true, row });
     } catch (e) {
-      res.status(500).send(e instanceof Error ? e.message : String(e));
+      sendInternalError(res, '$getOtsTx', e);
     }
   }
 
@@ -323,7 +348,7 @@ class GeneralOrdpoolRoutes {
         blocksPerMinute: OrdpoolMissingStats.getBlocksPerMinute(),
       });
     } catch (e) {
-      res.status(500).send(e instanceof Error ? e.message : String(e));
+      sendInternalError(res, '$getIndexerProgress', e);
     }
   }
 
@@ -343,21 +368,33 @@ class GeneralOrdpoolRoutes {
   // https://ordpool.space/api/v1/ordpool/statistics/mints/3d/day
   // https://ordpool.space/api/v1/ordpool/statistics/mints/1y/day
   async $getOrdpoolStatistics(req: Request, res: Response): Promise<void> {
-    try {
-
-      const type = req.params.type as ChartType;
-      const interval = req.params.interval as Interval;
-      const aggregation = req.params.aggregation as Aggregation;
-
-      const statistics = await ordpoolStatisticsApi.getOrdpoolStatistics(type, interval, aggregation);
-
-      res.header('Pragma', 'public');
-      res.header('Cache-control', 'public');
-      res.setHeader('Expires', new Date(Date.now() + 1000 * 60).toUTCString());
-      res.json(statistics);
-    } catch (e) {
-      res.status(500).send(e instanceof Error ? e.message : e);
+    if (!ordpoolStatisticsApi.isChartType(req.params.type)) {
+      res.status(400).send('Unknown chart type.');
+      return;
     }
+    const { interval, aggregation } = req.params;
+    if (!isInterval(interval)) {
+      res.status(400).send('Unknown interval.');
+      return;
+    }
+    if (!isAggregation(aggregation)) {
+      res.status(400).send('Unknown aggregation.');
+      return;
+    }
+    // The chart comes from memory (ordpool-statistics-snapshots.ts), never
+    // from MariaDB. Cache-Control is set by the cache-policy middleware.
+    const type: ChartType = req.params.type;
+    const snapshot = ordpoolStatisticsSnapshots.get(type, interval, aggregation);
+    if (!snapshot) {
+      res.setHeader('Retry-After', '10');
+      res.status(503).type('text/plain').send('Statistics are being prepared.');
+      return;
+    }
+    res.setHeader('ETag', snapshot.etag);
+    res.setHeader('Last-Modified', new Date(snapshot.asOf).toUTCString());
+    res.setHeader('X-Ordpool-Stats-As-Of', new Date(snapshot.asOf).toISOString());
+    // Express answers a matching If-None-Match with 304 and no body (req.fresh).
+    res.type('application/json').send(snapshot.body);
   }
 
   // GET https://ordpool.space/api/v1/ordpool/alkanes/2/0  -> DIESEL
@@ -390,7 +427,7 @@ class GeneralOrdpoolRoutes {
         lastError: row.lastError,
       });
     } catch (e) {
-      res.status(500).send(e instanceof Error ? e.message : String(e));
+      sendInternalError(res, '$getAlkaneMetadata', e);
     }
   }
 
@@ -446,6 +483,7 @@ class GeneralOrdpoolRoutes {
   // Delegate: https://ordpool.space/content/6b6f65ba4bc2cbb8cec1e1ca5e1d426e442a05729cdbac6009cca185f7d95babi0
   // Complex SVG with JavaScript (only works when rendered server-side): https://ordpool.space/content/77709919918d38c8a89761e3cd300d22ef312948044217327f54e62cc01b47a0i0
   private async getInscriptionContent(req: Request, res: Response): Promise<void> {
+    noStoreUntilServed(res);
     const inscriptionId = req.params.inscriptionId;
 
     if (!inscriptionId) {
@@ -456,6 +494,12 @@ class GeneralOrdpoolRoutes {
     // HACK -- Ordpool: hidden inscriptions are refused before decoding the witness.
     if (isHidden(inscriptionId)) {
       res.status(451).send('This content is unavailable.');
+      return;
+    }
+
+    // A malformed id is the caller's mistake: 400, and nothing in the error log.
+    if (!isValidTxid(inscriptionId) && !isValidInscriptionId(inscriptionId)) {
+      res.status(400).send('Invalid inscription ID.');
       return;
     }
 
@@ -473,12 +517,16 @@ class GeneralOrdpoolRoutes {
         return;
       }
 
-      sendInscription(res, inscription);
+      sendInscription(res, inscription, inscriptionId, requestAcceptEncoding(req.headers?.['accept-encoding']));
 
     } catch (error) {
       // Never leak the upstream error string to a public response body; log it
       // server-side. A not-found tx is already a 404 above ($fetchTxByTxid maps
       // esplora 404 / Core RPC -5 to undefined), so this branch is a genuine fault.
+      if (error instanceof EsploraBusyError) {
+        sendBusy(res);
+        return;
+      }
       logger.err('/content error: ' + (error instanceof Error ? error.message : error));
       res.status(500).send('Internal server error.');
     }
@@ -497,6 +545,7 @@ class GeneralOrdpoolRoutes {
   // Unknown: https://ordpool.space/preview/06158001c0be9d375c10a56266d8028b80ebe1ef5e2a9c9a4904dbe31b72e01ci0
   // Video: https://ordpool.space/preview/700f348e1acef6021cdee8bf09e4183d6a3f4d573b4dc5585defd54009a0148ci0
   private async getInscriptionPreview(req: Request, res: Response): Promise<void> {
+    noStoreUntilServed(res);
     const inscriptionId = req.params.inscriptionId;
 
     if (!inscriptionId) {
@@ -507,6 +556,12 @@ class GeneralOrdpoolRoutes {
     // HACK -- Ordpool: hidden inscriptions are refused before decoding the witness.
     if (isHidden(inscriptionId)) {
       res.status(451).send('This content is unavailable.');
+      return;
+    }
+
+    // A malformed id is the caller's mistake: 400, and nothing in the error log.
+    if (!isValidInscriptionId(inscriptionId)) {
+      res.status(400).send('Invalid inscription ID.');
       return;
     }
 
@@ -521,12 +576,16 @@ class GeneralOrdpoolRoutes {
 
       const previewInstructions = await InscriptionPreviewService.getPreview(inscription);
       if (previewInstructions.renderDirectly) {
-        sendInscription(res, inscription);
+        sendInscription(res, inscription, inscriptionId, requestAcceptEncoding(req.headers?.['accept-encoding']));
       } else {
         sendPreview(res, previewInstructions);
       }
 
     } catch (error) {
+      if (error instanceof EsploraBusyError) {
+        sendBusy(res);
+        return;
+      }
       logger.err('/preview error: ' + (error instanceof Error ? error.message : error));
       res.status(500).send('Internal server error.');
     }
@@ -537,6 +596,7 @@ class GeneralOrdpoolRoutes {
   //   SVG stamp: https://ordpool.space/stamp-content/085e0ccbf674dfd5934eb635d392250afb4b6ce41ceb1347335f6f0e64c2f7d6
   //   HTML stamp: https://ordpool.space/stamp-content/3dfc964777a27da2b93eddbe5a5da06923a1e1c7a80a386e884187dfb88877ff
   private async getStampContent(req: Request, res: Response): Promise<void> {
+    noStoreUntilServed(res);
     const txid = req.params.txid;
 
     if (!txid || !isValidTxid(txid)) {
@@ -558,6 +618,10 @@ class GeneralOrdpoolRoutes {
       }
       sendStamp(res, stamp);
     } catch (error) {
+      if (error instanceof EsploraBusyError) {
+        sendBusy(res);
+        return;
+      }
       logger.err('/stamp-content error: ' + (error instanceof Error ? error.message : error));
       res.status(500).send('Internal server error.');
     }
@@ -567,6 +631,7 @@ class GeneralOrdpoolRoutes {
   //   ATOM DFT (PNG): https://ordpool.space/atomical-content/1d2f39f54320631d0432fa495a45a4f298a2ca1b18adef8e4356e327d003a694
   // No image-bearing file in the atomical → 404, same as a stamp without image.
   private async getAtomicalContent(req: Request, res: Response): Promise<void> {
+    noStoreUntilServed(res);
     const txid = req.params.txid;
 
     if (!txid || !isValidTxid(txid)) {
@@ -588,6 +653,10 @@ class GeneralOrdpoolRoutes {
       }
       sendAtomicalFile(res, file);
     } catch (error) {
+      if (error instanceof EsploraBusyError) {
+        sendBusy(res);
+        return;
+      }
       logger.err('/atomical-content error: ' + (error instanceof Error ? error.message : error));
       res.status(500).send('Internal server error.');
     }
@@ -603,53 +672,70 @@ class GeneralOrdpoolRoutes {
 // on /content and /preview). This isolates attacker-inscribed HTML served on
 // the cookieless api.ordpool.space origin: it may use inline script / eval /
 // data: / blob:, exactly as on ord, but can no longer fetch or connect to an
-// arbitrary external host. `https://ordinals.com` is included because recursive
-// `/r/*` references resolve there (api.ordpool.space 301-redirects `/r/*` to
-// ordinals.com), so recursion keeps working. This is strictly more permissive
+// arbitrary external host. `https://ord.ordpool.space` is included because
+// recursive `/r/*` references resolve there (api.ordpool.space 301-redirects
+// `/r/*` and the plain-text recursion endpoints to our ord instance), so
+// recursion keeps working. `https://ordinals.com` stays for content that
+// references it by absolute URL. This is strictly more permissive
 // than ord's default, so anything that renders on ord renders here unchanged.
 const INSCRIPTION_CONTENT_SECURITY_POLICY =
-  "default-src 'self' https://ordinals.com 'unsafe-eval' 'unsafe-inline' data: blob:";
+  "default-src 'self' https://ord.ordpool.space https://ordinals.com 'unsafe-eval' 'unsafe-inline' data: blob:";
 
-function sendInscription(res: Response, inscription: ParsedInscription): void {
+// HACK -- Ordpool: cache-control for a served inscription, preview, stamp or
+// atomical file (200). The bytes of an id never change, so the Cloudflare edge
+// keeps them a year (`s-maxage`); a hidden id is purged from the edge, and
+// because a purge does not reach browsers, they revalidate after a day
+// (`max-age`, no `immutable`). `no-transform` keeps Cloudflare from decoding a
+// brotli/gzip body for a client that sends `Accept-Encoding: identity`: a
+// 790-byte encoded inscription expands to ~794 MB at the edge on every
+// uncached hit otherwise. We never decode server-side either
+// (`inscription.getDataRaw()`).
+export const CONTENT_CACHE_CONTROL = 'public, max-age=86400, s-maxage=31536000, no-transform';
 
-  // HACK -- Ordpool: an inscription without a content type still has bytes,
-  // and ord serves them. `content_response` in ord sets the header from
-  // `inscription.content_type().and_then(..).unwrap_or("application/octet-stream")`
-  // (cat21-ord/src/subcommand/server/r.rs), so a missing content type picks a
-  // fallback header, it does not refuse the content. Real case:
-  // 4b9a822a..7553i0 is 35 bytes that ord returns 200 for and we returned 400.
-  // Only a body-less inscription still refuses here; ord answers 404 for that
-  // one, which is a separate difference (see TODOS P13).
-  const contentType = inscription.contentType;
-  if (contentType) {
-    res.setHeader('Content-Type', contentType);
-  } else if (inscription.contentSize > 0) {
-    res.setHeader('Content-Type', 'application/octet-stream');
-  } else {
-    res.status(400).send('No content type available. Can\'t display inscription.');
+/**
+ * Every answer on the four content paths is `no-store` until a sender sets
+ * CONTENT_CACHE_CONTROL on a 200, so no 400, 404, 406, 451 or 500 is kept by
+ * the edge or a browser: a not-yet-seen transaction may exist a block later,
+ * and a 451 must end when the id is shown again.
+ */
+function noStoreUntilServed(res: Response): void {
+  res.setHeader('Cache-Control', 'no-store');
+}
+
+function sendInscription(res: Response, inscription: ParsedInscription, requestedId: string, acceptEncoding: string | undefined): void {
+
+  // HACK -- Ordpool: ord's encoding negotiation, 406 for an encoding the
+  // request does not accept (ordpool-content-encoding.ts, mapping FLD-10).
+  // ord decides this before it looks at the body.
+  const encoding = decideContentEncoding(inscription.getContentEncoding(), acceptEncoding);
+  if (encoding.kind === 'not-acceptable') {
+    res.status(406).send(notAcceptableMessage(encoding.encoding, acceptEncoding));
     return;
   }
 
-  const contentEncoding = inscription.getContentEncoding();
-  if (contentEncoding) {
-    res.setHeader('Content-Encoding', contentEncoding);
+  // HACK -- Ordpool: ord answers 404 (no-store) when the envelope has no body
+  // at all, whatever its content type, and serves an empty body with 200 when
+  // the body is present but empty (r.rs:333-335; mapping FLD-02, FLD-26).
+  if (!inscription.hasBody) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(404).send(contentNotFoundMessage(requestedId));
+    return;
+  }
+
+  // HACK -- Ordpool: a missing or unusable content type falls back to
+  // application/octet-stream, as in ord (r.rs:302-308). Real case:
+  // 4b9a822a..7553i0 is 35 bytes without a content type that ord serves.
+  res.setHeader('Content-Type', contentTypeHeader(inscription.contentType));
+
+  if (encoding.kind === 'forward') {
+    res.setHeader('Content-Encoding', encoding.encoding);
   }
 
   res.setHeader('Content-Length', inscription.contentSize);
 
-  // HACK -- Ordpool: cache-control for inscription content
-  // Inscriptions are content-addressed by inscription id, so the bytes never
-  // change once committed. `immutable` lets the browser skip revalidation
-  // entirely; `public, max-age` lets Cloudflare cache at the edge.
-  // `no-transform` is the load-bearing bit for decompression-bomb safety:
-  // without it, Cloudflare's edge auto-decompresses brotli/gzip-encoded
-  // bodies when a downstream client sends Accept-Encoding: identity, which
-  // means a 790-byte bomb inscription expands to ~794 MB at the edge on
-  // every uncached hit (cf-cache-status: DYNAMIC). With no-transform,
-  // Cloudflare passes through whatever Content-Encoding we set and the
-  // client decompresses if it can -- which we never do server-side, see
-  // `inscription.getDataRaw()` below.
-  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable, no-transform');
+  // HACK -- Ordpool: edge a year, browser a day, never transformed (see
+  // CONTENT_CACHE_CONTROL).
+  res.setHeader('Cache-Control', CONTENT_CACHE_CONTROL);
   res.setHeader('Content-Security-Policy', INSCRIPTION_CONTENT_SECURITY_POLICY);
 
   // Send the raw data
@@ -661,11 +747,10 @@ function sendPreview(res: Response, previewInstructions: PreviewInstructions): v
   res.setHeader('Content-Type', 'text/html;charset=utf-8');
   res.setHeader('Content-Length', previewInstructions.previewContent.length);
 
-  // HACK -- Ordpool: cache the preview HTML at the edge too. Preview content
-  // is also content-addressed (we deterministically wrap inscription bytes
-  // in a fixed HTML template), so it's safe to mark immutable. no-transform
-  // is still useful here so Cloudflare doesn't HTML-minify our preview.
-  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable, no-transform');
+  // HACK -- Ordpool: the preview HTML is a fixed template around the
+  // inscription, so it caches like the content (CONTENT_CACHE_CONTROL);
+  // no-transform also keeps Cloudflare from minifying it.
+  res.setHeader('Cache-Control', CONTENT_CACHE_CONTROL);
   res.setHeader('Content-Security-Policy', INSCRIPTION_CONTENT_SECURITY_POLICY);
 
   // Send the preview HTML
@@ -676,6 +761,7 @@ function sendStamp(res: Response, stamp: ParsedStamp): void {
   res.setHeader('Content-Type', stamp.contentType);
   const bytes = stamp.getDataRaw();
   res.setHeader('Content-Length', bytes.length);
+  res.setHeader('Cache-Control', CONTENT_CACHE_CONTROL);
   res.setHeader('Content-Security-Policy', INSCRIPTION_CONTENT_SECURITY_POLICY);
   res.status(200).send(Buffer.from(bytes));
 }
@@ -683,6 +769,7 @@ function sendStamp(res: Response, stamp: ParsedStamp): void {
 function sendAtomicalFile(res: Response, file: AtomicalFile): void {
   res.setHeader('Content-Type', file.contentType);
   res.setHeader('Content-Length', file.data.length);
+  res.setHeader('Cache-Control', CONTENT_CACHE_CONTROL);
   res.setHeader('Content-Security-Policy', INSCRIPTION_CONTENT_SECURITY_POLICY);
   res.status(200).send(Buffer.from(file.data));
 }

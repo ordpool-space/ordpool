@@ -11,16 +11,20 @@
       </p>
 
       <div *ngFor="let delegateInscription of delegateInscriptions" class="ms-4">
-        @if (delegateInscription.allInscriptionsInTheTxn$ | async; as allInscriptionsInTheTxn) {
-          <ng-container *ngFor="let inscription of allInscriptionsInTheTxn; index as i">
+        @if (delegateInscription.allInscriptionsInTheTxn$ | async; as load) {
+          @if (load.failed) {
+            <span class="smaller-text" data-testid="delegate-unavailable">The delegate inscription could not be loaded.</span>
+          } @else {
+            <ng-container *ngFor="let inscription of load.inscriptions; index as i">
 
-            <app-inscription-viewer 
-              *ngIf="inscription.inscriptionId === delegateInscription.inscriptionId"
-              [showDetails]="showDetails"
-              [parsedInscription]="inscription"
-            />
+              <app-inscription-viewer 
+                *ngIf="inscription.inscriptionId === delegateInscription.inscriptionId"
+                [showDetails]="showDetails"
+                [parsedInscription]="inscription"
+              />
 
-          </ng-container>
+            </ng-container>
+          }
         } @else {
           <span class="skeleton-loader"></span>
         }
@@ -70,6 +74,9 @@
       </div>
       @if (showBitmap && bitmapHeight !== null) {
         <div class="col-md-6 mt-3 mt-md-0">
+          <div class="smaller-text text-muted mb-2" data-testid="bitmap-claim">
+            Claims bitmap {{ bitmapHeight }}. Whether it is the valid bitmap {{ bitmapHeight }} (the first non-cursed claim) is unknown: ordpool runs no bitmap index.
+          </div>
           <app-bitmap-viewer [height]="bitmapHeight" [artifactId]="_parsedInscription?.inscriptionId ?? null"/>
         </div>
       }
@@ -181,7 +188,12 @@
         </tr>
         <tr>
           <td>Content size</td>
-          <td [innerHTML]="'&lrm;' + (_parsedInscription.contentSize | bytes: 2)"></td>
+          @if (_parsedInscription.hasBody) {
+            <td data-testid="inscription-content-size" [innerHTML]="'&lrm;' + (_parsedInscription.contentSize | bytes: 2)"></td>
+          } @else {
+            <!-- ord: no body is content_length null, which is not 0 bytes (mapping FLD-02) -->
+            <td data-testid="inscription-content-size">No body</td>
+          }
         </tr>
         <tr>
           <td>Envelope size</td>

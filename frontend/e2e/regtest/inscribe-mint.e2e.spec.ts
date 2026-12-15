@@ -2,7 +2,7 @@
  * @test-kind e2e
  * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, Xverse 2.3.2 (.crx, vault seeded by the SDK global-setup)
  * Faked:  Xverse's vendor backend -> installXverseOfflineRoutes (ordpool-sdk, captured); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs)
- * Proves: the /inscribe page inscribes an SVG through Xverse: commit and reveal confirm with locktime 21 and the on-chain body is br/gzip-compressed and decodes byte-identical to the fixture
+ * Proves: the /inscribe page inscribes an SVG through Xverse: commit and reveal confirm with locktime 21 and the on-chain body is br/gzip-compressed and decodes byte-identical to the fixture; the inscription (stock ord) and both cats (cat21-ord) sit on the same sat of the reveal's first output
  */
 /* eslint-disable no-console */
 import { test, expect, BrowserContext, Page } from '@playwright/test';
@@ -31,6 +31,7 @@ import {
   regtestServiceUrls,
 } from 'ordpool-sdk/e2e';
 import { connectedWalletButton, readPaymentAddress } from './payment-address';
+import { readMultiAssetSat } from './multi-asset-sat';
 
 /**
  * E2E (regtest inscribe) - ordpool /inscribe
@@ -48,7 +49,7 @@ import { connectedWalletButton, readPaymentAddress } from './payment-address';
  *   4. Fund the payment address, mine, wait for electrs, reload so the
  *      orchestrator re-fetches UTXOs.
  *   5. Drop the fixture file on the dropzone (a tiny SVG), pin the fee
- *      rate, wait for the "Inscribe my file" button to enable.
+ *      rate, wait for the Inscribe button to enable.
  *   6. Click it, approve the ONE Xverse sign popup (only the commit
  *      funding input is wallet-signed - the reveal is finalized inside
  *      the orchestrator with an ephemeral key it then zeroes). The page
@@ -345,8 +346,8 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + Xverse', a
   await expect(successPanel).toBeVisible();
   await shot(page, '08-success');
 
-  const commitTxId = (await page.locator('[data-testid="inscribe-commit-txid"]').textContent())!.trim();
-  const revealTxId = (await page.locator('[data-testid="inscribe-reveal-txid"]').textContent())!.trim();
+  const commitTxId = (await page.locator('[data-testid="inscribe-commit-txid"]').getAttribute('title'))!;
+  const revealTxId = (await page.locator('[data-testid="inscribe-reveal-txid"]').getAttribute('title'))!;
   console.log(`[inscribe-page] commit=${commitTxId} reveal=${revealTxId}`);
   expect(commitTxId).toMatch(/^[0-9a-f]{64}$/);
   expect(revealTxId).toMatch(/^[0-9a-f]{64}$/);
@@ -397,4 +398,22 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + Xverse', a
   expect(onChain.length).toBeLessThan(EXPECTED_BODY.length); // actually compressed
   const decoded = Buffer.from(await parsed[0].getData(), 'base64');
   expect(decoded.equals(EXPECTED_BODY)).toBe(true);          // clean decode to original
+
+  // ─── 10. One sat, several assets ───────────────────────────────
+  // nLockTime=21 on commit and reveal: the sat that carries the inscription
+  // also carries both cats from its first block on. Checked at both ords by
+  // sat number, not only by output.
+  const multi = await readMultiAssetSat(commitTxId, revealTxId, 'xverse');
+  console.log(`[inscribe-page] sat=${multi.sat} inscription=${multi.inscriptionId} cats=${multi.catNumbers.join(',')}`);
+
+  // ─── 11. Capture the reveal as electrs serves it ────────────────
+  // ordpool's transaction page needs the full backend (blocks, cpfp, rbf,
+  // mining pools), which this lane's stub does not serve. The page's artifact
+  // list is DigitalArtifactsParserService.parse(tx) rendered by the artifact
+  // viewers, so this real reveal, written next to the screenshots, is the
+  // fixture for that jsdom test.
+  fs.writeFileSync(
+    path.resolve(RESULTS_DIR, 'inscribe-multi-asset-reveal.json'),
+    JSON.stringify({ capturedAt: new Date().toISOString(), source: 'regtest electrs /api/tx/<reveal>', sat: multi.sat, cats: multi.catNumbers, tx: revealFull }, null, 2),
+  );
 });

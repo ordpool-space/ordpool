@@ -24,7 +24,7 @@
  *      cover-fit centre crop. The 1-px gutter prevents bilinear sampling
  *      bleed between neighbouring slots.
  *   3. `dirtyTexture = true`. The next `bind(unit)` call uploads the entire
- *      canvas via a single `texImage2D(gl.RGBA, gl.UNSIGNED_BYTE, canvas)` —
+ *      canvas via a single `texImage2D(gl.RGBA, gl.UNSIGNED_BYTE, canvas)`, 
  *      one upload no matter how many images arrived in the same frame.
  *   4. `sprite.setTexture(packedSlot)` flips the sprite's tristate flag from
  *      "render flat colour" to "sample atlas at packedSlot". The shader
@@ -44,7 +44,7 @@
  *
  * On the first allocation that doesn't fit, the atlas expands once from
  * 1024² to 2048² (4× capacity) by allocating a larger canvas, blitting the
- * existing pixel buffer at (0, 0) — slot positions are preserved — and
+ * existing pixel buffer at (0, 0), slot positions are preserved, and
  * recreating the GPU texture. If the 2048² atlas also fills, one
  * `console.error` reports it and the affected sprite stays at flat colour;
  * further "atlas full" events are silent so the console doesn't flood when
@@ -133,7 +133,7 @@ export class OrdpoolInscriptionAtlas {
 
   /** Current atlas edge length in pixels. Starts at `ATLAS_SIZE`, doubles to
    *  `MAX_ATLAS_SIZE` when the smaller atlas runs out of room. The shader's
-   *  `atlasSize` uniform must track this — the component reads it every frame
+   *  `atlasSize` uniform must track this, the component reads it every frame
    *  in the run loop. */
   get size(): number {
     return this.currentSize;
@@ -192,7 +192,7 @@ export class OrdpoolInscriptionAtlas {
    * Reserve an atlas slot for `txid` of artifact `kind` and start the
    * background fetch.
    *
-   * Returns `true` when the atlas took ownership — the caller MUST pair this
+   * Returns `true` when the atlas took ownership, the caller MUST pair this
    * with a later `releaseSlot(txid)`. Returns `false` when the atlas refuses:
    *
    *  - `txid` is in the failure cache (hard 404 from a prior session attempt)
@@ -255,7 +255,7 @@ export class OrdpoolInscriptionAtlas {
    * True iff at least one entry is still pending (in flight, queued, or
    * waiting on a retry backoff). The component reads this every frame in
    * its render loop so the procedural spinner keeps animating while images
-   * are loading — without it the loop would settle and the spinner would
+   * are loading, without it the loop would settle and the spinner would
    * freeze mid-rotation.
    */
   hasPendingFetches(): boolean {
@@ -341,7 +341,7 @@ export class OrdpoolInscriptionAtlas {
       entry.sprite?.setTexture(quadtree.packSlot(entry.node));
       // Kick the render loop. Without this the loop can settle to its 1s
       // heartbeat between the last onload and the upload-and-draw frame, so
-      // images land 1s late or — worse — not at all if hasPendingFetches
+      // images land 1s late or, worse, not at all if hasPendingFetches
       // already returned false on the previous tick.
       this.onUpdate?.();
     };
@@ -379,9 +379,9 @@ export class OrdpoolInscriptionAtlas {
 
   /**
    * Double the atlas in both dimensions. Allocates a `currentSize × 2` canvas,
-   * copies the existing pixel buffer at (0, 0) — slot positions are preserved
+   * copies the existing pixel buffer at (0, 0), slot positions are preserved
    * since the quadtree expansion makes the old root the top-left child of
-   * the new root — and recreates the GPU texture.
+   * the new root, and recreates the GPU texture.
    *
    * Called once per atlas instance, the first time `requestSlot` runs out
    * of room. Beyond `MAX_ATLAS_SIZE` we don't expand further; further

@@ -6,7 +6,7 @@
 //
 //   1. Cloudflare Pages _redirects (frontend/src/_redirects): the SPA's
 //      same-origin paths (/content, /preview, /api, /r, ...) are 301'd to
-//      api.ordpool.space / ordinals.com.
+//      api.ordpool.space / ord.ordpool.space.
 //   2. Cloudflared tunnel (deploy-happyserver/cloudflared/config.yml):
 //      api.ordpool.space -> 127.0.0.1:8999 (ordpool-backend, which itself
 //      proxies /api/* to electrs).
@@ -56,7 +56,7 @@ module.exports = [
     // recursive inscriptions + plain-text block recursion endpoints: external,
     // same as the prod _redirects (regtest ord indexes cats only, not these).
     context: ['/r/**', '/blockheight', '/blockhash', '/blockhash/**', '/blocktime'],
-    target: 'https://ordinals.com',
+    target: 'https://ord.ordpool.space',
     secure: false,
     changeOrigin: true,
     proxyTimeout: 30000,

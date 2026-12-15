@@ -120,6 +120,11 @@ footer .row.social-links svg {
 }
 
 footer .row.version {
+  // HACK --- Ordpool: no negative row margin. The row's gutter (-15px) is
+  // wider than the container-fluid padding (12px), which put the row 3px past
+  // each edge of the page.
+  margin-left: 0;
+  margin-right: 0;
   padding-top: 20px !important;
   padding-bottom: 20px !important;
   background-color: var(--bg);

@@ -1,0 +1,112 @@
+import { Page } from '@playwright/test';
+import * as btc from '@scure/btc-signer';
+import { hex } from '@scure/base';
+import { secp256k1 } from '@noble/curves/secp256k1';
+import { cleanOutputFixture, inscribedOutputFixture, runeOutputFixture } from 'ordpool-sdk';
+import { electrsConfirmedUtxoFixture } from 'ordpool-sdk/testing';
+import type { Recommendedfees } from '../../src/app/interfaces/websocket.interface';
+
+/**
+ * The page's outside world for the form checks, answered in the browser: the
+ * mempool websocket (fee rates, fiat rate), the coin list of the connected
+ * wallet (electrs `/address/<a>/utxo`) and the asset scan of each coin (ord
+ * and cat21-ord `/output/<outpoint>`). The coin and scan answers are the SDK's
+ * captured fixtures (`electrs-utxo.fixtures`, `utxo-content.fixtures`); the
+ * websocket frame carries the `fees` and `conversions` fields the page's
+ * WebsocketService reads, typed by the app's own `Recommendedfees`. No request
+ * leaves the machine: the dev server has no proxy and the browser is offline.
+ *
+ * A wallet is "connected" the way a returning visitor's is, by the
+ * `LAST_CONNECTED_WALLET` entry the WalletService restores on load, and a
+ * Leather provider object is present so the connect dialog detects Leather.
+ * Nothing here signs: the checks never click the primary button.
+ */
+
+const INSCRIPTION_ID = '6fb976ab49dcec017f1e201e84395983204ae1a7c2abf7ced0a85d692e442799i0';
+
+const key = (b: number): Uint8Array => secp256k1.getPublicKey(new Uint8Array(32).fill(b), true);
+const payPub = key(0x11);
+const ordPub = key(0x22);
+
+export const LEATHER = {
+  type: 'leather',
+  paymentAddress: btc.p2wpkh(payPub).address,
+  paymentPublicKey: hex.encode(payPub),
+  ordinalsAddress: btc.p2tr(ordPub.slice(1)).address,
+  ordinalsPublicKey: hex.encode(ordPub),
+  signingSupported: true,
+};
+
+// Rates with two decimals and two-digit integers: the widest text the fee bar
+// shows, so the width checks meet the worst case.
+const FEES: Recommendedfees = { fastestFee: 12.34, halfHourFee: 10.12, hourFee: 8.76, economyFee: 0.12, minimumFee: 0.1 };
+const CONVERSIONS = { time: 1764399600, USD: 90_000, EUR: 78_000 };
+/** A high rate: with a large change the fiat column takes its widest realistic width. */
+const CONVERSIONS_HIGH = { time: 1764399600, USD: 250_000, EUR: 220_000 };
+
+const CLEAN = electrsConfirmedUtxoFixture({ txid: 'c1ea'.repeat(16), vout: 0, value: 40_000 });
+const INSCRIBED = electrsConfirmedUtxoFixture({ txid: 'a55e'.repeat(16), vout: 0, value: 20_000 });
+/** A coin of 1 BTC: a large change, the widest sat and fiat amounts the ledger shows, and enough for a large inscription at a high rate. */
+const LARGE = electrsConfirmedUtxoFixture({ txid: 'c0c0'.repeat(16), vout: 0, value: 100_000_000 });
+const RUNED = electrsConfirmedUtxoFixture({ txid: 'b0b0'.repeat(16), vout: 0, value: 20_000 });
+/** A long etched rune name: its spacers (U+2022) offer no break point, so a narrow card must wrap it. */
+export const LONG_RUNE_NAME = 'UNCOMMON\u2022GOODS\u2022FOR\u2022EVERY\u2022SINGLE\u2022CAT';
+
+export interface Visit {
+  /** A connected Leather wallet, or none. */
+  wallet: boolean;
+  /** `clean`: one plain coin; `both`: an inscribed coin and a plain one; `rune`: a coin with a long-named rune and a plain one; `rune-only`: that rune coin alone; `inscribed-only`: the inscribed coin alone; `large`: one plain coin of 100 000 000 sat. */
+  coins?: 'clean' | 'both' | 'rune' | 'rune-only' | 'inscribed-only' | 'large';
+  /** A live fiat rate in the websocket frame (default), a high one, or none: the forms then show sats alone. */
+  rate?: boolean | 'high';
+}
+
+export async function visit(page: Page, path: string, { wallet, coins = 'clean', rate = true }: Visit): Promise<void> {
+  if (wallet) {
+    await page.addInitScript((w) => { localStorage.setItem('LAST_CONNECTED_WALLET', w); }, JSON.stringify(LEATHER));
+  }
+  await page.addInitScript(() => {
+    (window as unknown as { LeatherProvider: object }).LeatherProvider = { request: async () => { throw new Error('the form checks never sign'); } };
+  });
+  await page.routeWebSocket('**/api/v1/ws', (ws) => {
+    ws.onMessage(() => undefined);
+    // `loadingIndicators: {}` is the backend's idle state (loading-indicators.ts
+    // deletes a key at 100 %); without it the fee bar stays a loading skeleton.
+    const frame = { fees: FEES, loadingIndicators: {} };
+    ws.send(JSON.stringify(rate ? { ...frame, conversions: rate === 'high' ? CONVERSIONS_HIGH : CONVERSIONS } : frame));
+  });
+  const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  await page.route(/\/api\/address\/[^/]+\/utxo$/, (r) => r.fulfill(json(coins === 'both' ? [INSCRIBED, CLEAN] : coins === 'rune' ? [RUNED, CLEAN] : coins === 'rune-only' ? [RUNED] : coins === 'inscribed-only' ? [INSCRIBED] : coins === 'large' ? [LARGE] : [CLEAN])));
+  await page.route(/^https:\/\/ord\.(ordpool|cat21)\.space\/output\//, (r) => {
+    const url = r.request().url();
+    const outpoint = url.split('/output/')[1];
+    const fx = outpoint.startsWith('a55e') ? inscribedOutputFixture(INSCRIPTION_ID) : outpoint.startsWith('b0b0') ? runeOutputFixture(LONG_RUNE_NAME) : cleanOutputFixture();
+    return r.fulfill(json(url.includes('ord.cat21.space') ? fx.cat21Ord : fx.ord));
+  });
+  await page.goto(path, { waitUntil: 'domcontentloaded' });
+}
+
+/**
+ * A 40 000 byte text file of pseudo-random letters (a fixed LCG, so every run
+ * is the same file) that compression barely shrinks: a reveal of several
+ * thousand vB, so a high fee rate gives a seven- or eight-digit cost.
+ */
+export function largeTextFile(name: string): { name: string; mimeType: string; buffer: Buffer } {
+  const bytes = Buffer.alloc(40_000);
+  let x = 21;
+  for (let i = 0; i < bytes.length; i++) {
+    x = (x * 1_103_515_245 + 12_345) % 2_147_483_648;
+    bytes[i] = 0x21 + (x % 94);
+  }
+  return { name, mimeType: 'text/plain', buffer: bytes };
+}
+
+/** A small text file for the single and batch inscribe forms. */
+export function textFile(name: string): { name: string; mimeType: string; buffer: Buffer } {
+  return { name, mimeType: 'text/plain', buffer: Buffer.from(`ordpool form check ${name}`) };
+}
+
+export const DELEGATE_TARGET = INSCRIPTION_ID;
+
+/** The inscription on the inscribed coin, as the coin card and the notice name it. */
+export const INSCRIBED_COIN_INSCRIPTION = INSCRIPTION_ID;

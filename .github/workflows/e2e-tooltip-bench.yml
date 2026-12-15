@@ -1,0 +1,117 @@
+name: E2E (tooltip bench)
+
+# The block graph's hover tooltip on /dev/tooltip-bench at phone, tablet and
+# desktop size: every case keeps the panel width with nothing past its edge,
+# an opaque background, a laptop-screen height, and every case at nine cursor
+# positions sits inside the viewport without covering the cursor. Real mainnet
+# transactions from ordpool-parser's test data, the ord and Esplora answers
+# captured in frontend/src/resources/tooltip-bench/; the browser is offline.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/e2e-tooltip-bench.yml'
+      - 'frontend/e2e/tooltip/**'
+      - 'frontend/playwright.config.ts'
+      - 'frontend/package.json'
+      - 'frontend/package-lock.json'
+      - 'frontend/src/app/components/block-overview-tooltip/**'
+      - 'frontend/src/app/components/_ordpool/**'
+      - 'frontend/src/resources/tooltip-bench/**'
+      - 'frontend/src/styles.scss'
+      - 'frontend/src/theme*.scss'
+  pull_request:
+    paths:
+      - '.github/workflows/e2e-tooltip-bench.yml'
+      - 'frontend/e2e/tooltip/**'
+      - 'frontend/playwright.config.ts'
+      - 'frontend/package.json'
+      - 'frontend/package-lock.json'
+      - 'frontend/src/app/components/block-overview-tooltip/**'
+      - 'frontend/src/app/components/_ordpool/**'
+      - 'frontend/src/resources/tooltip-bench/**'
+      - 'frontend/src/styles.scss'
+      - 'frontend/src/theme*.scss'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-tooltip-bench-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  npm_config_fetch_retries: "5"
+  npm_config_fetch_retry_mintimeout: "20000"
+  npm_config_fetch_retry_maxtimeout: "120000"
+  npm_config_fetch_timeout: "600000"
+
+jobs:
+  tooltip-bench:
+    name: Tooltip bench (phone, tablet, desktop)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "26.12.1"
+          registry-url: "https://registry.npmjs.org"
+          cache: 'npm'
+          cache-dependency-path: 'frontend/package-lock.json'
+
+      - name: Install npm deps
+        run: npm ci
+        working-directory: frontend
+
+      - name: Resolve Playwright version
+        id: pw-version
+        run: |
+          v=$(node -p "require('@playwright/test/package.json').version")
+          echo "version=$v" >> $GITHUB_OUTPUT
+        working-directory: frontend
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ steps.pw-version.outputs.version }}
+
+      - name: Install Playwright Chromium (with system deps)
+        run: npx playwright install --with-deps chromium
+        working-directory: frontend
+
+      - name: Generate ordpool config + themes
+        run: |
+          npm run generate-themes
+          npm run generate-config
+        working-directory: frontend
+
+      - name: Run the tooltip bench checks
+        run: npm run ordpool-e2e -- --project tooltip
+        working-directory: frontend
+        env:
+          CI: 'true'
+          ORDPOOL_E2E_NET_LOG_DIR: ${{ github.workspace }}/net-log
+
+      - name: Check the net logs for requests that left the machine
+        if: always()
+        working-directory: frontend
+        run: node node_modules/ordpool-sdk/scripts/check-net-log.mjs "${{ github.workspace }}/net-log"
+
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tooltip-bench-report
+          path: |
+            frontend/playwright-report/
+            frontend/test-results/
+            net-log
+          retention-days: 14

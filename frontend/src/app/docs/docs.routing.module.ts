@@ -37,19 +37,23 @@ if (browserWindowEnv.BASE_MODULE && browserWindowEnv.BASE_MODULE === 'liquid') {
       pathMatch: 'full',
       redirectTo: 'faq'
     },
+    /* HACK -- Ordpool: no public API docs; api.ordpool.space serves only the routes our own apps call.
     {
       path: 'api/:type',
       component: DocsComponent
     },
+    */
     {
       path: 'faq',
       data: { networks: ['bitcoin'] },
       component: DocsComponent
     },
+    /* HACK -- Ordpool: no public API docs (see above).
     {
       path: 'api',
       redirectTo: 'api/rest'
     },
+    */
     {
       path: '**',
       redirectTo: 'faq'

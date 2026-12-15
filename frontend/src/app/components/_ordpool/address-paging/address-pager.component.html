@@ -1,0 +1,52 @@
+<ng-template #pagination>
+  <ngb-pagination class="pagination-container" [attr.data-testid]="'pager-pages-' + part"
+    [collectionSize]="total" [pageSize]="pageSize" [page]="state.page" (pageChange)="goToPage($event)"
+    [maxSize]="maxSize" [rotate]="true" [boundaryLinks]="true" [ellipses]="false" size="sm"
+    aria-label="Transaction pages"></ngb-pagination>
+</ng-template>
+
+@if (part === 'top') {
+  <div class="pager-settings" data-testid="pager-settings">
+    <div class="btn-group btn-group-sm pager-toggle" role="group" aria-label="Order" data-testid="pager-order">
+      @for (o of orders; track o.order) {
+        <a class="btn btn-outline-primary" [class.active]="state.order === o.order" [attr.aria-current]="state.order === o.order ? 'true' : null"
+          [routerLink]="[]" [queryParams]="orderParams(o.order)" queryParamsHandling="merge" preserveFragment
+          [attr.data-testid]="'pager-order-' + o.order">{{ o.label }}</a>
+      }
+    </div>
+    @if (pages > 1) {
+      <ng-container *ngTemplateOutlet="pagination"></ng-container>
+    }
+  </div>
+
+  @if (state.order === 'asc' && unconfirmedCount > 0) {
+    <p class="pager-line" data-testid="pager-unconfirmed-line">
+      {{ unconfirmedCount }} unconfirmed {{ unconfirmedCount === 1 ? 'transaction is' : 'transactions are' }} listed under
+      <a [routerLink]="[]" [queryParams]="newestParams" queryParamsHandling="merge" preserveFragment>newest first</a>.
+    </p>
+  }
+
+  <div aria-live="polite">
+    @if (newTransactions) {
+      <p class="pager-line" data-testid="pager-new-transactions">New transactions, <a [routerLink]="[]" [queryParams]="newestParams" queryParamsHandling="merge" preserveFragment>show newest</a>.</p>
+    }
+  </div>
+
+  @if (error; as e) {
+    <div class="pager-notice" role="alert" data-testid="pager-error">
+      <p>Could not load this page of the history.</p>
+      @if (e.detail) {
+        <p class="small"><i>({{ e.detail }})</i></p>
+      }
+      <button type="button" class="btn btn-outline-info btn-sm" data-testid="pager-retry" (click)="retry.emit()">Try again</button>
+    </div>
+  }
+
+  @if (loaded && rowCount === 0) {
+    <p class="pager-line" data-testid="pager-empty">No transactions to show.</p>
+  }
+} @else if (pages > 1) {
+  <div class="pager-bottom">
+    <ng-container *ngTemplateOutlet="pagination"></ng-container>
+  </div>
+}

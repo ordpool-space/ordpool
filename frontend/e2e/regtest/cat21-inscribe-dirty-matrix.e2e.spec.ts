@@ -413,8 +413,8 @@ async function runDirtyCoinCell(asset: DirtyCoinAsset, label: string, cellIndex:
   // Success panel → read the COMMIT txid (the tx that spends the funding coin).
   const successPanel = page.locator('[data-testid="inscribe-success"]');
   await expect(successPanel).toBeVisible();
-  const commitTxId = (await page.locator('[data-testid="inscribe-commit-txid"]').textContent())!.trim();
-  const revealTxId = (await page.locator('[data-testid="inscribe-reveal-txid"]').textContent())!.trim();
+  const commitTxId = (await page.locator('[data-testid="inscribe-commit-txid"]').getAttribute('title'))!;
+  const revealTxId = (await page.locator('[data-testid="inscribe-reveal-txid"]').getAttribute('title'))!;
   expect(commitTxId).toMatch(/^[0-9a-f]{64}$/);
   expect(revealTxId).toMatch(/^[0-9a-f]{64}$/);
   console.log(`[inscribe-dirty-matrix] ${label}: commit=${commitTxId} reveal=${revealTxId}`);

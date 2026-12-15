@@ -33,10 +33,15 @@ class TransactionUtils {
       if (result) {
         return result;
       } else {
-        logger.err(`Cannot fetch tx ${txid}. Reason: backend returned null data`);
+        // HACK -- Ordpool: warn, not err. The retry below goes to Core, and a failed retry throws to the caller.
+        logger.warn(`Cannot fetch tx ${txid}. Reason: backend returned null data`);
       }
     } catch (e) {
-      logger.err(`Cannot fetch tx ${txid}. Reason: ` + (e instanceof Error ? e.message : e));
+      // HACK -- Ordpool: a 404 means electrs has not indexed the tx yet; the retry below fetches it from Core,
+      // so it is not logged at all. Other failures are a warn for the same reason: a failed retry throws to the caller.
+      if ((e as { response?: { status?: number } })?.response?.status !== 404) {
+        logger.warn(`Cannot fetch tx ${txid}. Reason: ` + (e instanceof Error ? e.message : e));
+      }
     }
     // retry direct from Core if first request failed
     return this.$getTransactionExtended(txid, addPrevouts, lazyPrevouts, true, addMempoolData);

@@ -1,4 +1,4 @@
-import { AsyncPipe, DecimalPipe, UpperCasePipe } from '@angular/common';
+import { AsyncPipe, DecimalPipe, TitleCasePipe, UpperCasePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { EChartsOption } from 'echarts';
@@ -20,6 +20,7 @@ import { SharedModule } from '../../../shared/shared.module';
 import {
   formatChartDescription,
   formatChartHeading,
+  STATS_INTERVAL_OPTIONS,
   getSeriesData,
   getTooltipContent,
 } from './ordpool-stats.component.helper';
@@ -32,6 +33,7 @@ import {
   standalone: true,
   imports: [
     UpperCasePipe,
+    TitleCasePipe,
     AsyncPipe,
     DecimalPipe,
     RouterLink,
@@ -42,6 +44,9 @@ import {
 export class OrdpoolStatsComponent {
   
   loading = false;
+
+  /** The interval selector's options. */
+  readonly intervalOptions = STATS_INTERVAL_OPTIONS;
 
   private route = inject(ActivatedRoute);
   private ordpoolApiService = inject(OrdpoolApiService);
@@ -135,6 +140,13 @@ export class OrdpoolStatsComponent {
         textStyle: {
           color: 'white'
         },
+      },
+      // The grid's left edge follows the widest y-axis label (containLabel),
+      // so "800,000" is drawn whole at any width instead of past the canvas.
+      grid: {
+        left: 8,
+        right: 16,
+        containLabel: true,
       },
       xAxis: {
         type: 'time',

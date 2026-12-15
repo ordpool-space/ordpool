@@ -1,0 +1,20 @@
+name: Check competitor host
+
+# Fails when a tracked file names the competitor's host outside the explicit
+# allowlists (scripts/mempool-space-allowlist.txt and
+# scripts/mempool-space-enterprise-allowlist.txt). HQ CLAUDE.md names the rule (never call the competitor from
+# shipping code); the script is the family's canonical copy (ordpool HQ scripts/check-mempool-space.sh), carried verbatim.
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      # actions/checkout v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - name: Self-test, then the tree
+        run: scripts/check-mempool-space.sh --self-test && scripts/check-mempool-space.sh

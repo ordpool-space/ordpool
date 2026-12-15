@@ -24,7 +24,7 @@
           @for (c of s.calendars; track c.uri) {
             <span class="ots-stamp-calendar"
                   [class.is-published]="!!c.upgradedBase64"
-                  [class.is-error]="c.lastResult === 'error'">
+                  [class.is-error]="c.lastResult === 'error' || c.lastResult === 'not-found'">
               <strong>{{ c.nickname }}</strong>
               @if (c.upgradedBase64) {
                 <fa-icon [icon]="['fas', 'circle-check']" class="ms-1"></fa-icon>
@@ -32,6 +32,9 @@
               } @else if (c.lastResult === 'error') {
                 <fa-icon [icon]="['fas', 'circle-xmark']" class="ms-1"></fa-icon>
                 error
+              } @else if (c.lastResult === 'not-found') {
+                <fa-icon [icon]="['fas', 'circle-xmark']" class="ms-1"></fa-icon>
+                <span data-testid="ots-calendar-not-found">{{ calendarStatusLabel(c) }}</span>
               } @else {
                 <span class="spinner-border spinner-border-sm ms-1"></span>
                 {{ calendarStatusLabel(c) }}

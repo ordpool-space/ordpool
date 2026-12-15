@@ -25,11 +25,11 @@ console.log('** USING PROXY_CONFIG FROM proxy.conf.local-esplora.js ***');
 // In prod, ordpool.space (Cloudflare Pages) handles same-origin paths via _redirects:
 //   /content/*    → api.ordpool.space/content/* 301   (our backend's SSR handler)
 //   /preview/*    → api.ordpool.space/preview/* 301   (our backend's SSR handler)
-//   /r/*          → ordinals.com/r/*            301   (recursive inscriptions, external)
-//   /blockheight  → ordinals.com/blockheight    301   ┐
-//   /blockhash    → ordinals.com/blockhash      301   │ backwards-compat plain-text
-//   /blockhash/*  → ordinals.com/blockhash/*    301   │ recursion endpoints (see
-//   /blocktime    → ordinals.com/blocktime      301   ┘ docs.ordinals.com/inscriptions/recursion.html)
+//   /r/*          → ord.ordpool.space/r/*            301   (recursive inscriptions, external)
+//   /blockheight  → ord.ordpool.space/blockheight    301   ┐
+//   /blockhash    → ord.ordpool.space/blockhash      301   │ backwards-compat plain-text
+//   /blockhash/*  → ord.ordpool.space/blockhash/*    301   │ recursion endpoints (see
+//   /blocktime    → ord.ordpool.space/blocktime      301   ┘ docs.ordinals.com/inscriptions/recursion.html)
 // while the frontend hits api.ordpool.space directly via absolute URLs (environment.apiBaseUrl)
 // for everything else (/api/v1/*, WebSocket, etc.).
 //
@@ -68,7 +68,7 @@ let PROXY_CONFIG = [
   },
   {
     context: ['/r/**', '/blockheight', '/blockhash', '/blockhash/**', '/blocktime'],
-    target: 'https://ordinals.com',
+    target: 'https://ord.ordpool.space',
     secure: false,
     changeOrigin: true,
     proxyTimeout: 30000

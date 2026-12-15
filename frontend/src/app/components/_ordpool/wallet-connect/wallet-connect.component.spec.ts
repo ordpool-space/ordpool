@@ -8,6 +8,11 @@
  * connect logic without compiling the heavy template.
  */
 jest.mock('ordpool-sdk', () => ({
+  // The connect dialog's rows and groups: the SDK's real walletPickerView,
+  // observed, so the grouping the dialog shows is the SDK's own.
+  walletPickerView: jest.fn(jest.requireActual(
+    require('path').join(require.resolve('ordpool-sdk/core'), '..', 'wallet', 'wallet-picker.js'),
+  ).walletPickerView),
   Cat21Service: class Cat21Service {},
   WalletService: class WalletService {},
   KnownOrdinalWallets: {},
@@ -23,7 +28,6 @@ jest.mock('ordpool-sdk', () => ({
   },
   WalletPlatform: { Desktop: 'desktop', Mobile: 'mobile' },
   CapabilitySupport: { Proven: 'proven', Adapter: 'adapter', Unsupported: 'unsupported' },
-  walletPickerRows: jest.fn(() => []),
   scanWatchOnly: jest.fn(),
   makeWatchOnlyProbe: jest.fn(() => jest.fn()),
   CONNECT_BUTTON_LABEL: 'Connect',
@@ -43,7 +47,7 @@ import {
   WalletCapability,
   WalletService,
   scanWatchOnly,
-  walletPickerRows,
+  walletPickerView,
 } from 'ordpool-sdk';
 
 import { WalletConnectComponent } from './wallet-connect.component';
@@ -258,91 +262,79 @@ describe('WalletConnectComponent picker: platform + install-state detection', ()
 
   });
 
-  const buildRows = () =>
-    (component as unknown as { buildPickerRows: () => unknown[] }).buildPickerRows();
+  const viewNow = () => {
+    let captured: ReturnType<typeof walletPickerView> | undefined;
+    component.pickerView$.subscribe((v) => (captured = v)).unsubscribe();
+    if (!captured) { throw new Error('pickerView$ did not emit synchronously'); }
+    return captured;
+  };
+  const lastOptions = () => {
+    const calls = (walletPickerView as jest.Mock).mock.calls;
+    return calls[calls.length - 1][0];
+  };
+  /** Browse as a phone does, for one test. */
+  const asPhone = () => jest.spyOn(window.navigator, 'userAgent', 'get')
+    .mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1');
 
-  // Row shape, install-state, and the button action+label belong to the SDK's
-  // walletPickerRows (tested there). Platform is the SDK's job too: it reads the
-  // DEVICE from `win`, so the component passes `win` and never a platform. The
-  // component's own logic is (a) hand the SDK's rows back verbatim and (b) scope
-  // the picker to the capability the current route needs.
-  it('delegates the picker rows to the SDK walletPickerRows, passing win and never a platform', () => {
-    const rows = [{ wallet: 'xverse', label: 'Xverse', logo: 'x', installed: true, action: 'connect', actionLabel: 'Connect' }];
-    (walletPickerRows as jest.Mock).mockReturnValue(rows);
+  afterEach(() => jest.restoreAllMocks());
+
+  // Rows, groups, the other-platform heading and the empty-state line belong to
+  // the SDK's walletPickerView (tested there). Platform is the SDK's job too: it
+  // reads the DEVICE from `win`, so the component passes `win` and never a
+  // platform, and hands the SDK's view to the dialog verbatim.
+  it('delegates the dialog to the SDK walletPickerView, passing win and never a platform', () => {
     router.url = '/cat21-mint';
-
-    expect(buildRows()).toBe(rows);
-    const opts = (walletPickerRows as jest.Mock).mock.calls[0][0];
+    const view = viewNow();
+    const opts = lastOptions();
     expect(opts.win).toBe(window);
     expect(opts.currentUrl).toBe('/cat21-mint');
     // No local platform detection: deriving it here (e.g. from a viewport
     // breakpoint) is exactly what b508ec9's detectWalletPlatform(win) replaces.
     expect(opts.platform).toBeUndefined();
+    expect(view).toEqual((walletPickerView as jest.Mock).mock.results[(walletPickerView as jest.Mock).mock.results.length - 1].value);
   });
-
-  const lastCapability = () => {
-    const calls = (walletPickerRows as jest.Mock).mock.calls;
-    return calls[calls.length - 1][0].capability;
-  };
 
   it('scopes the picker to the route capability: /inscribe needs Inscription, everything else Cat21Mint', () => {
-    (walletPickerRows as jest.Mock).mockReturnValue([]);
-
     router.url = '/inscribe';
-    buildRows();
-    expect(lastCapability()).toBe(WalletCapability.Inscription);
+    viewNow();
+    expect(lastOptions().capability).toBe(WalletCapability.Inscription);
 
     router.url = '/cat21-mint';
-    buildRows();
-    expect(lastCapability()).toBe(WalletCapability.Cat21Mint);
+    viewNow();
+    expect(lastOptions().capability).toBe(WalletCapability.Cat21Mint);
   });
 
-  // The component's OTHER own logic (beyond delegation): split the SDK's rows
-  // into the usable group and the unreachable "also supported" group by
-  // reachableHere, and derive that group's SINGLE heading from its action. The
-  // SDK guarantees one device sees one kind, so the heading reads the first
-  // unreachable row. Pure grouping, unit-pinned here; the rendering (no buttons
-  // in group 2, testids) is proven in the regtest e2e.
-  const row = (over: Record<string, unknown>) => ({
-    wallet: 'x', label: 'X', logo: 'l', installed: false,
-    reachableHere: true, action: 'connect', actionLabel: 'Connect', ...over,
+  it('splits the wallets into the ones usable here and the other platform\'s group, by reachableHere', () => {
+    router.url = '/cat21-mint';
+    const v = viewNow();
+    expect(v.here.length).toBeGreaterThan(0);
+    expect(v.here.every((r) => r.reachableHere)).toBe(true);
+    expect(v.otherPlatform?.rows.length).toBeGreaterThan(0);
+    expect(v.otherPlatform?.rows.every((r) => !r.reachableHere)).toBe(true);
+    // No provider is injected in this browser.
+    expect(v.noWalletLine).toBe('No wallet detected in this browser.');
   });
 
-  const groupsNow = () => {
-    let captured: { usable: { wallet: string }[]; alsoSupported: { wallet: string }[]; alsoSupportedHeading: string } | undefined;
-    component.pickerGroups$.subscribe((g) => (captured = g)).unsubscribe();
-    if (!captured) { throw new Error('pickerGroups$ did not emit synchronously'); }
-    return captured;
-  };
+  it('heads the other platform\'s group by that platform: on desktop "on mobile", on a phone "on desktop"', () => {
+    router.url = '/cat21-mint';
+    expect(viewNow().otherPlatform?.heading).toBe('Also supported on mobile');
+    expect(viewNow().otherPlatform?.rows.every((r) => r.action === 'use-on-mobile')).toBe(true);
 
-  it('splits rows into the usable group and the unreachable "also supported" group by reachableHere', () => {
-    (walletPickerRows as jest.Mock).mockReturnValue([
-      row({ wallet: 'xverse', reachableHere: true, action: 'connect' }),
-      row({ wallet: 'watch-only', reachableHere: true, action: 'connect-xpub' }),
-      row({ wallet: 'phantom', reachableHere: false, action: 'use-on-mobile', actionLabel: 'Mobile only' }),
-    ]);
-    const g = groupsNow();
-    expect(g.usable.map((r) => r.wallet)).toEqual(['xverse', 'watch-only']);
-    expect(g.alsoSupported.map((r) => r.wallet)).toEqual(['phantom']);
+    asPhone();
+    expect(viewNow().otherPlatform?.heading).toBe('Also supported on desktop');
+    expect(viewNow().otherPlatform?.rows.every((r) => r.action === 'use-on-desktop')).toBe(true);
   });
 
-  it('heads the also-supported group by its platform: use-on-mobile -> "on mobile", use-on-desktop -> "on desktop"', () => {
-    (walletPickerRows as jest.Mock).mockReturnValue([row({ reachableHere: false, action: 'use-on-mobile' })]);
-    expect(groupsNow().alsoSupportedHeading).toBe('Also supported on mobile');
-
-    (walletPickerRows as jest.Mock).mockReturnValue([row({ reachableHere: false, action: 'use-on-desktop' })]);
-    expect(groupsNow().alsoSupportedHeading).toBe('Also supported on desktop');
-  });
-
-  it('has no also-supported group and no heading when every wallet is reachable here', () => {
-    (walletPickerRows as jest.Mock).mockReturnValue([
-      row({ wallet: 'xverse', reachableHere: true }),
-      row({ wallet: 'unisat', reachableHere: true }),
-    ]);
-    const g = groupsNow();
-    expect(g.usable.map((r) => r.wallet)).toEqual(['xverse', 'unisat']);
-    expect(g.alsoSupported).toEqual([]);
-    expect(g.alsoSupportedHeading).toBe('');
+  it('never shows the other-platform heading without a wallet under it, on desktop or on a phone', () => {
+    for (const url of ['/cat21-mint', '/inscribe']) {
+      router.url = url;
+      const desktop = viewNow();
+      expect(desktop.otherPlatform === null || desktop.otherPlatform.rows.length > 0).toBe(true);
+      asPhone();
+      const phone = viewNow();
+      expect(phone.otherPlatform === null || phone.otherPlatform.rows.length > 0).toBe(true);
+      jest.restoreAllMocks();
+    }
   });
 
 });

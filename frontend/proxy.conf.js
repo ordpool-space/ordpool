@@ -26,14 +26,16 @@ PROXY_CONFIG = [
         '!/liquidtestnet', '!/liquidtestnet/**', '!/liquidtestnet/',
         '/testnet/api/**', '/signet/api/**', '/testnet4/api/**', '/regtest/api/**'
         ],
-        target: "https://mempool.space",
+        // HACK -- Ordpool: our own API instead of mempool.space (HQ CLAUDE.md, never call mempool.space); upstream: target: "https://mempool.space",
+        target: "https://api.ordpool.space",
         ws: true,
         secure: false,
         changeOrigin: true
     },
     {
         context: ['/api/v1/ws'],
-        target: "https://mempool.space",
+        // HACK -- Ordpool: our own API instead of mempool.space (HQ CLAUDE.md, never call mempool.space); upstream: target: "https://mempool.space",
+        target: "https://api.ordpool.space",
         ws: true,
         secure: false,
         changeOrigin: true,
@@ -57,7 +59,8 @@ PROXY_CONFIG = [
     },
     {
       context: ['/resources/mining-pools/**'],
-      target: "https://mempool.space",
+      // HACK -- Ordpool: our own API instead of mempool.space (HQ CLAUDE.md, never call mempool.space); upstream: target: "https://mempool.space",
+      target: "https://api.ordpool.space",
       secure: false,
       changeOrigin: true
   }
@@ -75,7 +78,8 @@ if (configContent && configContent.BASE_MODULE == "liquid") {
 } else {
     PROXY_CONFIG.push({
         context: ['/resources/assets.json', '/resources/assets.minimal.json', '/resources/worldmap.json'],
-        target: "https://mempool.space",
+        // HACK -- Ordpool: our own API instead of mempool.space (HQ CLAUDE.md, never call mempool.space); upstream: target: "https://mempool.space",
+        target: "https://api.ordpool.space",
         secure: false,
         changeOrigin: true,
     });

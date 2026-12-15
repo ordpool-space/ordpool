@@ -77,7 +77,7 @@ export class BlockOrdpoolStatsComponent {
   /** Indexer's current frontier height; null before the first block is processed. */
   readonly frontierHeight = computed(() => this.progress()?.frontierHeight ?? null);
 
-  /** First block height the indexer scans — the first Ordinal inscription
+  /** First block height the indexer scans, the first Ordinal inscription
    *  block on this network. Earlier Bitcoin assets (Counterparty etc.)
    *  predate this and are not in scope. */
   readonly firstStatsHeight = computed(() => this.progress()?.firstStatsHeight ?? null);

@@ -268,7 +268,8 @@
 
       <div class="title-buttons">
         <button *ngIf="!flowEnabled" type="button" class="btn btn-outline-info flow-toggle btn-sm" (click)="toggleGraph()" i18n="show-diagram">Show diagram</button>
-        <button type="button" class="btn btn-outline-info btn-sm" (click)="toggleDetailsFromTxPage()" i18n="transaction.details|Transaction Details">Details</button>
+        <!-- HACK -- Ordpool: the toggle shows its on state, as Details on the block page does. -->
+        <button type="button" class="btn btn-outline-info btn-sm" [class.active]="isDetailsOpen" [attr.aria-pressed]="isDetailsOpen" (click)="toggleDetailsFromTxPage()" i18n="transaction.details|Transaction Details">Details</button>
       </div>
     </div>
 

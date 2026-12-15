@@ -2,18 +2,27 @@ import { Component, OnInit, OnDestroy, HostListener } from '@angular/core';
 import { UntypedFormBuilder, UntypedFormGroup } from '@angular/forms';
 import { ActivatedRoute, ParamMap } from '@angular/router';
 import { ElectrsApiService } from '@app/services/electrs-api.service';
-import { switchMap, filter, catchError, map, tap } from 'rxjs/operators';
+import { switchMap, filter, catchError, map, tap, startWith } from 'rxjs/operators';
 import { Address, ChainStats, Transaction, Utxo, Vin } from '@interfaces/electrs.interface';
 import { WebsocketService } from '@app/services/websocket.service';
 import { StateService } from '@app/services/state.service';
 import { AudioService } from '@app/services/audio.service';
 import { ApiService } from '@app/services/api.service';
-import { of, merge, Subscription, Observable, forkJoin } from 'rxjs';
+import { of, merge, Subscription, Observable, forkJoin, combineLatest, Subject } from 'rxjs';
+import { EMPTY, defer } from 'rxjs'; // HACK -- Ordpool: address paging
 import { SeoService } from '@app/services/seo.service';
 import { seoDescriptionNetwork } from '@app/shared/common.utils';
 import { AddressInformation } from '@interfaces/node-api.interface';
 import { AddressTypeInfo } from '@app/shared/address-utils';
 import { extractTapLeaves, fillTapTree, convertTextToBuffer, PsbtKeyValue } from '@app/shared/transaction.utils';
+// HACK -- Ordpool: numbered paging of the history (ORDPOOL_ADDRESS_PAGING)
+import {
+  PagingProblem, PagingState, DEFAULT_PAGING_STATE, checkChainPage, checkMempoolPart,
+  classifyPagingError, isNewestPage, parsePagingQuery, planPageRequest,
+} from '@components/_ordpool/address-paging/address-pager';
+
+// HACK -- Ordpool: the result of loading one page of the history
+type PageOutcome = { rows: Transaction[]; mempool: Transaction[] } | { problem: PagingProblem };
 
 class AddressStats implements ChainStats {
   address: string;
@@ -141,6 +150,28 @@ export class AddressComponent implements OnInit, OnDestroy {
   private tempTransactions: Transaction[];
   private timeTxIndexes: number[];
   private lastTransactionTxId: string;
+  // HACK -- Ordpool: "Try again" after a failed load re-runs the whole load (retryAfterError).
+  private reload$ = new Subject<void>();
+
+  // HACK -- Ordpool: numbered paging of the history behind ORDPOOL_ADDRESS_PAGING.
+  // Off: the upstream infinite scroll, the paging query params ignored. On:
+  // the page named by the query string, loaded by pagingSubscription once the
+  // address is known. A 501 (the upstream cannot page) switches this page view
+  // to the upstream path.
+  readonly pagingEnabled = !!this.stateService.env.ORDPOOL_ADDRESS_PAGING;
+  pagingFallback = false;
+  pagingState: PagingState = DEFAULT_PAGING_STATE;
+  /** Rows per page: the site's ITEMS_PER_PAGE, as on the block page. */
+  readonly pageSize = this.stateService.env.ITEMS_PER_PAGE;
+  /** The page's rows arrived; false while it loads or after it failed. */
+  pageLoaded = false;
+  pagingProblem: PagingProblem | null = null;
+  newTransactionsAvailable = false;
+  /** The loaded address; null while another address loads. */
+  private pagedAddress$ = new Subject<Address | null>();
+  private pageReload$ = new Subject<void>();
+  private pagingSubscription: Subscription;
+  private pagingAddressId: string;
 
   constructor(
     private route: ActivatedRoute,
@@ -180,9 +211,39 @@ export class AddressComponent implements OnInit, OnDestroy {
 
     this.updateAccelerationSubscription();
 
-    this.mainSubscription = this.route.paramMap
+    // HACK -- Ordpool: numbered paging of the history, subscribed before the
+    // main load because that load hands the address over synchronously
+    // when its answers are synchronous
+    if (this.pagingEnabled) {
+      this.pagingSubscription = this.pagedAddress$.pipe(
+        switchMap((address) => !address ? EMPTY : combineLatest([this.route.queryParamMap, this.pageReload$.pipe(startWith(undefined))]).pipe(
+          filter(() => this.pagingActive),
+          switchMap(([query]) => {
+            this.pagingState = parsePagingQuery((key) => query.get(key));
+            this.pageLoaded = false;
+            this.pagingProblem = null;
+            this.newTransactionsAvailable = false;
+            this.transactions = null;
+            this.isLoadingTransactions = true;
+            return this.loadPage$(address, this.pagingState);
+          }),
+        )),
+      ).subscribe((outcome) => this.applyPage(outcome));
+    }
+
+    // HACK -- Ordpool: the load also re-runs on reload$ ("Try again"); upstream: this.route.paramMap
+    this.mainSubscription = combineLatest([this.route.paramMap, this.reload$.pipe(startWith(undefined))])
       .pipe(
+        map(([params]) => params),
         switchMap((params: ParamMap) => {
+          // HACK -- Ordpool: a fallback to the full history holds for one address
+          if (this.pagingAddressId !== params.get('id')) {
+            this.pagingAddressId = params.get('id');
+            this.pagingFallback = false;
+          }
+          if (this.pagingEnabled) {
+            this.pagedAddress$.next(null);
+          }
           this.error = undefined;
           this.isLoadingAddress = true;
           this.fullyLoaded = false;
@@ -249,9 +310,23 @@ export class AddressComponent implements OnInit, OnDestroy {
           this.isLoadingTransactions = true;
           const utxoCount = this.chainStats.utxos + this.mempoolStats.utxos;
           return forkJoin([
-            address.is_pubkey
+            // HACK -- Ordpool: with paging the history arrives page by page (pagingSubscription)
+            this.pagingActive ? of([] as Transaction[]) :
+            (address.is_pubkey
               ? this.electrsApiService.getScriptHashTransactions$((address.address.length === 66 ? '21' : '41') + address.address + 'ac')
-              : this.electrsApiService.getAddressTransactions$(address.address),
+              : this.electrsApiService.getAddressTransactions$(address.address)
+            ).pipe(
+              // HACK -- Ordpool: a failed history request (503 busy or still
+              // indexing, 504 timeout) ends the load with the error shown. An
+              // error reaching forkJoin would end the subscription and leave
+              // the page loading for good.
+              catchError((err) => {
+                this.isLoadingTransactions = false;
+                this.error = err;
+                this.seoService.logSoft404();
+                return of(null);
+              })
+            ),
             (utxoCount > 2 && utxoCount <= 500 ? (address.is_pubkey
               ? this.electrsApiService.getScriptHashUtxos$((address.address.length === 66 ? '21' : '41') + address.address + 'ac')
               : this.electrsApiService.getAddressUtxos$(address.address)) : of(null)).pipe(
@@ -262,7 +337,19 @@ export class AddressComponent implements OnInit, OnDestroy {
           ]);
         }),
         switchMap(([transactions, utxos]) => {
+          // HACK -- Ordpool: the history request failed and the error is shown.
+          if (transactions === null) {
+            return of(null);
+          }
           this.utxos = utxos;
+          // HACK -- Ordpool: with paging, hand the address to pagingSubscription;
+          // deferred, so a fallback reload it triggers replaces this inner load
+          if (this.pagingActive) {
+            return defer(() => {
+              this.pagedAddress$.next(this.address);
+              return of(null);
+            });
+          }
 
           this.tempTransactions = transactions;
           if (transactions.length) {
@@ -376,6 +463,18 @@ export class AddressComponent implements OnInit, OnDestroy {
   }
 
   addTransaction(transaction: Transaction, playSound: boolean = true): boolean {
+    // HACK -- Ordpool: only the newest page takes live rows; any other page
+    // announces them with a link to the newest page; a page still loading
+    // brings its own rows
+    if (this.pagingActive && !this.transactions) {
+      return false;
+    }
+    if (this.pagingActive && !isNewestPage(this.pagingState)) {
+      if (!this.transactions.some((t) => t.txid === transaction.txid)) {
+        this.newTransactionsAvailable = true;
+      }
+      return false;
+    }
     if (this.transactions.some((t) => t.txid === transaction.txid)) {
       return false;
     }
@@ -488,6 +587,10 @@ export class AddressComponent implements OnInit, OnDestroy {
   }
 
   loadMore(): void {
+    // HACK -- Ordpool: paged history has no infinite scroll
+    if (this.pagingActive) {
+      return;
+    }
     if (this.isLoadingTransactions || this.fullyLoaded) {
       return;
     }
@@ -513,6 +616,91 @@ export class AddressComponent implements OnInit, OnDestroy {
           window.location.reload();
         }
       });
+  }
+
+  // HACK -- Ordpool: the "Try again" button of the error state.
+  retryAfterError(): void {
+    this.reload$.next();
+  }
+
+  // HACK -- Ordpool: numbered paging of the history (ORDPOOL_ADDRESS_PAGING).
+  get pagingActive(): boolean {
+    return this.pagingEnabled && !this.pagingFallback;
+  }
+
+  /** "Try again" of a paging notice or error: loads the same page again. */
+  retryPage(): void {
+    this.pageReload$.next();
+  }
+
+  /**
+   * One page: the confirmed rows from `/txs/chain`, plus on the first page
+   * newest first the unconfirmed part from `/txs/mempool` (a pubkey by its
+   * scripthash) with its first-seen times.
+   */
+  private loadPage$(address: Address, state: PagingState): Observable<PageOutcome> {
+    const request = planPageRequest(state, this.pageSize);
+    const page = { order: request.order, limit: request.limit, offset: request.offset };
+    const script = address.is_pubkey ? (address.address.length === 66 ? '21' : '41') + address.address + 'ac' : null;
+    const chain$ = script
+      ? this.electrsApiService.getScriptHashChainTransactions$(script, page)
+      : this.electrsApiService.getAddressChainTransactions$(address.address, page);
+    const unconfirmed$ = () => script
+      ? this.electrsApiService.getScriptHashMempoolTransactions$(script)
+      : this.electrsApiService.getAddressMempoolTransactions$(address.address);
+    const mempool$ = request.withMempool
+      ? unconfirmed$().pipe(
+          switchMap((mempool) => mempool.length
+            ? this.apiService.getTransactionTimes$(mempool.map((tx) => tx.txid)).pipe(
+                map((times) => {
+                  mempool.forEach((tx, i) => tx.firstSeen = times[i]);
+                  return mempool.slice().sort((a, b) => b.firstSeen - a.firstSeen);
+                }))
+            : of(mempool)))
+      : of([] as Transaction[]);
+    return forkJoin([chain$, mempool$]).pipe(
+      map(([chain, mempool]): PageOutcome => {
+        const mismatch = checkChainPage(chain, request) ?? checkMempoolPart(mempool);
+        if (mismatch) {
+          return { problem: { kind: 'error', status: null, detail: mismatch } };
+        }
+        return { rows: chain, mempool };
+      }),
+      catchError((err) => of({ problem: classifyPagingError(err) })),
+    );
+  }
+
+  private applyPage(outcome: PageOutcome): void {
+    if ('problem' in outcome) {
+      if (outcome.problem.kind === 'fallback') {
+        this.pagingFallback = true;
+        this.reload$.next();
+        return;
+      }
+      this.pagingProblem = outcome.problem;
+      this.isLoadingTransactions = false;
+      return;
+    }
+    this.pageLoaded = true;
+    this.transactions = [...outcome.mempool, ...outcome.rows];
+    this.isLoadingTransactions = false;
+
+    const addressVin: Vin[] = [];
+    const vinIds: string[] = [];
+    for (const tx of this.transactions) {
+      tx.vin.forEach((v, index) => {
+        if (v.prevout?.scriptpubkey_address === this.address.address) {
+          addressVin.push(v);
+          vinIds.push(`${tx.txid}:${index}`);
+        }
+      });
+    }
+    this.addressTypeInfo.processInputs(addressVin, vinIds);
+    if (this.addressTypeInfo.type === 'v1_p2tr' && !this.addressTypeInfo.tapscript) {
+      this.setTapTreeIncomplete(true);
+    }
+    this.addressTypeInfo = this.addressTypeInfo.clone();
+    this.setBalancePeriod(this.showBalancePeriod() ? '1m' : 'all');
   }
 
   updateChainStats(): void {
@@ -654,6 +842,7 @@ export class AddressComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.mainSubscription.unsubscribe();
+    this.pagingSubscription?.unsubscribe(); // HACK -- Ordpool: address paging
     this.mempoolTxSubscription.unsubscribe();
     this.mempoolRemovedTxSubscription.unsubscribe();
     this.blockTxSubscription.unsubscribe();

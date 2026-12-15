@@ -18,7 +18,10 @@ import mempool from './api/mempool';
 import elementsParser from './api/liquid/elements-parser';
 import databaseMigration from './api/database-migration';
 import { createElectrsProxyMiddleware } from './electrs-proxy-middleware';
+import { esploraReadiness } from './api/_ordpool/rbitcoin-readiness';
 import { ordpoolCachePolicy } from './ordpool-cache-policy-middleware';
+import { ordpoolCors } from './ordpool-cors-middleware';
+import { createRecursionProxyMiddleware } from './recursion-proxy-middleware';
 import { createInscriptionAssetsProxyMiddleware } from './inscription-assets-proxy-middleware';
 import syncAssets from './sync-assets';
 import icons from './api/liquid/icons';
@@ -58,7 +61,10 @@ import ordpoolDatabaseMigration from './api/ordpool-database-migration';
 import ordpoolOtsTxidSet from './api/ordpool-ots-txid-set';
 import ordpoolOtsPoller from './api/ordpool-ots-poller';
 import ordpoolStatsDaily from './api/explorer/_ordpool/ordpool-stats-daily';
+import ordpoolStatisticsSnapshots from './api/explorer/_ordpool/ordpool-statistics-snapshots';
+import loopStallMonitor from './api/_ordpool/loop-stall-monitor'; // HACK -- Ordpool: event-loop stall journal
 import generalOrdpoolRoutes from './api/explorer/_ordpool/ordpool.routes';
+import { checkHiddenList } from './api/explorer/_ordpool/hidden-content';
 import ordpoolIndexer from './ordpool-indexer';
 
 class Server {
@@ -111,6 +117,9 @@ class Server {
   async startServer(worker = false): Promise<void> {
     logger.notice(`Starting Mempool Server${worker ? ' (worker)' : ''}... (${backendInfo.getShortCommitHash()})`);
 
+    // HACK --- Ordpool: report hidden-list entries that hide nothing
+    checkHiddenList();
+
     // Register cleanup listeners for exit events
     ['SIGHUP', 'SIGINT', 'SIGTERM', 'SIGUSR1', 'SIGUSR2'].forEach(event => {
       process.on(event, () => { this.forceExit(event); });
@@ -131,6 +140,8 @@ class Server {
     if (config.MEMPOOL.BACKEND === 'esplora') {
       bitcoinApi.startHealthChecks();
     }
+    // HACK -- Ordpool: poll rbitcoin's /readyz when it is the Esplora upstream (rbitcoin-readiness.ts)
+    esploraReadiness()?.start();
 
     if (config.DATABASE.ENABLED) {
       DB.getPidLock();
@@ -165,15 +176,23 @@ class Server {
         ordpoolOtsPoller.start();
         // Backfills the ordpool-stats daily rollup on first tick (if empty) and
         // keeps today's bucket current; the stats API reads it for day/week/
-        // month/year charts. Non-blocking: charts fall back to the live query
-        // until the rollup is ready.
+        // month/year charts.
         ordpoolStatsDaily.start();
+        // HACK -- Ordpool: the statistics route answers from precomputed
+        // charts (ordpool-statistics-snapshots.ts): rollup charts after each
+        // rollup refresh, live charts on each new block and every minute.
+        ordpoolStatsDaily.onRefreshed(() => { ordpoolStatisticsSnapshots.refreshLogged('rollup'); });
+        blocks.setNewBlockCallback(() => { ordpoolStatisticsSnapshots.refreshLogged('live'); });
+        ordpoolStatisticsSnapshots.start();
+        // HACK -- Ordpool: journal every event-loop stall of 50ms or more with the jobs that were running.
+        loopStallMonitor.start();
       } catch (e) {
         throw new Error(e instanceof Error ? e.message : 'Error');
       }
     }
 
     this.app
+      /* HACK -- Ordpool: CORS is an allowlist, see ordpool-cors-middleware.ts.
       .use((req: Request, res: Response, next: NextFunction) => {
         res.setHeader('Access-Control-Allow-Origin', '*');
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
@@ -181,6 +200,10 @@ class Server {
         res.setHeader('Access-Control-Expose-Headers', 'X-Total-Count,X-Mempool-Auth');
         next();
       })
+      */
+      // HACK --- Ordpool: CORS allowlist, applied at flush time so no proxied
+      // upstream header overrides it (see ordpool-cors-middleware.ts).
+      .use(ordpoolCors)
       // HACK --- Ordpool: edge/browser cache-policy (see ordpool-cache-policy-middleware.ts).
       .use(ordpoolCachePolicy)
       // HACK --- Ordpool: cheap nginx replacement (see electrs-proxy-middleware.ts).
@@ -188,6 +211,9 @@ class Server {
       // HACK --- Ordpool: serve inscription-preview helper assets through the
       // backend so that iframes hosted at api.ordpool.space can resolve them.
       .use('/resources/inscription-assets', createInscriptionAssetsProxyMiddleware())
+      // HACK --- Ordpool: the recursion endpoints, answered from our ord
+      // instance without a redirect (see recursion-proxy-middleware.ts).
+      .use(createRecursionProxyMiddleware())
       .use(express.urlencoded({ extended: true, limit: '10mb' }))
       .use(express.text({ type: ['text/plain', 'application/base64'], limit: '10mb' }))
       .use(express.json({ limit: '10mb' }))
@@ -310,19 +336,22 @@ class Server {
           logger.debug(msg);
         }
       }
-      const newMempool = await bitcoinApi.$getRawMempool();
+      // HACK -- Ordpool: named spans for the stall journal (loop-stall-monitor.ts); upstream: await bitcoinApi.$getRawMempool();
+      const newMempool = await loopStallMonitor.span('bitcoinApi.$getRawMempool', () => bitcoinApi.$getRawMempool());
       const minFeeMempool = memPool.limitGBT ? await bitcoinSecondClient.getRawMemPool() : null;
       const minFeeTip = memPool.limitGBT ? await bitcoinSecondClient.getBlockCount() : -1;
       const latestAccelerations = await accelerationApi.$updateAccelerations();
-      const numHandledBlocks = await blocks.$updateBlocks();
+      // HACK -- Ordpool: named span; upstream: await blocks.$updateBlocks();
+      const numHandledBlocks = await loopStallMonitor.span('blocks.$updateBlocks', () => blocks.$updateBlocks());
       const pollRate = config.MEMPOOL.POLL_RATE_MS * (indexer.indexerIsRunning() ? 10 : 1);
       if (numHandledBlocks === 0) {
-        await memPool.$updateMempool(newMempool, latestAccelerations, minFeeMempool, minFeeTip, pollRate);
+        // HACK -- Ordpool: named span; upstream: await memPool.$updateMempool(...) with the same arguments
+        await loopStallMonitor.span('memPool.$updateMempool', () => memPool.$updateMempool(newMempool, latestAccelerations, minFeeMempool, minFeeTip, pollRate));
       }
       void indexer.$run();
 
       // HACK -- Ordpool indexer (backfills ordpool stats for historical blocks)
-      await ordpoolIndexer.run();
+      await loopStallMonitor.span('ordpoolIndexer.run', () => ordpoolIndexer.run());
 
       if (config.WALLETS.ENABLED) {
         // might take a while, so run in the background

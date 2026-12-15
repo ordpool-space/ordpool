@@ -9,6 +9,12 @@ describe('findCachePolicy — the path→TTL allowlist', () => {
     expect(findCachePolicy('/api/v1/difficulty-adjustment')).toEqual({ edge: 120, browser: 60 });
   });
 
+  it('maps the ordpool statistics to a minute at the edge, half in the browser, stale served while one fetch refreshes', () => {
+    expect(findCachePolicy('/api/v1/ordpool/statistics/mints/24h/hour')).toEqual({ edge: 60, browser: 30, staleWhileRevalidate: 60 });
+    expect(findCachePolicy('/api/v1/ordpool/statistic')).toBeUndefined();
+    expect(findCachePolicy('/api/v1/ordpool/bitmap/840000')).toBeUndefined();
+  });
+
   it('maps the near-real-time endpoints to short edge TTLs', () => {
     expect(findCachePolicy('/api/v1/blocks/tip/height')).toEqual({ edge: 10, browser: 5 });
     expect(findCachePolicy('/api/v1/fees/recommended')).toEqual({ edge: 15, browser: 5 });
@@ -75,6 +81,19 @@ describe('ordpoolCachePolicy middleware', () => {
     expect(res._headers['cache-control']).toBe('public, max-age=60, s-maxage=120');
     expect(res._headers['vary']).toBe('Accept-Encoding');
     expect(res._headers['expires']).toBeUndefined();
+  });
+
+  it('writes stale-while-revalidate for a policy that has it, and stamps a 304 like the 200 it confirms', () => {
+    for (const status of [200, 304]) {
+      const res = mockRes();
+      ordpoolCachePolicy({ method: 'GET', path: '/api/v1/ordpool/statistics/mints/24h/hour' } as Request, res as unknown as Response, jest.fn() as NextFunction);
+      (res.writeHead as any)(status, {});
+      expect([status, res._headers['cache-control']]).toEqual([status, 'public, max-age=30, s-maxage=60, stale-while-revalidate=60']);
+    }
+    const mining = mockRes();
+    ordpoolCachePolicy({ method: 'GET', path: '/api/v1/mining/pools/1m' } as Request, mining as unknown as Response, jest.fn() as NextFunction);
+    (mining.writeHead as any)(304, {});
+    expect(mining._headers['cache-control']).toBe('public, max-age=60, s-maxage=120');
   });
 
   it('APPENDS to an existing Vary rather than clobbering it', () => {

@@ -57,7 +57,9 @@ class PoolsRepository {
           unique_id as poolUniqueId
       FROM blocks${forceIndex}
       JOIN pools on pools.id = pool_id
-      LEFT JOIN blocks_audits ON blocks_audits.height = blocks.height
+      /* HACK -- Ordpool: blocks_audits is keyed by hash; an audited stale block at the same height doubled the row
+      LEFT JOIN blocks_audits ON blocks_audits.height = blocks.height */
+      LEFT JOIN blocks_audits ON blocks_audits.hash = blocks.hash
       WHERE blocks.stale = 0
     `;
 

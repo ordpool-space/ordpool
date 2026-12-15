@@ -127,7 +127,7 @@
                square as any other artifact entry instead of getting a
                special treatment outside the box. -->
           <div *ngIf="isOtsCommit && i.digitalArtifacts && !i.digitalArtifacts.length"
-               class="text-start" style="width: 300px; white-space: normal;">
+               class="artifact-box">
             <strong>◉ OpenTimestamps</strong><br>
             <span class="smaller-text" style="opacity: 0.75;">
               Calendar batch commit anchored to Bitcoin via OP_RETURN.
@@ -140,7 +140,7 @@
             None
           </ng-container>
 
-          <div class="text-start" style="width: 300px;" *ngIf="i.digitalArtifacts && i.digitalArtifacts.length">
+          <div class="artifact-box" *ngIf="i.digitalArtifacts && i.digitalArtifacts.length">
             <app-digital-artifact-viewer
               [showDetails]="false"
               [digitalArtifact]="i.digitalArtifacts[0]"

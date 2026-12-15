@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject, Input } from '@angular/core';
-import { Observable, of } from 'rxjs';
+import { catchError, Observable, of } from 'rxjs';
 
 import { OrdApiRune, OrdApiService } from '../../../../services/ordinals/ord-api.service';
 
@@ -16,7 +16,12 @@ export class RunestoneIdToLinkComponent {
   _block: number | bigint;
   _tx: number;
 
-  runeDetails$: Observable<OrdApiRune | undefined> = of(undefined);
+  /**
+   * `rune` is the rune, `null` when ord says no rune has the id, `undefined`
+   * when ord did not answer: then the id is shown as is, never a loader that
+   * waits forever. The outer `undefined` is loading.
+   */
+  runeLookup$: Observable<{ rune: OrdApiRune | null | undefined } | undefined> = of(undefined);
 
   @Input() showDetails = false;
 
@@ -24,7 +29,7 @@ export class RunestoneIdToLinkComponent {
   public set runeId(id : { block: number | bigint, tx: number} | string | undefined) {
 
     if (!id) {
-      this.runeDetails$ = of(undefined);
+      this.runeLookup$ = of(undefined);
       return;
     }
 
@@ -39,11 +44,11 @@ export class RunestoneIdToLinkComponent {
     this._tx = tx;
 
     if (this.isUncommonGoods) {
-      this.runeDetails$ = of(undefined);
+      this.runeLookup$ = of(undefined);
       return;
     }
 
-    this.runeDetails$ = this.ordApiService.getRuneDetails(block, tx);
+    this.runeLookup$ = this.ordApiService.getRuneLookup(block, tx).pipe(catchError(() => of({ rune: undefined })));
   }
 
   get isUncommonGoods() {

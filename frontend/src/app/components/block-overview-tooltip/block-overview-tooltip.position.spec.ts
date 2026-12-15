@@ -103,6 +103,56 @@ describe('computeTooltipPosition', () => {
     });
   });
 
+  describe('(3) before-cursor clamp starts at the viewport edge', () => {
+
+    it('places a clamped north panel at y = 0, not above the viewport', () => {
+      const r = computeTooltipPosition({
+        cursor: { x: 100, y: 700 },
+        tooltip: { width: 200, height: 900 },
+        viewport: { width: 1200, height: 800 },
+      });
+      // beforeSpace = 700 - 10 = 690 > afterSpace = 90: north, clamped to 690.
+      expect(r.maxHeight).toBe(690);
+      expect(r.y).toBe(0);
+      expect(r.y + (r.maxHeight ?? NaN) + 10).toBe(700);
+    });
+  });
+
+  describe('phone width: a panel wider than either side of the cursor is centred', () => {
+
+    // A 375 px phone; the panel is 355 px (360 px capped to 100vw - 20px).
+    const viewport = { width: 375, height: 812 };
+    const tooltip = { width: 355, height: 300 };
+
+    [20, 100, 187, 300, 360].forEach((cx) => {
+      it(`cursor x=${cx}: full width, inside the viewport, no width clamp`, () => {
+        const r = computeTooltipPosition({ cursor: { x: cx, y: 100 }, tooltip, viewport });
+        expect(r.maxWidth).toBeNull();
+        expect(r.x).toBeGreaterThanOrEqual(10);
+        expect(r.x + tooltip.width).toBeLessThanOrEqual(viewport.width - 10);
+      });
+    });
+
+    it('sweep: inside the viewport and the cursor uncovered (above or below it)', () => {
+      for (let cx = 0; cx <= 375; cx += 15) {
+        for (let cy = 0; cy <= 812; cy += 29) {
+          const cursor = { x: cx, y: cy };
+          const r = computeTooltipPosition({ cursor, tooltip, viewport });
+          const h = r.maxHeight ?? tooltip.height;
+          const inside = r.x >= 0 && r.y >= 0 && r.x + tooltip.width <= viewport.width && r.y + h <= viewport.height;
+          if (!inside || !cursorIsOutsideTooltip(cursor, { x: r.x, y: r.y }, { width: tooltip.width, height: h })) {
+            throw new Error(`cursor (${cx},${cy}) -> rect (${r.x},${r.y},${tooltip.width}x${h})`);
+          }
+        }
+      }
+    });
+
+    it('a panel wider than the viewport itself still falls back to the clamp', () => {
+      const r = computeTooltipPosition({ cursor: { x: 187, y: 100 }, tooltip: { width: 500, height: 300 }, viewport });
+      expect(r.maxWidth).not.toBeNull();
+    });
+  });
+
   describe('master rule — tooltip never overlaps the cursor', () => {
 
     const tooltip = { width: 300, height: 200 };

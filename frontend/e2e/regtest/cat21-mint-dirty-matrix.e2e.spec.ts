@@ -332,7 +332,7 @@ async function runDirtyCoinCell(asset: DirtyCoinAsset, label: string, cellIndex:
   expect(clicks, 'mint-cat-button opened the sign popup on ONE click; >1 means a swallowed click').toBe(1);
   await approveXverseSignPopup({ context, knownPages: knownBeforeSign, label: 'Xverse approvalSign' });
 
-  const successAlert = page.locator('.alert.alert-success').first();
+  const successAlert = page.getByTestId('mint-success');
   await expect(successAlert).toBeVisible();
   const successHref = await successAlert.locator('a').first().getAttribute('href');
   const broadcastTxid = successHref?.match(/\/tx\/([0-9a-f]{64})/)?.[1];

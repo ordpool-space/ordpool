@@ -26,7 +26,10 @@ export class PrivacyPolicyComponent {
 
   ngOnInit(): void {
     this.seoService.setTitle('Privacy Policy');
+    /* HACK -- Ordpool: the upstream description names mempool's project.
     this.seoService.setDescription('Trusted third parties are security holes, as are trusted first parties...you should only trust your own self-hosted instance of The Mempool Open Source Project®.');
+    */
+    this.seoService.setDescription('What ordpool.space stores about your visit: no accounts, no tracking cookies, technical logs and the transactions you send through it.');
     this.ogService.setManualOgImage('privacy.jpg');
 
     this.themeStateSubscription = this.themeService.themeState$.subscribe((state) => {

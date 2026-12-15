@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, inject, Input } from '@angular/core';
-import { DecodeFailureReason, InscriptionParserService, InscriptionPreviewService, InscriptionProperties, parseBitmapHeight, ParsedInscription } from 'ordpool-parser';
-import { catchError, from, map, Observable, of, shareReplay } from 'rxjs';
+import { bytesToHex, DecodeFailureReason, InscriptionParserService, InscriptionPreviewService, InscriptionProperties, ParsedInscription } from 'ordpool-parser';
+import { bitmapClaimFitsHeight, bitmapClaimNumber } from './bitmap-claim';
+import { catchError, map, Observable, of, shareReplay } from 'rxjs';
 
 import { ElectrsApiService } from '../../../../services/electrs-api.service';
 
@@ -24,6 +25,9 @@ More test cases:
 /* jscpd:ignore-start -- deliberately parallel ordpool artifact-viewer component: the
    content-type-instructions setup mirrors the sibling viewers (counterparty-viewer and
    friends) by design, each a self-contained viewer for its artifact kind. Marked, not merged. */
+/** A delegate's transaction, parsed, or the note that it could not be read. */
+export interface DelegateLoad { inscriptions: ParsedInscription[]; failed: boolean }
+
 @Component({
   selector: 'app-inscription-viewer',
   templateUrl: './inscription-viewer.component.html',
@@ -41,7 +45,7 @@ export class InscriptionViewerComponent {
   delegateInscriptions: {
     inscriptionId: string;
     txId: string;
-    allInscriptionsInTheTxn$: Observable<ParsedInscription[]>;
+    allInscriptionsInTheTxn$: Observable<DelegateLoad>;
   }[] = [];
 
   contentTypeInstructions$: Promise<{
@@ -100,11 +104,15 @@ export class InscriptionViewerComponent {
       return;
     }
 
-    this.bitmapHeight$ = from(inscription.getContent()).pipe(
-      map(content => parseBitmapHeight(content ?? '')),
-      catchError(() => of(null)),
-      shareReplay({ bufferSize: 1, refCount: false }),
-    );
+    const claim = bitmapClaimNumber(inscription.contentType, inscription.getDataRaw());
+    this.bitmapHeight$ = claim === null
+      ? of(null)
+      : this.electrsApiService.getTransaction$(inscription.transactionId).pipe(
+        map(tx => (tx.status?.confirmed ? tx.status.block_height : 'unconfirmed' as const)),
+        catchError(() => of(null)),
+        map(height => (bitmapClaimFitsHeight(claim, height) ? claim : null)),
+        shareReplay({ bufferSize: 1, refCount: false }),
+      );
 
     this.note = inscription.getNote();
 
@@ -114,7 +122,10 @@ export class InscriptionViewerComponent {
     this.properties$ = inscription.getProperties();
     this.galleryPage = 1;
 
-    this.delegates = inscription.getDelegates();
+    // ord reads only the first delegate field; a malformed one means no
+    // delegate, and later fields are ignored (mapping FLD-08)
+    const delegate = inscription.getDelegate();
+    this.delegates = delegate ? [delegate] : [];
     if (this.delegates.length) {
 
       this.delegateInscriptions = this.delegates
@@ -125,8 +136,11 @@ export class InscriptionViewerComponent {
         .map(({ inscriptionId, txId }) => ({
           inscriptionId,
           txId,
+          // A delegate whose transaction cannot be read shows that, instead
+          // of an endless loader and an unhandled error.
           allInscriptionsInTheTxn$: this.electrsApiService.getTransaction$(txId).pipe(
-            map(txn => InscriptionParserService.parse(txn))
+            map((txn): DelegateLoad => ({ inscriptions: InscriptionParserService.parse(txn), failed: false })),
+            catchError(() => of<DelegateLoad>({ inscriptions: [], failed: true })),
           )
         }));
     }
@@ -135,11 +149,4 @@ export class InscriptionViewerComponent {
   }
 }
 
-function bytesToHex(bytes: Uint8Array): string {
-  let out = '';
-  for (let i = 0; i < bytes.length; i++) {
-    out += bytes[i].toString(16).padStart(2, '0');
-  }
-  return out;
-}
 /* jscpd:ignore-end */

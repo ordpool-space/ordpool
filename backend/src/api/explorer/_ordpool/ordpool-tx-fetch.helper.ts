@@ -1,6 +1,7 @@
 import bitcoinApi from '../../bitcoin/bitcoin-api-factory';
 import { IEsploraApi } from '../../bitcoin/esplora-api.interface';
 import memPool from '../../mempool';
+import { currentEsploraClient, withEsploraSlot } from '../../_ordpool/esplora-proxy-limits';
 
 /**
  * Resolve a txid to an Esplora-shape transaction, preferring the in-memory
@@ -23,7 +24,11 @@ export async function $fetchTxByTxid(txId: string): Promise<IEsploraApi.Transact
   }
 
   try {
-    return await bitcoinApi.$getRawTransaction(txId, false, false, false);
+    // A visitor request (content routes) takes a slot of the shared Esplora
+    // limiter, class tx, for the call; EsploraBusyError passes to the route.
+    const client = currentEsploraClient();
+    const fetch = (): Promise<IEsploraApi.Transaction> => bitcoinApi.$getRawTransaction(txId, false, false, false);
+    return await (client === undefined ? fetch() : withEsploraSlot('tx', client, fetch));
   } catch (error: any) {
     // Not found on either backend means the tx is neither in the mempool nor on
     // chain: esplora answers HTTP 404; bitcoind Core RPC getrawtransaction

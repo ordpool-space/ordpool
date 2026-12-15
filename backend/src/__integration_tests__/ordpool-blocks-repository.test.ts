@@ -1,6 +1,7 @@
 import { getEmptyStats, OrdpoolStats } from 'ordpool-parser';
 import DB from '../database';
 import OrdpoolBlocksRepository, {
+  ORDPOOL_ACTIVITY_DB_FIELDS,
   ORDPOOL_BLOCK_DB_FIELDS,
   ORDPOOL_STATS_COLUMNS,
   OrdpoolDatabaseBlock,
@@ -69,27 +70,21 @@ describe('OrdpoolBlocksRepository — real-DB round-trip', () => {
     return stats;
   }
 
-  /** Re-create the production SELECT (BlocksRepository joins blocks +
-   *  ordpool_stats + satellite tables). For this test we only care about
-   *  the ordpool_stats columns, so we run the projection part of
-   *  ORDPOOL_BLOCK_DB_FIELDS against blocks LEFT JOIN ordpool_stats. */
+  /** The production SELECT's ordpool part: the ordpool_stats columns plus
+   *  ORDPOOL_ACTIVITY_DB_FIELDS (per-table subqueries on blocks.hash). A row
+   *  without the activity fields carries no ordpool stats by design. */
   async function readBack(): Promise<OrdpoolDatabaseBlock> {
-    // Trim out the GROUP_CONCAT'd satellite projections — the upstream JOINs
-    // they reference (rune_mint, brc20_mint, etc.) would need additional
-    // setup, and they're not part of the column round-trip we're testing.
     const projection = ORDPOOL_STATS_COLUMNS
       .map(c => `ordpool_stats.${c.col} AS ${c.alias}`)
       .join(',\n  ');
     const [rows]: any = await DB.query(
-      `SELECT blocks.hash AS id, blocks.height AS height, ${projection}
+      `SELECT blocks.hash AS id, blocks.height AS height, ${projection}, ${ORDPOOL_ACTIVITY_DB_FIELDS}
        FROM blocks
        LEFT JOIN ordpool_stats ON blocks.hash = ordpool_stats.hash
        WHERE blocks.height = ?`,
       [TEST_HEIGHT]
     );
     expect(rows).toHaveLength(1);
-    // Satellite GROUP_CONCAT fields aren't covered here; format function
-    // tolerates undefined/null compactor inputs.
     return rows[0] as OrdpoolDatabaseBlock;
   }
 

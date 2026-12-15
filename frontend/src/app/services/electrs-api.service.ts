@@ -7,6 +7,23 @@ import { BlockExtended } from '@interfaces/node-api.interface';
 import { calcScriptHash$ } from '@app/bitcoin.utils';
 // HACK -- Ordpool absolute URL
 import { environment } from '@environments/environment';
+// HACK -- Ordpool UTXO dedupe: electrs can list one outpoint twice around a confirmation
+import { map } from 'rxjs';
+import { dedupeUtxosByOutpoint } from 'ordpool-sdk';
+
+// HACK -- Ordpool address paging: one page of the confirmed history.
+export interface ChainPage {
+  order: 'asc' | 'desc';
+  limit: number;
+  /** Rows to skip in `order`; 0 is not sent. */
+  offset: number;
+}
+
+// HACK -- Ordpool address paging: the query of a page.
+function chainPageParams(page: ChainPage): HttpParams {
+  const params = new HttpParams().set('order', page.order).set('limit', String(page.limit));
+  return page.offset > 0 ? params.set('offset', String(page.offset)) : params;
+}
 
 @Injectable({
   providedIn: 'root'
@@ -187,6 +204,38 @@ export class ElectrsApiService {
     );
   }
 
+  // HACK -- Ordpool address paging: one numbered page of the confirmed history,
+  // `/txs/chain?order=&limit=&offset=`. `order` and `limit` are always sent, so
+  // an upstream that cannot page answers 501 instead of an unpaged list.
+  getAddressChainTransactions$(address: string, page: ChainPage): Observable<Transaction[]> {
+    return this.httpClient.get<Transaction[]>(
+      this.apiBaseUrl + this.apiBasePath + '/api/address/' + address + '/txs/chain',
+      { params: chainPageParams(page) },
+    );
+  }
+
+  // HACK -- Ordpool address paging: the same page for a pubkey, by scripthash.
+  getScriptHashChainTransactions$(script: string, page: ChainPage): Observable<Transaction[]> {
+    return from(calcScriptHash$(script)).pipe(
+      switchMap(scriptHash => this.httpClient.get<Transaction[]>(
+        this.apiBaseUrl + this.apiBasePath + '/api/scripthash/' + scriptHash + '/txs/chain',
+        { params: chainPageParams(page) },
+      )),
+    );
+  }
+
+  // HACK -- Ordpool address paging: the unconfirmed transactions of an address.
+  getAddressMempoolTransactions$(address: string): Observable<Transaction[]> {
+    return this.httpClient.get<Transaction[]>(this.apiBaseUrl + this.apiBasePath + '/api/address/' + address + '/txs/mempool');
+  }
+
+  // HACK -- Ordpool address paging: the unconfirmed transactions of a pubkey, by scripthash.
+  getScriptHashMempoolTransactions$(script: string): Observable<Transaction[]> {
+    return from(calcScriptHash$(script)).pipe(
+      switchMap(scriptHash => this.httpClient.get<Transaction[]>(this.apiBaseUrl + this.apiBasePath + '/api/scripthash/' + scriptHash + '/txs/mempool')),
+    );
+  }
+
   getScriptHashesTransactions$(scripts: string[],  txid?: string): Observable<Transaction[]> {
     let params = new HttpParams();
     if (txid) {
@@ -208,12 +257,15 @@ export class ElectrsApiService {
   }
 
   getAddressUtxos$(address: string): Observable<Utxo[]> {
-    return this.httpClient.get<Utxo[]>(this.apiBaseUrl + this.apiBasePath + '/api/address/' + address + '/utxo');
+    // HACK -- Ordpool UTXO dedupe: one row per outpoint, so the address page never double-counts a balance
+    return this.httpClient.get<Utxo[]>(this.apiBaseUrl + this.apiBasePath + '/api/address/' + address + '/utxo').pipe(map((utxos) => dedupeUtxosByOutpoint(utxos)));
   }
 
   getScriptHashUtxos$(script: string): Observable<Utxo[]> {
     return from(calcScriptHash$(script)).pipe(
       switchMap(scriptHash => this.httpClient.get<Utxo[]>(this.apiBaseUrl + this.apiBasePath + '/api/scripthash/' + scriptHash + '/utxo')),
+      // HACK -- Ordpool UTXO dedupe: same electrs endpoint shape, same duplicate-outpoint quirk
+      map((utxos) => dedupeUtxosByOutpoint(utxos)),
     );
   }
 

@@ -22,8 +22,8 @@ import { secp256k1 } from '@noble/curves/secp256k1';
 import * as btc from '@scure/btc-signer';
 import { hex } from '@scure/base';
 import {
-  Cat21ApiService, Cat21Service, KnownOrdinalWalletType, LAST_CONNECTED_WALLET, Network, OutputFixture,
-  TxnOutput, UtxoContentScanner, WalletInfo, WalletService,
+  Cat21ApiService, Cat21Service, catInscriptionFixture, KnownOrdinalWalletType, LAST_CONNECTED_WALLET, Network,
+  OutputFixture, shortenIdentifier, TxnOutput, UtxoContentScanner, WalletInfo, WalletService,
 } from 'ordpool-sdk';
 import { electrsConfirmedUtxoFixture } from 'ordpool-sdk/testing';
 
@@ -133,7 +133,37 @@ export function electrsUtxo(byte: string, value: number): TxnOutput {
   return electrsConfirmedUtxoFixture({ txid: byte.repeat(64), vout: 0, value });
 }
 
-export const outpointOf = (u: TxnOutput): string => `${u.txid}:${u.vout}`;
+export const outpointOf = (u: { txid: string; vout: number }): string => `${u.txid}:${u.vout}`;
+
+/**
+ * `id` as the `shortenString:16` pipe shows it: the first and last eight
+ * characters around `...` (FAMILY_UX, "A long identifier is shortened in the
+ * middle").
+ */
+export const shortId = (id: string): string => (id.length <= 16 ? id : `${id.slice(0, 8)}...${id.slice(-8)}`);
+
+/** An outpoint as the funding panel shows it: the txid shortened, the vout whole. */
+export const shortOutpointOf = (u: { txid: string; vout: number }): string => `${shortId(u.txid)}:${u.vout}`;
+
+/** The full outpoint an element names in its title, after checking it shows the short form. */
+export function namedOutpoint(el: Element | null): string {
+  const title = el?.getAttribute('title') ?? '';
+  const [txid, vout] = title.split(':');
+  expect(textOf(el)).toBe(shortOutpointOf({ txid, vout: Number(vout) }));
+  return title;
+}
+
+/**
+ * The full outpoint a coin card's meta line names (its `title`), after
+ * checking the line ends with that outpoint shortened the SDK's way
+ * (`shortenIdentifier`): "Fee 306 sat · bbbbbbbb…bbbbbbbb:0".
+ */
+export function cardOutpoint(el: Element | null): string {
+  const title = el?.getAttribute('title') ?? '';
+  const [txid, vout] = title.split(':');
+  expect(textOf(el).endsWith(`${shortenIdentifier(txid)}:${vout}`)).toBe(true);
+  return title;
+}
 
 /** What the fake network answers for one coin's two `/output` reads. */
 export type CoinScan = OutputFixture | 'ord-unavailable';
@@ -145,9 +175,24 @@ export type CoinScan = OutputFixture | 'ord-unavailable';
 export class FakeNetwork {
   readonly utxosByAddress = new Map<string, TxnOutput[]>();
   readonly scans = new Map<string, CoinScan>();
+  /**
+   * Cat number per cat inscription id, answered on cat21-ord's
+   * `GET /inscription/<id>` with the SDK's `catInscriptionFixture(id, number)`:
+   * the captured cat21-ord record with this cat's id and number. An id not
+   * listed answers 404, which the scanner reads as an unknown number.
+   */
+  readonly catNumbers = new Map<string, number>();
   readonly requested: string[] = [];
   /** Raw transactions posted to electrs `POST /api/tx`, in order. */
   readonly broadcasts: string[] = [];
+  /**
+   * When set, electrs refuses `POST /api/tx` with this body and status 400,
+   * the shape electrs gives a node's reject reason (captured on ordpool.space:
+   * `sendrawtransaction RPC error: {"code":-26,"message":"..."}`).
+   */
+  broadcastReject: string | null = null;
+  /** When set, electrs answers the UTXO read of every address with this status (a failed coin read). */
+  utxoReadStatus: number | null = null;
 
   install(): void {
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
@@ -167,12 +212,20 @@ export class FakeNetwork {
 
     if (url === 'http://electrs.test/api/tx' && init?.method === 'POST' && typeof init.body === 'string') {
       this.broadcasts.push(init.body);
+      if (this.broadcastReject !== null) { return fail(400, this.broadcastReject); }
       const txid = btc.Transaction.fromRaw(hex.decode(init.body)).id;
       return { ok: true, status: 200, text: async () => txid } as unknown as Response;
     }
     const utxoMatch = url.match(/^http:\/\/electrs\.test\/api\/address\/([^/]+)\/utxo$/);
     if (utxoMatch) {
+      if (this.utxoReadStatus !== null) { return fail(this.utxoReadStatus, 'electrs unavailable'); }
       return json(this.utxosByAddress.get(utxoMatch[1]) ?? []);
+    }
+    const catMatch = url.match(/^http:\/\/cat21-ord\.test\/inscription\/(.+)$/);
+    if (catMatch) {
+      const number = this.catNumbers.get(catMatch[1]);
+      if (number === undefined) { return fail(404, `no cat number for ${catMatch[1]}`); }
+      return json(catInscriptionFixture(catMatch[1], number));
     }
     const outputMatch = url.match(/^http:\/\/(ord|cat21-ord)\.test\/output\/(.+)$/);
     if (outputMatch) {

@@ -23,7 +23,8 @@ import { TreasuriesComponent } from '@components/treasuries/treasuries.component
 import { AccelerationFeesGraphComponent } from '@components/acceleration/acceleration-fees-graph/acceleration-fees-graph.component';
 import { AccelerationsListComponent } from '@components/acceleration/accelerations-list/accelerations-list.component';
 import { AddressComponent } from '@components/address/address.component';
-import { WalletComponent } from '@components/wallet/wallet.component';
+// HACK -- Ordpool: wallet route switched off below.
+// import { WalletComponent } from '@components/wallet/wallet.component';
 import { CalculatorComponent } from '@components/calculator/calculator.component';
 
 const browserWindow = window || {};
@@ -107,6 +108,7 @@ const routes: Routes = [
           networkSpecific: true,
         }
       },
+      /* HACK -- Ordpool: the wallet page needs mempool.space's wallet service and the multi-address Esplora join, neither of which we serve.
       {
         path: 'wallet/:wallet',
         children: [],
@@ -116,16 +118,25 @@ const routes: Routes = [
           networkSpecific: true,
         }
       },
+      */
       {
         path: 'graphs',
         data: { networks: ['bitcoin', 'liquid'] },
         component: GraphsComponent,
         children: [
+          // HACK -- Ordpool: the backend runs with STATISTICS.ENABLED false, so the
+          // mempool statistics graph has no data. Its URL lands on the next block.
+          {
+            path: 'mempool',
+            redirectTo: '/mempool-block/0',
+          },
+          /* HACK -- Ordpool: original mempool route, preserved for merge clarity.
           {
             path: 'mempool',
             data: { networks: ['bitcoin', 'liquid'] },
             component: StatisticsComponent,
           },
+          */
           {
             path: 'mining/hashrate-difficulty',
             data: { networks: ['bitcoin'] },
@@ -176,11 +187,20 @@ const routes: Routes = [
             data: { preload: true, networks: ['bitcoin'] },
             loadChildren: () => import ('@app/graphs/lightning-graphs.module').then(m => m.LightningGraphsModule),
           },
+          // HACK -- Ordpool: /graphs defaults to the mempool statistics upstream,
+          // which have no data here (see 'mempool' above).
+          {
+            path: '',
+            pathMatch: 'full',
+            redirectTo: '/mempool-block/0',
+          },
+          /* HACK -- Ordpool: original default, preserved for merge clarity.
           {
             path: '',
             pathMatch: 'full',
             redirectTo: 'mempool',
           },
+          */
           {
             path: 'mining/block-health',
             data: { networks: ['bitcoin'] },

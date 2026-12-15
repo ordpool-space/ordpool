@@ -67,6 +67,8 @@ describe('Mempool Backend Config', () => {
         FALLBACK_TIMEOUT: 5000,
         FALLBACK: [],
         MAX_BEHIND_TIP: 2,
+        SH_CREATES_FALLBACK_URL: '', // HACK -- Ordpool
+        READYZ_URL: '', // HACK -- Ordpool
        });
 
       expect(config.CORE_RPC).toStrictEqual({
@@ -123,8 +125,12 @@ describe('Mempool Backend Config', () => {
       });
 
       expect(config.EXTERNAL_DATA_SERVER).toStrictEqual({
+        /* HACK -- Ordpool: the mempool.space data server is not a default here (config.ts).
         MEMPOOL_API: 'https://mempool.space/api/v1',
         MEMPOOL_ONION: 'http://mempoolhqx4isw62xs7abwphsq7ldayuidyx2v2oethdhhj6mlo2r6ad.onion/api/v1',
+        */
+        MEMPOOL_API: '',
+        MEMPOOL_ONION: '',
         LIQUID_API: 'https://liquid.network/api/v1',
         LIQUID_ONION: 'http://liquidmom47f6s3m53ebfxn47p76a6tlnxib3wp6deux7wuzotdr6cyd.onion/api/v1'
       });
