@@ -56,7 +56,8 @@
          in flex terms: 2D/3D, PFP (when 3D), Fullscreen. -->
     <div class="bitmap-toolbar" data-testid="bitmap-toolbar">
       <!-- Fullscreen toggle: always visible. Leftmost in the row. -->
-      <button type="button" class="bitmap-toggle" (click)="toggleFullscreen()" data-testid="bitmap-fullscreen-toggle"
+      <button type="button" class="bitmap-toggle" (click)="fullscreenTip.close(); toggleFullscreen()" data-testid="bitmap-fullscreen-toggle"
+        #fullscreenTip="ngbTooltip"
         [attr.aria-label]="fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'"
         placement="top-end"
         [disableTooltip]="coarsePointer"
@@ -109,8 +110,12 @@
            the stage it hangs off the side. Above the row, right-aligned,
            it clears both. On a touch screen there is no hover, so the
            tooltip only appears after the tap has already done the thing --
-           pure occlusion; the aria-label still serves assistive tech. -->
-      <button type="button" class="bitmap-toggle" (click)="toggleView()" data-testid="bitmap-view-toggle"
+           pure occlusion; the aria-label still serves assistive tech.
+           Each click closes its tooltip: the label it shows names the
+           action the click just took, and an open tooltip keeps the text
+           it opened with. The next hover opens it with the new label. -->
+      <button type="button" class="bitmap-toggle" (click)="viewTip.close(); toggleView()" data-testid="bitmap-view-toggle"
+        #viewTip="ngbTooltip"
         placement="top-end"
         [disableTooltip]="coarsePointer"
         [attr.aria-label]="mode === '2d' ? 'Switch to 3D view' : 'Switch to 2D view'"

@@ -10,8 +10,14 @@ import * as path from 'path';
 
 export interface Bitmap3dDebug {
   state: 'intro' | 'orbit' | 'fly-to-pfp' | 'pfp' | 'fly-to-iso' | 'exit-done';
+  /** Frames drawn through the composer (SSAA + ambient occlusion). */
+  refinedFrames: number;
+  /** Frames drawn straight to the screen. */
+  directFrames: number;
   playerState: 'idle' | 'walking' | 'running' | 'jumping' | 'falling';
   octreeBuilt: boolean;
+  /** Largest |x| and |y| of the scene box's corners in normalised device coordinates; within 1 is fully in view. */
+  sceneExtentNdc: { x: number; y: number };
   introMs: number;
   pos: [number, number, number];
   fov: number;

@@ -1,5 +1,6 @@
 import { AfterViewInit, ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, EventEmitter, inject, Input, NgZone, OnDestroy, Output, ViewChild } from '@angular/core';
 
+import { bitmapBrandOrange } from './bitmap-brand-color';
 import { walkStartsWithTouchUi } from './bitmap-touch';
 import { environment } from '@environments/environment';
 import {
@@ -413,10 +414,14 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
     };
     renderer.domElement.addEventListener('webglcontextlost', onContextLost);
     // Provisional teardown for the stretch between here and the full one
-    // assigned at the end of the build: should anything below throw, the GL
-    // context and the canvas are still released instead of leaking with the
-    // failed build.
-    this.cleanup = releaseContext;
+    // assigned at the end of the build: should anything below throw, every
+    // listener, observer and frame loop started so far is undone, newest
+    // first, and the GL context and the canvas are released last. Each
+    // acquisition below pushes its own undo right where it happens.
+    const provisional: Array<() => void> = [releaseContext];
+    this.cleanup = () => {
+      for (const undo of provisional.splice(0).reverse()) undo();
+    };
 
     const scene = new THREE.Scene();
     // Iso FOV (15°) is the default; we lerp to 75° during fly-to-pfp and
@@ -427,6 +432,7 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
     const FOV_SPRINT = 90;             // sketches/rapier KCC sketch.tsx:191-195
     const camera = new THREE.PerspectiveCamera(FOV_ISO, width / heightPx, 0.05, 1000);
     const controls = new OrbitControls(camera, renderer.domElement);
+    provisional.push(() => controls.dispose());
     // Polar = 0 is straight up, π/2 is at the horizon, π is straight down.
     // Cap at π/2 - 0.01 so the camera can't dip below the ground plane and
     // see the bitmap from underneath (breaks immersion when orbiting).
@@ -458,10 +464,8 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
     scene.add(container);
     container.add(instances);
 
-    // Ordpool orange (#FF9900, var(--primary)). Read the CSS variable so any
-    // future theme change carries through.
-    const cssOrange = getComputedStyle(document.documentElement).getPropertyValue('--primary').trim();
-    const orange = new THREE.Color(cssOrange || '#FF9900');
+    // Ordpool orange from the theme, the same read as the 2D drawing.
+    const orange = new THREE.Color(bitmapBrandOrange());
     const matrix = new THREE.Matrix4();
     const pos = new THREE.Vector3();
     const sca = new THREE.Vector3();
@@ -509,12 +513,25 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
       // The floor is a backdrop: it must not occlude anything, and the
       // cubes' own depth still hides the parts behind them.
       depthWrite: false,
+      // The grid lies on the shadow-catching ground plane. A fixed height
+      // nudge between two planes runs out of depth precision as the camera
+      // backs off (a portrait screen frames from far away), and the ground
+      // then wins the depth test and blanks the grid over its whole extent.
+      // The offset is applied in depth units, so it holds at any distance.
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -4,
       uniforms: {
         uColor: { value: gridColor },
         uCell: { value: GRID_CELL },
         uMajor: { value: GRID_MAJOR_EVERY },
         uFadeStart: { value: maxSize * GRID_FADE_START_MULT },
         uFadeEnd: { value: maxSize * GRID_FADE_END_MULT },
+        // The layout's corner in world space is (-width / 2, -height / 2),
+        // which is half a unit off the whole numbers when a side is odd.
+        // Lines are counted from that corner, so every parcel edge lands on
+        // a line whatever the layout's size.
+        uOrigin: { value: new THREE.Vector2(layoutSize.width / 2, layoutSize.height / 2) },
       },
       vertexShader: `
         varying vec3 vWorld;
@@ -529,6 +546,7 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
         uniform float uMajor;
         uniform float uFadeStart;
         uniform float uFadeEnd;
+        uniform vec2 uOrigin;
         varying vec3 vWorld;
 
         // Coverage of the nearest grid line, anti-aliased by how fast the
@@ -541,8 +559,9 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
         }
 
         void main() {
-          float fine  = lineCoverage(vWorld.xz, uCell);
-          float major = lineCoverage(vWorld.xz, uCell * uMajor);
+          vec2 parcel = vWorld.xz + uOrigin;
+          float fine  = lineCoverage(parcel, uCell);
+          float major = lineCoverage(parcel, uCell * uMajor);
           float a = max(fine * 0.3, major * 0.85);
           a *= 1.0 - smoothstep(uFadeStart, uFadeEnd, length(vWorld.xz));
           if (a < 0.004) discard;
@@ -576,6 +595,10 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
     // PCF filter cost. Mobile gets a smaller map; the visual difference
     // on a 100% cube-grid scene is barely perceptible.
     directional.shadow.mapSize.set(isMobileLike ? 1024 : 2048, isMobileLike ? 1024 : 2048);
+    // Spreads the PCF taps over a wider footprint, so a shadow edge falling
+    // across a cube face blurs over the map's texels instead of showing them
+    // as steps. Same tap count, so no extra cost per pixel.
+    directional.shadow.radius = 3;
     directional.shadow.camera.near = 0.1;
     directional.shadow.camera.far = maxSize * 6;
     directional.shadow.camera.left = -maxSize;
@@ -594,30 +617,84 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
     scene.add(directional.target);
     scene.add(new THREE.AmbientLight(new THREE.Color('white'), 1.2));
 
-    // fitDist = perpendicular distance for apparent width = maxSize.
-    const fitHeightDist = maxSize / (2 * Math.tan((Math.PI * camera.fov) / 360));
-    const fitWidthDist = fitHeightDist / camera.aspect;
-    const fitDist = Math.max(fitHeightDist, fitWidthDist);
-    // cameraDistance = fitDist puts the bitmap right up to the canvas edges
-    // at top-down (matching the 2D SVG's viewBox-tight layout). The iso-
-    // corner diamond is narrower than the square, so nothing clips when the
-    // camera tilts. Tuned empirically; do not change without re-checking
-    // both the top-down start frame and the iso-corner final pose.
-    const cameraDistance = fitDist;
-
     controls.target.set(0, maxHeight / 2, 0);
+
+    // Cubes start tile-thin and grow upward in phase 2. Zero height makes
+    // the geometry degenerate, so the directional sun can't differentiate
+    // top from sides and the colour reads as ambient-only brown. SCALE_MIN
+    // lifts the top face just clear of the ground so it catches the sun
+    // properly -- the squares still look flat from the camera but render
+    // in the intended orange.
+    const SCALE_MIN = 0.05;
+
+    // Distance from the target, along `dir` (unit, pointing at the camera),
+    // at which every corner of the scene's box is inside the view at the
+    // current aspect: each corner needs |x| / tan(half-FOV) of depth in
+    // front of it, plus its own offset towards the camera. `height` is the
+    // cube height the frame has to hold.
+    //
+    // The two poses differ in shape. Seen from straight above the layout is
+    // a W x H rectangle, the same frame as the 2D drawing. Seen corner-on
+    // it is a diamond as wide as the rectangle's diagonal (sqrt 2 times a
+    // square's side) with the cubes standing up in it, so the iso pose
+    // needs more distance than the top-down one, and on a tall portrait
+    // screen far more.
+    const fitBasisX = new THREE.Vector3();
+    const fitBasisY = new THREE.Vector3();
+    const fitCorner = new THREE.Vector3();
+    const fitDistance = (dir: InstanceType<typeof THREE.Vector3>, up: InstanceType<typeof THREE.Vector3>, height: number): number => {
+      const tanV = Math.tan((Math.PI * FOV_ISO) / 360);
+      const tanH = tanV * camera.aspect;
+      fitBasisX.crossVectors(up, dir).normalize();
+      fitBasisY.crossVectors(dir, fitBasisX);
+      let dist = 0;
+      for (const x of [-layoutSize.width / 2, layoutSize.width / 2]) {
+        for (const y of [0, height]) {
+          for (const z of [-layoutSize.height / 2, layoutSize.height / 2]) {
+            fitCorner.set(x, y, z).sub(controls.target);
+            const depth = fitCorner.dot(dir);
+            dist = Math.max(
+              dist,
+              Math.abs(fitCorner.dot(fitBasisX)) / tanH + depth,
+              Math.abs(fitCorner.dot(fitBasisY)) / tanV + depth,
+            );
+          }
+        }
+      }
+      return dist;
+    };
+    // Room left around the iso diamond, a framing choice: its left and right
+    // corners would otherwise touch the canvas edges exactly.
+    const ISO_FRAME_PADDING = 1.04;
+    const isoDir = new THREE.Vector3(1, 1, 1).normalize();
+    const topDir = new THREE.Vector3(0, 1, 0);
+    const isoDistance = () => fitDistance(isoDir, new THREE.Vector3(0, 1, 0), maxHeight) * ISO_FRAME_PADDING;
+    // The intro opens on squashed cubes (SCALE_MIN), so the top-down frame
+    // holds the flat layout, edge to edge like the 2D drawing.
+    const topDistance = () => fitDistance(topDir, new THREE.Vector3(0, 0, -1), maxHeight * SCALE_MIN);
+    const cameraDistance = isoDistance();
     camera.near = cameraDistance / 100;
     camera.far = cameraDistance * 100;
     camera.updateProjectionMatrix();
 
-    // Both start and final cameras sit at MAGNITUDE = cameraDistance from
-    // target, so the apparent grid size stays constant through the tween.
-    const finalCamera = new THREE.Vector3(
-      cameraDistance / Math.sqrt(3),
-      cameraDistance / Math.sqrt(3),
-      cameraDistance / Math.sqrt(3),
-    );
-    const startCamera = new THREE.Vector3(0, cameraDistance, 0);
+    // Each pose sits at its own fitted distance from the target; the intro
+    // tween eases between them. Both are refitted when the stage changes
+    // shape (refitPoses, called on resize).
+    const finalCamera = isoDir.clone().multiplyScalar(cameraDistance).add(controls.target);
+    const startCamera = topDir.clone().multiplyScalar(topDistance()).add(controls.target);
+    const refitPoses = () => {
+      const before = finalCamera.distanceTo(controls.target);
+      finalCamera.copy(isoDir).multiplyScalar(isoDistance()).add(controls.target);
+      startCamera.copy(topDir).multiplyScalar(topDistance()).add(controls.target);
+      // A reader orbiting keeps their angle and their own zoom; the distance
+      // scales with the fit, so the land fills the new shape as it filled
+      // the old one.
+      if (state === 'orbit' && before > 0) {
+        const scale = finalCamera.distanceTo(controls.target) / before;
+        camera.position.sub(controls.target).multiplyScalar(scale).add(controls.target);
+        camera.lookAt(controls.target);
+      }
+    };
 
     // OrbitControls would collapse our orientation cue (project to spherical
     // and back) -- the start state needs to be driven directly. We set
@@ -633,13 +710,6 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
     controls.saveState();
     // Disable controls for the entire intro; phase 3 enables them.
     controls.enabled = false;
-    // Cubes start tile-thin and grow upward in phase 2. Zero height makes
-    // the geometry degenerate, so the directional sun can't differentiate
-    // top from sides and the colour reads as ambient-only brown. SCALE_MIN
-    // lifts the top face just clear of the ground so it catches the sun
-    // properly -- the squares still look flat from the camera but render
-    // in the intended orange.
-    const SCALE_MIN = 0.05;
     container.scale.y = SCALE_MIN;
 
     // ---- PFP MACHINERY (always set up; activated via state machine) -------
@@ -655,13 +725,13 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
     camera.rotation.order = 'YXZ';                  // yaw + pitch, no roll
 
     // The floor is the analytic plane y = FLOOR_Y, not collision geometry.
-    // As a box it had to span five times the layout, which made the
-    // octree's root box ten times the cubes' extent: every cube then needed
+    // A floor box would have to span five times the layout, which makes the
+    // octree's root box ten times the cubes' extent: every cube then needs
     // ~3 extra subdivision levels to separate, and the ground's own triangles
-    // were copied into every leaf they crossed. Measured on block 500000
+    // are copied into every leaf they cross. Measured on block 500000
     // (2701 txs, 160-unit layout): 4.1M nodes / 14.3M triangle refs / 15.0 s
-    // / 3.3 GB with the box, 489k / 1.6M / 0.9 s / 0.4 GB without. A plane
-    // also cannot be walked off the edge of, which the 5x box could.
+    // / 3.3 GB with a box, 489k / 1.6M / 0.9 s / 0.4 GB with the plane. A
+    // plane also cannot be walked off the edge of, which a 5x box can.
     const FLOOR_Y = 0;
 
     // Octree whose ROOT box is a cube. three's Octree takes the geometry's
@@ -1053,6 +1123,7 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
       jumpEl.removeEventListener('mousedown', triggerJump);
       if (document.pointerLockElement === renderer.domElement) document.exitPointerLock?.();
     };
+    provisional.push(pfpDetach);
 
     // Frame-cached forward + side vectors. Camera rotation only changes
     // in applyLookStick (once per frame), so deriving these 10x per
@@ -1455,6 +1526,10 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
     // draw one refined frame.
     const REFINE_DELAY_MS = 180;
     let refined = false;
+    // Frames drawn through the composer and straight to the screen, for the
+    // test hook below.
+    let refinedFrames = 0;
+    let directFrames = 0;
     let firstFrameDrawn = false;
     let refineTimer: number | null = null;
     const scheduleRefine = () => {
@@ -1488,6 +1563,12 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
     }, { threshold: 0 });
     visibilityObserver.observe(hostEl);
     document.addEventListener('visibilitychange', requestRender);
+    provisional.push(() => {
+      controls.removeEventListener('change', onControlsChange);
+      visibilityObserver.disconnect();
+      document.removeEventListener('visibilitychange', requestRender);
+      if (refineTimer !== null) clearTimeout(refineTimer);
+    });
 
     {
       const animate = () => {
@@ -1496,9 +1577,9 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
         // Out of view, or the tab is in the background. Drawing is what
         // gets skipped (see the tail of this loop) -- the state machine
         // keeps running, because the transitions it drives are what emit
-        // exitDone. Freezing it here stranded `exiting` as true, and the
-        // viewer's toggles are both guarded on that flag, so scrolling
-        // away mid-exit left the two buttons dead until you scrolled back.
+        // exitDone. Frozen here it would strand `exiting` as true, and the
+        // viewer's toggles are both guarded on that flag, so scrolling away
+        // mid-exit would leave the two buttons dead until you scrolled back.
         const offScreen = !onScreen || document.visibilityState === 'hidden';
 
         switch (state) {
@@ -1661,7 +1742,13 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
         // only: `refined` is cleared above for every state but 'orbit', so
         // walking and the fly-throughs render straight, which is what keeps
         // them at frame rate on a phone.
-        if (composer && refined) composer.render(); else renderer.render(scene, camera);
+        if (composer && refined) {
+          composer.render();
+          refinedFrames++;
+        } else {
+          renderer.render(scene, camera);
+          directFrames++;
+        }
         // The chunk carrying three.js is large enough that the gap between
         // the click and this frame is worth covering; the viewer holds a
         // placeholder until it hears this.
@@ -1678,11 +1765,33 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
       if (environment.testHooks) {
         (window as unknown as { __bitmap3d?: unknown }).__bitmap3d = {
           get state() { return state; },
+          // Which path the frames took: refined (composer, SSAA + ambient
+          // occlusion) or straight to the screen.
+          get refinedFrames() { return refinedFrames; },
+          get directFrames() { return directFrames; },
           get playerState() { return playerState; },
           // Whether the collision octree exists yet. Lets the perf spec pin
           // the lazy build structurally instead of timing it: it must still
           // be null while orbiting and present once the walk is entered.
           get octreeBuilt() { return worldOctree !== null; },
+          // How far the scene's box reaches on screen from the current
+          // camera, as the largest |x| and |y| of its eight corners in
+          // normalised device coordinates: within 1 means fully in view.
+          get sceneExtentNdc() {
+            const c = new THREE.Vector3();
+            let x = 0;
+            let y = 0;
+            for (const cx of [-layoutSize.width / 2, layoutSize.width / 2]) {
+              for (const cy of [0, maxHeight * container.scale.y]) {
+                for (const cz of [-layoutSize.height / 2, layoutSize.height / 2]) {
+                  c.set(cx, cy, cz).project(camera);
+                  x = Math.max(x, Math.abs(c.x));
+                  y = Math.max(y, Math.abs(c.y));
+                }
+              }
+            }
+            return { x, y };
+          },
           // Total length of the opening cinematic. Collapses to ~3 ms under
           // prefers-reduced-motion, which is what the motion spec asserts --
           // exactly, rather than racing a stopwatch on a shared runner.
@@ -1725,6 +1834,14 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
       }
 
       animate();
+      provisional.push(() => {
+        if (this.animFrame !== null) cancelAnimationFrame(this.animFrame);
+        this.animFrame = null;
+        this.dispatch = null;
+        if (environment.testHooks) {
+          delete (window as unknown as { __bitmap3d?: unknown }).__bitmap3d;
+        }
+      });
     }
 
     // Resize handler keeps the renderer matched to the host element.
@@ -1735,7 +1852,11 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
       composer?.setSize(r.width, r.height);
       camera.aspect = r.width / r.height;
       camera.updateProjectionMatrix();
-      requestRender();
+      refitPoses();
+      // A resize comes in bursts (a fullscreen switch, a dragged window
+      // edge, a rotation): each one draws straight, and the refined frame
+      // follows once the size has held still, as after an orbit drag.
+      onControlsChange();
     };
     const ro = new ResizeObserver(resize);
     ro.observe(hostEl);

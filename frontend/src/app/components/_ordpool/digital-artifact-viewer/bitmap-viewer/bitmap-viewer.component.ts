@@ -5,6 +5,7 @@ import { renderBitmapSvg } from 'ordpool-parser';
 import { map, Observable, of, startWith, Subject, switchMap } from 'rxjs';
 
 import { BitmapApiService, BitmapResponse, BitmapResult } from '../../../../services/ordinals/bitmap-api.service';
+import { bitmapBrandOrange } from './bitmap-brand-color';
 import { walkStartsWithTouchUi } from './bitmap-touch';
 
 /**
@@ -28,15 +29,6 @@ type BitmapVm =
  * again.
  */
 export type ThreeDNote = 'load-failed' | 'unsupported' | 'context-lost';
-
-/**
- * Ordpool's bitcoin orange, read from the theme the same way the 3D
- * renderer reads it, so the two drawings of one bitmap are the same colour.
- * `renderBitmapSvg` otherwise falls back to bitlodo's #F7931A, which is
- * what the reference implementation ships and a slightly duller orange.
- */
-const brandOrange = (): string =>
-  getComputedStyle(document.documentElement).getPropertyValue('--primary').trim() || '#FF9900';
 
 /** Query parameter carrying the height of the claim shown in 3D. */
 const deepLinkParam = 'bitmap3d';
@@ -84,6 +76,12 @@ export class BitmapViewerComponent {
    * phone in landscape is where the extra room matters.
    */
   pseudoFullscreen = false;
+  /**
+   * The walk switched fullscreen on by itself (touch screens, see
+   * togglePfp), so leaving the walk switches it off again. A fullscreen the
+   * reader chose with the button stays: it is theirs to end.
+   */
+  private walkOwnsFullscreen = false;
   /** Why the last attempt at 3D ended, until the next attempt starts. */
   threeDNote: ThreeDNote | null = null;
   /** 3D is mounting: the three.js chunk and the scene build sit in here. */
@@ -131,6 +129,8 @@ export class BitmapViewerComponent {
       // undo the flag we set ourselves.
       if (this.pseudoFullscreen) return;
       this.fullscreen = document.fullscreenElement === this.stage?.nativeElement;
+      // Left by the reader mid-walk: a later end of the walk has nothing to undo.
+      if (!this.fullscreen) this.walkOwnsFullscreen = false;
       this.cdr.markForCheck();
     };
     document.addEventListener('fullscreenchange', onFsChange);
@@ -181,6 +181,7 @@ export class BitmapViewerComponent {
     if (this.pseudoFullscreen === on) return;
     this.pseudoFullscreen = on;
     this.fullscreen = on;
+    if (!on) this.walkOwnsFullscreen = false;
     if (on) {
       this.bodyOverflow = document.body.style.overflow;
       document.body.style.overflow = 'hidden';
@@ -202,6 +203,12 @@ export class BitmapViewerComponent {
     const value = (typeof h === 'number') ? h : null;
     if (this._height === value) {
       return;
+    }
+    // The viewer is reused when the artifact pager moves to another claim.
+    // Everything about the claim on screen ends with it: its 3D mount, its
+    // fullscreen, its failure note and its height in the address bar.
+    if (this._height !== null) {
+      this.resetForNewClaim();
     }
     this._height = value;
     // A link that carries this claim's height opens on the 3D view. Keyed
@@ -225,6 +232,20 @@ export class BitmapViewerComponent {
         );
   }
 
+  /** Back to the flat, windowed view, with the old claim's link removed. */
+  private resetForNewClaim(): void {
+    if (this.mode !== '2d') {
+      this.writeDeepLink(false);
+    }
+    this.leaveFullscreen();
+    this.mode = '2d';
+    this.exiting = false;
+    this.sceneLoading = false;
+    this.threeDNote = null;
+    this.walkOwnsFullscreen = false;
+    this.cdr.markForCheck();
+  }
+
   private toVm(height: number, result: BitmapResult): BitmapVm {
     switch (result.kind) {
       case 'not-mined':
@@ -236,7 +257,7 @@ export class BitmapViewerComponent {
           kind: 'ready',
           data: result.data,
           svg: this.sanitizer.bypassSecurityTrustHtml(
-            renderBitmapSvg(result.data.sizes, { color: brandOrange() }),
+            renderBitmapSvg(result.data.sizes, { color: bitmapBrandOrange() }),
           ),
         };
     }
@@ -263,6 +284,15 @@ export class BitmapViewerComponent {
       this.writeDeepLink(true);
     } else if (!this.exiting) {
       this.exiting = true;
+      this.endWalkFullscreen();
+    }
+  }
+
+  /** Leave the fullscreen the walk switched on by itself, and only that one. */
+  private endWalkFullscreen(): void {
+    if (this.walkOwnsFullscreen) {
+      this.walkOwnsFullscreen = false;
+      this.leaveFullscreen();
     }
   }
 
@@ -304,6 +334,9 @@ export class BitmapViewerComponent {
     if (this.exiting) return;
     const enteringPfp = this.mode !== 'pfp';
     this.mode = enteringPfp ? 'pfp' : '3d';
+    if (!enteringPfp) {
+      this.endWalkFullscreen();
+    }
     // A walk that opens with joysticks goes fullscreen on entry. Without
     // this the canvas stays at its aspect-ratio 1/1, max-width 600 px size:
     // rotating the phone gives more viewport but the canvas doesn't grow.
@@ -312,6 +345,7 @@ export class BitmapViewerComponent {
     // gesture handler -- the click on the PFP toggle qualifies.
     if (enteringPfp && walkStartsWithTouchUi() && !document.fullscreenElement && !this.pseudoFullscreen) {
       const el = this.stage?.nativeElement;
+      this.walkOwnsFullscreen = true;
       if (el && typeof el.requestFullscreen === 'function') {
         el.requestFullscreen();
       } else {

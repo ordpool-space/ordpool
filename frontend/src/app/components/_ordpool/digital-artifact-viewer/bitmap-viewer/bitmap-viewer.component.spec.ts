@@ -58,7 +58,7 @@ describe('BitmapViewerComponent view states', () => {
   });
 
   it('fills the squares with the theme accent, not the parser default', async () => {
-    // A sentinel rather than #FF9900: that is also brandOrange()'s own
+    // A sentinel rather than #FF9900: that is also bitmapBrandOrange()'s own
     // fallback, so asserting it would pass even if the theme were never
     // read at all.
     document.documentElement.style.setProperty('--primary', '#0000FF');
@@ -288,6 +288,107 @@ describe('BitmapViewerComponent 3D fallbacks', () => {
     expect(document.body.style.overflow).toBe('scroll');
   });
 
+  describe('on a touch screen, where the walk takes the stage fullscreen', () => {
+    // walkStartsWithTouchUi reads navigator.maxTouchPoints.
+    const touchPoints = Object.getOwnPropertyDescriptor(Navigator.prototype, 'maxTouchPoints');
+    beforeEach(() => Object.defineProperty(navigator, 'maxTouchPoints', { configurable: true, get: () => 5 }));
+    afterEach(() => {
+      delete (navigator as unknown as Record<string, unknown>).maxTouchPoints;
+      if (touchPoints) Object.defineProperty(Navigator.prototype, 'maxTouchPoints', touchPoints);
+    });
+
+    const withoutFullscreenApi = (component: BitmapViewerComponent) => {
+      (component.stage.nativeElement as unknown as { requestFullscreen?: unknown }).requestFullscreen = undefined;
+    };
+
+    it('ends the fullscreen the walk switched on when the walk ends', () => {
+      const { component } = setup();
+      withoutFullscreenApi(component);
+      component.toggleView();
+      component.togglePfp();
+      expect(component.pseudoFullscreen).toBe(true);
+
+      component.togglePfp();
+
+      expect(component.mode).toBe('3d');
+      expect(component.pseudoFullscreen).toBe(false);
+    });
+
+    it('ends it too when the reader leaves the walk straight for 2D', () => {
+      const { component } = setup();
+      withoutFullscreenApi(component);
+      component.toggleView();
+      component.togglePfp();
+
+      component.toggleView();
+
+      expect(component.exiting).toBe(true);
+      expect(component.pseudoFullscreen).toBe(false);
+    });
+
+    it('keeps a fullscreen the reader chose before the walk', () => {
+      const { component } = setup();
+      withoutFullscreenApi(component);
+      component.toggleView();
+      component.toggleFullscreen();
+      component.togglePfp();
+
+      component.togglePfp();
+
+      expect(component.pseudoFullscreen).toBe(true);
+    });
+
+    it('asks the browser to leave its fullscreen when the walk had asked for it', () => {
+      const { component } = setup();
+      const stage = component.stage.nativeElement;
+      (stage as unknown as { requestFullscreen: unknown }).requestFullscreen = jest.fn();
+      const exitFullscreen = jest.fn();
+      const fsDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'fullscreenElement');
+      let fsElement: Element | null = null;
+      Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => fsElement });
+      (document as unknown as { exitFullscreen: unknown }).exitFullscreen = exitFullscreen;
+      try {
+        component.toggleView();
+        component.togglePfp();
+        fsElement = stage;
+        document.dispatchEvent(new Event('fullscreenchange'));
+
+        component.togglePfp();
+
+        expect(exitFullscreen).toHaveBeenCalledTimes(1);
+      } finally {
+        delete (document as unknown as Record<string, unknown>).fullscreenElement;
+        delete (document as unknown as Record<string, unknown>).exitFullscreen;
+        if (fsDesc) Object.defineProperty(Document.prototype, 'fullscreenElement', fsDesc);
+      }
+    });
+  });
+
+  it('starts a new claim flat and windowed, without the last claim\'s note', () => {
+    const { component } = setup();
+    (component.stage.nativeElement as unknown as { requestFullscreen?: unknown }).requestFullscreen = undefined;
+    component.toggleView();
+    component.toggleFullscreen();
+    component.onContextLost();
+    component.onExitDone();
+    component.toggleView();
+    component.toggleFullscreen();
+    component.togglePfp();
+    expect(component.mode).toBe('pfp');
+    // A failure note left from the attempt before, as a renderer that lost
+    // its context again would leave it.
+    component.threeDNote = 'context-lost';
+
+    component.height = 800_001;
+
+    expect(component.mode).toBe('2d');
+    expect(component.pseudoFullscreen).toBe(false);
+    expect(document.body.style.overflow).toBe('');
+    expect(component.sceneLoading).toBe(false);
+    expect(component.threeDNote).toBeNull();
+    expect(component.exiting).toBe(false);
+  });
+
   it('leaves the real Fullscreen API alone where it exists', () => {
     const { component } = setup();
     const stage = component.stage.nativeElement;
@@ -357,6 +458,18 @@ describe('BitmapViewerComponent deep link', () => {
     await harness.fixture.whenStable();
 
     expect(location.path(true)).toBe('/tx/abc?bitmap3d=800000&artifact=abci5');
+  });
+
+  it('takes the old claim out of the address bar when the viewer moves to another claim', async () => {
+    const { harness, component, location } = await open('/tx/abc');
+    component.toggleView();
+    await harness.fixture.whenStable();
+    expect(location.path(true)).toContain('bitmap3d=800000');
+
+    component.height = 800_001;
+    await harness.fixture.whenStable();
+
+    expect(location.path(true)).not.toContain('bitmap3d');
   });
 
   it('opens on 3D when the link names this claim', async () => {

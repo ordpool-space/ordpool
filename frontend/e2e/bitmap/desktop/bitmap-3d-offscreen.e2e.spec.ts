@@ -5,8 +5,8 @@ import { loadBitmapFixture, mountFixture, readDebug, waitForState } from '../_sh
  * Scrolling the canvas out of view stops it drawing. It must not stop it
  * *thinking*: the exit transition is what emits exitDone, and the viewer
  * latches an `exiting` flag that only that event clears, with both toolbar
- * buttons guarded on it. Gating the state machine on visibility therefore
- * stranded the viewer with two dead buttons until the reader scrolled back.
+ * buttons guarded on it. A state machine gated on visibility would strand
+ * the viewer with two dead buttons until the reader scrolled back.
  */
 const fixture = loadBitmapFixture();
 

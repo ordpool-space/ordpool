@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject, NgZone } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 
 /**
  * Playwright E2E mount point for the bitmap 3D renderer.
@@ -63,7 +64,7 @@ export class Bitmap3dE2EComponent {
    * marks no view dirty. The zone spec reads the counter around a drag.
    */
   constructor() {
-    inject(NgZone).onMicrotaskEmpty.subscribe(() => {
+    inject(NgZone).onMicrotaskEmpty.pipe(takeUntilDestroyed()).subscribe(() => {
       const w = window as unknown as { __bitmap3dZoneTurns?: number };
       w.__bitmap3dZoneTurns = (w.__bitmap3dZoneTurns ?? 0) + 1;
     });

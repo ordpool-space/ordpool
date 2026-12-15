@@ -8,10 +8,9 @@ import { loadBitmapFixture, mountFixture, readDebug, waitForState } from './bitm
  *
  * These assert mechanisms, not wall-clock times. A shared CI runner's clock
  * is far too noisy to gate on, but "is the octree built?" and "how big is
- * the heap?" are stable, and they are what actually regressed here: the
- * renderer used to build a collision octree on every mount, over a root box
- * ten times the cubes' extent, which cost 15 s and 3.3 GB on block 500,000
- * before anything was drawn.
+ * the heap?" are stable, and they name the expensive step: the collision
+ * octree is built only when the walk starts, never on mount, so a visitor
+ * who only looks at the orbit view never pays for it.
  *
  * Timings are measured and attached to the report for trend-watching, but
  * only an absurd value fails the run.
@@ -28,21 +27,19 @@ const heapMB = (page: Page) =>
 /**
  * Ceiling for a worst-case bitmap. Measured at ~50 MB in a production build
  * and well under 300 MB against the unminified dev bundle the E2E server
- * serves; the pre-fix renderer sat at ~2 GB. Generous on purpose: this is
- * here to catch a return to per-mount octree building, not to police
- * megabytes.
+ * serves. Generous on purpose: it catches an octree built on mount, not
+ * a few megabytes either way.
  */
 const HEAP_CEILING_MB = 600;
 
 /**
- * Nothing should take this long. Purely a canary against a hang -- the
- * per-mount octree build this branch removed cost 15 s on the desktop that
- * measured it, so a return to it lands here.
+ * Nothing should take this long. Purely a canary against a hang, such as
+ * an octree built on mount instead of on the walk.
  *
  * waitForState below is given more than this on purpose: at its 30 s
- * default the wait aborted first and the canary could never fire, so a
- * regression would have surfaced as an opaque wait timeout instead of a
- * named budget.
+ * default the wait would abort first and the canary could never fire, so a
+ * regression would surface as an opaque wait timeout instead of a named
+ * budget.
  */
 /**
  * Heap in MB after a forced collection, read through the DevTools protocol.
