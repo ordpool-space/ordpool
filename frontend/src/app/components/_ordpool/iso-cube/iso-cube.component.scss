@@ -87,10 +87,13 @@ app-iso-cube {
 
     // Edge lines: lit on the two upper edges, a faint ridge where the
     // faces meet, dark along the ground edges. They also cover the
-    // antialiasing seams between the face polygons.
+    // antialiasing seams between the face polygons. The width is in
+    // viewBox units, so it scales with the cube: one screen pixel on a
+    // timeline cube (160 units drawn at 130 % of the 110 px block), and
+    // the same share of the edge on the 22 px and 32 px logos.
     .edge {
       fill: none;
-      stroke-width: 1px;
+      stroke-width: 1.12;
       stroke-linejoin: round;
       stroke-linecap: round;
     }
