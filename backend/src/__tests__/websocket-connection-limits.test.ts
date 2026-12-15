@@ -103,4 +103,3 @@ describe('the websocket handler enforces the share per client', () => {
     expect(closeCodes.has(again)).toBe(false);
   });
 });
-});

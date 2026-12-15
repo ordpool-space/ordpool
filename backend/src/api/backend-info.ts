@@ -5,6 +5,7 @@ import { IBackendInfo } from '../mempool.interfaces';
 import config from '../config';
 import bitcoinClient from './bitcoin/bitcoin-client';
 import logger from '../logger';
+import { esploraIsReady } from './_ordpool/rbitcoin-readiness';
 
 class BackendInfo {
   private backendInfo: IBackendInfo;
@@ -54,7 +55,8 @@ class BackendInfo {
   }
 
   public getBackendInfo(): IBackendInfo {
-    return this.backendInfo;
+    // HACK -- Ordpool: upstream returns this.backendInfo as is
+    return { ...this.backendInfo, esploraReady: esploraIsReady() };
   }
 
   public getShortCommitHash(): string {

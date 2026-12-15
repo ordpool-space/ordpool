@@ -62,6 +62,10 @@ interface IConfig {
     // (rbitcoin) refuses with its --max-sh-creates 503 (sh-creates-fallback.ts).
     // Empty: no fallback, the 503 reaches the caller.
     SH_CREATES_FALLBACK_URL: string;
+    // HACK -- Ordpool: rbitcoin's GET /readyz on its health listener; asked
+    // only when UNIX_SOCKET_PATH is set (rbitcoin-readiness.ts). Empty means
+    // rbitcoin's default http://127.0.0.1:9332/readyz.
+    READYZ_URL: string;
   };
   LIGHTNING: {
     ENABLED: boolean;
@@ -269,6 +273,7 @@ const defaults: IConfig = {
     'FALLBACK': [],
     'MAX_BEHIND_TIP': 2,
     'SH_CREATES_FALLBACK_URL': '', // HACK -- Ordpool: off unless set
+    'READYZ_URL': '', // HACK -- Ordpool: rbitcoin's default health listener
   },
   'ELECTRUM': {
     'HOST': '127.0.0.1',

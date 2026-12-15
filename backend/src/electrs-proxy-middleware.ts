@@ -6,6 +6,7 @@ import { attachIsOtsCommit } from './api/ordpool-ots-flag';
 import config from './config';
 import { acceptedTxids, BroadcastEndpoint, broadcastLogDeps, recordBroadcast } from './api/_ordpool/ordpool-broadcast-log';
 import { esploraTarget } from './api/_ordpool/esplora-fetch';
+import { esploraReadiness, RbitcoinReadiness, sendNotReady } from './api/_ordpool/rbitcoin-readiness';
 import {
   clientKey, EsploraProxyLimiter, EsploraProxyLimitsConfig, esploraProxyLimitsFromConfig, esploraRouteClass,
   MAX_HISTORY_LIMIT, MAX_OUTSPENDS_TXIDS, MAX_SUMMARY_LIMIT, sharedEsploraLimiter,
@@ -277,6 +278,10 @@ export function upstreamHeaders(reqHeaders: http.IncomingHttpHeaders, host: stri
  * refuses with rbitcoin's `--max-sh-creates` 503. It defaults to
  * `ESPLORA.SH_CREATES_FALLBACK_URL`; empty means no fallback, and the 503
  * reaches the client.
+ *
+ * `readiness`: the socket server's readiness gate (`rbitcoin-readiness.ts`).
+ * While it is closed every public route answers 503 "upstream not ready"
+ * without asking the upstream. Without a socket there is no gate.
  */
 export function createElectrsProxyMiddleware(
   electrsBaseUrl: string | undefined,
@@ -285,7 +290,9 @@ export function createElectrsProxyMiddleware(
   limits: EsploraProxyLimitsConfig = esploraProxyLimitsFromConfig(),
   limiter: EsploraProxyLimiter = sharedEsploraLimiter(),
   shCreatesFallbackUrl: string = config.ESPLORA?.SH_CREATES_FALLBACK_URL || '',
+  readiness: RbitcoinReadiness | null = socketPath ? esploraReadiness() : null,
 ): RequestHandler {
+  const gate = socketPath ? readiness : null;
   const upstreamTimeoutMs = limits.upstreamTimeoutMs;
   const fallbackHost = shCreatesFallbackUrl ? new URL(shCreatesFallbackUrl) : null;
   const fallbackUpstream: http.RequestOptions | null = fallbackHost
@@ -335,6 +342,13 @@ export function createElectrsProxyMiddleware(
     // another page in another order with 200, so such a request is refused here.
     if (socketPath === null && hasRbitcoinOnlyQuery(req.url)) {
       res.status(501).type('text/plain').send(PAGING_NEEDS_RBITCOIN);
+      return;
+    }
+    // HACK -- Ordpool: rbitcoin answers incompletely before its /readyz is ok,
+    // so nothing is asked of it until then (rbitcoin-readiness.ts).
+    if (gate && !gate.isReady()) {
+      limiter.noteGated();
+      sendNotReady(res);
       return;
     }
     const declaredLength = Number(req.headers['content-length']);

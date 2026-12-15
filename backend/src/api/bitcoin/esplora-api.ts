@@ -1,6 +1,7 @@
 import config from '../../config';
 import axios, { isAxiosError } from 'axios';
 import { isAddressRoute, isShCreatesCapRefusal, logShCreatesFallback } from '../_ordpool/sh-creates-fallback';
+import { assertEsploraReady } from '../_ordpool/rbitcoin-readiness';
 import http from 'http';
 import https from 'https';
 import { AbstractBitcoinApi, HealthCheckHost } from './bitcoin-api-abstract-factory';
@@ -415,6 +416,9 @@ class FailoverRouter {
     let axiosConfig;
     let url;
     if (host.socket) {
+      // HACK -- Ordpool: nothing is asked of rbitcoin before its /readyz is ok
+      // (rbitcoin-readiness.ts); the caller gets EsploraNotReadyError and retries.
+      assertEsploraReady();
       axiosConfig = { socketPath: host.host, timeout: config.ESPLORA.REQUEST_TIMEOUT, responseType };
       url = 'http://api' + path;
     } else {

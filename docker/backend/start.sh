@@ -69,6 +69,8 @@ __ESPLORA_FALLBACK__=${ESPLORA_FALLBACK:=[]}
 __ESPLORA_MAX_BEHIND_TIP__=${ESPLORA_MAX_BEHIND_TIP:=2}
 # HACK -- Ordpool: rbitcoin --max-sh-creates fallback, off by default
 __ESPLORA_SH_CREATES_FALLBACK_URL__=${ESPLORA_SH_CREATES_FALLBACK_URL:=}
+# HACK -- Ordpool: rbitcoin /readyz, empty means its default health listener
+__ESPLORA_READYZ_URL__=${ESPLORA_READYZ_URL:=}
 
 # SECOND_CORE_RPC
 __SECOND_CORE_RPC_HOST__=${SECOND_CORE_RPC_HOST:=127.0.0.1}
@@ -238,6 +240,7 @@ sed -i "s!__ESPLORA_FALLBACK_TIMEOUT__!${__ESPLORA_FALLBACK_TIMEOUT__}!g" mempoo
 sed -i "s!__ESPLORA_FALLBACK__!${__ESPLORA_FALLBACK__}!g" mempool-config.json
 sed -i "s!__ESPLORA_MAX_BEHIND_TIP__!${__ESPLORA_MAX_BEHIND_TIP__}!g" mempool-config.json
 sed -i "s!__ESPLORA_SH_CREATES_FALLBACK_URL__!${__ESPLORA_SH_CREATES_FALLBACK_URL__}!g" mempool-config.json
+sed -i "s!__ESPLORA_READYZ_URL__!${__ESPLORA_READYZ_URL__}!g" mempool-config.json
 
 sed -i "s!__SECOND_CORE_RPC_HOST__!${__SECOND_CORE_RPC_HOST__}!g" mempool-config.json
 sed -i "s!__SECOND_CORE_RPC_PORT__!${__SECOND_CORE_RPC_PORT__}!g" mempool-config.json

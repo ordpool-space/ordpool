@@ -18,6 +18,7 @@ import mempool from './api/mempool';
 import elementsParser from './api/liquid/elements-parser';
 import databaseMigration from './api/database-migration';
 import { createElectrsProxyMiddleware } from './electrs-proxy-middleware';
+import { esploraReadiness } from './api/_ordpool/rbitcoin-readiness';
 import { ordpoolCachePolicy } from './ordpool-cache-policy-middleware';
 import { ordpoolCors } from './ordpool-cors-middleware';
 import { createRecursionProxyMiddleware } from './recursion-proxy-middleware';
@@ -139,6 +140,8 @@ class Server {
     if (config.MEMPOOL.BACKEND === 'esplora') {
       bitcoinApi.startHealthChecks();
     }
+    // HACK -- Ordpool: poll rbitcoin's /readyz when it is the Esplora upstream (rbitcoin-readiness.ts)
+    esploraReadiness()?.start();
 
     if (config.DATABASE.ENABLED) {
       DB.getPidLock();

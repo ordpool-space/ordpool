@@ -562,6 +562,8 @@ export interface IBackendInfo {
   coreVersion: string;
   osVersion: string;
   backend: 'esplora' | 'electrum' | 'none';
+  // HACK -- Ordpool: whether the Esplora upstream may be asked (rbitcoin-readiness.ts)
+  esploraReady?: boolean;
 }
 
 export interface INetworkInfo {

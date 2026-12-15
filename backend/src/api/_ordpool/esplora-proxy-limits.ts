@@ -3,6 +3,7 @@ import { NextFunction, Request, RequestHandler, Response } from 'express';
 import { isIPv6 } from 'net';
 import config from '../../config';
 import logger from '../../logger';
+import { esploraIsReady, sendNotReady } from './rbitcoin-readiness';
 
 // HACK -- Ordpool: backpressure for the public Esplora proxy
 // (`electrs-proxy-middleware.ts`). The limits bound the uncached work in
@@ -149,6 +150,7 @@ class ClassState {
 /** Counts in-flight upstream requests per class and client, and queues the rest. */
 export class EsploraProxyLimiter {
   private readonly state: Record<EsploraRouteClass, ClassState>;
+  private gated = 0;
 
   constructor(limits: Readonly<Record<EsploraRouteClass, ClassLimits>>) {
     this.state = {
@@ -240,7 +242,10 @@ export class EsploraProxyLimiter {
   /** Requests of `cls` waiting now. */
   waiting(cls: EsploraRouteClass): number { return this.state[cls].queue.length; }
 
-  /** One line per period: per class in flight, waiting, granted, refused and wait times since the last line. Resets the period counters. */
+  /** A request refused before taking a slot because the upstream is not ready (rbitcoin-readiness.ts). */
+  noteGated(): void { this.gated++; }
+
+  /** One line per period: per class in flight, waiting, granted, refused and wait times, and the requests refused as not ready, since the last line. Resets the period counters. */
   statsLine(): string {
     const parts = ESPLORA_ROUTE_CLASSES.map((cls) => {
       const s = this.state[cls];
@@ -250,7 +255,9 @@ export class EsploraProxyLimiter {
       return `${cls} active=${s.active} waiting=${s.queue.length} granted=${st.granted} refused=${st.rejectedQueueFull + st.rejectedWait}`
         + ` (queue full ${st.rejectedQueueFull}, wait ${st.rejectedWait}) wait avg=${avg}ms max=${st.waitMaxMs}ms`;
     });
-    return `Esplora proxy: ${parts.join('; ')}`;
+    const gated = this.gated;
+    this.gated = 0;
+    return `Esplora proxy: ${parts.join('; ')}; not ready gated=${gated}`;
   }
 }
 
@@ -310,6 +317,11 @@ export async function withEsploraSlot<T>(cls: EsploraRouteClass, client: string,
 export function esploraVisitorSlot(cls: EsploraRouteClass, limiter?: EsploraProxyLimiter, retryAfterS?: number): RequestHandler {
   return (req, res, next) => {
     const l = limiter ?? sharedEsploraLimiter();
+    if (!esploraIsReady()) {
+      l.noteGated();
+      sendNotReady(res);
+      return;
+    }
     const ticket = l.acquire(cls, clientKey(req.headers['cf-connecting-ip'], req.socket?.remoteAddress));
     let release: (() => void) | null = null;
     res.on('close', () => { if (release) { release(); } else { ticket.cancel(); } });
