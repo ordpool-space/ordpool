@@ -97,9 +97,12 @@ app-iso-cube {
       stroke-linejoin: round;
       stroke-linecap: round;
     }
-    .edge-lit { stroke: rgba(255, 255, 255, 0.55); }
+    // The lit and dark edges run along the outline, where the clip keeps
+    // only their inner half; twice the width leaves the same visible line
+    // as the ridges inside the cube.
+    .edge-lit { stroke: rgba(255, 255, 255, 0.55); stroke-width: 2.24; }
     .edge-ridge { stroke: rgba(255, 255, 255, 0.22); }
-    .edge-dark { stroke: rgba(0, 0, 0, 0.4); }
+    .edge-dark { stroke: rgba(0, 0, 0, 0.4); stroke-width: 2.24; }
   }
 
   .iso-face {
