@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, inject, Input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, Input, OnChanges, signal, SimpleChanges } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { Cat21ParserService, MinimalCat21Mint, OrdpoolStats } from 'ordpool-parser';
 
@@ -13,6 +13,24 @@ import {
 } from '../../../services/ordinals/indexer-progress.service';
 import { SharedModule } from '../../../shared/shared.module';
 import { MiniInscriptionViewerComponent } from '../digital-artifact-viewer/inscription-viewer/mini-inscription-viewer.component';
+
+/** The protocol sections of the block page that fold away when empty. */
+export type OrdpoolStatsSection = 'cat21' | 'inscriptions' | 'runes' | 'brc20' | 'src20';
+
+/**
+ * How many protocol actions a block carries for one section, from the counts
+ * the parser stores per block. Zero means the section has nothing to show
+ * beyond zeros and "None", so it starts folded.
+ */
+export function sectionActivity(section: OrdpoolStatsSection, amounts: OrdpoolStats['amounts']): number {
+  switch (section) {
+    case 'cat21': return amounts.cat21Mint;
+    case 'inscriptions': return amounts.inscriptionMint;
+    case 'runes': return amounts.runeEtch + amounts.runeMint + amounts.runeCenotaph;
+    case 'brc20': return amounts.brc20Deploy + amounts.brc20Mint + amounts.brc20Transfer;
+    case 'src20': return amounts.src20Deploy + amounts.src20Mint + amounts.src20Transfer;
+  }
+}
 
 @Component({
   selector: 'app-block-ordpool-stats',
@@ -29,7 +47,7 @@ import { MiniInscriptionViewerComponent } from '../digital-artifact-viewer/inscr
     style: 'display: contents'
   }
 })
-export class BlockOrdpoolStatsComponent {
+export class BlockOrdpoolStatsComponent implements OnChanges {
 
   @Input() ordpoolStats: OrdpoolStats | undefined = undefined;
   @Input() blockId: string | undefined = undefined;
@@ -39,6 +57,36 @@ export class BlockOrdpoolStatsComponent {
 
   @Input() showSkeleton = false;
   @Input() blockConversion: Price;
+
+  /**
+   * Sections the reader opened or closed on this block. Everything else
+   * follows the block's activity: open with something in it, folded when
+   * empty, and open while the rows are still loading. Cleared when the page
+   * moves to another block, so each block starts from its own activity.
+   */
+  private readonly toggled = signal<Partial<Record<OrdpoolStatsSection, boolean>>>({});
+
+  ngOnChanges(changes: SimpleChanges): void {
+    if (changes['blockId'] && !changes['blockId'].firstChange) {
+      this.toggled.set({});
+    }
+  }
+
+  isOpen(section: OrdpoolStatsSection): boolean {
+    const choice = this.toggled()[section];
+    if (choice !== undefined) {
+      return choice;
+    }
+    if (!this.showSkeleton || !this.ordpoolStats) {
+      return true;
+    }
+    return sectionActivity(section, this.ordpoolStats.amounts) > 0;
+  }
+
+  toggle(section: OrdpoolStatsSection): void {
+    const open = this.isOpen(section);
+    this.toggled.update((choices) => ({ ...choices, [section]: !open }));
+  }
 
   private indexerProgress = inject(IndexerProgressService);
   readonly height = signal<number | undefined>(undefined);
