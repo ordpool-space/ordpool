@@ -78,6 +78,16 @@ describe('BlockOrdpoolStatsComponent folding', () => {
     expect(rows('brc20')).toBe(0);
   });
 
+  it('gives only an open section the spacer row below it', () => {
+    const { fixture, root, toggle } = render(statsWith({ runeMint: 5 }));
+    const spacers = (key: string) => root.querySelector(`#ordpool-stats-${key}`)!.querySelectorAll('tr.bg-box').length; // why: every section renders its tbody
+    expect(spacers('runes')).toBe(1);
+    expect(spacers('cat21')).toBe(0);
+    toggle('cat21').click();
+    fixture.detectChanges();
+    expect(spacers('cat21')).toBe(1);
+  });
+
   it('keeps every section open while the rows are still loading', () => {
     const { toggle } = render(statsWith({}), false);
     for (const key of ['cat21', 'inscriptions', 'runes', 'brc20', 'src20']) {
