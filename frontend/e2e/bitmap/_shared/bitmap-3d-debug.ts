@@ -21,6 +21,14 @@ export interface Bitmap3dDebug {
   vel: [number, number, number];
   joy: { fwd: number; right: number };
   look: { x: number; y: number };
+  /** Camera position in world space. */
+  camPos: [number, number, number];
+  /** Camera Euler angles, order YXZ: [pitch, yaw, roll]. */
+  camRot: [number, number, number];
+  /** The point OrbitControls orbits around. */
+  orbitTarget: [number, number, number];
+  /** camera.aspect, which the resize path keeps equal to the host's width / height. */
+  aspect: number;
   touchOn: boolean;
   pfpOn: boolean;
   tick(frames?: number, dt?: number): void;

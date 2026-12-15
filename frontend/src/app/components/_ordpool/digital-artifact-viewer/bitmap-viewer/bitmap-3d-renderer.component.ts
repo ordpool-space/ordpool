@@ -1698,6 +1698,14 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
           get joy() { return { fwd: joy.fwd, right: joy.right }; },
           get look() { return { x: look.x, y: look.y }; },
           get jumpPulse() { return jumpPulse; },
+          // Camera pose for the input specs: mouse, arrow and stick look turn
+          // camRot (order YXZ, so [pitch, yaw, roll]); orbit drag, wheel and
+          // pinch move camPos around orbitTarget, and pan moves the target.
+          get camPos() { return [camera.position.x, camera.position.y, camera.position.z]; },
+          get camRot() { return [camera.rotation.x, camera.rotation.y, camera.rotation.z]; },
+          get orbitTarget() { return [controls.target.x, controls.target.y, controls.target.z]; },
+          // What the resize path keeps in step with the host element.
+          get aspect() { return camera.aspect; },
           get touchOn() { return hostEl.classList.contains('touch-on'); },
           get pfpOn() { return hostEl.classList.contains('pfp-on'); },
           // Deterministic substitute for rAF, runs the PFP frame body N
