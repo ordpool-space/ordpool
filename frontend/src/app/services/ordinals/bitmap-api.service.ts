@@ -1,6 +1,6 @@
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
-import { catchError, defer, map, Observable, of, retry, shareReplay, tap, timer } from 'rxjs';
+import { catchError, concat, defer, filter, map, Observable, of, retry, shareReplay, switchMap, take, tap, throwError, timer } from 'rxjs';
 
 import { StateService } from '../state.service';
 
@@ -26,6 +26,22 @@ export type BitmapResult =
 /** Our server answered, but with nothing for a block that exists. */
 class EmptyAnswerError extends Error {}
 
+/** Our server says the block is past its tip, and no tip of ours says otherwise. */
+class NotMinedAnswer extends Error {}
+
+/**
+ * Whether this service asks again after `error`. Only the answers the HTTP
+ * retry interceptor leaves alone and that can change on their own: an empty
+ * answer from a server whose tip is behind ours, and a 503 (tip not known
+ * yet after a restart, RPC failure). A network failure, 502 and 504 are
+ * already sent again by the interceptor (shared/ordpool-backoff.ts); a 4xx
+ * gets the same answer every time.
+ */
+function isWorthAskingAgain(error: unknown): boolean {
+  return error instanceof EmptyAnswerError
+    || (error instanceof HttpErrorResponse && error.status === 503);
+}
+
 @Injectable({ providedIn: 'root' })
 export class BitmapApiService {
 
@@ -36,16 +52,24 @@ export class BitmapApiService {
    * Retries after the first attempt, and the delay before the first of
    * them; each later retry waits twice as long as the one before. A policy
    * choice rather than a measurement: long enough to ride out a backend
-   * restart or a dropped connection, short enough that a reader who is
-   * going to see an error sees it within seconds.
+   * restart, short enough that a reader who is going to see an error sees
+   * it within seconds.
    */
   static readonly retries = 2;
   static readonly retryBaseMs = 1_000;
 
   /**
-   * Per-session cache keyed by claimed block height. Only answers are
-   * kept: a failure is dropped from the cache, so the next viewer, or the
-   * reader's own retry, asks again instead of inheriting it.
+   * Confirmations below which a block can still be replaced by a reorg.
+   * The same depth the server uses to mark its answer immutable
+   * (`$getBitmap` in backend ordpool.routes.ts).
+   */
+  static readonly settledDepth = 6;
+
+  /**
+   * Per-session cache keyed by claimed block height. Only settled answers
+   * are kept: a failure, a "not mined" and a block too close to the tip are
+   * dropped, so the next viewer, or the reader's own retry, asks again
+   * instead of inheriting them.
    */
   private cache = new Map<number, Observable<BitmapResult>>();
 
@@ -56,43 +80,72 @@ export class BitmapApiService {
     // yet; then the request goes out and its answer decides.
     const tip = this.stateService.latestBlockHeight;
     if (tip >= 0 && height > tip) {
-      return of<BitmapResult>({ kind: 'not-mined' });
+      return this.notMinedUntilTipReaches(height);
     }
     const cached = this.cache.get(height);
     if (cached) {
       return cached;
     }
     const result$ = defer(() => this.http.get<BitmapResponse | null>(`/api/v1/ordpool/bitmap/${height}`)).pipe(
-      // The server answers 200 null for a block past ITS chain tip and 503
-      // when it cannot answer at all (tip unknown after a restart, RPC
-      // failure); a 503 lands in retry below as an HTTP error. A null for a
-      // block the tip check above already knows to be mined means the
-      // server's tip is behind ours: not a fact about the block either, so
-      // it is retried the same way. Every block carries at least its
-      // coinbase, so an empty list is the same kind of non-answer.
+      // The server answers 200 null for a block past ITS chain tip. Read
+      // against our tip at the moment the answer arrives: a block our tip
+      // already includes means the server is behind, which is no fact about
+      // the block and is asked again; otherwise (our tip not known yet, or
+      // also below the height) the block has not been mined. Every block
+      // carries at least its coinbase, so an empty list is a non-answer too.
       map((data) => {
-        if (data === null || data.sizes.length === 0) {
+        if (data === null) {
+          const known = this.stateService.latestBlockHeight;
+          if (known < 0 || height > known) {
+            throw new NotMinedAnswer();
+          }
+          throw new EmptyAnswerError(`no transactions returned for block ${height}`);
+        }
+        if (data.sizes.length === 0) {
           throw new EmptyAnswerError(`no transactions returned for block ${height}`);
         }
         return data;
       }),
       retry({
         count: BitmapApiService.retries,
-        delay: (_error, attempt) => timer(BitmapApiService.retryBaseMs * 2 ** (attempt - 1)),
+        delay: (error, attempt) => isWorthAskingAgain(error)
+          ? timer(BitmapApiService.retryBaseMs * 2 ** (attempt - 1))
+          : throwError(() => error),
       }),
       map((data): BitmapResult => ({ kind: 'ready', data })),
-      catchError((err: unknown) => {
-        console.error(`bitmap data for block ${height} could not be loaded`, err);
-        return of<BitmapResult>({ kind: 'failed' });
-      }),
-      tap((result) => {
-        if (result.kind === 'failed') {
+      tap(() => {
+        const known = this.stateService.latestBlockHeight;
+        if (known < 0 || known - height < BitmapApiService.settledDepth) {
           this.cache.delete(height);
         }
+      }),
+      catchError((err: unknown) => {
+        this.cache.delete(height);
+        if (err instanceof NotMinedAnswer) {
+          return this.notMinedUntilTipReaches(height);
+        }
+        console.error(`bitmap data for block ${height} could not be loaded`, err);
+        return of<BitmapResult>({ kind: 'failed' });
       }),
       shareReplay({ refCount: false, bufferSize: 1 }),
     );
     this.cache.set(height, result$);
     return result$;
+  }
+
+  /**
+   * "Not mined" now, and the block itself once our chain tip reaches its
+   * height: a reader who keeps the page open sees the land appear when the
+   * block is mined, without a reload.
+   */
+  private notMinedUntilTipReaches(height: number): Observable<BitmapResult> {
+    return concat(
+      of<BitmapResult>({ kind: 'not-mined' }),
+      this.stateService.chainTip$.pipe(
+        filter((tip) => tip >= height),
+        take(1),
+        switchMap(() => this.getBitmap(height)),
+      ),
+    );
   }
 }
