@@ -89,7 +89,7 @@ export class IsoCubeComponent {
   /**
    * The empty share of the right face as SVG points. The face runs from
    * (80,80)-(149.28,40) at the top to (80,160)-(149.28,120) at the bottom,
-   * 80 units tall at every x, so a level at fullness f sits 80·f above the
+   * 80 units tall at every x, so a level at fullness f sits 80 * f above the
    * bottom edge and parallel to it. At or over one block's worth there is
    * no empty share: a merged projected block exceeds one block's vsize and
    * is simply full. Anything that is not a non-negative amount of a

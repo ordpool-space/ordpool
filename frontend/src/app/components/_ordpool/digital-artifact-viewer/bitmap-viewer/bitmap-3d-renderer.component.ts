@@ -24,10 +24,10 @@ import {
       <div #joyZoneR class="touch-joy-zone touch-joy-zone-right"></div>
       <button type="button" #jumpBtn class="touch-jump" aria-label="Jump">▲</button>
       <div class="pfp-hint" aria-hidden="true" data-testid="bitmap-walk-hint">
-        <span class="pfp-hint-controls" data-testid="bitmap-walk-hint-controls"><b>WASD</b> walk &middot; <b>Space</b> jump &middot;
-          <b>Shift</b> sprint &middot;
-          <span class="pfp-hint-mouse-locked" data-testid="bitmap-walk-hint-mouse-locked"><b>Mouse</b> or <b>Arrows</b> look &middot; <b>Esc</b> frees the mouse</span>
-          <span class="pfp-hint-mouse-click" data-testid="bitmap-walk-hint-mouse-click"><b>Arrows</b> look &middot; <b>Click</b> to look with the mouse</span></span>
+        <span class="pfp-hint-controls" data-testid="bitmap-walk-hint-controls"><b>WASD</b> walk | <b>Space</b> jump |
+          <b>Shift</b> sprint |
+          <span class="pfp-hint-mouse-locked" data-testid="bitmap-walk-hint-mouse-locked"><b>Mouse</b> or <b>Arrows</b> look | <b>Esc</b> frees the mouse</span>
+          <span class="pfp-hint-mouse-click" data-testid="bitmap-walk-hint-mouse-click"><b>Arrows</b> look | <b>Click</b> to look with the mouse</span></span>
         <span class="pfp-hint-relock" data-testid="bitmap-walk-hint-relock">Click to look with the mouse again</span>
       </div>
     </div>`,
