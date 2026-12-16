@@ -9,6 +9,13 @@ For the protocols ordpool decodes, see [EXAMPLE-TRANSACTIONS.md](EXAMPLE-TRANSAC
 ### Size
 
 - [`0301e0480b37…`](https://ordpool.space/tx/0301e0480b374b32851a9462db29dc19fe830a7f7d7a88b81612b9d42099c0ae): inscription that fills most of a block, 3,938,383 bytes, 3,938,665 weight units (block 774,628)
+- [`bb41a757f405…`](https://ordpool.space/tx/bb41a757f405890fb0f5856228e23b715702d714d59bf2b1feb70d8b2b4e3e08): legacy transaction of 999,657 bytes, 5,569 inputs, one output; fills almost all of block 364,292 (999,923 bytes, 2 transactions)
+
+### Coinbase special cases
+
+- [`4a5e1e4baab8…`](https://ordpool.space/tx/4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b): coinbase of the genesis block (block 0, its only transaction); its output can never be spent
+- [`e3bf3d07d4b0…`](https://ordpool.space/tx/e3bf3d07d4b0375638d5f1db5255fe07ba2c4cb067cd81b84ee974b6585fb468): coinbase txid that occurs twice, in blocks 91,722 and 91,880 (the duplicate case BIP 30 rules out)
+- [`d5d27987d2a3…`](https://ordpool.space/tx/d5d27987d2a3dfc724e359870c6644b40e497bdc0589a033220fe15429d88599): coinbase txid that occurs twice, in blocks 91,812 and 91,842
 
 ### Inputs and outputs
 
@@ -26,7 +33,7 @@ For the protocols ordpool decodes, see [EXAMPLE-TRANSACTIONS.md](EXAMPLE-TRANSAC
 ## Addresses
 
 - [`1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa`](https://ordpool.space/address/1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa): the P2PKH address of the public key in the genesis block; the genesis coinbase itself pays that key as P2PK, so its 50 BTC is not part of this address's history
-- [`bc1qcq2uv5nk6hec6kvag3wyevp6574qmsm9scjxc2`](https://ordpool.space/address/bc1qcq2uv5nk6hec6kvag3wyevp6574qmsm9scjxc2): once held an extremely large number of unspent outputs at the same time, and holds only a few unspent today; 1,519,005 transactions as of 2026-12-16
+- [`bc1qcq2uv5nk6hec6kvag3wyevp6574qmsm9scjxc2`](https://ordpool.space/address/bc1qcq2uv5nk6hec6kvag3wyevp6574qmsm9scjxc2): once held an extremely large number of unspent outputs at the same time, and holds only a few today; as of 2026-12-16, 1,519,005 transactions and 1,516,816 received outputs, 1 of them unspent
 - [`bc1qacy7lqlr7nckw8m4etpew45f23g0schavt47cv`](https://ordpool.space/address/bc1qacy7lqlr7nckw8m4etpew45f23g0schavt47cv): receives several outputs per transaction, so it has more received outputs than transactions
 - [`bc1qm34lsc65zpw79lxes69zkqmk6ee3ewf0j77s3h`](https://ordpool.space/address/bc1qm34lsc65zpw79lxes69zkqmk6ee3ewf0j77s3h): exchange hot wallet (public label), a steady stream of transactions
 - [`3M219KR5vEneNb47ewrPfWyb5jQ2DjxRP6`](https://ordpool.space/address/3M219KR5vEneNb47ewrPfWyb5jQ2DjxRP6): exchange wallet (public label), large balance
