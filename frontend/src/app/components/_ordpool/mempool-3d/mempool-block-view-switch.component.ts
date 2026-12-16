@@ -10,6 +10,7 @@ import { CubeHover } from './mempool-3d.component';
 import { CubeFilter, NO_FILTER } from './mempool-cube-layout';
 import { StorageService } from '@app/services/storage.service';
 import { BlockArrangementService } from '@components/_ordpool/block-layout/block-arrangement.service';
+import { SegmentedOption } from '@components/_ordpool/segmented-switch/segmented-switch.component';
 import { detectWebGL2, initialMempoolView, MEMPOOL_VIEW_PREFERENCE, MempoolView } from './mempool-view-preference';
 
 /**
@@ -29,11 +30,10 @@ import { detectWebGL2, initialMempoolView, MEMPOOL_VIEW_PREFERENCE, MempoolView 
 @Component({
   selector: 'app-mempool-block-view-switch',
   template: `
-    <div class="view-switch" role="group" aria-label="Block view" i18n-aria-label="mempool-block.view-switch">
-      <button type="button" class="btn btn-sm" [class.active]="view === '3d'" [attr.aria-pressed]="view === '3d'"
-        (click)="choose('3d')" [disabled]="!canDraw3d" data-testid="mempool-view-3d" i18n="mempool-block.view-3d">3D</button>
-      <button type="button" class="btn btn-sm" [class.active]="view === 'classic'" [attr.aria-pressed]="view === 'classic'"
-        (click)="choose('classic')" data-testid="mempool-view-classic" i18n="mempool-block.view-classic">Classic</button>
+    <div class="view-row">
+      <app-block-arrangement-switch></app-block-arrangement-switch>
+      <app-segmented-switch [options]="viewOptions" [value]="view" (valueChange)="choose($event)"
+        ariaLabel="Block view" i18n-ariaLabel="mempool-block.view-switch"></app-segmented-switch>
     </div>
     @if (showFilters && filtersAvailable) {
       <app-block-filters [excludeFilters]="['nonstandard']" [cssWidth]="cssWidth" (onFilterChanged)="onFilterChanged($event)"
@@ -65,10 +65,8 @@ import { detectWebGL2, initialMempoolView, MEMPOOL_VIEW_PREFERENCE, MempoolView 
   `,
   styles: [`
     :host { display: block; }
-    /* A row of its own, above the chips. */
-    .view-switch { display: flex; justify-content: flex-end; margin-bottom: 8px; }
-    .view-switch .btn { background: var(--panel-bg); border: 1px solid var(--panel-border); color: #fff; }
-    .view-switch .btn.active { background: var(--primary); border-color: var(--primary); color: #000; }
+    /* A row of its own, above the chips: the arrangement on the left, the view on the right. */
+    .view-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 16px; margin-bottom: 12px; }
   `],
   changeDetection: ChangeDetectionStrategy.OnPush,
   standalone: false,
@@ -87,6 +85,10 @@ export class MempoolBlockViewSwitchComponent implements OnInit, OnChanges, OnDes
   @Output() txPreviewEvent = new EventEmitter<TransactionStripped | void>();
 
   readonly canDraw3d = this.stateService.isBrowser && detectWebGL2();
+  readonly viewOptions: SegmentedOption<MempoolView>[] = [
+    { value: '3d', label: $localize`:@@mempool-block.view-3d:3D`, testId: 'mempool-view-3d', disabled: !this.canDraw3d },
+    { value: 'classic', label: $localize`:@@mempool-block.view-classic:Classic`, testId: 'mempool-view-classic' },
+  ];
   view: MempoolView = initialMempoolView(MEMPOOL_VIEW_PREFERENCE.read(this.storageService), this.canDraw3d);
   transactions: TransactionStripped[] | null = null;
   /** Whether any transaction carries a flag: without one the chips have nothing to filter, as in the classic view. */

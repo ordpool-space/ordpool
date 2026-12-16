@@ -4,6 +4,8 @@
        so the chip rows can grow without overlapping the WebGL canvas. The
        upstream layout used a fixed-height + negative-margin overlay trick
        that broke once we added more flag chips. -->
+  <!-- HACK -- Ordpool block arrangement: the reader's choice of arrangement, above the chips -->
+  <div *ngIf="webGlEnabled && showFilters" class="ordpool-arrangement-row"><app-block-arrangement-switch></app-block-arrangement-switch></div>
   <app-block-filters *ngIf="webGlEnabled && showFilters && filtersAvailable" [excludeFilters]="excludeFilters" [blockHeight]="blockHeight" [cssWidth]="cssWidth" (onFilterChanged)="setFilterFlags($event)"></app-block-filters>
   <div class="block-overview-graph">
     <canvas *browserOnly class="block-overview-canvas" [class.clickable]="!!hoverTx" #blockCanvas></canvas>

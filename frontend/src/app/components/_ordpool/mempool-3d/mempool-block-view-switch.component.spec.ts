@@ -13,6 +13,7 @@ import { Router } from '@angular/router';
 import { TransactionStripped } from '@interfaces/node-api.interface';
 import { MempoolBlockViewSwitchComponent } from './mempool-block-view-switch.component';
 import * as preference from './mempool-view-preference';
+import { SegmentedSwitchComponent } from '@components/_ordpool/segmented-switch/segmented-switch.component';
 
 const KEY = preference.MEMPOOL_VIEW_PREFERENCE.key;
 /** StorageService over the test's localStorage, without its upstream defaults. */
@@ -33,6 +34,7 @@ function render(opts: { webgl2: boolean; stored?: string; tracked?: boolean; sta
   const websocket = { startTrackMempoolBlock: jest.fn(() => !opts.tracked), stopTrackMempoolBlock: jest.fn() };
   TestBed.configureTestingModule({
     declarations: [MempoolBlockViewSwitchComponent],
+    imports: [SegmentedSwitchComponent],
     providers: [
       { provide: StateService, useValue: { env: { ...defaultEnv }, network: '', isBrowser: true, blockVSize: 1_000_000, liveMempoolBlockTransactions$: live$, mempoolBlockState: opts.state ?? null } },
       { provide: WebsocketService, useValue: websocket },
