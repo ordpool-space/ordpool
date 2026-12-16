@@ -33,6 +33,7 @@ For the protocols ordpool decodes, see [EXAMPLE-TRANSACTIONS.md](EXAMPLE-TRANSAC
 ## Addresses
 
 - [`1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa`](https://ordpool.space/address/1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa): the P2PKH address of the public key in the genesis block; the genesis coinbase itself pays that key as P2PK, so its 50 BTC is not part of this address's history
+- [`04678afdb0fe…`](https://ordpool.space/address/04678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f61deb649f6bc3f4cef38c4f35504e51ec112de5c384df7ba0b8d578a4c702b6bf11d5f): the genesis public key as a P2PK script; the genesis coinbase pays it 50 BTC, but that output was never added to the set of unspent outputs and can never be spent, so it is neither part of the key's balance nor one of its unspent outputs (recorded 2026-12-16)
 - [`bc1qcq2uv5nk6hec6kvag3wyevp6574qmsm9scjxc2`](https://ordpool.space/address/bc1qcq2uv5nk6hec6kvag3wyevp6574qmsm9scjxc2): once held an extremely large number of unspent outputs at the same time, and holds a single one today; as of 2026-12-16, 1,519,005 transactions and 1,516,816 received outputs, 1 of them unspent
 - [`bc1qacy7lqlr7nckw8m4etpew45f23g0schavt47cv`](https://ordpool.space/address/bc1qacy7lqlr7nckw8m4etpew45f23g0schavt47cv): receives several outputs per transaction, so it has more received outputs than transactions
 - [`bc1qm34lsc65zpw79lxes69zkqmk6ee3ewf0j77s3h`](https://ordpool.space/address/bc1qm34lsc65zpw79lxes69zkqmk6ee3ewf0j77s3h): exchange hot wallet (public label), a steady stream of transactions
