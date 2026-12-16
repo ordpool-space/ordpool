@@ -8,7 +8,8 @@ import { RelativeUrlPipe } from '@app/shared/pipes/relative-url/relative-url.pip
 import { ActiveFilter, toFlags } from '@app/shared/filters.utils';
 import { CubeHover } from './mempool-3d.component';
 import { CubeFilter, NO_FILTER } from './mempool-cube-layout';
-import { detectWebGL2, initialMempoolView, MempoolView, storedMempoolView, storeMempoolView } from './mempool-view-preference';
+import { StorageService } from '@app/services/storage.service';
+import { detectWebGL2, initialMempoolView, MEMPOOL_VIEW_PREFERENCE, MempoolView } from './mempool-view-preference';
 
 /**
  * The next block's drawing with a switch between the 3D cube field and the
@@ -76,13 +77,14 @@ export class MempoolBlockViewSwitchComponent implements OnInit, OnChanges, OnDes
   private router = inject(Router);
   private cd = inject(ChangeDetectorRef);
   private el: ElementRef<HTMLElement> = inject(ElementRef);
+  private storageService = inject(StorageService);
 
   @Input() index = 0;
   @Input() showFilters = false;
   @Output() txPreviewEvent = new EventEmitter<TransactionStripped | void>();
 
   readonly canDraw3d = this.stateService.isBrowser && detectWebGL2();
-  view: MempoolView = initialMempoolView(storedMempoolView(this.storage()), this.canDraw3d);
+  view: MempoolView = initialMempoolView(MEMPOOL_VIEW_PREFERENCE.read(this.storageService), this.canDraw3d);
   transactions: TransactionStripped[] | null = null;
   /** Whether any transaction carries a flag: without one the chips have nothing to filter, as in the classic view. */
   filtersAvailable = false;
@@ -134,7 +136,7 @@ export class MempoolBlockViewSwitchComponent implements OnInit, OnChanges, OnDes
 
   choose(view: MempoolView): void {
     if (view === this.view) return;
-    storeMempoolView(this.storage(), view);
+    MEMPOOL_VIEW_PREFERENCE.write(this.storageService, view);
     this.view = view;
     this.hover = null;
     // After the classic view is gone: its teardown schedules the end of the
@@ -189,14 +191,6 @@ export class MempoolBlockViewSwitchComponent implements OnInit, OnChanges, OnDes
       if (state && state.block === this.index) {
         this.setTransactions(Object.values(state.transactions));
       }
-    }
-  }
-
-  private storage(): Storage | null {
-    try {
-      return this.stateService.isBrowser ? window.localStorage : null;
-    } catch {
-      return null;
     }
   }
 }

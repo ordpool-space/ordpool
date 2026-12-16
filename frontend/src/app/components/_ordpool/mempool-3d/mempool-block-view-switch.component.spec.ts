@@ -8,17 +8,26 @@ jest.mock('./mempool-3d.component', () => ({ Mempool3dComponent: class {} }));
 
 import { defaultEnv, StateService } from '@app/services/state.service';
 import { WebsocketService } from '@app/services/websocket.service';
+import { StorageService } from '@app/services/storage.service';
 import { Router } from '@angular/router';
 import { TransactionStripped } from '@interfaces/node-api.interface';
 import { MempoolBlockViewSwitchComponent } from './mempool-block-view-switch.component';
 import * as preference from './mempool-view-preference';
+
+const KEY = preference.MEMPOOL_VIEW_PREFERENCE.key;
+/** StorageService over the test's localStorage, without its upstream defaults. */
+const localStore = {
+  getValue: (k: string) => localStorage.getItem(k),
+  setValue: (k: string, v: string) => localStorage.setItem(k, v),
+  removeItem: (k: string) => localStorage.removeItem(k),
+};
 
 const tx = (txid: string): TransactionStripped => ({ txid, fee: 100, vsize: 100, value: 0 });
 
 function render(opts: { webgl2: boolean; stored?: string; tracked?: boolean; state?: { block: number; transactions: Record<string, TransactionStripped> } | null }) {
   jest.spyOn(preference, 'detectWebGL2').mockReturnValue(opts.webgl2);
   localStorage.clear();
-  if (opts.stored) localStorage.setItem(preference.MEMPOOL_VIEW_KEY, opts.stored);
+  if (opts.stored) localStorage.setItem(KEY, opts.stored);
   const live$ = new Subject<{ block: number; transactions: Record<string, TransactionStripped> }>();
   const router = { navigate: jest.fn() };
   const websocket = { startTrackMempoolBlock: jest.fn(() => !opts.tracked), stopTrackMempoolBlock: jest.fn() };
@@ -28,6 +37,7 @@ function render(opts: { webgl2: boolean; stored?: string; tracked?: boolean; sta
       { provide: StateService, useValue: { env: { ...defaultEnv }, network: '', isBrowser: true, blockVSize: 1_000_000, liveMempoolBlockTransactions$: live$, mempoolBlockState: opts.state ?? null } },
       { provide: WebsocketService, useValue: websocket },
       { provide: Router, useValue: router },
+      { provide: StorageService, useValue: localStore },
     ],
     schemas: [NO_ERRORS_SCHEMA],
   });
@@ -74,13 +84,21 @@ describe('MempoolBlockViewSwitchComponent', () => {
     expect(cmp.transactions?.map((t) => t.txid)).toEqual(['c']);
   });
 
-  it('remembers a switch, and asks for the block again once the classic view is gone', fakeAsync(() => {
+  it('remembers a switch to classic under its key', () => {
+    const { fixture, root, shows } = render({ webgl2: true });
+    (root.querySelector('[data-testid="mempool-view-classic"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(shows()).toBe('classic');
+    expect(localStorage.getItem('ordpool-block-view-preference')).toBe('classic');
+  });
+
+  it('forgets the choice when the reader goes back to 3D, and asks for the block again once the classic view is gone', fakeAsync(() => {
     const { fixture, root, shows, websocket } = render({ webgl2: true, stored: 'classic' });
     websocket.startTrackMempoolBlock.mockClear();
     (root.querySelector('[data-testid="mempool-view-3d"]') as HTMLButtonElement).click();
     fixture.detectChanges();
     expect(shows()).toBe('3d');
-    expect(localStorage.getItem(preference.MEMPOOL_VIEW_KEY)).toBe('3d');
+    expect(localStorage.getItem(KEY)).toBeNull();
     // The classic view's teardown schedules the end of the tracking; asking
     // again after it is what keeps the block coming.
     expect(websocket.startTrackMempoolBlock).not.toHaveBeenCalled();
@@ -93,7 +111,7 @@ describe('MempoolBlockViewSwitchComponent', () => {
     cmp.fallBack();
     fixture.detectChanges();
     expect(shows()).toBe('classic');
-    expect(localStorage.getItem(preference.MEMPOOL_VIEW_KEY)).toBeNull();
+    expect(localStorage.getItem(KEY)).toBeNull();
   });
 
   it('shows the filter chips once a transaction carries a flag, above either view', () => {
