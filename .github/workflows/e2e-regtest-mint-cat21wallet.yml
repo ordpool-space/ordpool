@@ -77,10 +77,10 @@ jobs:
       ORDPOOL_E2E_NET_LOG_DIR: ${{ github.workspace }}/net-log
     steps:
       - name: Checkout ordpool
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 26
           cache: 'npm'
@@ -114,7 +114,7 @@ jobs:
       # from the ordpool-electrs fork (not the upstream mempool/electrs
       # image); ELECTRS_SRC points its build context at this checkout.
       - name: Checkout ordpool-electrs (for the electrs container)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ordpool-space/ordpool-electrs
           ref: ${{ env.ORDPOOL_ELECTRS_SHA }}
@@ -124,7 +124,7 @@ jobs:
       # queries: cat21-ord (--index-cat21, cats) and ord-stock (same
       # binary WITHOUT --index-cat21, inscriptions/runes/sat_ranges).
       - name: Checkout cat21-ord (for the cat21-ord + ord-stock containers)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ordpool-space/cat21-ord
           ref: ${{ env.CAT21_ORD_SHA }}
@@ -136,10 +136,10 @@ jobs:
       # .dockerignore excludes each checkout's volatile .git/ so the COPY
       # layer (and the compile beneath it) is stable and cache-hits.
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Export GitHub Actions runtime for the gha cache backend
-        uses: crazy-max/ghaction-github-runtime@v3
+        uses: crazy-max/ghaction-github-runtime@3cb05d89e1f492524af3d41a1c98c83bc3025124 # v3.1.0
 
       - name: Stabilise the electrs build context for layer caching
         run: printf '.git\ntarget\n' > ordpool-electrs/.dockerignore
@@ -191,14 +191,14 @@ jobs:
         run: echo "sha=$(node -p "require('./package-lock.json').packages['node_modules/ordpool-sdk'].resolved.split('#')[1]")" >> "$GITHUB_OUTPUT"
 
       - name: Checkout ordpool-sdk (for the cat21-wallet extension + bootstrap script)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ordpool-space/ordpool-sdk
           path: sdk
           ref: ${{ steps.sdk-pin.outputs.sha }}
 
       - name: Setup Node (sdk)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '26.12.1'
           cache: 'npm'
@@ -220,7 +220,7 @@ jobs:
       # repo. So we build the extension from source in CI. cat21-wallet
       # is a public repo; checkout works without auth.
       - name: Checkout cat21-wallet (extension source)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ordpool-space/cat21-wallet
           path: cat21-wallet-src
@@ -234,18 +234,18 @@ jobs:
       # fails with `ERR_PNPM_UNSUPPORTED_ENGINE`. The wallet's own CI
       # uses `.nvmrc` (Node 22), so it never hits this.
       - name: Setup Node (cat21-wallet — match wallet's own CI)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: 'cat21-wallet-src/.nvmrc'
 
       - name: Setup pnpm for cat21-wallet build
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 10
           run_install: false
 
       - name: Cache cat21-wallet pnpm store
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.local/share/pnpm/store
           key: cat21wallet-pnpm-${{ hashFiles('cat21-wallet-src/pnpm-lock.yaml') }}
@@ -254,7 +254,7 @@ jobs:
 
       - name: Cache cat21-wallet extension dist
         id: cat21wallet-dist-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: cat21-wallet-src/apps/extension/dist
           key: cat21wallet-dist-${{ hashFiles('cat21-wallet-src/pnpm-lock.yaml', 'cat21-wallet-src/apps/extension/**/*.ts', 'cat21-wallet-src/apps/extension/**/*.tsx', 'cat21-wallet-src/packages/**/*.ts') }}
@@ -385,7 +385,7 @@ jobs:
 
       - name: Upload Playwright artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: regtest-mint-cat21wallet-playwright-${{ github.run_id }}
           path: |
