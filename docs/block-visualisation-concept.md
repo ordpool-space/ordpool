@@ -102,7 +102,19 @@ Block is the default: in the mempool it looks almost like the fee-rate drawing, 
 
 Every arrangement is recomputed from the shared core on every update, in 2D and 3D alike, so both views always show each transaction in the same place. Upstream's incremental fee-based insertion (`tryInsertByFee`, `placeBatch`, `applyGravity`) stays in `block-scene.ts` behind a `HACK` switch and is not used: it keeps the drawing only approximately sorted, which contradicts "position is order". A transaction entering the middle of the order shifts the squares after it; that is the truth about the order, and the article says so.
 
-### 4.4 Settings storage
+### 4.4 A block is a square
+
+Every block is drawn inside its square, whatever the layout, and every transaction stays a whole square inside it. Upstream packs rows to a fixed width and draws rows beyond the grid past the canvas, where they are cut off: a large transaction late in the order then shows as a clipped rectangle or not at all. Ordpool packs the rows at the width whose longer side, width or height, is the shortest, and scales the result into the square; the Bitmap drawing is scaled into it as well.
+
+### 4.5 The coinbase of a projected block
+
+Every mined block starts with its coinbase, so a projected block reserves its place: a placeholder square at the top left, before the first transaction, in every layout. It is drawn as a placeholder (outline, no fee colour, not clickable, tooltip "Coinbase, not yet known"), because its miner, outputs and exact size are unknown until the block is mined.
+
+- **Size in Block order and Fee rate:** the vsize of the coinbase of the latest mined block, read from that block, never assumed. Coinbase sizes vary by pool; the latest one is the best known value.
+- **Size in Bitmap:** the bitmap sizes by output value. A coinbase pays the block subsidy plus the fees, both known for a projected block (subsidy from the height, fees from the projection), so its square is computed with the bitmap formula like any other.
+- With the placeholder the projection takes the shape the mined block will have: the transactions behind it keep their places when the real coinbase arrives.
+
+### 4.6 Settings storage
 
 - All Ordpool settings go through upstream's `StorageService` (`frontend/src/app/services/storage.service.ts`), which wraps `localStorage` and catches its failures. No direct `localStorage` access for settings.
 - Keys follow `ordpool-<topic>-preference`, matching upstream's `-preference` keys and recognisable as ours:
@@ -126,7 +138,7 @@ From `ordpool-parser/src/bitmap/`:
 In Ordpool's views:
 
 - On a mined block the Bitmap arrangement shows exactly the picture of that block's bitmap. A test compares every position with `MondrianLayout` and with `renderBitmapSvg`.
-- On a projected block it shows the bitmap the block would have if mined as projected, without coinbase, which does not exist before the block is mined. The article says so.
+- On a projected block it shows the bitmap the block would have if mined as projected, with the coinbase placeholder of section 4.5 in first place. The article says so.
 - In 3D the squares become cubes with height equal to their edge.
 - The 3D prototype on this branch fed `MondrianLayout` fee order and vsize; that is not the bitmap and is corrected.
 
@@ -173,7 +185,7 @@ A dedicated article, linked in the footer, presented as an Ordpool feature. It e
 - **Setting:** one service, backed by `StorageService`, exposing the arrangement as an observable to every view.
 - **2D:** `block-scene` takes the arrangement; rows keep their incremental updates, bitmap is recomputed and scaled to the grid.
 - **3D:** the cube field takes its layout from the same core.
-- **Controls:** an "Arrangement" menu beside the 3D/Classic switch and on the block page, both linking to the article.
+- **Controls:** a "Layout" list in the row above every block drawing (beside the 3D/Classic switch on the mempool page), with a "?" linking to the article at `/block-layout`. Layout row, filter chips and drawing share one left edge.
 - **Backend:** template position in the projected-block delta.
 - **Contract test:** 2D and 3D receive identical positions for identical input.
 
