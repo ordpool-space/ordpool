@@ -1,0 +1,190 @@
+# Mempool and block visualisation concept
+
+How Ordpool lays out the transactions of a block, in the projected blocks of the mempool and in mined blocks, in the classic 2D drawing and in the 3D cube field. This document records what upstream mempool does, why that confuses readers, and what Ordpool does instead.
+
+Status: agreed with the maintainer on 2026-12-16, implementation in progress on `feat/iso-cubes`.
+
+## 1. The problem
+
+A reader watches the next block in the mempool, the block is mined, and the mined block looks completely different. The same transactions are there, but nothing is where it was. Most readers cannot say how the squares are ordered at all, and that includes the maintainer.
+
+For inscriptions and cats this is more than cosmetics. ord numbers inscriptions by block, and inside a block by the position of the transaction. cat21-ord counts cats through the same updater (`cat21-ord/src/index/updater/inscription_updater.rs`, `nLockTime=21` transactions indexed as inscriptions without content). The position in the block decides the number, and numbers have value to collectors. An explorer that scrambles the order hides exactly that.
+
+## 2. What upstream mempool does
+
+Read from `frontend/src/app/components/block-overview-graph/block-scene.ts` and its callers, and measured in a browser against live data.
+
+### 2.1 Packing: rows, filled from the bottom
+
+`BlockLayout` packs squares into a grid of fixed width (resolution 86) row by row. Each square goes into the lowest row with room, gaps are filled later by smaller squares, and `applyGravity` drops floating squares. The code describes the grid as "left-to-right, bottom-to-top". A square's edge follows its vsize: `max(1, round(sqrt(1.1 * vsize / vbytesPerUnit)))`.
+
+Updates in the mempool are incremental: a new transaction is inserted directly when the row's average fee rate is above 0.9 times its own (`tryInsertByFee`), otherwise a subtree is taken out, re-sorted and placed again (`getReplacementRoot`, `placeBatch`). A full re-sort happens only when the block is replaced.
+
+### 2.2 Order: different per page
+
+| Page | Order of the squares | Source |
+|---|---|---|
+| Projected block (mempool) | fee rate descending | `mempool-block-overview.component.ts`, `setup(..., true)` |
+| Mined block, block preview, audit | block order, coinbase first | `block.component.ts`, `setup(...)` without sort; `summarizeBlock` keeps `block.tx` as it is |
+
+### 2.3 Orientation: different per page
+
+Each page rotates and mirrors the grid through `orientation` and `flip`:
+
+| Page | orientation, flip | First square on screen | Direction |
+|---|---|---|---|
+| Projected block | `left`, `true` | top right | down, then column by column to the left |
+| Mined block | `top`, `false` | bottom left | right, then row by row upwards |
+
+Measured on 2026-12-16 on block 980377 and the projected next block.
+
+So when a block is mined, upstream changes the order AND turns the picture by 90 degrees and mirrors it. No reason for either is given in the code. The bottom-up grid looks like a container being filled, as in Bitfeed where the drawing comes from; that is a guess, not a documented intent.
+
+## 3. Three orders
+
+1. **Fee rate.** Highest fee per vbyte first. A forecast of what a miner would choose.
+2. **Block order.** The real position in a mined block, which decides inscription and cat numbers.
+3. **Bitmap (Mondrian).** The community's fixed drawing of a block for `.bitmap` inscriptions (section 5).
+
+### 3.1 Is block order not simply fee order?
+
+Roughly, when fee rate means the effective rate of a CPFP package. Not exactly, for these reasons:
+
+- A transaction must come after the transaction whose output it spends. A low-fee parent stands right before the child that pays for it.
+- Bitcoin Core selects by the fee rate of ancestor packages, not of single transactions; inside a package the order is not by fee.
+- Miners change priorities: `prioritisetransaction`, paid out-of-band acceleration, the pool's own transactions.
+- A miner need not use Bitcoin Core at all. Any valid order is allowed, including a deliberate one where position has value.
+
+Measurement on 2026-12-16, last 10 blocks (980368 to 980377) from `api.ordpool.space/api/v1/block/<hash>/summary`, coinbase excluded. A "rise" is a transaction with a higher fee rate than the one directly before it; a perfectly fee-sorted block has none.
+
+| Block | Transactions | Rises, effective rate | Rises, own rate |
+|---|---|---|---|
+| 980377 | 6516 | 96 | 1542 |
+| 980376 | 5836 | 108 | 1172 |
+| 980375 | 5100 | 86 | 852 |
+| 980374 | 6511 | 41 | 1523 |
+| 980373 | 3466 | 163 | 348 |
+| 980372 | 3178 | 478 | 216 |
+| 980371 | 2633 | 402 | 288 |
+| 980370 | 7879 | 8 | 609 |
+| 980369 | 2849 | 245 | 337 |
+| 980368 | 6960 | 12 | 599 |
+
+Only block 980372 had transactions (2) placed before a transaction paying more than twice their effective rate. Open: why 980372 and 980371 show more rises by effective rate than by own rate. To be explained before the article cites these blocks. Ten blocks are an example, not a statistic; the article measures a longer range.
+
+### 3.2 Where the block order comes from in the projection
+
+The backend knows the template order: `backend/src/api/mempool-blocks.ts` lists each projected block's transactions in the order the template algorithm selected them, and the first full `projected-block-transactions` message carries that order. The following delta messages (added, removed, changed) carry no position, and the frontend appends new transactions. After a few updates the order in the browser is no longer the template order.
+
+Decision: the backend sends each transaction's template position in the delta (an extension of an upstream message, marked `HACK`). Recomputing the order in the frontend from `rate` and parent links was the alternative; it is close but not exact, and predicted numbers (section 7) need exact.
+
+## 4. Ordpool's design
+
+### 4.1 One arrangement for every view
+
+A block looks the same in every view: as a projection in the mempool, in the moment it is mined, on the block page, in the audit, in 2D and in 3D. The reader chooses the arrangement once and it applies everywhere. Ordpool deliberately departs from upstream here; the changes in upstream files are marked `HACK` and no upstream code is deleted.
+
+### 4.2 Reading direction
+
+Every arrangement is read like a page of a book: the first transaction top left, then to the right, then the next row below. In block order the coinbase is first and the smallest inscription number in the block is top left, the largest bottom right. In 3D, top left is the far left corner seen from the isometric camera, matching the 2D drawing.
+
+### 4.3 Three arrangements, one switch
+
+Mondrian is not a packing that combines freely with an order: it brings its own order and its own size measure. So there is one switch with three arrangements, not two axes:
+
+| Arrangement | Order | Square size | Packing |
+|---|---|---|---|
+| **Block** (default) | block order; in the projection the template order | vsize | rows, from top left |
+| **Fee rate** | effective fee rate descending | vsize | rows, from top left |
+| **Bitmap** | block order | value in sats, bitmap formula | Mondrian, unchanged from `ordpool-parser` |
+
+Block is the default: in the mempool it looks almost like the fee-rate drawing, it shows the truth about numbers, and nothing jumps when the block is mined. Differences between projection and mined block are then real differences: out-of-band transactions, transactions left out, packages.
+
+The rows packing keeps upstream's calm incremental updates. Bitmap is recomputed on every update, which moves more squares; the article says so.
+
+### 4.4 Settings storage
+
+- All Ordpool settings go through upstream's `StorageService` (`frontend/src/app/services/storage.service.ts`), which wraps `localStorage` and catches its failures. No direct `localStorage` access for settings.
+- Keys follow `ordpool-<topic>-preference`, matching upstream's `-preference` keys and recognisable as ours:
+  - `ordpool-block-arrangement-preference`: `block`, `fee` or `bitmap`;
+  - `ordpool-block-view-preference`: `3d` or `classic` (the 3D switch's key on this branch, unpublished, so nobody loses a stored choice).
+- Data-sparing: a key is written only when the reader actively changes a setting; choosing the default again removes the key; only fixed values from a short list, no ids, timestamps, blocks or transactions; an unknown or broken value is ignored and the default applies.
+- `ordpool:ots:pending` (pending OpenTimestamps stamps) is feature data, not a setting, and stays as it is.
+
+## 5. Bitmap: fixed by the community, never changed
+
+The bitmap drawing is set by the Bitmap community and by `ordpool-parser`; holders compare it against reference sites. Ordpool matches it exactly and never alters it.
+
+From `ordpool-parser/src/bitmap/`:
+
+- **Order:** block order, coinbase and OP_RETURN transactions included.
+- **Size:** `logTxSize(sats) = max(1, ceil(log10(max(sats, 1))) - 5)` over the sum of the transaction's output values (from Bitfeed, `client/src/utils/misc.js`). Below 100,000 sats the edge is 1, 1 BTC gives 3, a 50 BTC coinbase gives 5.
+- **Packing:** `MondrianLayout`, a 1:1 port of bitlodo's `utils/MondrianLayout.js`, itself adapted from Bitfeed's `TxMondrianPoolScene.js`. The square's side is `ceil(sqrt(sum of size squared))`; each square goes into the first free slot, the remaining area is split into squares.
+- **Direction:** SVG coordinates, y downwards: the first transaction is top left, which matches section 4.2.
+- **Gap:** `padd = 0.5` per square, as in bitlodo's `SVGRenderer`.
+
+In Ordpool's views:
+
+- On a mined block the Bitmap arrangement shows exactly the picture of that block's bitmap. A test compares every position with `MondrianLayout` and with `renderBitmapSvg`.
+- On a projected block it shows the bitmap the block would have if mined as projected, without coinbase, which does not exist before the block is mined. The article says so.
+- In 3D the squares become cubes with height equal to their edge.
+- The 3D prototype on this branch fed `MondrianLayout` fee order and vsize; that is not the bitmap and is corrected.
+
+## 6. Where the arrangement applies
+
+| View | 2D | 3D |
+|---|---|---|
+| Projected blocks | yes | yes |
+| The moment a block is mined | yes, no jump | yes |
+| Block page, block preview | yes | when 3D comes to those pages |
+| Audit (expected against actual) | both sides arranged alike, directly comparable | not applicable |
+
+## 7. Inscription and cat numbers
+
+- **Mined blocks:** the numbers are fixed. In block order, the tooltip shows each transaction's inscription and cat numbers, and the block shows its ranges, read from our index.
+- **Projected blocks:** a prediction. The next free number at the tip plus the inscriptions and cats ahead of the transaction in template order, carried over the projected blocks before it. Shown as "expected", because the miner may select differently, higher-fee transactions may move ahead, or the transaction may drop out.
+- **Open before building the prediction:**
+  1. Inscriptions per transaction: the block summary's flags say only "has an inscription"; a transaction may carry several, each taking the next number. The backend has to send the count. A cat is always one per `nLockTime=21` transaction.
+  2. Where the next free number comes from (our ord instance or our index), read, never guessed.
+  3. How ord orders several inscriptions in one transaction, and what happens with reinscriptions and cursed inscriptions, read from ord's source.
+- Until these are settled the projection shows order without numbers.
+
+## 8. The article
+
+A dedicated article, linked in the footer, presented as an Ordpool feature. It explains every arrangement in depth:
+
+1. How the transactions of a block are arranged: the three arrangements and the reading direction.
+2. In which order the squares are counted: an interactive demo on a small fixed example; choose an arrangement and watch the squares drop into place one by one with their numbers, rows filling gaps, Mondrian splitting its slots.
+3. Why block order is not fee order: packages, CPFP, `prioritisetransaction`, acceleration, the miner's freedom, with real examples from our index (height and date) and a measurement over a longer range.
+4. The bitmap: where the size comes from (formula with examples), how Mondrian packs, why a small transaction moving a lot of value is a large square, and why we never change it.
+5. Which number an inscription or cat will get, and why a lower fee probably means a higher number, without a guarantee.
+6. Why a block at Ordpool looks the same before and after it is mined.
+7. One sentence on storage: the choice stays in the reader's browser.
+
+## 9. Architecture
+
+- **Core** in `frontend/src/app/components/_ordpool/block-layout/`, pure functions without Angular: `orderTransactions(txs, arrangement)` and `arrange(txs, arrangement)` returning position and edge per transaction in reading direction. The rows packing uses upstream's `BlockLayout`, exported from `block-scene.ts` with a `HACK` marker; the bitmap packing uses `MondrianLayout` and `logTxSize` from `ordpool-parser` unchanged.
+- **Setting:** one service, backed by `StorageService`, exposing the arrangement as an observable to every view.
+- **2D:** `block-scene` takes the arrangement; rows keep their incremental updates, bitmap is recomputed and scaled to the grid.
+- **3D:** the cube field takes its layout from the same core.
+- **Controls:** an "Arrangement" menu beside the 3D/Classic switch and on the block page, both linking to the article.
+- **Backend:** template position in the projected-block delta.
+- **Contract test:** 2D and 3D receive identical positions for identical input.
+
+## 10. Tests
+
+- Jest: order, both packings, reading direction, the setting's storage rules (nothing stored without an active choice, default removes the key, broken value falls back), the 2D/3D contract, bitmap parity with `MondrianLayout` and `renderBitmapSvg`.
+- Playwright: the arrangement applies on mempool and block pages alike; no jump when a block is mined, checked by positions in both views; the article's demo.
+- Every test is mutation-checked; every visible change is looked at in a real browser on desktop and phone.
+
+## 11. Steps
+
+1. Core and tests.
+2. Setting.
+3. 2D on every page.
+4. 3D on the core, bitmap corrected.
+5. Backend: template position in the delta.
+6. Numbers: mined blocks first, then the prediction.
+7. Article with the longer measurement, linked in the footer.
+
+Each step is its own commit, builds on its own and is tested.
