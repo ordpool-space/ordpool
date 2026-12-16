@@ -1,3 +1,4 @@
+import { ownRetry } from '@app/services/http-retry.interceptor'; // HACK -- Ordpool
 import { Component, OnInit, AfterViewInit, OnDestroy, HostListener, ViewChild, ElementRef, Inject, ChangeDetectorRef } from '@angular/core';
 import { repeatWithBackoff, retryWithBackoff } from '@app/shared/ordpool-backoff'; // HACK -- Ordpool
 import { ElectrsApiService } from '@app/services/electrs-api.service';
@@ -347,7 +348,7 @@ export class TransactionComponent implements OnInit, AfterViewInit, OnDestroy {
       tap(() => {
         this.isLoadingFirstSeen = true;
       }),
-      switchMap((txid) => this.apiService.getTransactionTimes$([txid]).pipe(
+      switchMap((txid) => this.apiService.getTransactionTimes$([txid], ownRetry()).pipe(
         // HACK -- Ordpool: bounded, with backoff (shared/ordpool-backoff.ts); upstream:
         // retry({ count: 2, delay: 2000 }),
         // repeat({ delay: 2000 }),
@@ -369,7 +370,7 @@ export class TransactionComponent implements OnInit, AfterViewInit, OnDestroy {
       .pipe(
         switchMap((txId) =>
           this.apiService
-            .getCpfpinfo$(txId)
+            .getCpfpinfo$(txId, ownRetry())
             // HACK -- Ordpool: bounded, with backoff, given up once confirmed
             // (shared/ordpool-backoff.ts); upstream: retryWhen every 2 s while unconfirmed.
             .pipe(retryWithBackoff({ maxAttempts: 8, baseMs: 2_000, maxMs: 60_000, giveUp: () => !this.tx?.status || this.tx.status.confirmed }),
@@ -502,7 +503,7 @@ export class TransactionComponent implements OnInit, AfterViewInit, OnDestroy {
       }),
       switchMap(({ hash, height }) => {
         const foundBlock = this.cacheService.getCachedBlock(height) || null;
-        return foundBlock ? of(foundBlock.extras.pool) : this.apiService.getBlock$(hash).pipe(
+        return foundBlock ? of(foundBlock.extras.pool) : this.apiService.getBlock$(hash, ownRetry()).pipe(
           map(block => block.extras.pool),
           retry({ count: 3, delay: 2000 }),
           catchError(() => of(null))
@@ -577,7 +578,7 @@ export class TransactionComponent implements OnInit, AfterViewInit, OnDestroy {
               })
             );
           } else {
-            return this.apiService.getBlockTxAudit$(hash, txid).pipe(
+            return this.apiService.getBlockTxAudit$(hash, txid, ownRetry()).pipe(
               retry({ count: 3, delay: 2000 }),
               switchMap(audit => addFirstSeen(audit, hash, height, txid, false)),
               catchError(() => {

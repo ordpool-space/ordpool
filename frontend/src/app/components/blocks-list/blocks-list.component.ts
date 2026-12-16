@@ -1,3 +1,4 @@
+import { ownRetry } from '@app/services/http-retry.interceptor'; // HACK -- Ordpool
 import { Component, OnInit, ChangeDetectionStrategy, Input, ChangeDetectorRef, Inject, LOCALE_ID } from '@angular/core';
 import { retryWithBackoff } from '@app/shared/ordpool-backoff'; // HACK -- Ordpool
 import { ActivatedRoute, Router } from '@angular/router';
@@ -118,7 +119,7 @@ export class BlocksList implements OnInit {
         switchMap((fromBlockHeight) => {
           this.isLoading = true;
           this.lastBlockHeightFetched = fromBlockHeight;
-          return this.apiService.getBlocks$(this.page === 1 ? undefined : fromBlockHeight)
+          return this.apiService.getBlocks$(this.page === 1 ? undefined : fromBlockHeight, ownRetry())
             .pipe(
               tap(blocks => {
                 if (this.blocksCount === undefined) {
