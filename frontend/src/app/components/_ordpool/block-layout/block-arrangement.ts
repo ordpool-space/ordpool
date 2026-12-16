@@ -92,15 +92,9 @@ export function orderTransactions<T extends TransactionStripped>(txs: readonly T
 
 /**
  * Grid units per arrangement unit, so a block fits the views' square grid of
- * `gridWidth` units a side.
- *
- * Rows are packed to that width, so they keep scale 1 while their rows fit
- * its height. A block needs more rows when its squares leave gaps (a large
- * transaction early in block order leaves room the small ones after it
- * cannot all fill), and squares beyond the grid's last row would stand
- * outside the drawing; such a block is shrunk evenly until its last row is
- * the grid's last. The Bitmap drawing has its own size and is scaled to the
- * grid, up or down.
+ * `gridWidth` units a side: rows packed wider than the grid (see
+ * `packRows`) shrink to it, the Bitmap drawing, which has its own size, is
+ * scaled to it up or down.
  */
 export function gridScale(block: ArrangedBlock, gridWidth: number): number {
   return gridWidth / Math.max(1, block.width, block.height);
@@ -117,20 +111,45 @@ export function arrangeBlock(txs: readonly TransactionStripped[], arrangement: B
  * where it fits, left to right; a later small square can fill a gap an
  * earlier large one left. The 2D drawing's `BlockLayout`, unchanged; its
  * first row is the top row here.
+ *
+ * A block is drawn as a square. Packed to the grid's width, a block can need
+ * more rows than that: a large transaction late in the order finds every
+ * row above it full and opens new rows below. The rows are then packed
+ * wider, at the width whose longer side, width or height, is the shortest,
+ * so the block fills its square as far as its squares allow before it is
+ * scaled to the grid (`gridScale`). The height does not fall evenly with
+ * the width (large squares fit a row only at some widths), so every width is
+ * tried, up to the first one that alone is longer than the best found.
  */
 function packRows(ordered: readonly TransactionStripped[], { unitVbytes, gridWidth }: ArrangeOptions): ArrangedBlock {
-  const layout = new BlockLayout({ width: gridWidth, height: gridWidth });
+  const sizes = ordered.map((tx) => rowSquareSize(tx.vsize, unitVbytes, gridWidth));
+  let best = packRowsAt(ordered, sizes, gridWidth);
+  for (let width = gridWidth + 1; width < longerSide(best); width++) {
+    const block = packRowsAt(ordered, sizes, width);
+    if (longerSide(block) < longerSide(best)) {
+      best = block;
+    }
+  }
+  return best;
+}
+
+function longerSide(block: ArrangedBlock): number {
+  return Math.max(block.width, block.height);
+}
+
+function packRowsAt(ordered: readonly TransactionStripped[], sizes: readonly number[], width: number): ArrangedBlock {
+  const layout = new BlockLayout({ width, height: width });
   const slots = new Map<string, ArrangedSlot>();
   const order: string[] = [];
   let maxSize = 0;
-  for (const tx of ordered) {
-    const size = rowSquareSize(tx.vsize, unitVbytes, gridWidth);
+  ordered.forEach((tx, i) => {
+    const size = sizes[i];
     const position = layout.insert(layoutEntry(tx), size);
     slots.set(tx.txid, { x: position.x, y: position.y, size });
     order.push(tx.txid);
     maxSize = Math.max(maxSize, size);
-  }
-  return { slots, order, width: gridWidth, height: layout.rows.length, maxSize };
+  });
+  return { slots, order, width, height: layout.rows.length, maxSize };
 }
 
 /**

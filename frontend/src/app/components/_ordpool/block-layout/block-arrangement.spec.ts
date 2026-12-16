@@ -102,7 +102,8 @@ describe('rows packing', () => {
     const txs = Array.from({ length: 60 }, (_, i) => tx(`t${i}`, (i * 37) % 11 + 1, ((i * 53) % 29) * 40 + 1));
     const opts = { unitVbytes: 50, gridWidth: 12 };
     const block = arrangeBlock(txs, 'fee', opts);
-    const reference = new BlockLayout({ width: 12, height: 12 });
+    // at the width the packing chose (wider than 12 when 12 gives no square)
+    const reference = new BlockLayout({ width: block.width, height: block.width });
     for (const t of orderTransactions(txs, 'fee')) {
       const size = rowSquareSize(t.vsize, 50, 12);
       const p = reference.insert({ txid: t.txid, feerate: effectiveFeeRate(t), applyGridPosition: () => undefined } as unknown as TxView, size);
@@ -170,6 +171,32 @@ describe('fitting the square grid', () => {
     expect(arrangeBlock(txs, 'block', grid).height).toBeGreaterThan(86);
     expect(lowestEdge('block')).toBeCloseTo(86, 9);
     expect(lowestEdge('fee')).toBeCloseTo(86, 9);
+  });
+
+  it('packs the rows wider when a large square comes last, so the block stays a square', () => {
+    // 80 one-unit squares fill eight rows of ten, then an edge-5 square
+    // (vsize 23: round(sqrt(25.3)) = 5) finds every row full.
+    const late = [...Array.from({ length: 80 }, (_, i) => tx(`s${i}`, 1, 1)), tx('big', 1, 23)];
+    const block = arrangeBlock(late, 'block', { unitVbytes: 1, gridWidth: 10 });
+    const k = gridScale(block, 10);
+    const right = (ids: string[]) => Math.max(...ids.map((id) => { const s = block.slots.get(id); return s ? (s.x + s.size) * k : 0; }));
+    const bottom = Math.max(...[...block.slots.values()].map((s) => (s.y + s.size) * k));
+    // At width 10 the block is 13 rows deep; at width 11 it is 12 deep, at 12 it is 12.
+    expect(block.width).toBe(11);
+    expect(block.height).toBe(12);
+    // the small squares span the grid's full width, nothing stands outside it
+    expect(right(late.slice(0, 80).map((t) => t.txid))).toBeCloseTo(10 * 11 / 12, 9);
+    expect(bottom).toBeCloseTo(10, 9);
+    // right after the last small square, in reading order
+    expect(block.slots.get('big')).toEqual({ x: 3, y: 7, size: 5 });
+  });
+
+  it('stays at the narrowest width when no wider one shortens the longer side', () => {
+    // Five edge-4 squares (vsize 15: round(sqrt(16.5)) = 4): two per row at
+    // widths 10 and 11 (12 deep), three per row at 12 (8 deep, 12 wide).
+    const five = Array.from({ length: 5 }, (_, i) => tx(`q${i}`, 1, 15));
+    const block = arrangeBlock(five, 'block', { unitVbytes: 1, gridWidth: 10 });
+    expect([block.width, block.height]).toEqual([10, 12]);
   });
 
   it('keeps rows that fit at their own scale', () => {
