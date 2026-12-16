@@ -147,6 +147,16 @@ export default defineConfig({
       },
     },
     {
+      // The mempool cube field on a generated set of transactions
+      // (/e2e/mempool-3d); each test sets its own viewport.
+      name: 'mempool',
+      testDir: './e2e/mempool',
+      use: {
+        ...devices['Desktop Chrome'],
+        launchOptions: { args: launchArgs('mempool') },
+      },
+    },
+    {
       name: 'mobile',
       testDir: './e2e/bitmap/mobile',
       // Pixel 7: hasTouch=true, isMobile=true, 412×915 viewport, dpr=2.625.

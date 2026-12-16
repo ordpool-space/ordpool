@@ -17,9 +17,9 @@ import { mountViewer } from './bitmap-toolbar';
  *    fixture here is the opposite of.
  */
 
-const hint = (page: Page) => page.getByTestId('bitmap-walk-hint');
-const hintControls = (page: Page) => page.getByTestId('bitmap-walk-hint-controls');
-const hintRelock = (page: Page) => page.getByTestId('bitmap-walk-hint-relock');
+const hint = (page: Page) => page.getByTestId('walk-hint');
+const hintControls = (page: Page) => page.getByTestId('walk-hint-controls');
+const hintRelock = (page: Page) => page.getByTestId('walk-hint-relock');
 const viewToggle = (page: Page) => page.getByTestId('bitmap-view-toggle');
 const threeDNote = (page: Page) => page.getByTestId('bitmap-3d-note');
 
@@ -174,8 +174,8 @@ export const bitmap3dResilienceSuite = (label: 'desktop' | 'mobile'): void => {
         await enterPfp(page);
 
         // No lock held: the click is the way in.
-        await expect(page.getByTestId('bitmap-walk-hint-mouse-click')).toBeVisible();
-        await expect(page.getByTestId('bitmap-walk-hint-mouse-locked')).toBeHidden();
+        await expect(page.getByTestId('walk-hint-mouse-click')).toBeVisible();
+        await expect(page.getByTestId('walk-hint-mouse-locked')).toBeHidden();
 
         // Stand in for the lock the browser would grant, then send the
         // event it would send with it.
@@ -185,9 +185,9 @@ export const bitmap3dResilienceSuite = (label: 'desktop' | 'mobile'): void => {
           document.dispatchEvent(new Event('pointerlockchange'));
         });
 
-        await expect(page.getByTestId('bitmap-walk-hint-mouse-locked')).toBeVisible();
-        await expect(page.getByTestId('bitmap-walk-hint-mouse-locked')).toContainText('Esc');
-        await expect(page.getByTestId('bitmap-walk-hint-mouse-click')).toBeHidden();
+        await expect(page.getByTestId('walk-hint-mouse-locked')).toBeVisible();
+        await expect(page.getByTestId('walk-hint-mouse-locked')).toContainText('Esc');
+        await expect(page.getByTestId('walk-hint-mouse-click')).toBeHidden();
       });
 
       test('losing the pointer lock prompts for the click that gets it back', async ({ page }) => {
@@ -222,7 +222,7 @@ export const bitmap3dResilienceSuite = (label: 'desktop' | 'mobile'): void => {
         const duringSweep = await page.waitForFunction(() => {
           const debug = (window as unknown as { __bitmap3d?: { state: string } }).__bitmap3d;
           if (debug?.state !== 'fly-to-iso') { return null; }
-          const el = document.querySelector('[data-testid="bitmap-walk-hint"]');
+          const el = document.querySelector('[data-testid="walk-hint"]');
           return { shown: !!el && getComputedStyle(el).display !== 'none' };
         }, undefined, { polling: 50 });
         expect(await duringSweep.jsonValue()).toEqual({ shown: false });

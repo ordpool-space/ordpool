@@ -1,0 +1,443 @@
+import { AfterViewInit, ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, EventEmitter, inject, Input, NgZone, OnDestroy, Output, ViewChild } from '@angular/core';
+import { environment } from '@environments/environment';
+import { TransactionStripped } from '@interfaces/node-api.interface';
+import { bitmapBrandOrange } from '@components/_ordpool/digital-artifact-viewer/bitmap-viewer/bitmap-brand-color';
+import { CameraFly } from '@components/_ordpool/cube-world/camera-fly';
+import { CUBE_GAP, CubeField, Rgb } from '@components/_ordpool/cube-world/cube-field';
+import { MotionTiming } from '@components/_ordpool/cube-world/cube-motion';
+import { CubeStage, isMobileLike, prefersReducedMotion, WebGLUnavailableError } from '@components/_ordpool/cube-world/cube-stage';
+import { centredBox, fitDistance, FrameBox, ISO_DIR, WORLD_UP } from '@components/_ordpool/cube-world/iso-framing';
+import { addSunLighting, createSunLighting } from '@components/_ordpool/cube-world/sun-lighting';
+import { createTronGrid } from '@components/_ordpool/cube-world/tron-grid';
+import { BoxGridCollider, CubeBox } from '@components/_ordpool/cube-world/walk-collider';
+import { EYE_Y, FOV_WALK, WalkController } from '@components/_ordpool/cube-world/walk-controller';
+import { WalkOverlayComponent } from '@components/_ordpool/cube-world/walk-overlay.component';
+import { spawnZ } from '@components/_ordpool/cube-world/walk-physics';
+import { cubeColor, layoutMempoolCubes, MempoolCubeLayout, vbytesPerUnit } from './mempool-cube-layout';
+
+/** Field of view of the iso view: narrow, so the cubes keep their parallel edges. */
+const FOV_ISO = 15;
+/** Room around the iso diamond, so its corners do not touch the canvas edges. */
+const ISO_FRAME_PADDING = 1.04;
+
+type ViewState = 'orbit' | 'fly-in' | 'walk' | 'fly-out';
+
+/**
+ * The next block's transactions as a field of cubes, seen corner-on.
+ *
+ * A cube per transaction, sized by its vsize, coloured by its fee rate, laid
+ * out with the bitmap protocol's Mondrian packing in fee-rate order. Each new
+ * set of transactions moves the field: cubes that stay glide to their new
+ * place, new ones fall in from above, the ones that left lift off. The
+ * reader can orbit, or walk between the cubes while they move.
+ *
+ * Built from the shared cube-world parts (stage, field, grid, sun, framing,
+ * walk); three.js loads on first use, in its own chunk.
+ */
+@Component({
+  selector: 'app-mempool-3d',
+  template: `
+    <div #host class="mempool3d-host" data-testid="mempool3d-host">
+      <app-walk-overlay #overlay></app-walk-overlay>
+      <button type="button" class="btn btn-sm walk-toggle" (click)="toggleWalk()" [class.active]="walking"
+        [attr.aria-pressed]="walking" data-testid="mempool3d-walk-toggle">
+        @if (walking) { <span i18n="mempool-3d.leave-walk">Back to the view</span> } @else { <span i18n="mempool-3d.walk">Walk</span> }
+      </button>
+    </div>`,
+  styles: [`
+    :host { display: block; width: 100%; aspect-ratio: 1 / 1; }
+    .mempool3d-host { position: relative; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; }
+    .mempool3d-host > canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important; display: block; }
+    .walk-toggle { position: absolute; right: 8px; bottom: 8px; z-index: 5; background: var(--panel-bg); border: 1px solid var(--panel-border); color: #fff; }
+    .walk-toggle.active { background: var(--primary); border-color: var(--primary); color: #000; }
+  `],
+  imports: [WalkOverlayComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  standalone: true,
+})
+export class Mempool3dComponent implements AfterViewInit, OnDestroy {
+  private zone = inject(NgZone);
+  private cd = inject(ChangeDetectorRef);
+
+  @ViewChild('host', { static: true }) host!: ElementRef<HTMLDivElement>;
+  @ViewChild('overlay', { static: true }) overlay!: WalkOverlayComponent;
+
+  /** Virtual bytes of a full block, for the cube sizes. */
+  @Input() blockVSize = 1_000_000;
+  /** Grid units across a full block, the 2D drawing's resolution. */
+  @Input() resolution = 86;
+
+  private latest: readonly TransactionStripped[] | null = null;
+  @Input()
+  set transactions(txs: readonly TransactionStripped[] | null | undefined) {
+    this.latest = txs ?? null;
+    this.apply?.();
+  }
+
+  /** The first frame is on the canvas. */
+  @Output() ready = new EventEmitter<void>();
+  /** No WebGL on this device. */
+  @Output() unsupported = new EventEmitter<void>();
+  /** The GPU took the context away. */
+  @Output() contextLost = new EventEmitter<void>();
+  /** The view could not be built, most often because the three.js chunk did not load. */
+  @Output() loadFailed = new EventEmitter<void>();
+
+  /** The reader is walking, or on the way in. */
+  walking = false;
+
+  /** Hands the newest transactions to the scene; set once it is built. */
+  private apply: (() => void) | null = null;
+  /** Starts or ends the walk; set once the scene is built. */
+  private setWalk: ((on: boolean) => void) | null = null;
+  private cleanup: (() => void) | null = null;
+  private destroyed = false;
+
+  async ngAfterViewInit(): Promise<void> {
+    try {
+      // Outside Angular: OrbitControls, the walk's listeners, the observers
+      // and the frame loop would otherwise each end in an application-wide
+      // change detection.
+      await this.zone.runOutsideAngular(() => this.build());
+    } catch (err) {
+      this.teardown();
+      if (this.destroyed) return;
+      if (err instanceof WebGLUnavailableError) {
+        this.zone.run(() => this.unsupported.emit());
+        return;
+      }
+      console.error('mempool 3D view failed to start', err);
+      this.zone.run(() => this.loadFailed.emit());
+    }
+  }
+
+  ngOnDestroy(): void {
+    this.destroyed = true;
+    this.teardown();
+  }
+
+  toggleWalk(): void {
+    this.walking = !this.walking;
+    this.setWalk?.(this.walking);
+  }
+
+  private teardown(): void {
+    this.apply = null;
+    this.setWalk = null;
+    const c = this.cleanup;
+    this.cleanup = null;
+    c?.();
+  }
+
+  private async build(): Promise<void> {
+    const [THREE, { OrbitControls }, { Capsule }, { EffectComposer }, { SAOPass }, { SSAARenderPass }] = await Promise.all([
+      import('three'),
+      import('three/examples/jsm/controls/OrbitControls.js'),
+      import('three/examples/jsm/math/Capsule.js'),
+      import('three/examples/jsm/postprocessing/EffectComposer.js'),
+      import('three/examples/jsm/postprocessing/SAOPass.js'),
+      import('three/examples/jsm/postprocessing/SSAARenderPass.js'),
+    ]);
+    if (this.destroyed) return;
+    // Colours as written: three's colour management turns the brand and fee
+    // colours muddy under the lights (CubeStage keeps the output linear).
+    THREE.ColorManagement.enabled = false;
+
+    const hostEl = this.host.nativeElement;
+    const mobile = isMobileLike();
+    const reducedMotion = prefersReducedMotion();
+    const unit = vbytesPerUnit(this.blockVSize, this.resolution);
+    // A full block is about `resolution` units on a side; the scene is sized
+    // for that, so it does not change scale with every update.
+    const extent = this.resolution;
+    // The field's corner sits at (-half, -half), on whole units, so the grid
+    // lines and the cube edges agree.
+    const half = Math.round(extent / 2);
+
+    const undo: Array<() => void> = [];
+    this.cleanup = () => { for (const u of undo.splice(0).reverse()) u(); };
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(FOV_ISO, 1, 0.1, 1000);
+    camera.rotation.order = 'YXZ'; // yaw + pitch, no roll, for the walk
+
+    let frameId: number | null = null;
+    const stopLoop = () => {
+      if (frameId !== null) cancelAnimationFrame(frameId);
+      frameId = null;
+    };
+    const stage = new CubeStage(THREE, { EffectComposer, SSAARenderPass, SAOPass }, {
+      host: hostEl,
+      scene,
+      camera,
+      mobileLike: mobile,
+      extent,
+      onContextLost: () => {
+        stopLoop();
+        this.zone.run(() => this.contextLost.emit());
+      },
+      onResize: () => reframe(),
+    });
+    undo.push(() => stage.dispose());
+
+    const controls = new OrbitControls(camera, stage.renderer.domElement);
+    // Never below the floor: the field seen from underneath is no view.
+    controls.maxPolarAngle = Math.PI / 2 - 0.01;
+    let userMoved = false;
+    const onControlsStart = () => { userMoved = true; };
+    const onControlsChange = () => stage.changed();
+    controls.addEventListener('start', onControlsStart);
+    controls.addEventListener('change', onControlsChange);
+    undo.push(() => {
+      controls.removeEventListener('start', onControlsStart);
+      controls.removeEventListener('change', onControlsChange);
+      controls.dispose();
+    });
+
+    // A block's width above the floor starts a falling cube above the iso
+    // frame, so it drops into view; leaving cubes rise as far.
+    const timing: MotionTiming = reducedMotion
+      ? { moveMs: 1, fallMs: 1, leaveMs: 1, staggerMs: 0, dropHeight: 0 }
+      : { moveMs: 900, fallMs: 700, leaveMs: 800, staggerMs: 600, dropHeight: extent };
+    // The first set rains in over a longer window than an update's few cubes.
+    const firstRainMs = reducedMotion ? 0 : 2200;
+    const field = new CubeField(THREE, 4096, { ...timing, staggerMs: firstRainMs });
+    field.group.position.set(-half, 0, -half);
+    scene.add(field.group);
+    undo.push(() => field.dispose());
+
+    const sun = createSunLighting(THREE, extent, mobile);
+    addSunLighting(THREE, scene, sun);
+    undo.push(() => sun.dispose());
+
+    const orange = new THREE.Color(bitmapBrandOrange());
+    const grid = createTronGrid(THREE, { extent, originX: half, originZ: half, color: orange.clone().multiplyScalar(0.55) });
+    scene.add(grid.mesh);
+    undo.push(() => grid.dispose());
+
+    // ---- framing ---------------------------------------------------------
+    let layout: MempoolCubeLayout | null = null;
+    /** The box the cubes are heading for, in world coordinates. */
+    const frameBox = (): FrameBox => {
+      const w = layout ? Math.max(layout.width, 1) : extent;
+      const d = layout ? Math.max(layout.depth, 1) : extent;
+      const h = layout ? layout.maxSize : 1;
+      const box = centredBox(w, d, h);
+      const shiftX = w / 2 - half;
+      const shiftZ = d / 2 - half;
+      return { ...box, minX: box.minX + shiftX, maxX: box.maxX + shiftX, minZ: box.minZ + shiftZ, maxZ: box.maxZ + shiftZ };
+    };
+    const isoTarget = new THREE.Vector3();
+    const isoPose = new THREE.Vector3();
+    let isoDistance = 1;
+    const fitIso = () => {
+      const box = frameBox();
+      isoTarget.set((box.minX + box.maxX) / 2, box.maxY / 2, (box.minZ + box.maxZ) / 2);
+      isoDistance = fitDistance(box, [isoTarget.x, isoTarget.y, isoTarget.z], ISO_DIR, WORLD_UP, FOV_ISO, camera.aspect) * ISO_FRAME_PADDING;
+      isoPose.set(ISO_DIR[0], ISO_DIR[1], ISO_DIR[2]).multiplyScalar(isoDistance).add(isoTarget);
+    };
+    // Back in the iso view: the near and far planes for its distance.
+    const isoPlanes = () => {
+      camera.near = isoDistance / 100;
+      camera.far = isoDistance * 100;
+      camera.updateProjectionMatrix();
+    };
+    const reframe = () => {
+      fitIso();
+      if (state !== 'orbit') return;
+      isoPlanes();
+      // A reader who moved the camera keeps their view.
+      if (userMoved) return;
+      controls.target.copy(isoTarget);
+      camera.position.copy(isoPose);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(controls.target);
+      controls.update();
+      stage.changed();
+    };
+
+    // ---- the walk ----------------------------------------------------------
+    const collider = new BoxGridCollider(THREE);
+    // Back far enough that no cube top rises above two thirds of the upper
+    // half of the walk's field of view: the walk opens on the skyline.
+    const spawnMaxElevation = THREE.MathUtils.degToRad(FOV_WALK / 2) * (2 / 3);
+    const walkSpawn = () => {
+      const w = layout?.width ?? extent;
+      const d = layout?.depth ?? extent;
+      const slots = layout ? [...layout.slots.values()].map((s) => ({ position: { x: s.x, y: s.z }, size: s.size })) : [];
+      // spawnZ counts from a field centred on the origin; this one's corner
+      // is at (-half, -half).
+      return { x: w / 2 - half, z: spawnZ(slots, d, EYE_Y, spawnMaxElevation, 2) + d / 2 - half };
+    };
+    const walk = new WalkController(THREE, Capsule, {
+      classHost: this.overlay.root.nativeElement,
+      canvas: stage.renderer.domElement,
+      joyZoneLeft: this.overlay.joyZoneL.nativeElement,
+      joyZoneRight: this.overlay.joyZoneR.nativeElement,
+      jumpButton: this.overlay.jumpBtn.nativeElement,
+    }, { camera, collider, spawn: walkSpawn(), worldRadius: grid.fadeEndRadius });
+    undo.push(() => walk.dispose());
+    /** The cubes as the walk collides with them: where they are heading, a street narrower. */
+    const updateCollider = () => {
+      const boxes: CubeBox[] = [];
+      for (const t of field.targets().values()) {
+        const edge = t.size - CUBE_GAP;
+        boxes.push({ minX: t.x - half, maxX: t.x - half + edge, minZ: t.z - half, maxZ: t.z - half + edge, height: edge });
+      }
+      collider.setBoxes(boxes);
+      const s = walkSpawn();
+      walk.setSpawn(s.x, s.z);
+    };
+
+    const FLY_MS = reducedMotion ? 1 : 1500;
+    const fly = new CameraFly(THREE, camera);
+    const physicsClock = new THREE.Clock();
+    let state: ViewState = 'orbit';
+    const lookAtField = new THREE.Vector3();
+    this.setWalk = (on: boolean) => {
+      if (on && (state === 'orbit' || state === 'fly-out')) {
+        controls.enabled = false;
+        const eye = walk.spawnEye();
+        // Towards the middle of the field, at eye height.
+        const box = frameBox();
+        lookAtField.set((box.minX + box.maxX) / 2, eye.y, (box.minZ + box.maxZ) / 2);
+        fly.start(eye, lookAtField, new THREE.Vector3(0, 1, 0), FOV_WALK, FLY_MS, performance.now());
+        // Mouse look is asked for inside the click's user gesture.
+        walk.request();
+        state = 'fly-in';
+      } else if (!on && (state === 'walk' || state === 'fly-in')) {
+        walk.end();
+        fitIso();
+        fly.start(userMoved ? camera.position.clone().sub(controls.target).setLength(isoDistance).add(controls.target) : isoPose,
+          userMoved ? controls.target : isoTarget, new THREE.Vector3(0, 1, 0), FOV_ISO, FLY_MS, performance.now());
+        state = 'fly-out';
+      }
+    };
+
+    // ---- data --------------------------------------------------------------
+    let firstSet = true;
+    let moving = false;
+    this.apply = () => {
+      const txs = this.latest;
+      if (!txs) return;
+      const next = layoutMempoolCubes(txs, unit);
+      const colors = new Map<string, Rgb>();
+      for (const tx of txs) {
+        colors.set(tx.txid, cubeColor(tx));
+      }
+      const firstLayout = layout === null;
+      layout = next;
+      field.setLayout(next.slots, colors, performance.now());
+      if (firstSet) {
+        firstSet = false;
+        // Updates rain in over the short window from here on.
+        field.setTiming(timing);
+      }
+      updateCollider();
+      if (firstLayout) reframe();
+      moving = true;
+      sun.markShadowsDirty();
+    };
+
+    // ---- frame loop --------------------------------------------------------
+    let firstFrameDrawn = false;
+    const loop = () => {
+      frameId = requestAnimationFrame(loop);
+      const now = performance.now();
+      let cameraMoving = false;
+      switch (state) {
+        case 'orbit':
+          controls.update();
+          break;
+        case 'fly-in':
+          cameraMoving = true;
+          if (fly.step(now)) {
+            state = 'walk';
+            physicsClock.getDelta();
+            walk.begin();
+            // The iso near plane would clip the cube the walker stands on.
+            camera.near = 0.05;
+            camera.far = isoDistance * 100;
+            camera.updateProjectionMatrix();
+          }
+          break;
+        case 'walk': {
+          cameraMoving = true;
+          const dt = physicsClock.getDelta();
+          if (stage.offScreen) walk.skipFrame(); else walk.frame(dt);
+          break;
+        }
+        case 'fly-out':
+          cameraMoving = true;
+          if (fly.step(now)) {
+            state = 'orbit';
+            walk.finish();
+            isoPlanes();
+            controls.enabled = true;
+            stage.settle();
+          }
+          break;
+      }
+      if (moving) {
+        moving = field.update(now);
+        // The shadows follow the cubes while they move, and once more for
+        // where they came to rest.
+        sun.markShadowsDirty();
+        if (!moving && !cameraMoving) stage.settle();
+      }
+      stage.frame(moving || cameraMoving);
+      if (!firstFrameDrawn && stage.directFrames + stage.refinedFrames > 0) {
+        firstFrameDrawn = true;
+        this.zone.run(() => this.ready.emit());
+      }
+    };
+
+    if (environment.testHooks) {
+      const hook = {
+        get state() { return state; },
+        get cubes() { return field.count; },
+        get moving() { return moving; },
+        get directFrames() { return stage.directFrames; },
+        get refinedFrames() { return stage.refinedFrames; },
+        get layout() { return layout ? { width: layout.width, depth: layout.depth, count: layout.slots.size } : null; },
+        /** Where cube `txid` is headed, in field units, or null when it is not in the layout. */
+        target(txid: string) { return field.targets().get(txid) ?? null; },
+        /** Where cube `txid` is drawn now. */
+        pose(txid: string) { return field.posesAt(performance.now()).get(txid) ?? null; },
+        get camPos() { return [camera.position.x, camera.position.y, camera.position.z]; },
+        get pos() { return [walk.capsule.end.x, walk.capsule.end.y, walk.capsule.end.z]; },
+        get onFloor() { return walk.onFloor; },
+        /** Largest |x| and |y| of the field's box in normalised device coordinates: within 1 is in view. */
+        get sceneExtentNdc() {
+          const b = frameBox();
+          const c = new THREE.Vector3();
+          let x = 0;
+          let y = 0;
+          for (const cx of [b.minX, b.maxX]) for (const cy of [b.minY, b.maxY]) for (const cz of [b.minZ, b.maxZ]) {
+            c.set(cx, cy, cz).project(camera);
+            x = Math.max(x, Math.abs(c.x));
+            y = Math.max(y, Math.abs(c.y));
+          }
+          return { x, y };
+        },
+        /** Runs the walk frame N times at a fixed dt: headless rAF is throttled. */
+        tick(frames: number = 1, dt: number = 1 / 60) {
+          if (state !== 'walk') return;
+          for (let i = 0; i < frames; i++) walk.frame(dt);
+        },
+        setKey(code: string, down: boolean) { walk.setKey(code, down); },
+      };
+      (window as unknown as { __mempool3d?: unknown }).__mempool3d = hook;
+      undo.push(() => { delete (window as unknown as { __mempool3d?: unknown }).__mempool3d; });
+    }
+
+    fitIso();
+    reframe();
+    this.apply();
+    loop();
+    undo.push(stopLoop);
+    stage.watchSize();
+    // The button reflects the walk; it lives in Angular's view.
+    this.zone.run(() => this.cd.markForCheck());
+  }
+}

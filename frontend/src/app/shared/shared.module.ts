@@ -134,6 +134,9 @@ import { BlockViewComponent } from '@components/block-view/block-view.component'
 import { EightBlocksComponent } from '@components/eight-blocks/eight-blocks.component';
 import { MempoolBlockViewComponent } from '@components/mempool-block-view/mempool-block-view.component';
 import { MempoolBlockOverviewComponent } from '@components/mempool-block-overview/mempool-block-overview.component';
+import { Mempool3dComponent } from '@components/_ordpool/mempool-3d/mempool-3d.component'; // HACK -- Ordpool
+import { WalkOverlayComponent } from '@components/_ordpool/cube-world/walk-overlay.component'; // HACK -- Ordpool
+import { MempoolBlockViewSwitchComponent } from '@components/_ordpool/mempool-3d/mempool-block-view-switch.component'; // HACK -- Ordpool
 import { ClockchainComponent } from '@components/clockchain/clockchain.component';
 import { ClockFaceComponent } from '@components/clock-face/clock-face.component';
 import { ClockComponent } from '@components/clock/clock.component';
@@ -299,6 +302,7 @@ import { HighlightModule } from 'ngx-highlightjs';
     EightBlocksComponent,
     MempoolBlockViewComponent,
     MempoolBlockOverviewComponent,
+    MempoolBlockViewSwitchComponent, // HACK -- Ordpool
     ClockchainComponent,
     ClockComponent,
     ClockFaceComponent,
@@ -377,6 +381,8 @@ import { HighlightModule } from 'ngx-highlightjs';
     AtomicalViewerComponent,
     MiniInscriptionViewerComponent,
     IsoCubeComponent,
+    Mempool3dComponent,
+    WalkOverlayComponent,
     CapitalizeFirstPipe,
     SafeResourceUrlPipe,
   ],
@@ -514,6 +520,7 @@ import { HighlightModule } from 'ngx-highlightjs';
     BitcoinsatoshisPipe,
 
     MempoolBlockOverviewComponent,
+    MempoolBlockViewSwitchComponent, // HACK -- Ordpool
     ClockchainComponent,
     ClockComponent,
     ClockFaceComponent,

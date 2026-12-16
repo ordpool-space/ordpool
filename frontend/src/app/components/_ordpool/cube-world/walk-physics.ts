@@ -1,8 +1,8 @@
 /**
- * Pure helpers for the bitmap 3D PFP physics + state machine.
+ * Pure helpers for the walk through a cube field: physics and player state.
  *
  * Kept zero-dependency on three.js / Angular so they're unit-testable in
- * isolation. The renderer composes them inside its substep loop; the spec
+ * isolation. The walk controller composes them inside its substep loop; the spec
  * pins behaviour without spinning up a WebGL context.
  */
 

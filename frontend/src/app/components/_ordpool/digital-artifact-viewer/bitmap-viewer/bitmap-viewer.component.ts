@@ -6,7 +6,7 @@ import { map, Observable, of, startWith, Subject, switchMap } from 'rxjs';
 
 import { BitmapApiService, BitmapResponse, BitmapResult } from '../../../../services/ordinals/bitmap-api.service';
 import { bitmapBrandOrange } from './bitmap-brand-color';
-import { walkStartsWithTouchUi } from './bitmap-touch';
+import { walkStartsWithTouchUi } from '@components/_ordpool/cube-world/walk-touch';
 
 /**
  * The states the viewer can be in, as a discriminated union so each one

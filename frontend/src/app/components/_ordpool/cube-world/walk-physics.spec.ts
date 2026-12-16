@@ -9,7 +9,7 @@ import {
   SPEED_RUN_SQ as RUN_SQ,
   SPEED_WALK_SQ as WALK_SQ,
   spawnZ,
-} from './bitmap-3d-physics';
+} from './walk-physics';
 
 describe('derivePlayerState', () => {
 

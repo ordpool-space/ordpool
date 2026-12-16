@@ -1,0 +1,190 @@
+import { CubePose, CubeTarget, CubeTrack, MotionTiming, planMotion, poseAt, trackDone } from './cube-motion';
+
+type Three = typeof import('three');
+
+/** Linear RGB, 0..1 per channel. */
+export type Rgb = readonly [number, number, number];
+
+/** The street between two cubes: every cube is drawn this much smaller than its slot. */
+export const CUBE_GAP = 0.5;
+
+/**
+ * A field of cubes on one InstancedMesh whose layout can change: each
+ * setLayout() plans the motion from what is on screen to the new layout
+ * (cube-motion.ts), and update() writes every cube's pose for the frame.
+ *
+ * Positions are field coordinates: the corner of slot (0, 0) is at the
+ * field's origin. The caller places `group` in the world.
+ */
+export class CubeField {
+  readonly group: InstanceType<Three['Group']>;
+  private mesh: InstanceType<Three['InstancedMesh']>;
+  private readonly geometry: InstanceType<Three['BoxGeometry']>;
+  private readonly material: InstanceType<Three['MeshLambertMaterial']>;
+  private tracks = new Map<string, CubeTrack>();
+  private ids: string[] = [];
+  private colors = new Map<string, Rgb>();
+  private readonly matrix: InstanceType<Three['Matrix4']>;
+  private readonly position: InstanceType<Three['Vector3']>;
+  private readonly scale: InstanceType<Three['Vector3']>;
+  private readonly rotation: InstanceType<Three['Quaternion']>;
+  private readonly color: InstanceType<Three['Color']>;
+
+  constructor(private readonly THREE: Three, capacity: number, private timing: MotionTiming) {
+    this.group = new THREE.Group();
+    this.geometry = new THREE.BoxGeometry(1, 1, 1);
+    // Origin at the cube's corner, so a pose's x, y, z is where it stands.
+    this.geometry.translate(0.5, 0.5, 0.5);
+    // Matte: Phong's default shininess blows out the tops. Front faces only:
+    // double-sided lighting bands along the edges at glancing angles.
+    this.material = new THREE.MeshLambertMaterial();
+    this.matrix = new THREE.Matrix4();
+    this.position = new THREE.Vector3();
+    this.scale = new THREE.Vector3();
+    this.rotation = new THREE.Quaternion();
+    this.color = new THREE.Color();
+    this.mesh = this.createMesh(capacity);
+  }
+
+  /** Timing for the next setLayout(): a first set can rain in slower than an update. */
+  setTiming(timing: MotionTiming): void {
+    this.timing = timing;
+  }
+
+  /** How many cubes are drawn, the ones still leaving included. */
+  get count(): number {
+    return this.ids.length;
+  }
+
+  /** Every cube's pose at `now`, leaving ones included. */
+  posesAt(now: number): Map<string, CubePose> {
+    const poses = new Map<string, CubePose>();
+    for (const [id, track] of this.tracks) {
+      poses.set(id, poseAt(track, now));
+    }
+    return poses;
+  }
+
+  /** The layout the cubes are heading for, leaving ones excluded. */
+  targets(): Map<string, CubeTarget> {
+    const out = new Map<string, CubeTarget>();
+    for (const [id, track] of this.tracks) {
+      if (track.kind !== 'leave') {
+        out.set(id, { x: track.to.x, z: track.to.z, size: track.to.size });
+      }
+    }
+    return out;
+  }
+
+  /** Moves the field to `next`, starting at `now`; `colors` holds every cube's colour in it. */
+  setLayout(next: ReadonlyMap<string, CubeTarget>, colors: ReadonlyMap<string, Rgb>, now: number): void {
+    this.tracks = planMotion(this.posesAt(now), next, now, this.timing);
+    for (const [id, c] of colors) {
+      this.colors.set(id, c);
+    }
+    this.ids = [...this.tracks.keys()];
+    if (this.ids.length > this.mesh.instanceMatrix.count) {
+      // Room for the growth of a busy mempool without a rebuild per update.
+      this.group.remove(this.mesh);
+      this.mesh.dispose();
+      this.mesh = this.createMesh(Math.ceil(this.ids.length * 1.5));
+    }
+    this.mesh.count = this.ids.length;
+    for (let i = 0; i < this.ids.length; i++) {
+      const c = this.colors.get(this.ids[i]) ?? [1, 1, 1];
+      this.color.setRGB(c[0], c[1], c[2]);
+      this.mesh.setColorAt(i, this.color);
+    }
+    if (this.mesh.instanceColor) {
+      this.mesh.instanceColor.needsUpdate = true;
+    }
+    this.writePoses(now);
+  }
+
+  /**
+   * Writes every cube's pose for `now` and drops the cubes that have left.
+   * Returns whether anything is still in motion.
+   */
+  update(now: number): boolean {
+    let moving = false;
+    let gone = false;
+    let arrived = false;
+    for (const [id, track] of this.tracks) {
+      if (track.kind === 'rest') continue;
+      if (!trackDone(track, now)) {
+        moving = true;
+      } else if (track.kind === 'leave') {
+        this.tracks.delete(id);
+        this.colors.delete(id);
+        gone = true;
+      } else {
+        this.tracks.set(id, { kind: 'rest', from: track.to, to: track.to, start: now, duration: 0 });
+        arrived = true;
+      }
+    }
+    if (gone) {
+      this.ids = [...this.tracks.keys()];
+      this.mesh.count = this.ids.length;
+      for (let i = 0; i < this.ids.length; i++) {
+        const c = this.colors.get(this.ids[i]) ?? [1, 1, 1];
+        this.color.setRGB(c[0], c[1], c[2]);
+        this.mesh.setColorAt(i, this.color);
+      }
+      if (this.mesh.instanceColor) {
+        this.mesh.instanceColor.needsUpdate = true;
+      }
+    }
+    // A cube that arrived this frame still needs its final pose written.
+    if (moving || gone || arrived) {
+      this.writePoses(now);
+    }
+    return moving;
+  }
+
+  /** Which cube instance `index` (from a raycast) stands for. */
+  idAt(index: number): string | undefined {
+    return this.ids[index];
+  }
+
+  /** The mesh, for raycasting. */
+  get instances(): InstanceType<Three['InstancedMesh']> {
+    return this.mesh;
+  }
+
+  dispose(): void {
+    this.mesh.dispose();
+    this.geometry.dispose();
+    this.material.dispose();
+  }
+
+  private writePoses(now: number): void {
+    for (let i = 0; i < this.ids.length; i++) {
+      const track = this.tracks.get(this.ids[i]);
+      if (!track) continue;
+      const p = poseAt(track, now);
+      const full = Math.max(0, p.size - CUBE_GAP);
+      const edge = full * p.scale;
+      // A shrinking cube shrinks around its centre, not its corner.
+      const inset = (full - edge) / 2;
+      this.position.set(p.x + inset, p.y + inset, p.z + inset);
+      // Zero scale makes a degenerate matrix; a hair above it draws nothing visible.
+      const s = Math.max(edge, 1e-4);
+      this.scale.set(s, s, s);
+      this.matrix.compose(this.position, this.rotation, this.scale);
+      this.mesh.setMatrixAt(i, this.matrix);
+    }
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  private createMesh(capacity: number): InstanceType<Three['InstancedMesh']> {
+    const mesh = new this.THREE.InstancedMesh(this.geometry, this.material, capacity);
+    mesh.instanceMatrix.setUsage(this.THREE.DynamicDrawUsage);
+    // The bounding sphere is computed once and would not follow the cubes.
+    mesh.frustumCulled = false;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.count = 0;
+    this.group.add(mesh);
+    return mesh;
+  }
+}
