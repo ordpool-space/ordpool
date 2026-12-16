@@ -416,3 +416,15 @@ body .time-toggle {
 .btn-outline-secondary {
   --bs-btn-color: var(--transparent-fg);
 }
+
+// HACK -- Ordpool: wider content. Upstream caps every container at 1140px
+// (styles.scss). From 1200px on the content takes the screen less a 48px
+// margin on each side, up to 1440px: the block drawings grow, yet a square
+// drawing still fits a 1080px-high screen. Wider screens (2560px,
+// ultra-wide) keep 1440px and centre it. Below 1200px Bootstrap's own
+// widths stay.
+@media (min-width: 1200px) {
+  .container-xxl, .container-xl, .container-lg, .container-md, .container-sm, .container {
+    max-width: min(1440px, calc(100% - 96px));
+  }
+}

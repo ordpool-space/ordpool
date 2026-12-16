@@ -73,3 +73,11 @@
   justify-content: flex-start;
   margin-bottom: 12px;
 }
+
+// HACK -- Ordpool block layout: the drawing fills its column, so its edges
+// line up with the layout row and the chips above. Upstream snaps the width
+// to whole columns of `resolution` px (one pixel per grid unit) and centres
+// the rest; Ordpool's layouts scale every block into its square anyway.
+.grid-align {
+  display: block;
+}
