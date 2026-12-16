@@ -7,6 +7,16 @@ import { ThemeService } from '@app/services/theme.service';
 // HACK -- Ordpool artifact image previews (inscriptions + stamps + atomicals)
 import { OrdpoolArtifactKind, OrdpoolInscriptionAtlas } from '@components/block-overview-graph/_ordpool/ordpool-inscription-atlas';
 import { TransactionFlags } from '@app/shared/filters.utils';
+// HACK -- Ordpool block arrangement
+import { arrangeBlock, BlockArrangement, DEFAULT_BLOCK_ARRANGEMENT } from '@components/_ordpool/block-layout/block-arrangement';
+
+// HACK -- Ordpool block arrangement: every view reads like a page, the first
+// square top left, rows running down (gridToScreen's 'bottom' turns the grid's
+// first row to the top).
+const READING_ORIENTATION = 'bottom';
+const READING_FLIP = false;
+// HACK -- Ordpool block arrangement: the shared arrangement core places every square.
+const ORDPOOL_ARRANGED = true;
 
 // Smaller squares can't show recognisable image content; below this vsize we
 // keep the colored fallback rather than fighting subpixel filtering.
@@ -57,6 +67,12 @@ export default class BlockScene {
   // requestInscriptionSlot/releaseInscriptionSlot rather than reaching directly
   // into the atlas, so the eligibility threshold + image-flag check stay here.
   private ordpoolAtlas: OrdpoolInscriptionAtlas | null = null;
+  // HACK -- Ordpool block arrangement: every view places its squares with the
+  // shared arrangement core (block order, fee rate or the Bitmap drawing), in
+  // reading direction. See docs/block-visualisation-concept.md.
+  private arrangement: BlockArrangement = DEFAULT_BLOCK_ARRANGEMENT;
+  // Grid units per arrangement unit: 1 for rows, the fit-to-grid factor for the Bitmap drawing.
+  private arrangementScale = 1;
 
   constructor({ width, height, resolution, blockLimit, animationDuration, animationOffset, orientation, flip, vertexArray, theme, highlighting, colorFunction, ordpoolAtlas }:
       { width: number, height: number, resolution: number, blockLimit: number, animationDuration: number, animationOffset: number,
@@ -84,8 +100,12 @@ export default class BlockScene {
   }
 
   setOrientation(orientation: string, flip: boolean): void {
+    /* HACK -- Ordpool block arrangement: every view reads like a page (first square top left)
     this.orientation = orientation;
     this.flip = flip;
+    */
+    this.orientation = READING_ORIENTATION;
+    this.flip = READING_FLIP;
     this.dirty = true;
     if (this.initialised && this.scene) {
       this.updateAll(performance.now(), 50);
@@ -127,12 +147,20 @@ export default class BlockScene {
     });
     this.layout = new BlockLayout({ width: this.gridWidth, height: this.gridHeight });
     let txViews = txs.map(tx => new TxView(tx, this));
+    /* HACK -- Ordpool block arrangement: the arrangement decides the order, not the caller
     if (sort) {
       txViews = txViews.sort(feeRateDescending);
     }
+    */
     txViews.forEach(txView => {
       this.txs[txView.txid] = txView;
+    });
+    this.arrangeAll();
+    txViews.forEach(txView => {
+      /* HACK -- Ordpool block arrangement: placed by arrangeAll() above
+      this.txs[txView.txid] = txView;
       this.place(txView);
+      */
       this.saveGridToScreenPosition(txView);
       this.applyTxUpdate(txView, {
         display: {
@@ -189,6 +217,7 @@ export default class BlockScene {
       });
     }, (startTime - performance.now()) + this.animationDuration + 1000);
 
+    /* HACK -- Ordpool block arrangement: the arrangement decides the order, not the caller
     this.layout = new BlockLayout({ width: this.gridWidth, height: this.gridHeight });
 
     if (sort) {
@@ -200,6 +229,15 @@ export default class BlockScene {
         this.place(this.txs[tx.txid]);
       });
     }
+    */
+    // The new set in the order given (block or template order); a kept
+    // transaction moves to its place in it.
+    const ordered: { [key: string]: TxView } = {};
+    txs.forEach(tx => {
+      ordered[tx.txid] = this.txs[tx.txid];
+    });
+    this.txs = ordered;
+    this.arrangeAll();
 
     this.updateAll(startTime, 50, direction);
   }
@@ -215,7 +253,25 @@ export default class BlockScene {
       });
     }, (startTime - performance.now()) + this.animationDuration + 1000);
 
-    if (resetLayout) {
+    // HACK -- Ordpool block arrangement: one placement for every update, the
+    // same as the 3D view's, so both show each transaction in the same place.
+    if (ORDPOOL_ARRANGED) {
+      change.forEach(tx => {
+        if (this.txs[tx.txid]) {
+          this.txs[tx.txid].acc = tx.acc;
+          this.txs[tx.txid].feerate = tx.rate || (this.txs[tx.txid].fee / this.txs[tx.txid].vsize);
+          this.txs[tx.txid].rate = tx.rate;
+          this.txs[tx.txid].dirty = true;
+          this.updateColor(this.txs[tx.txid], startTime, 50, true);
+        }
+      });
+      add.forEach(tx => {
+        if (!this.txs[tx.txid]) {
+          this.txs[tx.txid] = new TxView(tx, this);
+        }
+      });
+      this.arrangeAll();
+    } else if (resetLayout) {
       add.forEach(tx => {
         if (!this.txs[tx.txid]) {
           this.txs[tx.txid] = new TxView(tx, this);
@@ -253,6 +309,11 @@ export default class BlockScene {
 
   // return the tx at this screen position, if any
   getTxAt(position: Position): TxView | void {
+    // HACK -- Ordpool block arrangement: squares need not sit on whole grid
+    // cells (the Bitmap drawing), so the hit test reads the squares themselves.
+    if (ORDPOOL_ARRANGED) {
+      return this.txAtGridPoint(this.screenToGridExact(position));
+    }
     if (this.layout) {
       const gridPosition = this.screenToGrid(position);
       return this.layout.getTx(gridPosition);
@@ -292,6 +353,52 @@ export default class BlockScene {
     this.animateUntil = Math.max(this.animateUntil, tx.setHighlight(value));
   }
 
+  // HACK -- Ordpool block arrangement
+  setArrangement(arrangement: BlockArrangement): void {
+    if (arrangement === this.arrangement) return;
+    this.arrangement = arrangement;
+    if (this.initialised && this.scene && Object.keys(this.txs).length) {
+      this.arrangeAll();
+      this.updateAll(performance.now(), 50);
+    }
+  }
+
+  // HACK -- Ordpool block arrangement: places every transaction, in the order
+  // `this.txs` holds them (block or template order), with the shared core.
+  private arrangeAll(): void {
+    const views = Object.values(this.txs);
+    const arranged = arrangeBlock(views, this.arrangement, { unitVbytes: this.vbytesPerUnit, gridWidth: this.gridWidth });
+    // The Bitmap drawing has its own size; it is scaled to fill the grid's width.
+    this.arrangementScale = this.arrangement === 'bitmap'
+      ? this.gridWidth / Math.max(1, arranged.width, arranged.height)
+      : 1;
+    const k = this.arrangementScale;
+    // The rows layout still answers the upstream code that reads it.
+    this.layout = new BlockLayout({ width: this.gridWidth, height: this.gridHeight });
+    for (const tx of views) {
+      const slot = arranged.slots.get(tx.txid);
+      if (slot) {
+        tx.applyGridPosition({ x: slot.x * k, y: slot.y * k, s: slot.size * k });
+      }
+    }
+  }
+
+  // HACK -- Ordpool block arrangement: grid coordinates of a screen point,
+  // without rounding to a cell; the views read in reading direction.
+  private screenToGridExact(position: Position): Position {
+    return { x: position.x / this.gridSize, y: position.y / this.gridSize };
+  }
+
+  // HACK -- Ordpool block arrangement
+  private txAtGridPoint(point: Position): TxView | void {
+    for (const tx of Object.values(this.txs)) {
+      const p = tx.gridPosition;
+      if (p && point.x >= p.x && point.x < p.x + p.s && point.y >= p.y && point.y < p.y + p.s) {
+        return tx;
+      }
+    }
+  }
+
   private init({ width, height, resolution, blockLimit, animationDuration, animationOffset, orientation, flip, vertexArray, theme, highlighting, colorFunction }:
       { width: number, height: number, resolution: number, blockLimit: number, animationDuration: number, animationOffset: number,
         orientation: string, flip: boolean, vertexArray: FastVertexArray, theme: ThemeService, highlighting: boolean, colorFunction: ((tx: TxView) => Color) | null }
@@ -299,8 +406,12 @@ export default class BlockScene {
     this.animationDuration = animationDuration || this.animationDuration || 1000;
     this.configAnimationOffset = animationOffset;
     this.animationOffset = this.configAnimationOffset == null ? (this.width * 1.4) : this.configAnimationOffset;
+    /* HACK -- Ordpool block arrangement: every view reads like a page (first square top left)
     this.orientation = orientation;
     this.flip = flip;
+    */
+    this.orientation = READING_ORIENTATION;
+    this.flip = READING_FLIP;
     this.vertexArray = vertexArray;
     this.highlightingEnabled = highlighting;
     theme.theme === 'contrast' || theme.theme === 'bukele' ? this.getColor = colorFunction || contrastColorFunction : this.getColor = colorFunction || defaultColorFunction;

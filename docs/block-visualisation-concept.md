@@ -100,7 +100,7 @@ Mondrian is not a packing that combines freely with an order: it brings its own 
 
 Block is the default: in the mempool it looks almost like the fee-rate drawing, it shows the truth about numbers, and nothing jumps when the block is mined. Differences between projection and mined block are then real differences: out-of-band transactions, transactions left out, packages.
 
-The rows packing keeps upstream's calm incremental updates. Bitmap is recomputed on every update, which moves more squares; the article says so.
+Every arrangement is recomputed from the shared core on every update, in 2D and 3D alike, so both views always show each transaction in the same place. Upstream's incremental fee-based insertion (`tryInsertByFee`, `placeBatch`, `applyGravity`) stays in `block-scene.ts` behind a `HACK` switch and is not used: it keeps the drawing only approximately sorted, which contradicts "position is order". A transaction entering the middle of the order shifts the squares after it; that is the truth about the order, and the article says so.
 
 ### 4.4 Settings storage
 
