@@ -26,7 +26,7 @@ function chainPageParams(page: ChainPage): HttpParams {
 }
 
 // HACK -- Ordpool: rows the history summary asks for while rbitcoin is the upstream
-export const ORDPOOL_SUMMARY_LIMIT = 1000;
+export const ORDPOOL_SUMMARY_LIMIT = 5000;
 
 @Injectable({
   providedIn: 'root'
@@ -54,8 +54,9 @@ export class ElectrsApiService {
 
   // HACK -- Ordpool: rows of the history summary (balance chart, balance and
   // transaction widgets). With ORDPOOL_ADDRESS_PAGING rbitcoin is the
-  // upstream; it answers 25 rows without `limit`, so ask for 1000, the
-  // proxy's MAX_SUMMARY_LIMIT (backend esplora-proxy-limits.ts). Without it
+  // upstream; it answers 25 rows without `limit`, so ask for 5000, the
+  // proxy's MAX_SUMMARY_LIMIT (backend esplora-proxy-limits.ts) and electrs'
+  // summary length, so the history covered does not shrink. Without it
   // electrs answers its full summary and the proxy refuses `limit` (501).
   private summaryLimit(params: HttpParams): HttpParams {
     return this.stateService.env.ORDPOOL_ADDRESS_PAGING ? params.append('limit', String(ORDPOOL_SUMMARY_LIMIT)) : params;

@@ -61,23 +61,24 @@ describe('ElectrsApiService paging calls', () => {
 /**
  * The history summary (balance chart, balance and transaction widgets):
  * rbitcoin answers 25 rows without `limit`, so with paging on (rbitcoin is
- * the upstream) the summary asks for 1000, the proxy's MAX_SUMMARY_LIMIT.
+ * the upstream) the summary asks for 5000, the proxy's MAX_SUMMARY_LIMIT
+ * and electrs' summary length, so the history it covers does not shrink.
  * With paging off electrs is the upstream, which answers its full summary
  * and whose proxy route refuses `limit` (501), so no `limit` is sent.
  */
 describe('ElectrsApiService history summary', () => {
   const script = '21' + '02' + '11'.repeat(32) + 'ac';
 
-  it('paging on: limit=1000, by address and by scripthash, also after a cursor', async () => {
+  it('paging on: limit=5000, by address and by scripthash, also after a cursor', async () => {
     const { service, seen } = setup({ ORDPOOL_ADDRESS_PAGING: true });
     const scriptHash = await calcScriptHash$(script);
     await firstValueFrom(service.getAddressSummary$(ADDRESS));
     await firstValueFrom(service.getScriptHashSummary$(script));
     await firstValueFrom(service.getAddressSummary$(ADDRESS, 'ab'.repeat(32)));
     expect(seen).toEqual([
-      `/api/address/${ADDRESS}/txs/summary?limit=1000`,
-      `/api/scripthash/${scriptHash}/txs/summary?limit=1000`,
-      `/api/address/${ADDRESS}/txs/summary?after_txid=${'ab'.repeat(32)}&limit=1000`,
+      `/api/address/${ADDRESS}/txs/summary?limit=5000`,
+      `/api/scripthash/${scriptHash}/txs/summary?limit=5000`,
+      `/api/address/${ADDRESS}/txs/summary?after_txid=${'ab'.repeat(32)}&limit=5000`,
     ]);
   });
 

@@ -543,11 +543,11 @@ describe('upstream nginx access rules', () => {
     const T = 'cd'.repeat(32);
     try {
       expect((await fetchText(`${url}/api/address/bc1q/txs/chain/${T}?order=asc&limit=100&max_txs=9`)).status).toBe(200);
-      expect((await fetchText(`${url}/api/scripthash/${T}/txs/summary/${T}?limit=5000&order=sideways`)).status).toBe(200);
+      expect((await fetchText(`${url}/api/scripthash/${T}/txs/summary/${T}?limit=9999&order=sideways`)).status).toBe(200);
       expect((await fetchText(`${url}/api/address/bc1q/txs/chain?order=desc&limit=25&offset=50&max_txs=9`)).status).toBe(200);
       expect(seen).toEqual([
         `/address/bc1q/txs/chain/${T}?order=asc&limit=100`,
-        `/scripthash/${T}/txs/summary/${T}?limit=1000`,
+        `/scripthash/${T}/txs/summary/${T}?limit=5000`,
         '/address/bc1q/txs/chain?order=desc&limit=25&offset=50',
       ]);
     } finally {

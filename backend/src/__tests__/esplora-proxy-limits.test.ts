@@ -210,13 +210,14 @@ async function proxyApp(upstreamUrl: string, limits = limitsOf()) {
 }
 
 describe('limit is lowered to the route maximum', () => {
-  test('100 on /txs and /txs/chain, 1000 on /txs/summary, smaller values unchanged', () => {
+  test('100 on /txs and /txs/chain, 5000 on /txs/summary, smaller values unchanged', () => {
     expect(publicQuery('/address/a/txs?limit=101')).toBe('/address/a/txs?limit=100');
     expect(publicQuery(`/address/a/txs/chain/${T}?limit=9999&order=asc`)).toBe(`/address/a/txs/chain/${T}?limit=100&order=asc`);
     expect(publicQuery(`/scripthash/${T}/txs/chain?order=desc&limit=100`)).toBe(`/scripthash/${T}/txs/chain?order=desc&limit=100`);
     expect(publicQuery('/address/a/txs?limit=25')).toBe('/address/a/txs?limit=25');
-    expect(publicQuery('/address/a/txs/summary?limit=1001')).toBe('/address/a/txs/summary?limit=1000');
-    expect(publicQuery(`/address/a/txs/summary/${T}?limit=5000`)).toBe(`/address/a/txs/summary/${T}?limit=1000`);
+    expect(publicQuery('/address/a/txs/summary?limit=5001')).toBe('/address/a/txs/summary?limit=5000');
+    expect(publicQuery(`/address/a/txs/summary/${T}?limit=9999`)).toBe(`/address/a/txs/summary/${T}?limit=5000`);
+    expect(publicQuery('/address/a/txs/summary?limit=5000')).toBe('/address/a/txs/summary?limit=5000');
     expect(publicQuery('/address/a/txs/summary?limit=1000')).toBe('/address/a/txs/summary?limit=1000');
     expect(publicQuery('/address/a/txs/summary?limit=150')).toBe('/address/a/txs/summary?limit=150');
   });
