@@ -9,6 +9,7 @@ import mempool from './mempool';
 import { Acceleration } from './services/acceleration';
 import PoolsRepository from '../repositories/PoolsRepository';
 import { ProjectedBlock } from '../cluster-mempool/cluster-mempool';
+import { templateOrderRuns } from './_ordpool/template-order'; // HACK -- Ordpool block arrangement
 
 const MAX_UINT32 = Math.pow(2, 32) - 1;
 
@@ -91,10 +92,15 @@ class MempoolBlocks {
           }
         });
       }
+      // HACK -- Ordpool block arrangement: the template order, so a receiver keeps the block in it
+      const ordpoolOrder = mempoolBlocks[i] && prevBlocks[i]
+        ? templateOrderRuns(prevBlocks[i].transactions.map(tx => tx.txid), mempoolBlocks[i].transactions.map(tx => tx.txid), added.map(tx => tx.txid))
+        : undefined;
       mempoolBlockDeltas.push({
         added: added.map(this.compressTx),
         removed,
         changed: changed.map(this.compressDeltaChange),
+        ...(ordpoolOrder ? { ordpoolOrder } : {}), // HACK -- Ordpool block arrangement
       });
     }
     return mempoolBlockDeltas;
