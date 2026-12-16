@@ -5,20 +5,41 @@
        upstream layout used a fixed-height + negative-margin overlay trick
        that broke once we added more flag chips. -->
   <!-- HACK -- Ordpool block layout: the reader's choice of layout, above the chips -->
-  <div *ngIf="webGlEnabled && showFilters" class="ordpool-layout-row"><app-block-layout-switch></app-block-layout-switch></div>
+  <div *ngIf="webGlEnabled && showFilters" class="ordpool-layout-row">
+    <app-block-layout-switch></app-block-layout-switch>
+    <!-- HACK -- Ordpool 3D view: the same block as a cube field -->
+    <app-segmented-switch [options]="viewOptions" [value]="view" (valueChange)="chooseView($event)"
+      ariaLabel="Block view" i18n-ariaLabel="mempool-block.view-switch"></app-segmented-switch>
+  </div>
   <app-block-filters *ngIf="webGlEnabled && showFilters && filtersAvailable" [excludeFilters]="excludeFilters" [blockHeight]="blockHeight" [cssWidth]="cssWidth" (onFilterChanged)="setFilterFlags($event)"></app-block-filters>
   <div class="block-overview-graph">
-    <canvas *browserOnly class="block-overview-canvas" [class.clickable]="!!hoverTx" #blockCanvas></canvas>
+    <!-- HACK -- Ordpool 3D view: [class.ordpool-under-cubes] keeps the drawing running, unseen, beneath the cube field -->
+    <canvas *browserOnly class="block-overview-canvas" [class.clickable]="!!hoverTx" [class.ordpool-under-cubes]="view === '3d' && !!cubeTransactions" #blockCanvas></canvas>
+    <!-- HACK -- Ordpool 3D view: the cube field over the drawing, which keeps running beneath for the transitions -->
+    @if (view === '3d' && cubeTransactions) {
+      <app-mempool-3d class="ordpool-cube-field"
+        [transactions]="cubeTransactions"
+        [blockVSize]="stateService.blockVSize"
+        [filter]="cubeFilter"
+        [layout]="blockLayoutService.layout$ | async"
+        (txHover)="cubeHover = $event"
+        (txClick)="onCubeClick($event)"
+        (unsupported)="fallBackToClassic()"
+        (loadFailed)="fallBackToClassic()"
+        (contextLost)="fallBackToClassic()"
+        data-testid="block-cube-field"></app-mempool-3d>
+    }
     @if (!disableSpinner) {
       <div class="loader-wrapper" [class.hidden]="!isLoading && !unavailable">
         <div *ngIf="!unavailable" class="spinner-border ms-3 loading" role="status"></div>
         <div *ngIf="!isLoading && unavailable" class="ms-3" i18n="block.not-available">not available</div>
       </div>
     }
+    <!-- HACK -- Ordpool 3D view: the tooltip follows the cubes while they show -->
     <app-block-overview-tooltip
-      [tx]="selectedTx || hoverTx"
-      [cursorPosition]="tooltipPosition"
-      [clickable]="!!selectedTx"
+      [tx]="view === '3d' && cubeTransactions ? cubeHover?.tx : (selectedTx || hoverTx)"
+      [cursorPosition]="view === '3d' && cubeTransactions ? cubeHover?.position : tooltipPosition"
+      [clickable]="view === '3d' && cubeTransactions ? !!cubeHover?.pinned : !!selectedTx"
       [auditEnabled]="auditHighlighting"
       [blockConversion]="blockConversion"
       [filterFlags]="activeFilterFlags"

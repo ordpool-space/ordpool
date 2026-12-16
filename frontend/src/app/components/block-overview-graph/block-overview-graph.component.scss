@@ -70,8 +70,23 @@
 .ordpool-layout-row {
   grid-column: 1 / -1;
   display: flex;
-  justify-content: flex-start;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px 16px;
   margin-bottom: 12px;
+}
+
+// HACK -- Ordpool 3D view: the drawing keeps running beneath the cube field, unseen and untouchable.
+.block-overview-canvas.ordpool-under-cubes {
+  visibility: hidden;
+}
+
+// HACK -- Ordpool 3D view: the cube field covers the square of the drawing.
+.ordpool-cube-field {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
 }
 
 // HACK -- Ordpool block layout: the drawing fills its column, so its edges
