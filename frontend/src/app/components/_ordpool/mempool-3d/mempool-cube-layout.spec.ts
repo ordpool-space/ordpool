@@ -1,7 +1,8 @@
-import { MondrianLayout } from 'ordpool-parser';
+import { logTxSize, MondrianLayout } from 'ordpool-parser';
 import { defaultMempoolFeeColors } from '@app/app.constants';
 import { TransactionStripped } from '@interfaces/node-api.interface';
-import { byFeeRate, cubeColor, cubeSize, hexToRgb, layoutMempoolCubes, NO_FILTER, txFlags, vbytesPerUnit } from './mempool-cube-layout';
+import { cubeColor, hexToRgb, layoutMempoolCubes, NO_FILTER, txFlags } from './mempool-cube-layout';
+import { arrangeBlock, BLOCK_ARRANGEMENTS, gridScale } from '@components/_ordpool/block-layout/block-arrangement';
 import { OrdpoolTransactionFlags } from 'ordpool-parser';
 import { ordpoolColorFunction, ordpoolFilterMatch } from '@components/block-overview-graph/utils';
 import TxView from '@components/block-overview-graph/tx-view';
@@ -12,47 +13,44 @@ const tx = (txid: string, fee: number, vsize: number, extra: Partial<Transaction
 
 const rgb = (hex: string) => [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
 
-describe('cube sizes', () => {
-  it('uses the 2D drawing\'s unit: a full block spans its resolution', () => {
-    expect(vbytesPerUnit(1_000_000, 86)).toBeCloseTo(1_000_000 / Math.pow(86 / 1.02, 2), 9);
-  });
-
-  it('gives a cube an area that follows the vsize, one unit at least', () => {
-    const unit = 100;
-    expect(cubeSize(10, unit)).toBe(1);
-    expect(cubeSize(400, unit)).toBe(2); // sqrt(4.4) rounds to 2
-    expect(cubeSize(10_000, unit)).toBe(10); // sqrt(110) rounds to 10
-  });
-});
-
+// Square sizes and the orders are the shared core's (block-arrangement.spec.ts);
+// here: the cubes stand where the 2D drawing puts the squares.
 describe('layoutMempoolCubes', () => {
   const txs = [
-    tx('c', 100, 100),            // 1 sat/vB
-    tx('a', 5_000, 1_000),        // 5 sat/vB
-    tx('b', 2_000, 200, { rate: 50 }), // effective 50 sat/vB (a CPFP child)
-    tx('d', 100, 100),            // 1 sat/vB, ties with c
+    tx('c', 100, 100, { value: 5_000 }),
+    tx('a', 5_000, 1_000, { value: 120_000_000 }),
+    tx('b', 2_000, 200, { rate: 50, value: 2_000_000 }),
+    tx('d', 100, 100, { value: 400 }),
   ];
+  const opts = { unitVbytes: 100, gridWidth: 86 };
 
-  it('orders by the effective fee rate, ties by txid', () => {
-    expect([...txs].sort(byFeeRate).map((t) => t.txid)).toEqual(['b', 'a', 'c', 'd']);
-  });
-
-  it('places the cubes exactly as the bitmap Mondrian layout does for that order', () => {
-    const unit = 100;
-    const layout = layoutMempoolCubes(txs, unit);
-    const sizes = ['b', 'a', 'c', 'd'].map((id) => cubeSize(txs.find((t) => t.txid === id)!.vsize, unit)); // why: ids from the fixture above
-    const mondrian = new MondrianLayout(sizes);
-    ['b', 'a', 'c', 'd'].forEach((id, i) => {
-      expect(layout.slots.get(id)).toEqual({ x: mondrian.slots[i].position.x, z: mondrian.slots[i].position.y, size: mondrian.slots[i].size });
+  for (const arrangement of BLOCK_ARRANGEMENTS) {
+    it(`puts every cube where the 2D drawing puts the square (${arrangement})`, () => {
+      const layout = layoutMempoolCubes(txs, arrangement, opts);
+      const block = arrangeBlock(txs, arrangement, opts);
+      const k = gridScale(block, arrangement, 86);
+      for (const t of txs) {
+        const s = block.slots.get(t.txid);
+        expect(layout.slots.get(t.txid)).toEqual(s ? { x: s.x * k, z: s.y * k, size: s.size * k } : undefined);
+      }
+      expect({ width: layout.width, depth: layout.depth, maxSize: layout.maxSize })
+        .toEqual({ width: block.width * k, depth: block.height * k, maxSize: block.maxSize * k });
     });
-    expect({ width: layout.width, depth: layout.depth }).toEqual({ width: mondrian.getSize().width, depth: mondrian.getSize().height });
-    expect(layout.maxSize).toBe(Math.max(...sizes));
+  }
+
+  it('draws the Bitmap arrangement as the bitmap, fitted to the grid', () => {
+    const layout = layoutMempoolCubes(txs, 'bitmap', opts);
+    const sizes = txs.map((t) => logTxSize(t.value));
+    const mondrian = new MondrianLayout(sizes);
+    const k = 86 / Math.max(mondrian.getSize().width, mondrian.getSize().height);
+    txs.forEach((t, i) => {
+      expect(layout.slots.get(t.txid)).toEqual({ x: mondrian.slots[i].position.x * k, z: mondrian.slots[i].position.y * k, size: mondrian.slots[i].size * k });
+    });
   });
 
-  it('gives the same set the same layout in any input order', () => {
-    const a = layoutMempoolCubes(txs, 100);
-    const b = layoutMempoolCubes([...txs].reverse(), 100);
-    expect([...b.slots.entries()].sort()).toEqual([...a.slots.entries()].sort());
+  it('takes the highest effective fee rate first in fee order', () => {
+    expect(layoutMempoolCubes(txs, 'fee', opts).slots.get('b')).toEqual({ x: 0, z: 0, size: 1 });
+    expect(layoutMempoolCubes(txs, 'block', opts).slots.get('c')).toEqual({ x: 0, z: 0, size: 1 });
   });
 });
 

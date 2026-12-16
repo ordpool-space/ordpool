@@ -29,6 +29,7 @@ type Win = {
   __mempool3d?: Hook & { hovered: string | null; screenPoint(txid: string): { x: number; y: number } | null; colorOf(txid: string): number[] | null };
   __mempool3dPush?: (txs: Tx[]) => void;
   __mempool3dFilter?: (flags: string, mode: 'and' | 'or') => void;
+  __mempool3dArrangement?: (a: 'block' | 'fee' | 'bitmap') => void;
   __mempool3dEvents?: PointerEvt[];
 };
 
@@ -120,15 +121,16 @@ test.describe('mempool 3D field', () => {
 });
 
 test.describe('mempool 3D walk', () => {
-  // Nine cubes of edge 4 pack 3 x 3. The walk starts in front of the field's
-  // centre line, which runs through the middle column, looking into it.
-  const blocks: Tx[] = Array.from({ length: 9 }, (_, i) => ({ txid: txid(i + 1), fee: 2000 * (10 - i), vsize: 2000, value: 0 }));
+  // Cubes of edge 4 fill rows of 21 across the 86-unit grid; 63 of them make
+  // three full rows. The walk starts in front of the field's centre line,
+  // which runs through the middle of the rows, looking into them.
+  const blocks: Tx[] = Array.from({ length: 63 }, (_, i) => ({ txid: txid(i + 1), fee: 2000 * (70 - i), vsize: 2000, value: 0 }));
 
   test('walks forward and stops at the face of the cube in the way', async ({ page }) => {
     await mount(page, blocks);
     await settled(page);
     const field = (await hook(page))?.layout;
-    expect(field).toEqual({ width: 12, depth: 12, count: 9 });
+    expect(field).toEqual({ width: 86, depth: 12, count: 63 });
 
     await page.getByTestId('mempool3d-walk-toggle').click();
     await page.waitForFunction(() => (window as unknown as Win).__mempool3d?.state === 'walk', undefined, { polling: 100 });
@@ -174,8 +176,8 @@ test.describe('mempool 3D with reduced motion', () => {
 });
 
 test.describe('mempool 3D pointer and filter', () => {
-  // A few big cubes, so the pointer lands on one without pixel hunting.
-  const big: Tx[] = Array.from({ length: 9 }, (_, i) => ({ txid: txid(i + 1), fee: 2000 * (10 - i), vsize: 2000, value: 0 }));
+  // Three full rows of big cubes, so the pointer lands on one without pixel hunting.
+  const big: Tx[] = Array.from({ length: 63 }, (_, i) => ({ txid: txid(i + 1), fee: 2000 * (70 - i), vsize: 2000, value: 0 }));
   const point = (page: Page, id: string) => page.evaluate((i) => (window as unknown as Win).__mempool3d?.screenPoint(i) ?? null, id);
   const events = (page: Page) => page.evaluate(() => (window as unknown as Win).__mempool3dEvents ?? []);
 
@@ -201,22 +203,40 @@ test.describe('mempool 3D pointer and filter', () => {
   test('a click on a cube opens its transaction, a drag across it does not', async ({ page }) => {
     await mount(page, big);
     await settled(page);
-    const p = await point(page, big[2].txid);
+    // The cube in the middle of the field, where the view turns about: a
+    // drag's turn moves it least.
+    const mid = big[31];
+    const p = await point(page, mid.txid);
     if (!p) throw new Error('cube not on screen');
-    // A short drag that ends on the cube: only the distance tells it from a click.
-    await page.mouse.move(p.x - 12, p.y);
+    // A short drag that ends on the cube: only the distance tells it from a
+    // click. Just past the click slop (6 px), so the turn it gives the view
+    // leaves the cube under the pointer.
+    await page.mouse.move(p.x - 8, p.y);
     await page.mouse.down();
     await page.mouse.move(p.x, p.y, { steps: 4 });
     await page.mouse.up();
-    expect(await page.evaluate(() => (window as unknown as Win).__mempool3d?.hovered), 'the drag did not end on the cube').toBe(big[2].txid);
+    expect(await page.evaluate(() => (window as unknown as Win).__mempool3d?.hovered), 'the drag did not end on the cube').toBe(mid.txid);
     expect((await events(page)).filter((e) => e.kind === 'click')).toEqual([]);
 
-    const q = await point(page, big[2].txid);
+    const q = await point(page, mid.txid);
     if (!q) throw new Error('cube not on screen');
     await page.mouse.click(q.x, q.y);
     await expect.poll(async () => (await events(page)).filter((e) => e.kind === 'click')).toEqual([
-      expect.objectContaining({ txid: big[2].txid, keyModifier: false }),
+      expect.objectContaining({ txid: mid.txid, keyModifier: false }),
     ]);
+  });
+
+  test('the hover follows the view turning under a still pointer', async ({ page }) => {
+    await mount(page, big);
+    await settled(page);
+    const p = await point(page, big[2].txid);
+    if (!p) throw new Error('cube not on screen');
+    await page.mouse.move(p.x, p.y);
+    await page.waitForFunction((i) => (window as unknown as Win).__mempool3d?.hovered === i, big[2].txid, { polling: 100 });
+    // Zooming out with the wheel turns nothing under the mouse but moves the
+    // field away from it: the cube under the pointer changes.
+    await page.mouse.wheel(0, 1500);
+    await page.waitForFunction((i) => (window as unknown as Win).__mempool3d?.hovered !== i, big[2].txid, { polling: 100, timeout: 5000 });
   });
 
   test('the filter greys out the transactions it does not match, and lets them go again', async ({ page }) => {
@@ -231,5 +251,23 @@ test.describe('mempool 3D pointer and filter', () => {
     expect(await color(txs[0].txid)).toEqual(before.match);
     await page.evaluate(() => (window as unknown as Win).__mempool3dFilter?.('0', 'or'));
     await expect.poll(() => color(txs[1].txid)).toEqual(before.other);
+  });
+});
+
+test.describe('mempool 3D arrangement', () => {
+  // Block order puts the cheap first transaction top left; fee order the dear last one.
+  const set: Tx[] = [
+    { txid: txid(1), fee: 200, vsize: 200, value: 1_000 },
+    { txid: txid(2), fee: 2_000, vsize: 200, value: 1_000 },
+    { txid: txid(3), fee: 20_000, vsize: 200, value: 5_000_000_000 },
+  ];
+
+  test('moves the cubes when the reader changes the arrangement', async ({ page }) => {
+    await mount(page, set);
+    await settled(page);
+    expect(await target(page, set[2].txid)).toEqual({ x: 0, z: 0, size: 1 });
+    await page.evaluate(() => (window as unknown as Win).__mempool3dArrangement?.('block'));
+    await expect.poll(() => target(page, set[0].txid)).toEqual({ x: 0, z: 0, size: 1 });
+    expect(await target(page, set[2].txid)).toEqual({ x: 2, z: 0, size: 1 });
   });
 });

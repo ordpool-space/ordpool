@@ -9,6 +9,7 @@ import { ActiveFilter, toFlags } from '@app/shared/filters.utils';
 import { CubeHover } from './mempool-3d.component';
 import { CubeFilter, NO_FILTER } from './mempool-cube-layout';
 import { StorageService } from '@app/services/storage.service';
+import { BlockArrangementService } from '@components/_ordpool/block-layout/block-arrangement.service';
 import { detectWebGL2, initialMempoolView, MEMPOOL_VIEW_PREFERENCE, MempoolView } from './mempool-view-preference';
 
 /**
@@ -43,6 +44,7 @@ import { detectWebGL2, initialMempoolView, MEMPOOL_VIEW_PREFERENCE, MempoolView 
         [transactions]="transactions"
         [blockVSize]="stateService.blockVSize"
         [filter]="activeFilter"
+        [arrangement]="blockArrangement.arrangement$ | async"
         (txHover)="hover = $event"
         (txClick)="openTx($event)"
         (unsupported)="fallBack()"
@@ -78,6 +80,7 @@ export class MempoolBlockViewSwitchComponent implements OnInit, OnChanges, OnDes
   private cd = inject(ChangeDetectorRef);
   private el: ElementRef<HTMLElement> = inject(ElementRef);
   private storageService = inject(StorageService);
+  readonly blockArrangement = inject(BlockArrangementService);
 
   @Input() index = 0;
   @Input() showFilters = false;

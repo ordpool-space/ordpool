@@ -13,7 +13,8 @@ import { BoxGridCollider, CubeBox } from '@components/_ordpool/cube-world/walk-c
 import { EYE_Y, FOV_WALK, WalkController } from '@components/_ordpool/cube-world/walk-controller';
 import { WalkOverlayComponent } from '@components/_ordpool/cube-world/walk-overlay.component';
 import { spawnZ } from '@components/_ordpool/cube-world/walk-physics';
-import { CubeFilter, cubeColor, hexToRgb, layoutMempoolCubes, MempoolCubeLayout, NO_FILTER, Rgb as CubeRgb, vbytesPerUnit } from './mempool-cube-layout';
+import { CubeFilter, cubeColor, hexToRgb, layoutMempoolCubes, MempoolCubeLayout, NO_FILTER, Rgb as CubeRgb } from './mempool-cube-layout';
+import { BlockArrangement, DEFAULT_BLOCK_ARRANGEMENT, vbytesPerUnit } from '@components/_ordpool/block-layout/block-arrangement';
 
 /** Field of view of the iso view: narrow, so the cubes keep their parallel edges. */
 const FOV_ISO = 15;
@@ -81,6 +82,16 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
   @Input()
   set transactions(txs: readonly TransactionStripped[] | null | undefined) {
     this.latest = txs ?? null;
+    this.apply?.();
+  }
+
+  private _arrangement: BlockArrangement = DEFAULT_BLOCK_ARRANGEMENT;
+  /** How the block is arranged, the same setting as the 2D drawing's. */
+  @Input()
+  set arrangement(a: BlockArrangement | null | undefined) {
+    const next = a ?? DEFAULT_BLOCK_ARRANGEMENT;
+    if (next === this._arrangement) return;
+    this._arrangement = next;
     this.apply?.();
   }
 
@@ -210,7 +221,11 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
     controls.maxPolarAngle = Math.PI / 2 - 0.01;
     let userMoved = false;
     const onControlsStart = () => { userMoved = true; };
-    const onControlsChange = () => stage.changed();
+    const onControlsChange = () => {
+      stage.changed();
+      // The view turned under the pointer: another cube may be under it now.
+      pointerDirty = true;
+    };
     controls.addEventListener('start', onControlsStart);
     controls.addEventListener('change', onControlsChange);
     undo.push(() => {
@@ -362,7 +377,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
     this.apply = () => {
       const txs = this.latest;
       if (!txs) return;
-      const next = layoutMempoolCubes(txs, unit);
+      const next = layoutMempoolCubes(txs, this._arrangement, { unitVbytes: unit, gridWidth: this.resolution });
       const colors = colorsFor(txs);
       byId.clear();
       for (const tx of txs) {
@@ -495,7 +510,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         sun.markShadowsDirty();
         if (!moving && !cameraMoving) stage.settle();
       }
-      // Hover follows the pointer, and the cubes moving under a still one.
+      // Hover follows the pointer, and the cubes or the view moving under a still one.
       // One pick per frame at most, only in the overview.
       if (state === 'orbit' && pointer && !pinned && (pointerDirty || moving)) {
         pointerDirty = false;

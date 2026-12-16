@@ -8,7 +8,7 @@ import { ThemeService } from '@app/services/theme.service';
 import { OrdpoolArtifactKind, OrdpoolInscriptionAtlas } from '@components/block-overview-graph/_ordpool/ordpool-inscription-atlas';
 import { TransactionFlags } from '@app/shared/filters.utils';
 // HACK -- Ordpool block arrangement
-import { arrangeBlock, BlockArrangement, DEFAULT_BLOCK_ARRANGEMENT } from '@components/_ordpool/block-layout/block-arrangement';
+import { arrangeBlock, BlockArrangement, DEFAULT_BLOCK_ARRANGEMENT, gridScale } from '@components/_ordpool/block-layout/block-arrangement';
 
 // HACK -- Ordpool block arrangement: every view reads like a page, the first
 // square top left, rows running down (gridToScreen's 'bottom' turns the grid's
@@ -369,9 +369,7 @@ export default class BlockScene {
     const views = Object.values(this.txs);
     const arranged = arrangeBlock(views, this.arrangement, { unitVbytes: this.vbytesPerUnit, gridWidth: this.gridWidth });
     // The Bitmap drawing has its own size; it is scaled to fill the grid's width.
-    this.arrangementScale = this.arrangement === 'bitmap'
-      ? this.gridWidth / Math.max(1, arranged.width, arranged.height)
-      : 1;
+    this.arrangementScale = gridScale(arranged, this.arrangement, this.gridWidth);
     const k = this.arrangementScale;
     // The rows layout still answers the upstream code that reads it.
     this.layout = new BlockLayout({ width: this.gridWidth, height: this.gridHeight });

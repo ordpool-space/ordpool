@@ -86,7 +86,7 @@ A block looks the same in every view: as a projection in the mempool, in the mom
 
 ### 4.2 Reading direction
 
-Every arrangement is read like a page of a book: the first transaction top left, then to the right, then the next row below. In block order the coinbase is first and the smallest inscription number in the block is top left, the largest bottom right. In 3D, top left is the far left corner seen from the isometric camera, matching the 2D drawing.
+Every arrangement is read like a page of a book: the first transaction top left, then to the right, then the next row below. In block order the coinbase is first and the smallest inscription number in the block is top left, the largest bottom right. In 3D the 2D drawing's x and y become the floor's x and z: the first square is the far corner, at the top of the isometric view, rows run down to the right and follow each other down to the left, the 2D page turned by 45 degrees.
 
 ### 4.3 Three arrangements, one switch
 
