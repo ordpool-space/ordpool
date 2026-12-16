@@ -37,7 +37,7 @@ For the protocols ordpool decodes, see [EXAMPLE-TRANSACTIONS.md](EXAMPLE-TRANSAC
 - [`bc1qcq2uv5nk6hec6kvag3wyevp6574qmsm9scjxc2`](https://ordpool.space/address/bc1qcq2uv5nk6hec6kvag3wyevp6574qmsm9scjxc2): once held an extremely large number of unspent outputs at the same time, and holds a single one today; as of 2026-12-16, 1,519,005 transactions and 1,516,816 received outputs, 1 of them unspent
 - [`bc1qacy7lqlr7nckw8m4etpew45f23g0schavt47cv`](https://ordpool.space/address/bc1qacy7lqlr7nckw8m4etpew45f23g0schavt47cv): receives several outputs per transaction, so it has more received outputs than transactions
 - [`bc1qm34lsc65zpw79lxes69zkqmk6ee3ewf0j77s3h`](https://ordpool.space/address/bc1qm34lsc65zpw79lxes69zkqmk6ee3ewf0j77s3h): exchange hot wallet (public label), a steady stream of transactions
-- [`3M219KR5vEneNb47ewrPfWyb5jQ2DjxRP6`](https://ordpool.space/address/3M219KR5vEneNb47ewrPfWyb5jQ2DjxRP6): exchange wallet (public label), large balance
+- [`3M219KR5vEneNb47ewrPfWyb5jQ2DjxRP6`](https://ordpool.space/address/3M219KR5vEneNb47ewrPfWyb5jQ2DjxRP6): exchange wallet (public label) that moved a large amount through it; as of 2026-12-16, 738 transactions and 649 received outputs, every one of them spent again
 
 ## WebSocket API
 
