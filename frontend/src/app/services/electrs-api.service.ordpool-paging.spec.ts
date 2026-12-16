@@ -59,37 +59,28 @@ describe('ElectrsApiService paging calls', () => {
 });
 
 /**
- * The history summary (balance chart, balance and transaction widgets):
- * rbitcoin answers 25 rows without `limit`, so with paging on (rbitcoin is
- * the upstream) the summary asks for 5000, the proxy's MAX_SUMMARY_LIMIT
- * and electrs' summary length, so the history it covers does not shrink.
- * With paging off electrs is the upstream, which answers its full summary
- * and whose proxy route refuses `limit` (501), so no `limit` is sent.
+ * The history summary (balance chart, balance and transaction widgets) always
+ * asks for 5000 rows, whatever the paging flag says: rbitcoin answers 25 rows
+ * without `limit`, electrs answers its summary length (5000) and ignores
+ * `limit`, so the chart covers the same history on either upstream. 5000 is
+ * the proxy's MAX_SUMMARY_LIMIT, which the proxy passes on to rbitcoin and
+ * drops for electrs (electrs-proxy-middleware.ts, electrsQuery).
  */
 describe('ElectrsApiService history summary', () => {
   const script = '21' + '02' + '11'.repeat(32) + 'ac';
 
-  it('paging on: limit=5000, by address and by scripthash, also after a cursor', async () => {
-    const { service, seen } = setup({ ORDPOOL_ADDRESS_PAGING: true });
-    const scriptHash = await calcScriptHash$(script);
-    await firstValueFrom(service.getAddressSummary$(ADDRESS));
-    await firstValueFrom(service.getScriptHashSummary$(script));
-    await firstValueFrom(service.getAddressSummary$(ADDRESS, 'ab'.repeat(32)));
-    expect(seen).toEqual([
-      `/api/address/${ADDRESS}/txs/summary?limit=5000`,
-      `/api/scripthash/${scriptHash}/txs/summary?limit=5000`,
-      `/api/address/${ADDRESS}/txs/summary?after_txid=${'ab'.repeat(32)}&limit=5000`,
-    ]);
-  });
-
-  it('paging off: no limit', async () => {
-    const { service, seen } = setup({ ORDPOOL_ADDRESS_PAGING: false });
-    const scriptHash = await calcScriptHash$(script);
-    await firstValueFrom(service.getAddressSummary$(ADDRESS));
-    await firstValueFrom(service.getScriptHashSummary$(script));
-    expect(seen).toEqual([
-      `/api/address/${ADDRESS}/txs/summary`,
-      `/api/scripthash/${scriptHash}/txs/summary`,
-    ]);
-  });
+  for (const env of [{ ORDPOOL_ADDRESS_PAGING: true }, { ORDPOOL_ADDRESS_PAGING: false }, {}]) {
+    it(`limit=5000 by address and by scripthash, also after a cursor (env ${JSON.stringify(env)})`, async () => {
+      const { service, seen } = setup(env);
+      const scriptHash = await calcScriptHash$(script);
+      await firstValueFrom(service.getAddressSummary$(ADDRESS));
+      await firstValueFrom(service.getScriptHashSummary$(script));
+      await firstValueFrom(service.getAddressSummary$(ADDRESS, 'ab'.repeat(32)));
+      expect(seen).toEqual([
+        `/api/address/${ADDRESS}/txs/summary?limit=5000`,
+        `/api/scripthash/${scriptHash}/txs/summary?limit=5000`,
+        `/api/address/${ADDRESS}/txs/summary?after_txid=${'ab'.repeat(32)}&limit=5000`,
+      ]);
+    });
+  }
 });

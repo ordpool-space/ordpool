@@ -582,6 +582,36 @@ describe('upstream nginx access rules', () => {
     }
   });
 
+  // electrs answers /txs/summary with up to --rest-default-max-address-summary-txs
+  // rows (5000, ordpool-electrs src/config.rs) and ignores `limit`, so
+  // limit=5000 there asks for what electrs answers anyway.
+  test('with electrs as the upstream the summary at limit 5000 (or above) reaches it without limit; a smaller limit is 501', async () => {
+    const electrs = await recordingElectrs();
+    const app = express();
+    app.use('/api', createElectrsProxyMiddleware(electrs.url, () => undefined, null));
+    const { server, url } = await startServer(app);
+    const T = 'cd'.repeat(32);
+    try {
+      expect((await fetchText(`${url}/api/address/bc1q/txs/summary?limit=5000`)).status).toBe(200);
+      expect((await fetchText(`${url}/api/scripthash/${T}/txs/summary/${T}?limit=9999`)).status).toBe(200);
+      expect((await fetchText(`${url}/api/address/bc1q/txs/summary?after_txid=${T}&limit=5000`)).status).toBe(200);
+      expect(electrs.seen.map(s => s.url)).toEqual([
+        '/address/bc1q/txs/summary',
+        `/scripthash/${T}/txs/summary/${T}`,
+        `/address/bc1q/txs/summary?after_txid=${T}`,
+      ]);
+      for (const q of ['?limit=25', '?limit=4999', '?limit=5000&order=asc', '?limit=5000&offset=25']) {
+        const r = await fetchText(`${url}/api/address/bc1q/txs/summary${q}`);
+        expect([r.status, r.body]).toEqual([501, PAGING_NEEDS_RBITCOIN]);
+      }
+      expect((await fetchText(`${url}/api/address/bc1q/txs/chain?limit=5000`)).status).toBe(501);
+      expect(electrs.seen).toHaveLength(3);
+    } finally {
+      await close(server);
+      await close(electrs.server);
+    }
+  });
+
   test('electrs receives the history request without max_txs', async () => {
     const electrs = await recordingElectrs();
     const app = express();

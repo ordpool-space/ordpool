@@ -220,6 +220,25 @@ export function publicQuery(url: string): string {
   return rest ? `${url.slice(0, q)}?${rest}` : url.slice(0, q);
 }
 
+/**
+ * The query sent to electrs. electrs answers /txs/summary with up to
+ * --rest-default-max-address-summary-txs rows (5000, ordpool-electrs
+ * src/config.rs) and ignores `limit`, so a summary `limit` of
+ * MAX_SUMMARY_LIMIT (after publicQuery's clamp) asks for what electrs answers
+ * without it and is dropped. Every other rbitcoin-only parameter stays, and
+ * the proxy refuses it (501).
+ */
+export function electrsQuery(url: string): string {
+  const pub = publicQuery(url);
+  const q = pub.indexOf('?');
+  if (q === -1 || !/\/txs\/summary(\/|$)/.test(pub.slice(0, q))) { return pub; }
+  const params = new URLSearchParams(pub.slice(q + 1));
+  if (params.get('limit') !== String(MAX_SUMMARY_LIMIT)) { return pub; }
+  params.delete('limit');
+  const rest = params.toString();
+  return rest ? `${pub.slice(0, q)}?${rest}` : pub.slice(0, q);
+}
+
 // HACK -- Ordpool: the broadcast log (api/_ordpool/ordpool-broadcast-log.ts).
 // `POST /tx` and `POST /txs/package` are the two routes that put a
 // transaction on the network; `/txs/test` is a dry run and is not logged.
@@ -340,7 +359,9 @@ export function createElectrsProxyMiddleware(
     // HACK -- Ordpool: `limit`, `order` and `offset` are rbitcoin's. Without a
     // socket the upstream is electrs, which ignores them and would answer
     // another page in another order with 200, so such a request is refused here.
-    if (socketPath === null && hasRbitcoinOnlyQuery(req.url)) {
+    // The summary at its full length is the exception (electrsQuery).
+    const upstreamPath = socketPath === null ? electrsQuery(req.url) : publicQuery(req.url);
+    if (socketPath === null && hasRbitcoinOnlyQuery(upstreamPath)) {
       res.status(501).type('text/plain').send(PAGING_NEEDS_RBITCOIN);
       return;
     }
@@ -449,7 +470,7 @@ export function createElectrsProxyMiddleware(
       const shFallback = socketPath !== null && fallbackUpstream !== null && req.method === 'GET' && isAddressRoute(req.path) && !hasRbitcoinOnlyQuery(req.url);
       const proxyReq = watch(http.request({
         ...upstream,
-        path: publicQuery(req.url),
+        path: upstreamPath,
         method: req.method,
         // A broadcast answer is read by the broadcast log, a refusal is read
         // for its reason, and a tx detail is read for isOtsCommit and its
