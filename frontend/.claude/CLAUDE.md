@@ -44,6 +44,12 @@ npm run cypress:run     # Cypress E2E (headless)
 ```
 <!-- long-rule: JIT-vs-AOT example -->
 
+## HARD RULE: Check the HTTP retry interceptor before adding a retry
+- `HttpRetryInterceptor` (`src/app/services/http-retry.interceptor.ts`) already sends every GET again on a network failure, 502 or 504, up to twice with backoff (rule in `src/app/shared/ordpool-backoff.ts`). POST and every other status reach the caller at once.
+- Before you put `retry`, `retryWhen`, `retryWithBackoff` or `repeat` around an HTTP call, decide which side owns the retry. Both together multiply: each of the caller's attempts becomes up to three requests.
+- If the caller retries itself, pass `ownRetry()` as the request's `context` (through an optional `context?: HttpContext` on the API method) so the interceptor stands aside, and handle the error in the caller.
+- Add the call site to `src/app/services/http-retry-opt-out.spec.ts`, which pins every caller that opts out.
+
 ## Visual identity (differentiators from upstream)
 Brand rules that look like style choices. Don't drift toward mempool.space styling.
 - **Accent colour:** Bitcoin orange `$bitcoin: #FF9900` only, aliased `--primary`/`--info`/`--orange`/`--tertiary`; use `var(--primary)`. Never invent tints. For UI states use the semantic tokens `var(--success)`, `var(--warning)`, `var(--danger)` on `:root` (`src/styles.scss`, aliasing `$success`/`$warning`/`$danger` from `styles-ordpool-overrides1.scss`). An undefined custom property fails silently (`border-color` falls back to `currentColor`, `background` to transparent), so a new semantic token goes onto `:root` before anything uses it.
