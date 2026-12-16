@@ -757,7 +757,9 @@ class Row {
   }
 }
 
-class BlockLayout {
+// HACK -- Ordpool block arrangement: exported so the shared arrangement core
+// (components/_ordpool/block-layout) packs rows with this exact algorithm.
+export class BlockLayout {
   width: number;
   height: number;
   rows: Row[];

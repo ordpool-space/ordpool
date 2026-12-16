@@ -1,0 +1,146 @@
+import { logTxSize, MondrianLayout } from 'ordpool-parser';
+import { BlockLayout } from '@components/block-overview-graph/block-scene';
+import TxView from '@components/block-overview-graph/tx-view';
+import { TransactionStripped } from '@interfaces/node-api.interface';
+
+/**
+ * How the transactions of a block are arranged, in every view (projected and
+ * mined blocks, 2D and 3D). See docs/block-visualisation-concept.md.
+ *
+ * - `block`: block order (a projected block's template order), squares sized
+ *   by vsize, packed in rows.
+ * - `fee`: effective fee rate descending, squares sized by vsize, packed in rows.
+ * - `bitmap`: the Bitmap community's drawing, unchanged: block order, squares
+ *   sized by output value (`logTxSize`), packed by `MondrianLayout`.
+ */
+export type BlockArrangement = 'block' | 'fee' | 'bitmap';
+
+export const BLOCK_ARRANGEMENTS: readonly BlockArrangement[] = ['block', 'fee', 'bitmap'];
+
+export const DEFAULT_BLOCK_ARRANGEMENT: BlockArrangement = 'block';
+
+export function isBlockArrangement(value: unknown): value is BlockArrangement {
+  return typeof value === 'string' && (BLOCK_ARRANGEMENTS as readonly string[]).includes(value);
+}
+
+/**
+ * Where one transaction's square stands, in grid units, in reading
+ * direction: x runs to the right, y runs down, (0, 0) is the top left corner
+ * and the first square read.
+ */
+export interface ArrangedSlot {
+  x: number;
+  y: number;
+  size: number;
+}
+
+export interface ArrangedBlock {
+  /** Every transaction's square, keyed by txid. */
+  slots: Map<string, ArrangedSlot>;
+  /** The txids in the order they were placed. */
+  order: string[];
+  /** Extent of the squares, in grid units. */
+  width: number;
+  height: number;
+  /** Edge of the largest square. */
+  maxSize: number;
+}
+
+export interface ArrangeOptions {
+  /** Virtual bytes one grid unit stands for (`vbytesPerUnit`). */
+  unitVbytes: number;
+  /** Width of the rows packing, in grid units: the 2D drawing's resolution. */
+  gridWidth: number;
+}
+
+/**
+ * Virtual bytes one grid unit stands for: the 2D drawing's scale
+ * (block-scene.ts), so a full block spans about `resolution` units a side.
+ */
+export function vbytesPerUnit(blockVSize: number, resolution: number): number {
+  return blockVSize / Math.pow(resolution / 1.02, 2);
+}
+
+/**
+ * Edge of a transaction's square in the rows packing: its area follows its
+ * vsize, bounded by the grid width. The 2D drawing's `txSize`.
+ */
+export function rowSquareSize(vsize: number, unitVbytes: number, gridWidth: number): number {
+  const scale = Math.max(1, Math.round(Math.sqrt(1.1 * vsize / unitVbytes)));
+  return Math.min(gridWidth, scale);
+}
+
+/**
+ * The fee rate a transaction is ordered by: the effective (package) rate the
+ * backend sends, else its own fee per vbyte. The 2D drawing's `TxView.feerate`.
+ */
+export function effectiveFeeRate(tx: TransactionStripped): number {
+  return tx.rate || tx.fee / tx.vsize;
+}
+
+/**
+ * The transactions in the order the arrangement places them. Block and
+ * bitmap keep the order they are given in (block or template order); fee
+ * sorts by effective fee rate, highest first, keeping that order for ties.
+ */
+export function orderTransactions<T extends TransactionStripped>(txs: readonly T[], arrangement: BlockArrangement): T[] {
+  if (arrangement !== 'fee') {
+    return [...txs];
+  }
+  return [...txs].sort((a, b) => effectiveFeeRate(b) - effectiveFeeRate(a));
+}
+
+/** Places every transaction of a block for `arrangement`. */
+export function arrangeBlock(txs: readonly TransactionStripped[], arrangement: BlockArrangement, opts: ArrangeOptions): ArrangedBlock {
+  const ordered = orderTransactions(txs, arrangement);
+  return arrangement === 'bitmap' ? packBitmap(ordered) : packRows(ordered, opts);
+}
+
+/**
+ * The rows packing: each square goes into the first row, from the top,
+ * where it fits, left to right; a later small square can fill a gap an
+ * earlier large one left. The 2D drawing's `BlockLayout`, unchanged; its
+ * first row is the top row here.
+ */
+function packRows(ordered: readonly TransactionStripped[], { unitVbytes, gridWidth }: ArrangeOptions): ArrangedBlock {
+  const layout = new BlockLayout({ width: gridWidth, height: gridWidth });
+  const slots = new Map<string, ArrangedSlot>();
+  const order: string[] = [];
+  let maxSize = 0;
+  for (const tx of ordered) {
+    const size = rowSquareSize(tx.vsize, unitVbytes, gridWidth);
+    const position = layout.insert(layoutEntry(tx), size);
+    slots.set(tx.txid, { x: position.x, y: position.y, size });
+    order.push(tx.txid);
+    maxSize = Math.max(maxSize, size);
+  }
+  return { slots, order, width: gridWidth, height: layout.rows.length, maxSize };
+}
+
+/**
+ * The Bitmap drawing: sizes from the output value, `MondrianLayout` from
+ * ordpool-parser. Its y already runs down, the first square is top left.
+ */
+function packBitmap(ordered: readonly TransactionStripped[]): ArrangedBlock {
+  const mondrian = new MondrianLayout(ordered.map((tx) => logTxSize(tx.value)));
+  const slots = new Map<string, ArrangedSlot>();
+  const order: string[] = [];
+  let maxSize = 0;
+  ordered.forEach((tx, i) => {
+    const slot = mondrian.slots[i];
+    slots.set(tx.txid, { x: slot.position.x, y: slot.position.y, size: slot.size });
+    order.push(tx.txid);
+    maxSize = Math.max(maxSize, slot.size);
+  });
+  const { width, height } = mondrian.getSize();
+  return { slots, order, width, height, maxSize };
+}
+
+/**
+ * What `BlockLayout` reads of a transaction: its id, its fee rate (for the
+ * row averages) and a hook it reports the grid position to.
+ */
+function layoutEntry(tx: TransactionStripped): TxView {
+  const entry = { txid: tx.txid, feerate: effectiveFeeRate(tx), applyGridPosition: (): void => undefined };
+  return entry as unknown as TxView;
+}
