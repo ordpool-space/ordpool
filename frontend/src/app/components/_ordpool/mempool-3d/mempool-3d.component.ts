@@ -10,7 +10,8 @@ import { centredBox, fitDistance, FrameBox, ISO_DIR, WORLD_UP } from '@component
 import { addSunLighting, createSunLighting } from '@components/_ordpool/cube-world/sun-lighting';
 import { createTronGrid } from '@components/_ordpool/cube-world/tron-grid';
 import { BoxGridCollider, CubeBox } from '@components/_ordpool/cube-world/walk-collider';
-import { EYE_Y, FOV_WALK, WalkController } from '@components/_ordpool/cube-world/walk-controller';
+import { EYE_Y, FOV_WALK, PLAYER_HEIGHT, WALK_FOLLOW, WalkController } from '@components/_ordpool/cube-world/walk-controller';
+import { WalkFigureSlot } from '@components/_ordpool/cube-world/walk-figure';
 import { WalkOverlayComponent } from '@components/_ordpool/cube-world/walk-overlay.component';
 import { spawnZ } from '@components/_ordpool/cube-world/walk-physics';
 import { isCoinbasePlaceholder } from '@components/_ordpool/block-layout/coinbase-placeholder';
@@ -316,8 +317,11 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
       joyZoneLeft: this.overlay.joyZoneL.nativeElement,
       joyZoneRight: this.overlay.joyZoneR.nativeElement,
       jumpButton: this.overlay.jumpBtn.nativeElement,
-    }, { camera, collider, spawn: walkSpawn(), worldRadius: grid.fadeEndRadius });
+    }, { camera, collider, spawn: walkSpawn(), worldRadius: grid.fadeEndRadius, follow: WALK_FOLLOW });
     undo.push(() => walk.dispose());
+    // The walker, seen from behind: a figure of grid lines in the brand orange.
+    const figure = new WalkFigureSlot(THREE, scene, walk, PLAYER_HEIGHT, '#FF9900');
+    undo.push(() => figure.dispose());
     /** The cubes as the walk collides with them: where they are heading, a street narrower. */
     const updateCollider = () => {
       const boxes: CubeBox[] = [];
@@ -334,15 +338,13 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
     const fly = new CameraFly(THREE, camera);
     const physicsClock = new THREE.Clock();
     let state: ViewState = 'orbit';
-    const lookAtField = new THREE.Vector3();
     this.setWalk = (on: boolean) => {
       if (on && (state === 'orbit' || state === 'fly-out')) {
         controls.enabled = false;
-        const eye = walk.spawnEye();
-        // Towards the middle of the field, at eye height.
-        const box = frameBox();
-        lookAtField.set((box.minX + box.maxX) / 2, eye.y, (box.minZ + box.maxZ) / 2);
-        fly.start(eye, lookAtField, new THREE.Vector3(0, 1, 0), FOV_WALK, FLY_MS, performance.now());
+        // Behind the figure at the start, looking at it and into the field.
+        const view = walk.spawnView();
+        figure.show();
+        fly.start(view.position, view.lookAt, new THREE.Vector3(0, 1, 0), FOV_WALK, FLY_MS, performance.now());
         // Mouse look is asked for inside the click's user gesture.
         walk.request();
         state = 'fly-in';
@@ -492,7 +494,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         case 'walk': {
           cameraMoving = true;
           const dt = physicsClock.getDelta();
-          if (stage.offScreen) walk.skipFrame(); else walk.frame(dt);
+          if (stage.offScreen) walk.skipFrame(); else { walk.frame(dt); figure.frame(dt); }
           break;
         }
         case 'fly-out':
@@ -500,6 +502,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
           if (fly.step(now)) {
             state = 'orbit';
             walk.finish();
+            figure.hide();
             isoPlanes();
             controls.enabled = true;
             stage.settle();
@@ -570,8 +573,10 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         /** Runs the walk frame N times at a fixed dt: headless rAF is throttled. */
         tick(frames: number = 1, dt: number = 1 / 60) {
           if (state !== 'walk') return;
-          for (let i = 0; i < frames; i++) walk.frame(dt);
+          for (let i = 0; i < frames; i++) { walk.frame(dt); figure.frame(dt); }
         },
+        /** The walker's figure: whether it is loaded and shown, and the clip it plays. */
+        get figure() { const f = figure.loaded; return f ? { visible: f.visible, clip: f.clip } : null; },
         setKey(code: string, down: boolean) { walk.setKey(code, down); },
       };
       (window as unknown as { __mempool3d?: unknown }).__mempool3d = hook;

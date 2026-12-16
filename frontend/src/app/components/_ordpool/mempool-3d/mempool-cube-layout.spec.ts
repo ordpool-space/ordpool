@@ -24,10 +24,10 @@ describe('layoutMempoolCubes', () => {
   ];
   const opts = { unitVbytes: 100, gridWidth: 86 };
 
-  for (const layout of BLOCK_LAYOUTS) {
-    it(`puts every cube where the 2D drawing puts the square (${layout})`, () => {
-      const layout = layoutMempoolCubes(txs, layout, opts);
-      const block = layOutBlock(txs, layout, opts);
+  for (const kind of BLOCK_LAYOUTS) {
+    it(`puts every cube where the 2D drawing puts the square (${kind})`, () => {
+      const layout = layoutMempoolCubes(txs, kind, opts);
+      const block = layOutBlock(txs, kind, opts);
       const k = gridScale(block, 86);
       for (const t of txs) {
         const s = block.slots.get(t.txid);

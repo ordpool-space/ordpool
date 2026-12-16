@@ -4,6 +4,9 @@ import {
   computeMoveInput,
   derivePlayerState,
   easeAlpha,
+  followDistance,
+  followOffset,
+  forwardOfYaw,
   fovTarget,
   gravityForStep,
   PlayerState,
@@ -68,8 +71,36 @@ export interface WalkElements {
   jumpButton: HTMLElement;
 }
 
+/**
+ * The camera behind the walker instead of at its eyes: `distance` back from a
+ * point `height` above the eyes, along the view direction.
+ */
+export interface FollowView {
+  distance: number;
+  height: number;
+}
+
+/**
+ * The follow camera both walking views use: about three figure heights back,
+ * from a point a little above the eyes, so the figure stands in the lower
+ * middle of the picture and the world ahead stays in view.
+ */
+export const WALK_FOLLOW: FollowView = { distance: 2.4, height: 0.3 };
+
+/** Nearest the follow camera comes to the figure when a cube stands behind it. */
+const FOLLOW_MIN_DISTANCE = 0.3;
+/** Kept between the follow camera and a cube or the floor it would meet. */
+const FOLLOW_CLEARANCE = 0.12;
+/** The follow view looks down at most this far, and up at most FOLLOW_PITCH_UP (rad): beyond, the camera meets the floor. */
+const FOLLOW_PITCH_DOWN = -1.25;
+const FOLLOW_PITCH_UP = 0.35;
+/** The view the follow camera opens with: a little from above. */
+const FOLLOW_START_PITCH = -0.3;
+
 export interface WalkOptions {
   camera: InstanceType<Three['PerspectiveCamera']>;
+  /** With a figure to follow: the camera stands behind it. Without: the camera is the walker's eyes. */
+  follow?: FollowView;
   collider: WalkCollider;
   /** Where the walk starts, eyes at EYE_Y, looking towards -Z. */
   spawn: { x: number; z: number };
@@ -93,6 +124,9 @@ export class WalkController {
   fovGoal = FOV_WALK;
   readonly velocity: InstanceType<Three['Vector3']>;
   readonly capsule: InstanceType<CapsuleCtor>;
+  /** Where the walker looks: turned about the vertical (yaw, 0 towards -Z) and up or down (pitch). */
+  yaw = 0;
+  pitch = 0;
   readonly joy = { fwd: 0, right: 0 };
   readonly look = { x: 0, y: 0 };
   jumpPulse = false;
@@ -115,6 +149,8 @@ export class WalkController {
   private readonly stepForward: InstanceType<Three['Vector3']>;
   private readonly probeDir: InstanceType<Three['Vector3']>;
   private readonly probe: InstanceType<Three['Ray']>;
+  private readonly followHead: InstanceType<Three['Vector3']>;
+  private followNow = 0;
   private readonly detachAll: () => void;
 
   constructor(private readonly THREE: Three, Capsule: CapsuleCtor, private readonly el: WalkElements, private readonly o: WalkOptions) {
@@ -129,6 +165,7 @@ export class WalkController {
     this.stepForward = new THREE.Vector3();
     this.probeDir = new THREE.Vector3();
     this.probe = new THREE.Ray();
+    this.followHead = new THREE.Vector3();
     this.respawn();
     this.detachAll = this.attach();
   }
@@ -140,6 +177,23 @@ export class WalkController {
   /** Where the walk starts, as an eye position. */
   spawnEye(): InstanceType<Three['Vector3']> {
     return new this.THREE.Vector3(this.o.spawn.x, EYE_Y, this.o.spawn.z);
+  }
+
+  /**
+   * Where the camera is when the walk begins, and what it looks at, for the
+   * flight in: the walker's eyes looking towards -Z, or, with a figure to
+   * follow, the spot behind it, a little above, looking at it.
+   */
+  spawnView(): { position: InstanceType<Three['Vector3']>; lookAt: InstanceType<Three['Vector3']> } {
+    const eye = this.spawnEye();
+    const follow = this.o.follow;
+    if (!follow) {
+      return { position: eye, lookAt: eye.clone().add(new this.THREE.Vector3(0, 0, -1)) };
+    }
+    const head = eye.clone();
+    head.y += follow.height;
+    const off = followOffset(0, FOLLOW_START_PITCH, follow.distance);
+    return { position: head.clone().add(new this.THREE.Vector3(off.x, off.y, off.z)), lookAt: head };
   }
 
   /** Moves the start, for a field whose layout changed; takes effect at the next respawn. */
@@ -160,6 +214,10 @@ export class WalkController {
   /** The camera has arrived at the spawn: the walk takes over. */
   begin(): void {
     this.respawn();
+    // The flight in ended on the walk's first view; the walker looks on from there.
+    this.yaw = this.o.camera.rotation.y;
+    this.pitch = this.clampLook(this.o.camera.rotation.x);
+    this.followNow = this.o.follow?.distance ?? 0;
     this.onFloor = false;
     this.active = true;
     this.setPfpClass(true);
@@ -200,6 +258,7 @@ export class WalkController {
   frame(frameDt: number): void {
     const camera = this.o.camera;
     this.applyLook();
+    if (!this.o.follow) camera.rotation.set(this.pitch, this.yaw, 0);
     this.readInput();
     this.cacheFrameVectors();
     const dt = Math.min(0.05, frameDt) / STEPS_PER_FRAME;
@@ -214,6 +273,7 @@ export class WalkController {
     // At rest the previous frame's check still holds.
     if (this.velocity.lengthSq() > 1e-4) this.eyeSafety();
     this.stepUp();
+    if (this.o.follow) this.placeFollowCamera(this.o.follow, frameDt);
     const hSpeedSq = this.velocity.x * this.velocity.x + this.velocity.z * this.velocity.z;
     // Shift alone, standing still, does not widen the view; the run
     // threshold is the one the player state uses.
@@ -337,9 +397,8 @@ export class WalkController {
     };
     const onMouseMove = (e: MouseEvent) => {
       if (!this.active || document.pointerLockElement !== canvas) return;
-      const camera = this.o.camera;
-      camera.rotation.y -= e.movementX / 500;
-      camera.rotation.x = clampPitch(camera.rotation.x - e.movementY / 500);
+      this.yaw -= e.movementX / 500;
+      this.pitch = this.clampLook(this.pitch - e.movementY / 500);
     };
     // Only ever towards touch from here: some Android browsers report a
     // touch as pointerType 'mouse', and a misread tap must not hide the
@@ -468,23 +527,28 @@ export class WalkController {
 
   /** Stick and arrow-key look, by elapsed time. */
   private applyLook(): void {
-    const camera = this.o.camera;
     const dt = this.lookClock.getDelta();
     const lx = Math.abs(this.look.x) > LOOK_DEADZONE ? this.look.x : 0;
     const ly = Math.abs(this.look.y) > LOOK_DEADZONE ? this.look.y : 0;
     if (lx !== 0 || ly !== 0) {
-      camera.rotation.y -= lx * YAW_SPEED * dt;
+      this.yaw -= lx * YAW_SPEED * dt;
       // Stick up looks up.
-      camera.rotation.x += (INVERT_LOOK_Y ? -ly : ly) * PITCH_SPEED * dt;
+      this.pitch += (INVERT_LOOK_Y ? -ly : ly) * PITCH_SPEED * dt;
     }
     // Arrows map to screen directions, no inversion.
     const ax = (this.keys['ArrowRight'] ? 1 : 0) - (this.keys['ArrowLeft'] ? 1 : 0);
     const ay = (this.keys['ArrowUp'] ? 1 : 0) - (this.keys['ArrowDown'] ? 1 : 0);
     if (ax !== 0 || ay !== 0) {
-      camera.rotation.y -= ax * YAW_SPEED * dt;
-      camera.rotation.x += ay * PITCH_SPEED * dt;
+      this.yaw -= ax * YAW_SPEED * dt;
+      this.pitch += ay * PITCH_SPEED * dt;
     }
-    camera.rotation.x = clampPitch(camera.rotation.x);
+    this.pitch = this.clampLook(this.pitch);
+  }
+
+  /** The eyes look nearly straight up or down; the follow camera less far, or it would meet the floor. */
+  private clampLook(pitch: number): number {
+    if (!this.o.follow) return clampPitch(pitch);
+    return Math.min(FOLLOW_PITCH_UP, Math.max(FOLLOW_PITCH_DOWN, pitch));
   }
 
   /** Once per frame: the input does not change between substeps. */
@@ -498,13 +562,29 @@ export class WalkController {
     this.inputSide = m.side;
   }
 
-  /** Once per frame: the camera only turns in applyLook. */
+  /** Once per frame: the view only turns in applyLook. */
   private cacheFrameVectors(): void {
+    const f = forwardOfYaw(this.yaw);
+    this.frameForward.set(f.x, 0, f.z);
+    this.frameSide.set(-f.z, 0, f.x);
+  }
+
+  /**
+   * The camera behind the walker: back from a point above the eyes along the
+   * view, nearer at once when a cube or the floor is in the way (a camera
+   * inside a cube shows its insides), back out gently when it clears.
+   */
+  private placeFollowCamera(follow: FollowView, frameDt: number): void {
     const camera = this.o.camera;
-    camera.getWorldDirection(this.frameForward);
-    this.frameForward.y = 0;
-    this.frameForward.normalize();
-    this.frameSide.copy(this.frameForward).cross(camera.up);
+    this.followHead.copy(this.capsule.end);
+    this.followHead.y += follow.height;
+    const off = followOffset(this.yaw, this.pitch, 1);
+    this.probe.origin.copy(this.followHead);
+    this.probe.direction.set(off.x, off.y, off.z);
+    const free = this.probeDistance(this.probe) - FOLLOW_CLEARANCE;
+    this.followNow = followDistance(this.followNow, follow.distance, free, FOLLOW_MIN_DISTANCE, easeAlpha(Math.min(0.05, frameDt), 4));
+    camera.position.copy(this.followHead).addScaledVector(this.probe.direction, this.followNow);
+    camera.rotation.set(this.pitch, this.yaw, 0);
   }
 
   private applyControls(dt: number): void {
@@ -609,6 +689,6 @@ export class WalkController {
    */
   private teleportIfOutside(): void {
     const p = this.capsule.end;
-    if (this.o.camera.position.y < -10 || Math.hypot(p.x, p.z) > this.o.worldRadius) this.respawn();
+    if (this.capsule.start.y < -10 || Math.hypot(p.x, p.z) > this.o.worldRadius) this.respawn();
   }
 }

@@ -7,7 +7,8 @@ import { centredBox, fitDistance, ISO_DIR, TOP_DIR, TOP_UP, Vec3, WORLD_UP } fro
 import { addSunLighting, createSunLighting } from '@components/_ordpool/cube-world/sun-lighting';
 import { createTronGrid } from '@components/_ordpool/cube-world/tron-grid';
 import { OctreeCollider } from '@components/_ordpool/cube-world/walk-collider';
-import { EYE_Y, FOV_WALK, WalkController } from '@components/_ordpool/cube-world/walk-controller';
+import { EYE_Y, FOV_WALK, PLAYER_HEIGHT, WALK_FOLLOW, WalkController } from '@components/_ordpool/cube-world/walk-controller';
+import { WalkFigureSlot } from '@components/_ordpool/cube-world/walk-figure';
 import { WalkOverlayComponent } from '@components/_ordpool/cube-world/walk-overlay.component';
 import { spawnZ } from '@components/_ordpool/cube-world/walk-physics';
 
@@ -451,8 +452,12 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
       spawn: { x: 0, z: spawnZ(mondrian.slots, layoutSize.height, EYE_Y, spawnMaxElevation, 2) },
       // Just inside where the grid has finished fading.
       worldRadius: grid.fadeEndRadius,
+      follow: WALK_FOLLOW,
     });
     undo.push(() => walk.dispose());
+    // The walker, seen from behind: a figure of grid lines in the brand orange.
+    const figure = new WalkFigureSlot(THREE, scene, walk, PLAYER_HEIGHT, '#FF9900');
+    undo.push(() => figure.dispose());
     const physicsClock = new THREE.Clock();
 
     // ---- STATE MACHINE ----------------------------------------------------
@@ -501,13 +506,15 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
 
     const flyLookAtSpawn = new THREE.Vector3();
     const beginFlyToPfp = () => {
-      const spawnEye = walk.spawnEye();
+      // Behind the figure at the start, looking at it and into the land.
+      const view = walk.spawnView();
       flyStartPos.copy(camera.position);
       flyStartQuat.copy(camera.quaternion);
       flyStartFov = camera.fov;
-      flyLookAtSpawn.set(0, spawnEye.y, 0);
-      captureLookAtQuat(spawnEye, finalUp, flyLookAtSpawn, flyEndQuat);
-      flyEndPos.copy(spawnEye);
+      flyLookAtSpawn.copy(view.lookAt);
+      captureLookAtQuat(view.position, finalUp, flyLookAtSpawn, flyEndQuat);
+      flyEndPos.copy(view.position);
+      figure.show();
       flyEndFov = FOV_WALK;
       controls.enabled = false;
       // Cubes must be at full height for the walk (they are during orbit;
@@ -663,6 +670,7 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
               controls.enabled = true;
               state = 'orbit';
               walk.finish();
+              figure.hide();
               camera.near = cameraDistance / 100;
               camera.updateProjectionMatrix();
               // OrbitControls will not announce a change: the camera landed
@@ -672,6 +680,7 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
             } else {
               state = 'exit-done';
               walk.finish();
+              figure.hide();
               this.zone.run(() => this.exitDone.emit());
             }
           }
@@ -682,7 +691,7 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
           // work worth dropping; both clocks are still read so the first
           // frame back does not integrate the whole absence in one step.
           const dt = physicsClock.getDelta();
-          if (stage.offScreen) walk.skipFrame(); else walk.frame(dt);
+          if (stage.offScreen) walk.skipFrame(); else { walk.frame(dt); figure.frame(dt); }
           break;
         }
         case 'exit-done': {
@@ -741,6 +750,8 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
         // prefers-reduced-motion, which is what the motion spec asserts.
         get introMs() { return HOLD_MS + CAMERA_TWEEN_MS + GROW_TWEEN_MS; },
         get pos() { return [walk.capsule.end.x, walk.capsule.end.y, walk.capsule.end.z]; },
+        /** The walker's figure: whether it is loaded and shown, and the clip it plays. */
+        get figure() { const f = figure.loaded; return f ? { visible: f.visible, clip: f.clip } : null; },
         get fov() { return camera.fov; },
         get fovTarget() { return walk.fovGoal; },
         get onFloor() { return walk.onFloor; },
@@ -765,7 +776,7 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
         // Hz without a compositor, which makes wall-clock physics flaky.
         tick(frames: number = 1, dt: number = 1 / 60) {
           if (state !== 'pfp') return;
-          for (let i = 0; i < frames; i++) walk.frame(dt);
+          for (let i = 0; i < frames; i++) { walk.frame(dt); figure.frame(dt); }
         },
         // Drive keyboard state without dispatching DOM events.
         setKey(code: string, down: boolean) { walk.setKey(code, down); },

@@ -1,0 +1,4 @@
+figure.glb and moves.glb are built from Quaternius's Universal Base Characters and Universal
+Animation Library (https://quaternius.com), released under CC0 1.0 Universal (public domain
+dedication): https://creativecommons.org/publicdomain/zero/1.0/
+How they are built: frontend/scripts/walk-figure/README.md in the ordpool repository.

@@ -155,3 +155,53 @@ export const spawnZ = (
   }
   return z;
 };
+
+/**
+ * The horizontal direction a yaw looks in, for a camera turned with rotation
+ * order 'YXZ': yaw 0 looks towards -Z, a positive yaw turns to the left.
+ */
+export const forwardOfYaw = (yaw: number): { x: number; z: number } => ({ x: -Math.sin(yaw), z: -Math.cos(yaw) });
+
+/**
+ * Where the follow camera stands relative to the point it looks at: `distance`
+ * back along the view direction. A view pitched down (negative pitch) puts the
+ * camera above that point, a view pitched up puts it below.
+ */
+export const followOffset = (yaw: number, pitch: number, distance: number): { x: number; y: number; z: number } => {
+  const c = Math.cos(pitch);
+  return { x: Math.sin(yaw) * c * distance, y: -Math.sin(pitch) * distance, z: Math.cos(yaw) * c * distance };
+};
+
+/**
+ * The follow camera's distance this frame: at once nearer when something stands
+ * between camera and figure (so the camera is never inside a cube), back out
+ * gently when it clears (so it does not pump past every corner).
+ *
+ * @param current the distance used last frame
+ * @param wanted the distance the camera keeps when nothing is in the way
+ * @param free how far the line from the figure back to the camera is clear
+ */
+export const followDistance = (current: number, wanted: number, free: number, minimum: number, alpha: number): number => {
+  const goal = Math.max(minimum, Math.min(wanted, free));
+  return goal < current ? goal : current + (goal - current) * alpha;
+};
+
+/** An angle turned towards `target` by at most `maxStep` radians, the short way round. */
+export const turnToward = (current: number, target: number, maxStep: number): number => {
+  let d = (target - current) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  if (Math.abs(d) <= maxStep) return current + d;
+  return current + Math.sign(d) * maxStep;
+};
+
+/** The clip a figure plays in each walk state. */
+export const clipForState = (state: PlayerState): 'Idle_Loop' | 'Jog_Fwd_Loop' | 'Sprint_Loop' | 'Jump_Loop' => {
+  switch (state) {
+    case 'walking': return 'Jog_Fwd_Loop';
+    case 'running': return 'Sprint_Loop';
+    case 'jumping':
+    case 'falling': return 'Jump_Loop';
+    default: return 'Idle_Loop';
+  }
+};
