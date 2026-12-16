@@ -91,12 +91,19 @@ export function orderTransactions<T extends TransactionStripped>(txs: readonly T
 }
 
 /**
- * Grid units per arrangement unit, so a block fills the views' grid of
- * `gridWidth` units: 1 for rows, which are packed to that width; the factor
- * that fits the Bitmap drawing, which has its own size, to that width.
+ * Grid units per arrangement unit, so a block fits the views' square grid of
+ * `gridWidth` units a side.
+ *
+ * Rows are packed to that width, so they keep scale 1 while their rows fit
+ * its height. A block needs more rows when its squares leave gaps (a large
+ * transaction early in block order leaves room the small ones after it
+ * cannot all fill), and squares beyond the grid's last row would stand
+ * outside the drawing; such a block is shrunk evenly until its last row is
+ * the grid's last. The Bitmap drawing has its own size and is scaled to the
+ * grid, up or down.
  */
-export function gridScale(block: ArrangedBlock, arrangement: BlockArrangement, gridWidth: number): number {
-  return arrangement === 'bitmap' ? gridWidth / Math.max(1, block.width, block.height) : 1;
+export function gridScale(block: ArrangedBlock, gridWidth: number): number {
+  return gridWidth / Math.max(1, block.width, block.height);
 }
 
 /** Places every transaction of a block for `arrangement`. */

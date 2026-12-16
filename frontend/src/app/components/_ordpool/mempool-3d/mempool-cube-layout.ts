@@ -29,7 +29,7 @@ export interface MempoolCubeLayout {
  */
 export function layoutMempoolCubes(txs: readonly TransactionStripped[], arrangement: BlockArrangement, opts: ArrangeOptions): MempoolCubeLayout {
   const block = arrangeBlock(txs, arrangement, opts);
-  const k = gridScale(block, arrangement, opts.gridWidth);
+  const k = gridScale(block, opts.gridWidth);
   const slots = new Map<string, CubeSlot>();
   for (const [id, s] of block.slots) {
     slots.set(id, { x: s.x * k, z: s.y * k, size: s.size * k });

@@ -4,7 +4,7 @@ import TxView from '@components/block-overview-graph/tx-view';
 import { TransactionStripped } from '@interfaces/node-api.interface';
 import {
   arrangeBlock, BLOCK_ARRANGEMENTS, DEFAULT_BLOCK_ARRANGEMENT, effectiveFeeRate, isBlockArrangement,
-  orderTransactions, rowSquareSize, vbytesPerUnit,
+  gridScale, orderTransactions, rowSquareSize, vbytesPerUnit,
 } from './block-arrangement';
 
 type BitmapFixture = { height: number; hash: string; sizes: number[] };
@@ -14,6 +14,9 @@ const blockValues: BlockValues = require('./block-values.fixture.json');
 // The bitmap viewer's approved square sizes for the same blocks.
 const bitmap500000: BitmapFixture = require('../../../../../e2e/bitmap/fixtures/bitmap-500000.json');
 const bitmap800000: BitmapFixture = require('../../../../../e2e/bitmap/fixtures/bitmap-800000.json');
+
+// A projected block with many gaps in block order: [vsize, fee, effective rate] per transaction.
+const projected: { source: string; txs: [number, number, number][] } = require('./projected-block.fixture.json');
 
 const tx = (txid: string, fee: number, vsize: number, extra: Partial<TransactionStripped> = {}): TransactionStripped =>
   ({ txid, fee, vsize, value: 0, ...extra });
@@ -150,5 +153,34 @@ describe('bitmap', () => {
     const block = arrangeBlock(txs, 'bitmap', unit);
     expect(block.order).toEqual(['coinbase', 'dear']);
     expect(block.slots.get('coinbase')).toEqual({ x: 0, y: 0, size: 4 }); // ceil(log10(312500000)) - 5
+  });
+});
+
+describe('fitting the square grid', () => {
+  const grid = { unitVbytes: vbytesPerUnit(1_000_000, 86), gridWidth: 86 };
+  const txs = projected.txs.map(([vsize, fee, rate], i) => tx(`t${i}`, fee, vsize, { rate }));
+  const lowestEdge = (arrangement: 'block' | 'fee') => {
+    const block = arrangeBlock(txs, arrangement, grid);
+    const k = gridScale(block, 86);
+    return Math.max(...[...block.slots.values()].map((s) => (s.y + s.size) * k));
+  };
+
+  it('shrinks a block whose rows outgrow the grid until its last row is the grid\'s last', () => {
+    // In block order this block's gaps need more rows than the grid has.
+    expect(arrangeBlock(txs, 'block', grid).height).toBeGreaterThan(86);
+    expect(lowestEdge('block')).toBeCloseTo(86, 9);
+    expect(lowestEdge('fee')).toBeCloseTo(86, 9);
+  });
+
+  it('keeps rows that fit at their own scale', () => {
+    const small = arrangeBlock([tx('a', 1, 100), tx('b', 1, 100)], 'block', grid);
+    expect(gridScale(small, 86)).toBe(1);
+    expect(gridScale(arrangeBlock([tx('a', 1, 100), tx('b', 1, 100)], 'fee', grid), 86)).toBe(1);
+  });
+
+  it('scales the Bitmap drawing to the grid, up as well as down', () => {
+    const bitmap = arrangeBlock([tx('a', 1, 100, { value: 1e9 })], 'bitmap', grid);
+    expect(gridScale(bitmap, 86)).toBe(86 / Math.max(bitmap.width, bitmap.height));
+    expect(gridScale(bitmap, 86)).toBeGreaterThan(1);
   });
 });

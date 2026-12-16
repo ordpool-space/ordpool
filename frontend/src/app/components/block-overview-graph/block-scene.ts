@@ -368,8 +368,9 @@ export default class BlockScene {
   private arrangeAll(): void {
     const views = Object.values(this.txs);
     const arranged = arrangeBlock(views, this.arrangement, { unitVbytes: this.vbytesPerUnit, gridWidth: this.gridWidth });
-    // The Bitmap drawing has its own size; it is scaled to fill the grid's width.
-    this.arrangementScale = gridScale(arranged, this.arrangement, this.gridWidth);
+    // Scaled to fit the square grid: the Bitmap drawing has its own size, and
+    // rows with many gaps can need more rows than the grid has.
+    this.arrangementScale = gridScale(arranged, this.gridWidth);
     const k = this.arrangementScale;
     // The rows layout still answers the upstream code that reads it.
     this.layout = new BlockLayout({ width: this.gridWidth, height: this.gridHeight });

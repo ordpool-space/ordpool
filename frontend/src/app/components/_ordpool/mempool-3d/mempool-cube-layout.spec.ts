@@ -28,7 +28,7 @@ describe('layoutMempoolCubes', () => {
     it(`puts every cube where the 2D drawing puts the square (${arrangement})`, () => {
       const layout = layoutMempoolCubes(txs, arrangement, opts);
       const block = arrangeBlock(txs, arrangement, opts);
-      const k = gridScale(block, arrangement, 86);
+      const k = gridScale(block, 86);
       for (const t of txs) {
         const s = block.slots.get(t.txid);
         expect(layout.slots.get(t.txid)).toEqual(s ? { x: s.x * k, z: s.y * k, size: s.size * k } : undefined);
