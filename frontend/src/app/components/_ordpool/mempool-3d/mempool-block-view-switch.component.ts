@@ -10,6 +10,8 @@ import { CubeHover } from './mempool-3d.component';
 import { CubeFilter, NO_FILTER } from './mempool-cube-layout';
 import { StorageService } from '@app/services/storage.service';
 import { BlockLayoutService } from '@components/_ordpool/block-layout/block-layout.service';
+import { withCoinbasePlaceholder } from '@components/_ordpool/block-layout/coinbase-placeholder';
+import { CoinbasePlaceholderService } from '@components/_ordpool/block-layout/coinbase-placeholder.service';
 import { SegmentedOption } from '@components/_ordpool/segmented-switch/segmented-switch.component';
 import { detectWebGL2, initialMempoolView, MEMPOOL_VIEW_PREFERENCE, MempoolView } from './mempool-view-preference';
 
@@ -91,6 +93,11 @@ export class MempoolBlockViewSwitchComponent implements OnInit, OnChanges, OnDes
   ];
   view: MempoolView = initialMempoolView(MEMPOOL_VIEW_PREFERENCE.read(this.storageService), this.canDraw3d);
   transactions: TransactionStripped[] | null = null;
+  /** The projected block as the backend sends it, without the placeholder. */
+  private received: TransactionStripped[] | null = null;
+  private placeholder: TransactionStripped | null = null;
+  private placeholderSub: Subscription | null = null;
+  private readonly placeholders = inject(CoinbasePlaceholderService);
   /** Whether any transaction carries a flag: without one the chips have nothing to filter, as in the classic view. */
   filtersAvailable = false;
   /** The chips' choice; only applied while there is something to filter. */
@@ -126,6 +133,13 @@ export class MempoolBlockViewSwitchComponent implements OnInit, OnChanges, OnDes
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['index']) {
+      this.received = null;
+      this.placeholder = null;
+      this.placeholderSub?.unsubscribe();
+      this.placeholderSub = this.placeholders.placeholder$(this.index).subscribe((next) => {
+        this.placeholder = next;
+        if (this.received) this.setTransactions(this.received);
+      });
       this.transactions = null;
       this.filtersAvailable = false;
       this.hover = null;
@@ -135,6 +149,7 @@ export class MempoolBlockViewSwitchComponent implements OnInit, OnChanges, OnDes
 
   ngOnDestroy(): void {
     this.sub?.unsubscribe();
+    this.placeholderSub?.unsubscribe();
     this.resize?.disconnect();
     this.websocketService.stopTrackMempoolBlock();
   }
@@ -180,8 +195,10 @@ export class MempoolBlockViewSwitchComponent implements OnInit, OnChanges, OnDes
     }
   }
 
+  /** The projected block's transactions with the coinbase placeholder in front, when its size is known. */
   private setTransactions(txs: TransactionStripped[]): void {
-    this.transactions = txs;
+    this.received = txs;
+    this.transactions = withCoinbasePlaceholder(txs, this.placeholder);
     this.filtersAvailable = txs.some((tx) => !!tx.flags && tx.flags !== '0');
     this.cd.markForCheck();
   }

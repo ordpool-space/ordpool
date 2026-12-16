@@ -3,6 +3,7 @@ import { ordpoolColorFunction, ordpoolFilterMatch } from '@components/block-over
 import TxView from '@components/block-overview-graph/tx-view';
 import { FilterMode, TransactionFlags } from '@app/shared/filters.utils';
 import { TransactionStripped } from '@interfaces/node-api.interface';
+import { isCoinbasePlaceholder } from '@components/_ordpool/block-layout/coinbase-placeholder';
 
 /** Where one transaction's cube stands: its corner on the floor grid and its edge length. */
 export interface CubeSlot {
@@ -40,6 +41,9 @@ export function layoutMempoolCubes(txs: readonly TransactionStripped[], layout: 
 /** RGB in 0..1. */
 export type Rgb = readonly [number, number, number];
 
+/** The coinbase placeholder's colour, the 2D drawing's: the panel tone (--panel-bg, #26262f), an empty, reserved place. */
+export const COINBASE_PLACEHOLDER_RGB: Rgb = [0x26 / 255, 0x26 / 255, 0x2f / 255];
+
 /** The active filter chips: the flags they stand for and how they combine. */
 export interface CubeFilter {
   flags: bigint;
@@ -55,13 +59,16 @@ export function txFlags(tx: TransactionStripped): bigint {
 }
 
 /**
- * A transaction's cube colour: the 2D drawing's own colour function
+ * A transaction's cube colour: the coinbase placeholder's panel tone, else the 2D drawing's own colour function
  * (ordpoolColorFunction) with the same filter match, so both views colour a
  * transaction alike. That function gives some colours with transparency (a
  * filtered-out transaction, a cat); a cube is opaque, so those are laid over
  * `backdrop`, the colour the 2D drawing's canvas shows through.
  */
 export function cubeColor(tx: TransactionStripped, filter: CubeFilter, backdrop: Rgb): Rgb {
+  if (isCoinbasePlaceholder(tx.txid)) {
+    return COINBASE_PLACEHOLDER_RGB;
+  }
   const match = ordpoolFilterMatch(txFlags(tx), filter.flags, filter.mode);
   // ordpoolColorFunction reads fee, vsize and flags, all on TransactionStripped.
   const c = ordpoolColorFunction(tx as unknown as TxView, Date.now() / 1000, match);

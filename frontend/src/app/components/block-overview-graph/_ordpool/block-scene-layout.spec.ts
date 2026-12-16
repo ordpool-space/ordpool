@@ -53,7 +53,9 @@ describe('BlockScene layout', () => {
     const s = scene();
     s.setup(txs);
     s.setLayout('fee');
-    expect(grid(s, 'dear')).toEqual({ x: 0, y: 0, size: 1 });
+    // the coinbase keeps its place, the rest follows by fee rate
+    expect(grid(s, 'coinbase')).toEqual({ x: 0, y: 0, size: 1 });
+    expect(grid(s, 'dear')).toEqual({ x: 1, y: 0, size: 1 });
     s.setLayout('bitmap');
     const core = layOutBlock(txs, 'bitmap', opts);
     const k = 86 / Math.max(core.width, core.height);

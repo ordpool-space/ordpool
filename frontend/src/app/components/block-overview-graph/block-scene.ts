@@ -8,6 +8,7 @@ import { ThemeService } from '@app/services/theme.service';
 import { OrdpoolArtifactKind, OrdpoolInscriptionAtlas } from '@components/block-overview-graph/_ordpool/ordpool-inscription-atlas';
 import { TransactionFlags } from '@app/shared/filters.utils';
 // HACK -- Ordpool block layout
+import { isCoinbasePlaceholder } from '@components/_ordpool/block-layout/coinbase-placeholder';
 import { layOutBlock, BlockLayoutKind, DEFAULT_BLOCK_LAYOUT, gridScale } from '@components/_ordpool/block-layout/block-layout';
 
 // HACK -- Ordpool block layout: every view reads like a page, the first
@@ -36,6 +37,15 @@ function pickArtifactKind(flags: bigint): OrdpoolArtifactKind | null {
     return 'atomical';
   }
   return null;
+}
+
+// HACK -- Ordpool coinbase placeholder: a projected block's coinbase is not
+// known yet; its place is drawn in the panel tone
+// (--panel-bg, #26262f), whatever the colour function: an empty, reserved place,
+// apart from the gray upstream gives transactions a filter leaves out.
+const COINBASE_PLACEHOLDER_COLOR: Color = { r: 0x26 / 255, g: 0x26 / 255, b: 0x2f / 255, a: 1 };
+function withPlaceholderColor(colorFunction: (tx: TxView) => Color): (tx: TxView) => Color {
+  return (tx: TxView) => isCoinbasePlaceholder(tx.txid) ? COINBASE_PLACEHOLDER_COLOR : colorFunction(tx);
 }
 
 export default class BlockScene {
@@ -124,6 +134,7 @@ export default class BlockScene {
 
   setColorFunction(colorFunction: ((tx: TxView) => Color) | null): void {
     this.theme.theme === 'contrast' || this.theme.theme === 'bukele' ? this.getColor = colorFunction || contrastColorFunction : this.getColor = colorFunction || defaultColorFunction;
+    this.getColor = withPlaceholderColor(this.getColor); // HACK -- Ordpool coinbase placeholder
     this.updateAllColors();
   }
 
@@ -317,7 +328,9 @@ export default class BlockScene {
     // HACK -- Ordpool block layout: squares need not sit on whole grid
     // cells (the Bitmap drawing), so the hit test reads the squares themselves.
     if (ORDPOOL_LAID_OUT) {
-      return this.txAtGridPoint(this.screenToGridExact(position));
+      // The coinbase placeholder is no transaction yet: nothing to hover or open.
+      const hit = this.txAtGridPoint(this.screenToGridExact(position));
+      return hit && !isCoinbasePlaceholder(hit.txid) ? hit : undefined;
     }
     if (this.layout) {
       const gridPosition = this.screenToGrid(position);
@@ -432,6 +445,7 @@ export default class BlockScene {
     this.vertexArray = vertexArray;
     this.highlightingEnabled = highlighting;
     theme.theme === 'contrast' || theme.theme === 'bukele' ? this.getColor = colorFunction || contrastColorFunction : this.getColor = colorFunction || defaultColorFunction;
+    this.getColor = withPlaceholderColor(this.getColor); // HACK -- Ordpool coinbase placeholder
     this.theme = theme;
 
     this.scene = {

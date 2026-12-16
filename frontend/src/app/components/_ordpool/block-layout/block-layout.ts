@@ -82,12 +82,20 @@ export function effectiveFeeRate(tx: TransactionStripped): number {
  * The transactions in the order the layout places them. Block and
  * bitmap keep the order they are given in (block or template order); fee
  * sorts by effective fee rate, highest first, keeping that order for ties.
+ *
+ * The coinbase stays first in every layout, so a block does not move it when
+ * it is mined: a first transaction without a fee is the coinbase (the rule
+ * upstream's fee statistics use, backend `Common.calcEffectiveFeeStatistics`), the
+ * real one in a mined block, the placeholder in a projected one.
  */
 export function orderTransactions<T extends TransactionStripped>(txs: readonly T[], layout: BlockLayoutKind): T[] {
   if (layout !== 'fee') {
     return [...txs];
   }
-  return [...txs].sort((a, b) => effectiveFeeRate(b) - effectiveFeeRate(a));
+  const coinbase = txs.length && !txs[0].fee ? txs[0] : null;
+  const rest = coinbase ? txs.slice(1) : [...txs];
+  rest.sort((a, b) => effectiveFeeRate(b) - effectiveFeeRate(a));
+  return coinbase ? [coinbase, ...rest] : rest;
 }
 
 /**

@@ -1,6 +1,8 @@
 import { NO_ERRORS_SCHEMA } from '@angular/core';
 import { TestBed, fakeAsync, tick } from '@angular/core/testing';
-import { Subject } from 'rxjs';
+import { BehaviorSubject, Subject } from 'rxjs';
+import { CoinbasePlaceholderService } from '@components/_ordpool/block-layout/coinbase-placeholder.service';
+import { COINBASE_PLACEHOLDER_TXID, coinbasePlaceholder } from '@components/_ordpool/block-layout/coinbase-placeholder';
 
 // The real components pull in three.js and the 2D WebGL drawing; the switch
 // is tested with both replaced by NO_ERRORS_SCHEMA placeholders.
@@ -25,10 +27,11 @@ const localStore = {
 
 const tx = (txid: string): TransactionStripped => ({ txid, fee: 100, vsize: 100, value: 0 });
 
-function render(opts: { webgl2: boolean; stored?: string; tracked?: boolean; state?: { block: number; transactions: Record<string, TransactionStripped> } | null }) {
+function render(opts: { webgl2: boolean; placeholder?: TransactionStripped; stored?: string; tracked?: boolean; state?: { block: number; transactions: Record<string, TransactionStripped> } | null }) {
   jest.spyOn(preference, 'detectWebGL2').mockReturnValue(opts.webgl2);
   localStorage.clear();
   if (opts.stored) localStorage.setItem(KEY, opts.stored);
+  const placeholder$ = new BehaviorSubject<TransactionStripped | null>(opts.placeholder ?? null);
   const live$ = new Subject<{ block: number; transactions: Record<string, TransactionStripped> }>();
   const router = { navigate: jest.fn() };
   const websocket = { startTrackMempoolBlock: jest.fn(() => !opts.tracked), stopTrackMempoolBlock: jest.fn() };
@@ -40,6 +43,7 @@ function render(opts: { webgl2: boolean; stored?: string; tracked?: boolean; sta
       { provide: WebsocketService, useValue: websocket },
       { provide: Router, useValue: router },
       { provide: StorageService, useValue: localStore },
+      { provide: CoinbasePlaceholderService, useValue: { placeholder$: () => placeholder$ } },
     ],
     schemas: [NO_ERRORS_SCHEMA],
   });
@@ -48,7 +52,7 @@ function render(opts: { webgl2: boolean; stored?: string; tracked?: boolean; sta
   fixture.detectChanges();
   const root = fixture.nativeElement as HTMLElement;
   const shows = () => (root.querySelector('app-mempool-3d') ? '3d' : root.querySelector('app-mempool-block-overview') ? 'classic' : 'none');
-  return { fixture, root, live$, websocket, router, shows, cmp: fixture.componentInstance };
+  return { fixture, root, live$, placeholder$, websocket, router, shows, cmp: fixture.componentInstance };
 }
 
 afterEach(() => {
@@ -79,6 +83,17 @@ describe('MempoolBlockViewSwitchComponent', () => {
     expect(cmp.transactions).toBeNull();
     live$.next({ block: 0, transactions: { a: tx('a'), b: tx('b') } });
     expect(cmp.transactions?.map((t) => t.txid)).toEqual(['a', 'b']);
+  });
+
+  it('puts the coinbase placeholder in front once its size is known, and keeps it in front', () => {
+    const { live$, cmp, placeholder$ } = render({ webgl2: true });
+    live$.next({ block: 0, transactions: { a: tx('a'), b: tx('b') } });
+    expect(cmp.transactions?.map((t) => t.txid)).toEqual(['a', 'b']);
+    const ph = coinbasePlaceholder(300, 900_000, 0);
+    placeholder$.next(ph);
+    expect(cmp.transactions?.[0]).toBe(ph);
+    live$.next({ block: 0, transactions: { b: tx('b'), c: tx('c') } });
+    expect(cmp.transactions?.map((t) => t.txid)).toEqual([COINBASE_PLACEHOLDER_TXID, 'b', 'c']);
   });
 
   it('takes the last state when the block is tracked already', () => {

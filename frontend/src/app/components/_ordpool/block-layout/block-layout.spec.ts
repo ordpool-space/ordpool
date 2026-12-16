@@ -64,6 +64,14 @@ describe('orderTransactions', () => {
     expect(orderTransactions([txs[3], txs[0]], 'fee').map((t) => t.txid)).toEqual(['d', 'c']);
   });
 
+  it('keeps a coinbase first by fee rate too: a first transaction without a fee', () => {
+    const mined = [tx('cb', 0, 200), tx('low', 100, 100), tx('high', 900, 100)];
+    expect(orderTransactions(mined, 'fee').map((t) => t.txid)).toEqual(['cb', 'high', 'low']);
+    // a fee-less transaction further back is no coinbase and sorts by its rate
+    const later = [tx('low', 100, 100), tx('free', 0, 100), tx('high', 900, 100)];
+    expect(orderTransactions(later, 'fee').map((t) => t.txid)).toEqual(['high', 'low', 'free']);
+  });
+
   it('reads the effective rate as the 2D drawing does', () => {
     expect(effectiveFeeRate(txs[2])).toBe(50);
     expect(effectiveFeeRate(txs[1])).toBe(5);

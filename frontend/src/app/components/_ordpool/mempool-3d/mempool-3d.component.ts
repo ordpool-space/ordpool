@@ -13,6 +13,7 @@ import { BoxGridCollider, CubeBox } from '@components/_ordpool/cube-world/walk-c
 import { EYE_Y, FOV_WALK, WalkController } from '@components/_ordpool/cube-world/walk-controller';
 import { WalkOverlayComponent } from '@components/_ordpool/cube-world/walk-overlay.component';
 import { spawnZ } from '@components/_ordpool/cube-world/walk-physics';
+import { isCoinbasePlaceholder } from '@components/_ordpool/block-layout/coinbase-placeholder';
 import { CubeFilter, cubeColor, hexToRgb, layoutMempoolCubes, MempoolCubeLayout, NO_FILTER, Rgb as CubeRgb } from './mempool-cube-layout';
 import { BlockLayoutKind, DEFAULT_BLOCK_LAYOUT, vbytesPerUnit } from '@components/_ordpool/block-layout/block-layout';
 
@@ -422,7 +423,9 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
       const r = canvas.getBoundingClientRect();
       ndc.set((pointer.x / r.width) * 2 - 1, -(pointer.y / r.height) * 2 + 1);
       raycaster.setFromCamera(ndc, camera);
-      return field.pick(raycaster);
+      const id = field.pick(raycaster);
+      // The coinbase placeholder is no transaction yet: nothing to hover or open.
+      return id && !isCoinbasePlaceholder(id) ? id : null;
     };
     const onPointerMove = (e: PointerEvent) => {
       if (e.pointerType === 'touch') return;
