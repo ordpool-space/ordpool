@@ -92,7 +92,8 @@ describe('Common.getTransactionFlags — async parser integration', () => {
     }
     parseSpy.mockImplementation(async (_tx, flags: bigint) => flags | allOrdpool);
 
-    const result = await Common.getTransactionFlags(createMockTx(), 840000);
+    // Block 908100: inside every flag's window (ORDPOOL_FLAG_WINDOWS), Labitbu's mint included.
+    const result = await Common.getTransactionFlags(createMockTx({ status: { confirmed: true, block_height: 908_100 } } as any), 908_100);
     const resultBigInt = BigInt(result);
 
     // ALL ordpool flags should be readable on the round-tripped value
@@ -193,5 +194,33 @@ describe('Common.classifyTransaction — async ordpool flow', () => {
       expect(typeof tx.flags).toBe('string');
       expect(tx.flags).toMatch(/^\d+$/); // decimal-string bigint, losslessly BigInt-parseable
     }
+  });
+});
+
+describe('Common.getTransactionFlags: flag windows (ordpool-parser ORDPOOL_FLAG_WINDOWS)', () => {
+  let parseSpy: jest.SpyInstance;
+  beforeEach(() => { parseSpy = jest.spyOn(DigitalArtifactAnalyserService, 'analyseTransaction'); });
+  afterEach(() => parseSpy.mockRestore());
+
+  it('drops a flag outside its window at the tx\'s own block, and keeps it inside', async () => {
+    const rune = OrdpoolTransactionFlags.ordpool_rune | OrdpoolTransactionFlags.ordpool_rune_mint;
+    parseSpy.mockImplementation(async (_tx, flags: bigint) => flags | rune);
+    // a pre-launch runestone in block 839999: no rune flag; the caller's height is the tip
+    const before = BigInt(await Common.getTransactionFlags(createMockTx({ txid: 'pre', status: { confirmed: true, block_height: 839_999 } } as any), 980_000));
+    expect(before & rune).toBe(0n);
+    const after = BigInt(await Common.getTransactionFlags(createMockTx({ txid: 'post', status: { confirmed: true, block_height: 840_000 } } as any), 980_000));
+    expect(after & rune).toBe(rune);
+  });
+
+  it('shows no Labitbu on an unconfirmed tx or after the mint, also on the early-return path', async () => {
+    const labitbu = OrdpoolTransactionFlags.ordpool_labitbu;
+    const mempoolTx = createMockTx({ txid: 'lab-mempool', status: { confirmed: false } } as any);
+    (mempoolTx as any).flags = labitbu.toString();
+    expect(BigInt(await Common.getTransactionFlags(mempoolTx)) & labitbu).toBe(0n);
+    // the same inputs again come from the memo, filtered the same way
+    expect(BigInt(await Common.getTransactionFlags(mempoolTx)) & labitbu).toBe(0n);
+    const minted = createMockTx({ txid: 'lab-mint', status: { confirmed: true, block_height: 908_100 } } as any);
+    (minted as any).flags = labitbu.toString();
+    expect(BigInt(await Common.getTransactionFlags(minted)) & labitbu).toBe(labitbu);
   });
 });

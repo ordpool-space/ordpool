@@ -2,9 +2,9 @@ import { Component, EventEmitter, Output, HostListener, Input, ChangeDetectorRef
 import { ActiveFilter, FilterGroups, FilterMode, GradientMode, TransactionFilters } from '@app/shared/filters.utils';
 import { StateService } from '@app/services/state.service';
 import { Subscription } from 'rxjs';
-// HACK -- Ordpool: labitbu chip is hidden on blocks outside the minting
-// window. Shared range predicate, also used inside LabitbuParserService.
-import { isLabitbuRange } from 'ordpool-parser';
+// HACK -- Ordpool flag windows: a chip is offered only on blocks where its
+// flag can be meaningful (ORDPOOL_FLAG_WINDOWS in ordpool-parser).
+import { isOrdpoolFlagShownAt, ORDPOOL_FLAG_WINDOWS, OrdpoolFlagKey } from 'ordpool-parser';
 
 
 @Component({
@@ -17,8 +17,8 @@ export class BlockFiltersComponent implements OnInit, OnChanges, OnDestroy {
   @Input() cssWidth: number = 800;
   @Input() excludeFilters: string[] = [];
   // HACK -- Ordpool: block height of the block being viewed (null for the
-  // mempool / cluster views). Used to hide the labitbu filter chip outside
-  // the labitbu mint window.
+  // mempool / cluster views). A chip whose flag cannot be meaningful at this
+  // height is not offered (ORDPOOL_FLAG_WINDOWS).
   @Input() blockHeight: number | null = null;
   @Output() onFilterChanged: EventEmitter<ActiveFilter | null> = new EventEmitter();
 
@@ -55,11 +55,13 @@ export class BlockFiltersComponent implements OnInit, OnChanges, OnDestroy {
       this.excludeFilters.forEach(filter => {
         this.disabledFilters[filter] = true;
       });
-      // HACK -- Ordpool: hide labitbu chip outside the mint window.
-      // Mempool / cluster / Next Block views have blockHeight null,
-      // which isLabitbuRange treats as outside.
-      if (!isLabitbuRange(this.blockHeight)) {
-        this.disabledFilters['ordpool_labitbu'] = true;
+      // HACK -- Ordpool flag windows: no chip for a flag that cannot be
+      // meaningful here. Mempool / cluster / Next Block views have
+      // blockHeight null: unconfirmed, so only open windows apply.
+      for (const key of Object.keys(ORDPOOL_FLAG_WINDOWS) as OrdpoolFlagKey[]) {
+        if (!isOrdpoolFlagShownAt(key, this.blockHeight)) {
+          this.disabledFilters[key] = true;
+        }
       }
       // HACK -- Ordpool: re-sync active filters whenever `disabledFilters`
       // changes. Without this, a filter that started disabled (e.g. labitbu
@@ -87,13 +89,13 @@ export class BlockFiltersComponent implements OnInit, OnChanges, OnDestroy {
   setFilterMode(mode): void {
     this.filterMode = mode;
     this.onFilterChanged.emit({ mode: this.filterMode, filters: this.activeFilters, gradient: this.gradientMode });
-    this.stateService.activeGoggles$.next({ mode: this.filterMode, filters: [...this.activeFilters], gradient: this.gradientMode });
+    this.stateService.activeGoggles$.next({ mode: this.filterMode, filters: this.storedFilters(), gradient: this.gradientMode });
   }
 
   setGradientMode(mode): void {
     this.gradientMode = mode;
     this.onFilterChanged.emit({ mode: this.filterMode, filters: this.activeFilters, gradient: this.gradientMode });
-    this.stateService.activeGoggles$.next({ mode: this.filterMode, filters: [...this.activeFilters], gradient: this.gradientMode });
+    this.stateService.activeGoggles$.next({ mode: this.filterMode, filters: this.storedFilters(), gradient: this.gradientMode });
   }
 
   toggleFilter(key): void {
@@ -117,7 +119,15 @@ export class BlockFiltersComponent implements OnInit, OnChanges, OnDestroy {
     }
     const booleanFlags = this.getBooleanFlags();
     this.onFilterChanged.emit({ mode: this.filterMode, filters: this.activeFilters, gradient: this.gradientMode });
-    this.stateService.activeGoggles$.next({ mode: this.filterMode, filters: [...this.activeFilters], gradient: this.gradientMode });
+    this.stateService.activeGoggles$.next({ mode: this.filterMode, filters: this.storedFilters(), gradient: this.gradientMode });
+  }
+
+  // HACK -- Ordpool flag windows: the filters to remember. A chosen filter not
+  // offered on this block stays chosen, ignored here, until a block where it
+  // can match.
+  private storedFilters(): string[] {
+    const kept = (this.stateService.activeGoggles$.value?.filters ?? []).filter((key) => this.disabledFilters[key] && !this.activeFilters.includes(key));
+    return [...this.activeFilters, ...kept];
   }
 
   getBooleanFlags(): bigint | null {

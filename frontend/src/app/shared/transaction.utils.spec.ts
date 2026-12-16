@@ -101,6 +101,26 @@ function makeOtsStub(answers: { [txid: string]: boolean | null } = {}) {
   };
 }
 
+describe('getTransactionFlags: flag windows (ordpool-parser ORDPOOL_FLAG_WINDOWS)', () => {
+  it('drops a flag outside its window at the tx\'s own block: Counterparty before 278270', async () => {
+    const tx = deepClone(COUNTERPARTY_MPMA_TX);
+    const atItsBlock = await getTransactionFlags(tx, null, null, tx.status.block_height, 'mainnet');
+    expect(atItsBlock & OrdpoolTransactionFlags.ordpool_counterparty).toBe(OrdpoolTransactionFlags.ordpool_counterparty);
+    const moved = deepClone(COUNTERPARTY_MPMA_TX);
+    moved.status = { ...moved.status, block_height: 278_269 };
+    const before = await getTransactionFlags(moved, null, null, 980_000, 'mainnet');
+    expect(before & OrdpoolTransactionFlags.ordpool_counterparty).toBe(0n);
+  });
+
+  it('drops a server-sent Labitbu flag on an unconfirmed tx (the early-return path)', async () => {
+    const tx = deepClone(PLAIN_P2PKH_TX);
+    tx.status = { confirmed: false } as typeof tx.status;
+    (tx as { flags?: string }).flags = OrdpoolTransactionFlags.ordpool_labitbu.toString();
+    const flags = await getTransactionFlags(tx, null, null, undefined, 'mainnet');
+    expect(flags & OrdpoolTransactionFlags.ordpool_labitbu).toBe(0n);
+  });
+});
+
 describe('getTransactionFlags + OtsKnowledgeService — cold load /tx/<ots-commit>', () => {
 
   it('strip-fill: server attaches isOtsCommit=true → flags carry ordpool_ots', async () => {
