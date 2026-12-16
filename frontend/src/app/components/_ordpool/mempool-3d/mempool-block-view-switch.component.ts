@@ -9,7 +9,7 @@ import { ActiveFilter, toFlags } from '@app/shared/filters.utils';
 import { CubeHover } from './mempool-3d.component';
 import { CubeFilter, NO_FILTER } from './mempool-cube-layout';
 import { StorageService } from '@app/services/storage.service';
-import { BlockArrangementService } from '@components/_ordpool/block-layout/block-arrangement.service';
+import { BlockLayoutService } from '@components/_ordpool/block-layout/block-layout.service';
 import { SegmentedOption } from '@components/_ordpool/segmented-switch/segmented-switch.component';
 import { detectWebGL2, initialMempoolView, MEMPOOL_VIEW_PREFERENCE, MempoolView } from './mempool-view-preference';
 
@@ -31,7 +31,7 @@ import { detectWebGL2, initialMempoolView, MEMPOOL_VIEW_PREFERENCE, MempoolView 
   selector: 'app-mempool-block-view-switch',
   template: `
     <div class="view-row">
-      <app-block-arrangement-switch></app-block-arrangement-switch>
+      <app-block-layout-switch></app-block-layout-switch>
       <app-segmented-switch [options]="viewOptions" [value]="view" (valueChange)="choose($event)"
         ariaLabel="Block view" i18n-ariaLabel="mempool-block.view-switch"></app-segmented-switch>
     </div>
@@ -44,7 +44,7 @@ import { detectWebGL2, initialMempoolView, MEMPOOL_VIEW_PREFERENCE, MempoolView 
         [transactions]="transactions"
         [blockVSize]="stateService.blockVSize"
         [filter]="activeFilter"
-        [arrangement]="blockArrangement.arrangement$ | async"
+        [layout]="blockLayout.layout$ | async"
         (txHover)="hover = $event"
         (txClick)="openTx($event)"
         (unsupported)="fallBack()"
@@ -65,7 +65,7 @@ import { detectWebGL2, initialMempoolView, MEMPOOL_VIEW_PREFERENCE, MempoolView 
   `,
   styles: [`
     :host { display: block; }
-    /* A row of its own, above the chips: the arrangement on the left, the view on the right. */
+    /* A row of its own, above the chips: the layout on the left, the view on the right. */
     .view-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 16px; margin-bottom: 12px; }
   `],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -78,7 +78,7 @@ export class MempoolBlockViewSwitchComponent implements OnInit, OnChanges, OnDes
   private cd = inject(ChangeDetectorRef);
   private el: ElementRef<HTMLElement> = inject(ElementRef);
   private storageService = inject(StorageService);
-  readonly blockArrangement = inject(BlockArrangementService);
+  readonly blockLayout = inject(BlockLayoutService);
 
   @Input() index = 0;
   @Input() showFilters = false;

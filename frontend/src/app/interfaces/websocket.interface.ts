@@ -84,7 +84,7 @@ export interface MempoolBlockDelta {
   added: TransactionStripped[];
   removed: string[];
   changed: { txid: string, rate: number, flags: string, acc: boolean }[];
-  ordpoolOrder?: number[]; // HACK -- Ordpool block arrangement: template order (_ordpool/block-layout/template-order.ts)
+  ordpoolOrder?: number[]; // HACK -- Ordpool block layout: template order (_ordpool/block-layout/template-order.ts)
 }
 export interface MempoolBlockState {
   block: number;
@@ -102,7 +102,7 @@ export interface MempoolBlockDeltaCompressed {
   added: TransactionCompressed[];
   removed: string[];
   changed: MempoolDeltaChange[];
-  ordpoolOrder?: number[]; // HACK -- Ordpool block arrangement: template order (_ordpool/block-layout/template-order.ts)
+  ordpoolOrder?: number[]; // HACK -- Ordpool block layout: template order (_ordpool/block-layout/template-order.ts)
 }
 
 export interface AccelerationDelta {

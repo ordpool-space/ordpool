@@ -3,9 +3,9 @@ import { FastVertexArray } from '@components/block-overview-graph/fast-vertex-ar
 import TxSprite from '@components/block-overview-graph/tx-sprite';
 import { ThemeService } from '@app/services/theme.service';
 import { TransactionStripped } from '@interfaces/node-api.interface';
-import { arrangeBlock, vbytesPerUnit } from '@components/_ordpool/block-layout/block-arrangement';
+import { layOutBlock, vbytesPerUnit } from '@components/_ordpool/block-layout/block-layout';
 
-// The 2D drawing places its squares with the shared arrangement core, in
+// The 2D drawing places its squares with the shared layout core, in
 // reading direction, whatever orientation a page asks for.
 
 const tx = (txid: string, fee: number, vsize: number, value = 0): TransactionStripped => ({ txid, fee, vsize, value });
@@ -25,13 +25,13 @@ const grid = (s: BlockScene, id: string) => {
   return p ? { x: p.x, y: p.y, size: p.s } : null;
 };
 
-describe('BlockScene arrangement', () => {
+describe('BlockScene layout', () => {
   const txs = [tx('coinbase', 0, 200, 312_500_000), tx('cheap', 200, 200, 1_000), tx('dear', 20_000, 200, 50_000_000)];
 
   it('places a block in block order, as the shared core does', () => {
     const s = scene();
     s.setup(txs, true);
-    const core = arrangeBlock(txs, 'block', opts);
+    const core = layOutBlock(txs, 'block', opts);
     for (const t of txs) expect(grid(s, t.txid)).toEqual(core.slots.get(t.txid));
     expect(grid(s, 'coinbase')).toEqual({ x: 0, y: 0, size: 1 });
   });
@@ -49,13 +49,13 @@ describe('BlockScene arrangement', () => {
     }
   });
 
-  it('moves every square when the reader changes the arrangement', () => {
+  it('moves every square when the reader changes the layout', () => {
     const s = scene();
     s.setup(txs);
-    s.setArrangement('fee');
+    s.setLayout('fee');
     expect(grid(s, 'dear')).toEqual({ x: 0, y: 0, size: 1 });
-    s.setArrangement('bitmap');
-    const core = arrangeBlock(txs, 'bitmap', opts);
+    s.setLayout('bitmap');
+    const core = layOutBlock(txs, 'bitmap', opts);
     const k = 86 / Math.max(core.width, core.height);
     const coinbase = core.slots.get('coinbase');
     expect(grid(s, 'coinbase')).toEqual(coinbase ? { x: 0, y: 0, size: coinbase.size * k } : null);
@@ -66,7 +66,7 @@ describe('BlockScene arrangement', () => {
     s.setup(txs);
     s.update([tx('late', 90_000, 200)], ['cheap'], []);
     const now = [txs[0], txs[2], tx('late', 90_000, 200)];
-    const core = arrangeBlock(now, 'block', opts);
+    const core = layOutBlock(now, 'block', opts);
     for (const t of now) expect(grid(s, t.txid)).toEqual(core.slots.get(t.txid));
   });
 
@@ -76,7 +76,7 @@ describe('BlockScene arrangement', () => {
     s.setOrderHint(['late', 'dear', 'coinbase', 'cheap']);
     s.update([tx('late', 90_000, 200)], [], []);
     const now = [tx('late', 90_000, 200), txs[2], txs[0], txs[1]];
-    const core = arrangeBlock(now, 'block', opts);
+    const core = layOutBlock(now, 'block', opts);
     for (const t of now) expect(grid(s, t.txid)).toEqual(core.slots.get(t.txid));
     expect(grid(s, 'late')).toEqual({ x: 0, y: 0, size: 1 });
   });

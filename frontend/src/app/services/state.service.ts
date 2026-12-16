@@ -9,7 +9,7 @@ import { filter, map, scan, share, shareReplay } from 'rxjs/operators';
 import { StorageService } from '@app/services/storage.service';
 import { hasTouchScreen } from '@app/shared/pipes/bytes-pipe/utils';
 import { ActiveFilter } from '@app/shared/filters.utils';
-import { applyTemplateOrder } from '@components/_ordpool/block-layout/template-order'; // HACK -- Ordpool block arrangement
+import { applyTemplateOrder } from '@components/_ordpool/block-layout/template-order'; // HACK -- Ordpool block layout
 
 export interface MarkBlockState {
   blockHeight?: number;
@@ -335,7 +335,7 @@ export class StateService {
             acc.transactions[tx.txid].acc = tx.acc;
           }
         });
-        // HACK -- Ordpool block arrangement: the keys now hold the reference
+        // HACK -- Ordpool block layout: the keys now hold the reference
         // order (kept, then added); the delta's runs give the template order.
         if (change.ordpoolOrder) {
           const order = applyTemplateOrder(Object.keys(acc.transactions), change.ordpoolOrder);

@@ -2,7 +2,7 @@ import { logTxSize, MondrianLayout } from 'ordpool-parser';
 import { defaultMempoolFeeColors } from '@app/app.constants';
 import { TransactionStripped } from '@interfaces/node-api.interface';
 import { cubeColor, hexToRgb, layoutMempoolCubes, NO_FILTER, txFlags } from './mempool-cube-layout';
-import { arrangeBlock, BLOCK_ARRANGEMENTS, gridScale } from '@components/_ordpool/block-layout/block-arrangement';
+import { layOutBlock, BLOCK_LAYOUTS, gridScale } from '@components/_ordpool/block-layout/block-layout';
 import { OrdpoolTransactionFlags } from 'ordpool-parser';
 import { ordpoolColorFunction, ordpoolFilterMatch } from '@components/block-overview-graph/utils';
 import TxView from '@components/block-overview-graph/tx-view';
@@ -13,7 +13,7 @@ const tx = (txid: string, fee: number, vsize: number, extra: Partial<Transaction
 
 const rgb = (hex: string) => [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
 
-// Square sizes and the orders are the shared core's (block-arrangement.spec.ts);
+// Square sizes and the orders are the shared core's (block-layout.spec.ts);
 // here: the cubes stand where the 2D drawing puts the squares.
 describe('layoutMempoolCubes', () => {
   const txs = [
@@ -24,10 +24,10 @@ describe('layoutMempoolCubes', () => {
   ];
   const opts = { unitVbytes: 100, gridWidth: 86 };
 
-  for (const arrangement of BLOCK_ARRANGEMENTS) {
-    it(`puts every cube where the 2D drawing puts the square (${arrangement})`, () => {
-      const layout = layoutMempoolCubes(txs, arrangement, opts);
-      const block = arrangeBlock(txs, arrangement, opts);
+  for (const layout of BLOCK_LAYOUTS) {
+    it(`puts every cube where the 2D drawing puts the square (${layout})`, () => {
+      const layout = layoutMempoolCubes(txs, layout, opts);
+      const block = layOutBlock(txs, layout, opts);
       const k = gridScale(block, 86);
       for (const t of txs) {
         const s = block.slots.get(t.txid);
@@ -38,7 +38,7 @@ describe('layoutMempoolCubes', () => {
     });
   }
 
-  it('draws the Bitmap arrangement as the bitmap, fitted to the grid', () => {
+  it('draws the Bitmap layout as the bitmap, fitted to the grid', () => {
     const layout = layoutMempoolCubes(txs, 'bitmap', opts);
     const sizes = txs.map((t) => logTxSize(t.value));
     const mondrian = new MondrianLayout(sizes);

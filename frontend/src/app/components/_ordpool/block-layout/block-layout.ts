@@ -4,7 +4,7 @@ import TxView from '@components/block-overview-graph/tx-view';
 import { TransactionStripped } from '@interfaces/node-api.interface';
 
 /**
- * How the transactions of a block are arranged, in every view (projected and
+ * How the transactions of a block are laid out, in every view (projected and
  * mined blocks, 2D and 3D). See docs/block-visualisation-concept.md.
  *
  * - `block`: block order (a projected block's template order), squares sized
@@ -13,14 +13,14 @@ import { TransactionStripped } from '@interfaces/node-api.interface';
  * - `bitmap`: the Bitmap community's drawing, unchanged: block order, squares
  *   sized by output value (`logTxSize`), packed by `MondrianLayout`.
  */
-export type BlockArrangement = 'block' | 'fee' | 'bitmap';
+export type BlockLayoutKind = 'block' | 'fee' | 'bitmap';
 
-export const BLOCK_ARRANGEMENTS: readonly BlockArrangement[] = ['block', 'fee', 'bitmap'];
+export const BLOCK_LAYOUTS: readonly BlockLayoutKind[] = ['block', 'fee', 'bitmap'];
 
-export const DEFAULT_BLOCK_ARRANGEMENT: BlockArrangement = 'block';
+export const DEFAULT_BLOCK_LAYOUT: BlockLayoutKind = 'block';
 
-export function isBlockArrangement(value: unknown): value is BlockArrangement {
-  return typeof value === 'string' && (BLOCK_ARRANGEMENTS as readonly string[]).includes(value);
+export function isBlockLayoutKind(value: unknown): value is BlockLayoutKind {
+  return typeof value === 'string' && (BLOCK_LAYOUTS as readonly string[]).includes(value);
 }
 
 /**
@@ -28,15 +28,15 @@ export function isBlockArrangement(value: unknown): value is BlockArrangement {
  * direction: x runs to the right, y runs down, (0, 0) is the top left corner
  * and the first square read.
  */
-export interface ArrangedSlot {
+export interface LaidOutSlot {
   x: number;
   y: number;
   size: number;
 }
 
-export interface ArrangedBlock {
+export interface LaidOutBlock {
   /** Every transaction's square, keyed by txid. */
-  slots: Map<string, ArrangedSlot>;
+  slots: Map<string, LaidOutSlot>;
   /** The txids in the order they were placed. */
   order: string[];
   /** Extent of the squares, in grid units. */
@@ -46,7 +46,7 @@ export interface ArrangedBlock {
   maxSize: number;
 }
 
-export interface ArrangeOptions {
+export interface LayoutOptions {
   /** Virtual bytes one grid unit stands for (`vbytesPerUnit`). */
   unitVbytes: number;
   /** Width of the rows packing, in grid units: the 2D drawing's resolution. */
@@ -79,31 +79,31 @@ export function effectiveFeeRate(tx: TransactionStripped): number {
 }
 
 /**
- * The transactions in the order the arrangement places them. Block and
+ * The transactions in the order the layout places them. Block and
  * bitmap keep the order they are given in (block or template order); fee
  * sorts by effective fee rate, highest first, keeping that order for ties.
  */
-export function orderTransactions<T extends TransactionStripped>(txs: readonly T[], arrangement: BlockArrangement): T[] {
-  if (arrangement !== 'fee') {
+export function orderTransactions<T extends TransactionStripped>(txs: readonly T[], layout: BlockLayoutKind): T[] {
+  if (layout !== 'fee') {
     return [...txs];
   }
   return [...txs].sort((a, b) => effectiveFeeRate(b) - effectiveFeeRate(a));
 }
 
 /**
- * Grid units per arrangement unit, so a block fits the views' square grid of
+ * Grid units per layout unit, so a block fits the views' square grid of
  * `gridWidth` units a side: rows packed wider than the grid (see
  * `packRows`) shrink to it, the Bitmap drawing, which has its own size, is
  * scaled to it up or down.
  */
-export function gridScale(block: ArrangedBlock, gridWidth: number): number {
+export function gridScale(block: LaidOutBlock, gridWidth: number): number {
   return gridWidth / Math.max(1, block.width, block.height);
 }
 
-/** Places every transaction of a block for `arrangement`. */
-export function arrangeBlock(txs: readonly TransactionStripped[], arrangement: BlockArrangement, opts: ArrangeOptions): ArrangedBlock {
-  const ordered = orderTransactions(txs, arrangement);
-  return arrangement === 'bitmap' ? packBitmap(ordered) : packRows(ordered, opts);
+/** Places every transaction of a block for `layout`. */
+export function layOutBlock(txs: readonly TransactionStripped[], layout: BlockLayoutKind, opts: LayoutOptions): LaidOutBlock {
+  const ordered = orderTransactions(txs, layout);
+  return layout === 'bitmap' ? packBitmap(ordered) : packRows(ordered, opts);
 }
 
 /**
@@ -121,7 +121,7 @@ export function arrangeBlock(txs: readonly TransactionStripped[], arrangement: B
  * the width (large squares fit a row only at some widths), so every width is
  * tried, up to the first one that alone is longer than the best found.
  */
-function packRows(ordered: readonly TransactionStripped[], { unitVbytes, gridWidth }: ArrangeOptions): ArrangedBlock {
+function packRows(ordered: readonly TransactionStripped[], { unitVbytes, gridWidth }: LayoutOptions): LaidOutBlock {
   const sizes = ordered.map((tx) => rowSquareSize(tx.vsize, unitVbytes, gridWidth));
   let best = packRowsAt(ordered, sizes, gridWidth);
   for (let width = gridWidth + 1; width < longerSide(best); width++) {
@@ -133,13 +133,13 @@ function packRows(ordered: readonly TransactionStripped[], { unitVbytes, gridWid
   return best;
 }
 
-function longerSide(block: ArrangedBlock): number {
+function longerSide(block: LaidOutBlock): number {
   return Math.max(block.width, block.height);
 }
 
-function packRowsAt(ordered: readonly TransactionStripped[], sizes: readonly number[], width: number): ArrangedBlock {
+function packRowsAt(ordered: readonly TransactionStripped[], sizes: readonly number[], width: number): LaidOutBlock {
   const layout = new BlockLayout({ width, height: width });
-  const slots = new Map<string, ArrangedSlot>();
+  const slots = new Map<string, LaidOutSlot>();
   const order: string[] = [];
   let maxSize = 0;
   ordered.forEach((tx, i) => {
@@ -156,9 +156,9 @@ function packRowsAt(ordered: readonly TransactionStripped[], sizes: readonly num
  * The Bitmap drawing: sizes from the output value, `MondrianLayout` from
  * ordpool-parser. Its y already runs down, the first square is top left.
  */
-function packBitmap(ordered: readonly TransactionStripped[]): ArrangedBlock {
+function packBitmap(ordered: readonly TransactionStripped[]): LaidOutBlock {
   const mondrian = new MondrianLayout(ordered.map((tx) => logTxSize(tx.value)));
-  const slots = new Map<string, ArrangedSlot>();
+  const slots = new Map<string, LaidOutSlot>();
   const order: string[] = [];
   let maxSize = 0;
   ordered.forEach((tx, i) => {

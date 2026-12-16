@@ -1,4 +1,4 @@
-import { ArrangeOptions, arrangeBlock, BlockArrangement, gridScale } from '@components/_ordpool/block-layout/block-arrangement';
+import { LayoutOptions, layOutBlock, BlockLayoutKind, gridScale } from '@components/_ordpool/block-layout/block-layout';
 import { ordpoolColorFunction, ordpoolFilterMatch } from '@components/block-overview-graph/utils';
 import TxView from '@components/block-overview-graph/tx-view';
 import { FilterMode, TransactionFlags } from '@app/shared/filters.utils';
@@ -22,13 +22,13 @@ export interface MempoolCubeLayout {
 }
 
 /**
- * The cubes for a block arranged with the shared core (block order, fee rate
+ * The cubes for a block laid out with the shared core (block order, fee rate
  * or the Bitmap drawing), fitted to the grid the 2D drawing uses, so a cube
  * stands where the 2D drawing puts the transaction's square. The 2D
  * drawing's reading direction (x right, y down) becomes the floor's x and z.
  */
-export function layoutMempoolCubes(txs: readonly TransactionStripped[], arrangement: BlockArrangement, opts: ArrangeOptions): MempoolCubeLayout {
-  const block = arrangeBlock(txs, arrangement, opts);
+export function layoutMempoolCubes(txs: readonly TransactionStripped[], layout: BlockLayoutKind, opts: LayoutOptions): MempoolCubeLayout {
+  const block = layOutBlock(txs, layout, opts);
   const k = gridScale(block, opts.gridWidth);
   const slots = new Map<string, CubeSlot>();
   for (const [id, s] of block.slots) {

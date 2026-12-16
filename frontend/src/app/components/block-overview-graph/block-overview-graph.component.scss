@@ -66,8 +66,8 @@
   }
 }
 
-// HACK -- Ordpool block arrangement: the arrangement switch, a quiet row above the chips.
-.ordpool-arrangement-row {
+// HACK -- Ordpool block layout: the layout switch, a quiet row above the chips.
+.ordpool-layout-row {
   grid-column: 1 / -1;
   display: flex;
   justify-content: flex-start;

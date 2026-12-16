@@ -29,7 +29,7 @@ type Win = {
   __mempool3d?: Hook & { hovered: string | null; screenPoint(txid: string): { x: number; y: number } | null; colorOf(txid: string): number[] | null };
   __mempool3dPush?: (txs: Tx[]) => void;
   __mempool3dFilter?: (flags: string, mode: 'and' | 'or') => void;
-  __mempool3dArrangement?: (a: 'block' | 'fee' | 'bitmap') => void;
+  __mempool3dLayout?: (a: 'block' | 'fee' | 'bitmap') => void;
   __mempool3dEvents?: PointerEvt[];
 };
 
@@ -254,7 +254,7 @@ test.describe('mempool 3D pointer and filter', () => {
   });
 });
 
-test.describe('mempool 3D arrangement', () => {
+test.describe('mempool 3D layout', () => {
   // Block order puts the cheap first transaction top left; fee order the dear last one.
   const set: Tx[] = [
     { txid: txid(1), fee: 200, vsize: 200, value: 1_000 },
@@ -262,11 +262,11 @@ test.describe('mempool 3D arrangement', () => {
     { txid: txid(3), fee: 20_000, vsize: 200, value: 5_000_000_000 },
   ];
 
-  test('moves the cubes when the reader changes the arrangement', async ({ page }) => {
+  test('moves the cubes when the reader changes the layout', async ({ page }) => {
     await mount(page, set);
     await settled(page);
     expect(await target(page, set[2].txid)).toEqual({ x: 0, z: 0, size: 1 });
-    await page.evaluate(() => (window as unknown as Win).__mempool3dArrangement?.('block'));
+    await page.evaluate(() => (window as unknown as Win).__mempool3dLayout?.('block'));
     await expect.poll(() => target(page, set[0].txid)).toEqual({ x: 0, z: 0, size: 1 });
     expect(await target(page, set[2].txid)).toEqual({ x: 2, z: 0, size: 1 });
   });

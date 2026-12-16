@@ -14,7 +14,7 @@ import { EYE_Y, FOV_WALK, WalkController } from '@components/_ordpool/cube-world
 import { WalkOverlayComponent } from '@components/_ordpool/cube-world/walk-overlay.component';
 import { spawnZ } from '@components/_ordpool/cube-world/walk-physics';
 import { CubeFilter, cubeColor, hexToRgb, layoutMempoolCubes, MempoolCubeLayout, NO_FILTER, Rgb as CubeRgb } from './mempool-cube-layout';
-import { BlockArrangement, DEFAULT_BLOCK_ARRANGEMENT, vbytesPerUnit } from '@components/_ordpool/block-layout/block-arrangement';
+import { BlockLayoutKind, DEFAULT_BLOCK_LAYOUT, vbytesPerUnit } from '@components/_ordpool/block-layout/block-layout';
 
 /** Field of view of the iso view: narrow, so the cubes keep their parallel edges. */
 const FOV_ISO = 15;
@@ -85,13 +85,13 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
     this.apply?.();
   }
 
-  private _arrangement: BlockArrangement = DEFAULT_BLOCK_ARRANGEMENT;
-  /** How the block is arranged, the same setting as the 2D drawing's. */
+  private _layout: BlockLayoutKind = DEFAULT_BLOCK_LAYOUT;
+  /** How the block is laid out, the same setting as the 2D drawing's. */
   @Input()
-  set arrangement(a: BlockArrangement | null | undefined) {
-    const next = a ?? DEFAULT_BLOCK_ARRANGEMENT;
-    if (next === this._arrangement) return;
-    this._arrangement = next;
+  set layout(a: BlockLayoutKind | null | undefined) {
+    const next = a ?? DEFAULT_BLOCK_LAYOUT;
+    if (next === this._layout) return;
+    this._layout = next;
     this.apply?.();
   }
 
@@ -377,7 +377,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
     this.apply = () => {
       const txs = this.latest;
       if (!txs) return;
-      const next = layoutMempoolCubes(txs, this._arrangement, { unitVbytes: unit, gridWidth: this.resolution });
+      const next = layoutMempoolCubes(txs, this._layout, { unitVbytes: unit, gridWidth: this.resolution });
       const colors = colorsFor(txs);
       byId.clear();
       for (const tx of txs) {

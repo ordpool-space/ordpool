@@ -137,7 +137,7 @@ import { MempoolBlockOverviewComponent } from '@components/mempool-block-overvie
 import { Mempool3dComponent } from '@components/_ordpool/mempool-3d/mempool-3d.component'; // HACK -- Ordpool
 import { WalkOverlayComponent } from '@components/_ordpool/cube-world/walk-overlay.component'; // HACK -- Ordpool
 import { MempoolBlockViewSwitchComponent } from '@components/_ordpool/mempool-3d/mempool-block-view-switch.component'; // HACK -- Ordpool
-import { BlockArrangementSwitchComponent } from '@components/_ordpool/block-layout/block-arrangement-switch.component'; // HACK -- Ordpool
+import { BlockLayoutSwitchComponent } from '@components/_ordpool/block-layout/block-layout-switch.component'; // HACK -- Ordpool
 import { SegmentedSwitchComponent } from '@components/_ordpool/segmented-switch/segmented-switch.component'; // HACK -- Ordpool
 import { ClockchainComponent } from '@components/clockchain/clockchain.component';
 import { ClockFaceComponent } from '@components/clock-face/clock-face.component';
@@ -385,7 +385,7 @@ import { HighlightModule } from 'ngx-highlightjs';
     IsoCubeComponent,
     Mempool3dComponent,
     WalkOverlayComponent,
-    BlockArrangementSwitchComponent,
+    BlockLayoutSwitchComponent,
     SegmentedSwitchComponent,
     CapitalizeFirstPipe,
     SafeResourceUrlPipe,

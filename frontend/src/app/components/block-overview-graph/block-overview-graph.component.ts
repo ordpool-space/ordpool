@@ -16,8 +16,8 @@ import { detectWebGL } from '@app/shared/graphs.utils';
 // vertex/fragment pair is grep-friendly and out of this upstream component.
 import { ordpoolVertexShaderSrc, ordpoolFragmentShaderSrc } from '@components/block-overview-graph/_ordpool/ordpool-shaders';
 import { ATLAS_SIZE, OrdpoolInscriptionAtlas } from '@components/block-overview-graph/_ordpool/ordpool-inscription-atlas';
-// HACK -- Ordpool block arrangement
-import { BlockArrangementService } from '@components/_ordpool/block-layout/block-arrangement.service';
+// HACK -- Ordpool block layout
+import { BlockLayoutService } from '@components/_ordpool/block-layout/block-layout.service';
 
 const unmatchedOpacity = 0.2;
 const unmatchedAuditColors = {
@@ -120,16 +120,16 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
   activeFilterFlags: bigint | null = null;
 
   webGlEnabled = true;
-  // HACK -- Ordpool block arrangement
-  private arrangementSubscription: Subscription;
+  // HACK -- Ordpool block layout
+  private layoutSubscription: Subscription;
 
   constructor(
     readonly ngZone: NgZone,
     readonly elRef: ElementRef,
     public stateService: StateService,
     private themeService: ThemeService,
-    // HACK -- Ordpool block arrangement
-    private blockArrangementService: BlockArrangementService,
+    // HACK -- Ordpool block layout
+    private blockLayoutService: BlockLayoutService,
   ) {
     this.webGlEnabled = this.stateService.isBrowser && detectWebGL();
     this.vertexArray = new FastVertexArray(512, TxSprite.dataSize);
@@ -141,10 +141,10 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
       // texture lands on screen even if the render loop has settled to heartbeat.
       this.ordpoolAtlas.onUpdate = () => this.start();
     }
-    // HACK -- Ordpool block arrangement: one arrangement for every block view.
-    this.arrangementSubscription = this.blockArrangementService.arrangement$.subscribe((arrangement) => {
+    // HACK -- Ordpool block layout: one layout for every block view.
+    this.layoutSubscription = this.blockLayoutService.layout$.subscribe((layout) => {
       if (this.scene) {
-        this.scene.setArrangement(arrangement);
+        this.scene.setLayout(layout);
         this.start();
       }
     });
@@ -220,8 +220,8 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
     if (this.scene) {
       this.scene.destroy();
     }
-    // HACK -- Ordpool block arrangement
-    this.arrangementSubscription?.unsubscribe();
+    // HACK -- Ordpool block layout
+    this.layoutSubscription?.unsubscribe();
     this.vertexArray.destroy();
     this.vertexArray = null;
     // HACK -- Ordpool inscription image previews: release atlas texture + cancel in-flight image fetches.
@@ -292,7 +292,7 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
     }
   }
 
-  // HACK -- Ordpool block arrangement: the projected block's template order,
+  // HACK -- Ordpool block layout: the projected block's template order,
   // for the next placement of its transactions.
   setOrderHint(txids: string[]): void {
     this.scene?.setOrderHint(txids);
@@ -462,8 +462,8 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
           // HACK -- Ordpool inscription image previews: scene needs atlas to register/release tx slots.
           ordpoolAtlas: this.ordpoolAtlas,
           colorFunction: this.getColorFunction() });
-        // HACK -- Ordpool block arrangement
-        this.scene.setArrangement(this.blockArrangementService.arrangement);
+        // HACK -- Ordpool block layout
+        this.scene.setLayout(this.blockLayoutService.layout);
         this.start();
       }
     }
