@@ -59,6 +59,12 @@ export class MempoolBlockOverviewComponent implements OnInit, OnDestroy, OnChang
 
   ngAfterViewInit(): void {
     this.blockSub = this.stateService.mempoolBlockUpdate$.subscribe((update) => {
+      // HACK -- Ordpool block arrangement: the live state has the update applied
+      // in template order (StateService subscribes first); the drawing follows it.
+      const state = this.stateService.mempoolBlockState;
+      if (state && state.block === update.block) {
+        this.blockGraph?.setOrderHint(Object.keys(state.transactions));
+      }
       // process update
       if (isMempoolDelta(update)) {
         // delta

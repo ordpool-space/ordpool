@@ -292,6 +292,12 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
     }
   }
 
+  // HACK -- Ordpool block arrangement: the projected block's template order,
+  // for the next placement of its transactions.
+  setOrderHint(txids: string[]): void {
+    this.scene?.setOrderHint(txids);
+  }
+
   // collates deferred updates into a set of consistent pending changes
   queueUpdate(add: TransactionStripped[], remove: string[], change: { txid: string, rate: number | undefined, acc: boolean | undefined }[], direction: string = 'left'): void {
     for (const tx of add) {

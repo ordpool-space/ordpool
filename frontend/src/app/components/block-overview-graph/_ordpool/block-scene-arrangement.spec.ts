@@ -70,6 +70,27 @@ describe('BlockScene arrangement', () => {
     for (const t of now) expect(grid(s, t.txid)).toEqual(core.slots.get(t.txid));
   });
 
+  it('places a projected block in the template order it is given, new transactions included', () => {
+    const s = scene();
+    s.setup(txs);
+    s.setOrderHint(['late', 'dear', 'coinbase', 'cheap']);
+    s.update([tx('late', 90_000, 200)], [], []);
+    const now = [tx('late', 90_000, 200), txs[2], txs[0], txs[1]];
+    const core = arrangeBlock(now, 'block', opts);
+    for (const t of now) expect(grid(s, t.txid)).toEqual(core.slots.get(t.txid));
+    expect(grid(s, 'late')).toEqual({ x: 0, y: 0, size: 1 });
+  });
+
+  it('forgets the template order when a new set arrives with its own', () => {
+    const s = scene();
+    s.setOrderHint(['dear', 'cheap', 'coinbase']);
+    s.setup(txs);
+    expect(grid(s, 'coinbase')).toEqual({ x: 0, y: 0, size: 1 });
+    s.setOrderHint(['dear', 'cheap', 'coinbase']);
+    s.replace(txs, 'left');
+    expect(grid(s, 'coinbase')).toEqual({ x: 0, y: 0, size: 1 });
+  });
+
   it('keeps the order a replacing block brings', () => {
     const s = scene();
     s.setup(txs);

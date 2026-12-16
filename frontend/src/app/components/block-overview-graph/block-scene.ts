@@ -73,6 +73,9 @@ export default class BlockScene {
   private arrangement: BlockArrangement = DEFAULT_BLOCK_ARRANGEMENT;
   // Grid units per arrangement unit: 1 for rows, the fit-to-grid factor for the Bitmap drawing.
   private arrangementScale = 1;
+  // HACK -- Ordpool block arrangement: the projected block's template order,
+  // from the live state; deltas reach the drawing later and without positions.
+  private orderHint: Map<string, number> | null = null;
 
   constructor({ width, height, resolution, blockLimit, animationDuration, animationOffset, orientation, flip, vertexArray, theme, highlighting, colorFunction, ordpoolAtlas }:
       { width: number, height: number, resolution: number, blockLimit: number, animationDuration: number, animationOffset: number,
@@ -140,6 +143,7 @@ export default class BlockScene {
 
   // set up the scene with an initial set of transactions, without any transition animation
   setup(txs: TransactionStripped[], sort: boolean = false) {
+    this.orderHint = null; // HACK -- Ordpool block arrangement: the set brings its own order
     // clean up any old transactions
     Object.values(this.txs).forEach(tx => {
       tx.destroy();
@@ -192,6 +196,7 @@ export default class BlockScene {
 
   // Reset layout and replace with new set of transactions
   replace(txs: TransactionStripped[], direction: string = 'left', sort: boolean = true, startTime: number = performance.now()): void {
+    this.orderHint = null; // HACK -- Ordpool block arrangement: the set brings its own order
     const nextIds = {};
     const remove = [];
     txs.forEach(tx => {
@@ -363,10 +368,23 @@ export default class BlockScene {
     }
   }
 
+  // HACK -- Ordpool block arrangement: the projected block's template order.
+  // Applies from the next placement on, to the transactions it names; any
+  // other transaction follows them in the order it arrived.
+  setOrderHint(txids: string[]): void {
+    this.orderHint = new Map(txids.map((txid, i) => [txid, i]));
+  }
+
   // HACK -- Ordpool block arrangement: places every transaction, in the order
-  // `this.txs` holds them (block or template order), with the shared core.
+  // `this.txs` holds them (block or template order, or the order hint), with
+  // the shared core.
   private arrangeAll(): void {
     const views = Object.values(this.txs);
+    const hint = this.orderHint;
+    if (hint) {
+      const at = (tx: TxView) => hint.get(tx.txid) ?? Number.MAX_SAFE_INTEGER;
+      views.sort((a, b) => at(a) - at(b));
+    }
     const arranged = arrangeBlock(views, this.arrangement, { unitVbytes: this.vbytesPerUnit, gridWidth: this.gridWidth });
     // Scaled to fit the square grid: the Bitmap drawing has its own size, and
     // rows with many gaps can need more rows than the grid has.
