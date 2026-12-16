@@ -87,8 +87,9 @@ const BROKEN_INSCRIPTIONS = [
   {
     // Content type model/gltf-binary, body a tapscript with a nested envelope:
     // model-viewer cannot parse it. ordinals.com/preview/<id> logs the same SyntaxError.
+    // The origin is the one playwright.config.ts pins (E2E_ORIGIN).
     inscription: '77d65876e2e3a9a2efda8fbe6b73a95faa9cf36e0c400e7ac44fb35d4f673e55i0',
-    error: /^SyntaxError: Unexpected token .* is not valid JSON\n(\s+at .*\n)*\s+at http:\/\/localhost:4242\/resources\/inscription-assets\/preview-model-viewer\.js:\d+:\d+ @ http:\/\/localhost:4242\/resources\/inscription-assets\/preview-model-viewer\.js$/,
+    error: /^SyntaxError: Unexpected token .* is not valid JSON\n(\s+at .*\n)*\s+at http:\/\/127\.0\.0\.1:4242\/resources\/inscription-assets\/preview-model-viewer\.js:\d+:\d+ @ http:\/\/127\.0\.0\.1:4242\/resources\/inscription-assets\/preview-model-viewer\.js$/,
   },
 ];
 
