@@ -15,6 +15,7 @@ For the protocols ordpool decodes, see [EXAMPLE-TRANSACTIONS.md](EXAMPLE-TRANSAC
 - [`52539a56b1eb…`](https://ordpool.space/tx/52539a56b1eb890504b775171923430f0355eb836a57134ba598170a2f8980c1): 20,000 inputs, one output (block 367,877)
 - [`dd9f6bbf80ab…`](https://ordpool.space/tx/dd9f6bbf80ab36b722ca95d93268667a3ea6938288e0d4cf0e7d2e28a7a91ab3): one input, 13,107 outputs (block 391,204)
 - [`1af2a846befb…`](https://ordpool.space/tx/1af2a846befbfac4091bf540adad4fd1a86604c26c004066077d5fe22510e99b): rune airdrop (DOG), one input, 2,223 outputs (block 840,656)
+- [`0dc6180a7f6a…`](https://ordpool.space/tx/0dc6180a7f6ab204cba382065c06c04f6fdd58846437af2d078b4f48eba25d95): coinjoin (Wasabi 2.x, WabiSabi), many participants in one transaction, 219 inputs, 242 outputs (block 846,116); listed as the last coinjoin of the zkSNACKs coordinator in Svenda et al., [CoinJoin ecosystem insights for Wasabi 1.x, Wasabi 2.x and Whirlpool coordinator-based privacy mixers](https://petsymposium.org/popets/2026/popets-2026-0061.pdf), PoPETs 2026, Table 4
 
 ## Blocks
 
@@ -25,7 +26,7 @@ For the protocols ordpool decodes, see [EXAMPLE-TRANSACTIONS.md](EXAMPLE-TRANSAC
 ## Addresses
 
 - [`1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa`](https://ordpool.space/address/1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa): the P2PKH address of the public key in the genesis block; the genesis coinbase itself pays that key as P2PK, so its 50 BTC is not part of this address's history
-- [`bc1qcq2uv5nk6hec6kvag3wyevp6574qmsm9scjxc2`](https://ordpool.space/address/bc1qcq2uv5nk6hec6kvag3wyevp6574qmsm9scjxc2): very many outputs received and spent over its history
+- [`bc1qcq2uv5nk6hec6kvag3wyevp6574qmsm9scjxc2`](https://ordpool.space/address/bc1qcq2uv5nk6hec6kvag3wyevp6574qmsm9scjxc2): once held an extremely large number of unspent outputs at the same time, and holds only a few today; very many outputs received and spent over its history
 - [`bc1qacy7lqlr7nckw8m4etpew45f23g0schavt47cv`](https://ordpool.space/address/bc1qacy7lqlr7nckw8m4etpew45f23g0schavt47cv): receives several outputs per transaction, so it has more received outputs than transactions
 - [`bc1qm34lsc65zpw79lxes69zkqmk6ee3ewf0j77s3h`](https://ordpool.space/address/bc1qm34lsc65zpw79lxes69zkqmk6ee3ewf0j77s3h): exchange hot wallet (public label), a steady stream of transactions
 - [`3M219KR5vEneNb47ewrPfWyb5jQ2DjxRP6`](https://ordpool.space/address/3M219KR5vEneNb47ewrPfWyb5jQ2DjxRP6): exchange wallet (public label), large balance
