@@ -130,6 +130,12 @@ In Ordpool's views:
 - In 3D the squares become cubes with height equal to their edge.
 - The 3D prototype on this branch fed `MondrianLayout` fee order and vsize; that is not the bitmap and is corrected.
 
+Parity is checked at three levels:
+
+1. **Unit test (CI):** our block summaries' output values give exactly the square sizes of the approved bitmap fixtures (`frontend/e2e/bitmap/fixtures/bitmap-500000.json`, `bitmap-800000.json`), and the Bitmap arrangement puts every square where `MondrianLayout` and `renderBitmapSvg` put it (`frontend/src/app/components/_ordpool/block-layout/block-arrangement.spec.ts`).
+2. **Mapping rows:** `ordpool-parser/docs/parser-protocols-mapping.md` BMP-01 (bitfeed's `logTxSize`) and BMP-03 (bitlodo's `SVGRenderer`), with their contract tests in the parser.
+3. **Visual comparison against other bitmap explorers**, done by hand when the Bitmap arrangement ships and whenever its code changes: the same blocks side by side with the renderers listed in the workspace `TODOS.md` ("Bitmap rendering": `ordinals-wallet/bitmap-renderer`, the `bitlodo/bitmap-utils` playground) and with Bitfeed (`bitfeed.live/block/height/<h>`), at least blocks 500000 and 800000 plus one recent block. A difference is a defect on our side until shown otherwise.
+
 ## 6. Where the arrangement applies
 
 | View | 2D | 3D |
