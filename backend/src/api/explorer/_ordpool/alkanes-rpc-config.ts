@@ -52,7 +52,15 @@ function load(): AlkanesRpcConfig {
     });
     return cached;
   } catch (e) {
-    logger.warn(`Alkanes RPC config: ${e instanceof Error ? e.message : e}; using fallback`);
+    // A missing file is the normal case on a server without one: the
+    // built-in endpoints apply. A file that exists but cannot be read as
+    // config is a mistake and stays a warning.
+    const message = `Alkanes RPC config: ${e instanceof Error ? e.message : e}; using fallback`;
+    if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      logger.info(message);
+    } else {
+      logger.warn(message);
+    }
     cached = FALLBACK;
     return cached;
   }
