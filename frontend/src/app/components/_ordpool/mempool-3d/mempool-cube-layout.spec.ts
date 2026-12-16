@@ -1,7 +1,11 @@
 import { MondrianLayout } from 'ordpool-parser';
 import { defaultMempoolFeeColors } from '@app/app.constants';
 import { TransactionStripped } from '@interfaces/node-api.interface';
-import { byFeeRate, cubeColor, cubeSize, layoutMempoolCubes, vbytesPerUnit } from './mempool-cube-layout';
+import { byFeeRate, cubeColor, cubeSize, hexToRgb, layoutMempoolCubes, NO_FILTER, txFlags, vbytesPerUnit } from './mempool-cube-layout';
+import { OrdpoolTransactionFlags } from 'ordpool-parser';
+import { ordpoolColorFunction, ordpoolFilterMatch } from '@components/block-overview-graph/utils';
+import TxView from '@components/block-overview-graph/tx-view';
+import { TransactionFlags } from '@app/shared/filters.utils';
 
 const tx = (txid: string, fee: number, vsize: number, extra: Partial<TransactionStripped> = {}): TransactionStripped =>
   ({ txid, fee, vsize, value: 0, ...extra });
@@ -53,19 +57,56 @@ describe('layoutMempoolCubes', () => {
 });
 
 describe('cubeColor', () => {
-  it('takes the 2D drawing\'s fee-level colour by the transaction\'s own fee rate', () => {
-    // 1 sat/vB: level 1 (between 1 and 2); 0.5 sat/vB: level 0.
-    expect(cubeColor(tx('x', 100, 100))).toEqual(rgb(defaultMempoolFeeColors[1]));
-    expect(cubeColor(tx('x', 50, 100))).toEqual(rgb(defaultMempoolFeeColors[0]));
+  const backdrop = [0.1, 0.2, 0.3] as const;
+  const cat21 = OrdpoolTransactionFlags.ordpool_cat21.toString();
+  const inscription = OrdpoolTransactionFlags.ordpool_inscription.toString();
+  const twoD = (t: TransactionStripped, match: boolean) => ordpoolColorFunction(t as unknown as TxView, 0, match);
+  const over = (c: { r: number; g: number; b: number; a: number }) =>
+    [c.r * c.a + backdrop[0] * (1 - c.a), c.g * c.a + backdrop[1] * (1 - c.a), c.b * c.a + backdrop[2] * (1 - c.a)];
+
+  it('takes the 2D drawing\'s fee-level colour by the transaction\'s own fee rate when no chip is active', () => {
+    expect(cubeColor(tx('x', 100, 100), NO_FILTER, backdrop)).toEqual(rgb(defaultMempoolFeeColors[1]));
+    expect(cubeColor(tx('x', 50, 100), NO_FILTER, backdrop)).toEqual(rgb(defaultMempoolFeeColors[0]));
     // The effective rate orders the cube; its colour is its own rate, as in 2D.
-    expect(cubeColor(tx('x', 100, 100, { rate: 50 }))).toEqual(rgb(defaultMempoolFeeColors[1]));
+    expect(cubeColor(tx('x', 100, 100, { rate: 50 }), NO_FILTER, backdrop)).toEqual(rgb(defaultMempoolFeeColors[1]));
   });
 
-  it('takes the last colour above the top level', () => {
-    expect(cubeColor(tx('x', 5_000_000, 100))).toEqual(rgb(defaultMempoolFeeColors[defaultMempoolFeeColors.length - 1]));
+  it('greys out a transaction the chips filter away, exactly as the 2D drawing does, laid over the backdrop', () => {
+    const plain = tx('x', 100, 100);
+    const filter = { flags: BigInt(inscription), mode: 'or' as const };
+    expect(cubeColor(plain, filter, backdrop)).toEqual(over(twoD(plain, false)));
+    expect(cubeColor(plain, filter, backdrop)).not.toEqual(rgb(defaultMempoolFeeColors[1]));
   });
 
-  it('colours an accelerated transaction purple', () => {
-    expect(cubeColor(tx('x', 100, 100, { acc: true }))).toEqual(rgb('8f5ff6'));
+  it('keeps the fee colour of a transaction the chips match', () => {
+    const insc = tx('x', 100, 100, { flags: inscription });
+    expect(cubeColor(insc, { flags: BigInt(inscription), mode: 'or' }, backdrop)).toEqual(rgb(defaultMempoolFeeColors[1]));
+  });
+
+  it('draws a cat in its own colour whatever the filter, as the 2D drawing does', () => {
+    const cat = tx('x', 100, 100, { flags: cat21 });
+    expect(cubeColor(cat, NO_FILTER, backdrop)).toEqual(over(twoD(cat, true)));
+  });
+
+  it('matches like the 2D drawing in both modes', () => {
+    const both = BigInt(inscription) | BigInt(cat21);
+    const insc = BigInt(inscription);
+    expect(ordpoolFilterMatch(insc, both, 'and')).toBe(false);
+    expect(ordpoolFilterMatch(insc, both, 'or')).toBe(true);
+    expect(ordpoolFilterMatch(0n, 0n, 'or')).toBe(true);
+    expect(ordpoolFilterMatch(insc, insc, 'nor')).toBe(false);
+  });
+
+  it('counts acceleration as a flag, as TxView does', () => {
+    expect(txFlags(tx('x', 1, 1, { acc: true, flags: '1' })) & TransactionFlags.acceleration).toBe(TransactionFlags.acceleration);
+    expect(txFlags(tx('x', 1, 1))).toBe(0n);
+  });
+});
+
+describe('hexToRgb', () => {
+  it('reads short and long hex, and refuses anything else', () => {
+    expect(hexToRgb('#0b1018')).toEqual([0x0b / 255, 0x10 / 255, 0x18 / 255]);
+    expect(hexToRgb(' #fff ')).toEqual([1, 1, 1]);
+    expect(hexToRgb('var(--x)')).toBeNull();
   });
 });

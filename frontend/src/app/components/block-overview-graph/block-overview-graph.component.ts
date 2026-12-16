@@ -9,7 +9,7 @@ import { Price } from '@app/services/price.service';
 import { StateService } from '@app/services/state.service';
 import { ThemeService } from '@app/services/theme.service';
 import { Subscription } from 'rxjs';
-import { defaultColorFunction, setOpacity, defaultAuditColors, defaultColors, ageColorFunction, contrastColorFunction, contrastAuditColors, contrastColors, ordpoolColorFunction } from '@components/block-overview-graph/utils';
+import { defaultColorFunction, setOpacity, defaultAuditColors, defaultColors, ageColorFunction, contrastColorFunction, contrastAuditColors, contrastColors, ordpoolColorFunction, ordpoolFilterMatch } from '@components/block-overview-graph/utils';
 import { ActiveFilter, FilterMode, toFlags } from '@app/shared/filters.utils';
 import { detectWebGL } from '@app/shared/graphs.utils';
 // HACK -- Ordpool inscription image previews: shaders moved into a dedicated file so the atlas
@@ -738,9 +738,7 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
 
     return (tx: TxView) => {
 
-      const hasMatch = (
-        (this.filterMode === 'and' && (tx.bigintFlags & flags) === flags) ||
-        (this.filterMode === 'or' && (flags === 0n || (tx.bigintFlags & flags) > 0n)));
+      const hasMatch = ordpoolFilterMatch(tx.bigintFlags, flags, this.filterMode);
 
       return ordpoolColorFunction(
         tx, this.relativeTime || (Date.now() / 1000),

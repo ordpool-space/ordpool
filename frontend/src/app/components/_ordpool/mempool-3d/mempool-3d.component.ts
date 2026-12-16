@@ -13,7 +13,7 @@ import { BoxGridCollider, CubeBox } from '@components/_ordpool/cube-world/walk-c
 import { EYE_Y, FOV_WALK, WalkController } from '@components/_ordpool/cube-world/walk-controller';
 import { WalkOverlayComponent } from '@components/_ordpool/cube-world/walk-overlay.component';
 import { spawnZ } from '@components/_ordpool/cube-world/walk-physics';
-import { cubeColor, layoutMempoolCubes, MempoolCubeLayout, vbytesPerUnit } from './mempool-cube-layout';
+import { CubeFilter, cubeColor, hexToRgb, layoutMempoolCubes, MempoolCubeLayout, NO_FILTER, Rgb as CubeRgb, vbytesPerUnit } from './mempool-cube-layout';
 
 /** Field of view of the iso view: narrow, so the cubes keep their parallel edges. */
 const FOV_ISO = 15;
@@ -21,6 +21,16 @@ const FOV_ISO = 15;
 const ISO_FRAME_PADDING = 1.04;
 
 type ViewState = 'orbit' | 'fly-in' | 'walk' | 'fly-out';
+
+/** The transaction under the pointer, where the tooltip goes (viewport pixels), and whether a tap pinned it. */
+export interface CubeHover {
+  tx: TransactionStripped;
+  position: { x: number; y: number };
+  pinned: boolean;
+}
+
+/** A pointer that moved less than this between press and release clicked; more, it dragged the view. */
+const CLICK_SLOP_PX = 6;
 
 /**
  * The next block's transactions as a field of cubes, seen corner-on.
@@ -74,6 +84,18 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
     this.apply?.();
   }
 
+  private _filter: CubeFilter = NO_FILTER;
+  /** The active filter chips; a cube that does not match is drawn the way the 2D drawing draws it. */
+  @Input()
+  set filter(f: CubeFilter | null | undefined) {
+    this._filter = f ?? NO_FILTER;
+    this.recolour?.();
+  }
+
+  /** The transaction under the pointer changed; null when there is none. */
+  @Output() txHover = new EventEmitter<CubeHover | null>();
+  /** A transaction was clicked; `keyModifier` asks for a new tab. */
+  @Output() txClick = new EventEmitter<{ tx: TransactionStripped; keyModifier: boolean }>();
   /** The first frame is on the canvas. */
   @Output() ready = new EventEmitter<void>();
   /** No WebGL on this device. */
@@ -88,6 +110,8 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
 
   /** Hands the newest transactions to the scene; set once it is built. */
   private apply: (() => void) | null = null;
+  /** Recolours the cubes for the current filter; set once the scene is built. */
+  private recolour: (() => void) | null = null;
   /** Starts or ends the walk; set once the scene is built. */
   private setWalk: ((on: boolean) => void) | null = null;
   private cleanup: (() => void) | null = null;
@@ -123,6 +147,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
 
   private teardown(): void {
     this.apply = null;
+    this.recolour = null;
     this.setWalk = null;
     const c = this.cleanup;
     this.cleanup = null;
@@ -315,16 +340,35 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
     };
 
     // ---- data --------------------------------------------------------------
+    // The colour the 2D drawing's canvas sits on: its transparent colours
+    // (a filtered-out transaction, a cat) are laid over it.
+    const backdrop: CubeRgb = hexToRgb(getComputedStyle(document.documentElement).getPropertyValue('--stat-box-bg')) ?? [0x0b / 255, 0x10 / 255, 0x18 / 255];
+    const byId = new Map<string, TransactionStripped>();
+    const colorsFor = (txs: readonly TransactionStripped[]) => {
+      const colors = new Map<string, Rgb>();
+      for (const tx of txs) {
+        colors.set(tx.txid, cubeColor(tx, this._filter, backdrop));
+      }
+      return colors;
+    };
+    this.recolour = () => {
+      if (!this.latest) return;
+      field.setColors(colorsFor(this.latest));
+      stage.changed();
+    };
+
     let firstSet = true;
     let moving = false;
     this.apply = () => {
       const txs = this.latest;
       if (!txs) return;
       const next = layoutMempoolCubes(txs, unit);
-      const colors = new Map<string, Rgb>();
+      const colors = colorsFor(txs);
+      byId.clear();
       for (const tx of txs) {
-        colors.set(tx.txid, cubeColor(tx));
+        byId.set(tx.txid, tx);
       }
+      pointerDirty = true;
       const firstLayout = layout === null;
       layout = next;
       field.setLayout(next.slots, colors, performance.now());
@@ -338,6 +382,72 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
       moving = true;
       sun.markShadowsDirty();
     };
+
+    // ---- pointer: hover and click, as in the 2D drawing --------------------
+    const raycaster = new THREE.Raycaster();
+    const ndc = new THREE.Vector2();
+    const canvas = stage.renderer.domElement;
+    let pointer: { x: number; y: number; clientX: number; clientY: number } | null = null;
+    let pointerDirty = false;
+    let hoveredId: string | null = null;
+    let pinned = false;
+    let pressedAt: { x: number; y: number } | null = null;
+    const emitHover = (h: CubeHover | null) => this.zone.run(() => this.txHover.emit(h));
+    const setHover = (id: string | null, at: { clientX: number; clientY: number } | null, pin: boolean) => {
+      if (id === hoveredId && pin === pinned && !pin) return;
+      hoveredId = id;
+      pinned = pin && id !== null;
+      field.setHighlight(id);
+      stage.requestRender();
+      const tx = id ? byId.get(id) : undefined;
+      emitHover(tx && at ? { tx, position: { x: at.clientX, y: at.clientY }, pinned } : null);
+    };
+    const pick = (): string | null => {
+      if (!pointer) return null;
+      const r = canvas.getBoundingClientRect();
+      ndc.set((pointer.x / r.width) * 2 - 1, -(pointer.y / r.height) * 2 + 1);
+      raycaster.setFromCamera(ndc, camera);
+      return field.pick(raycaster);
+    };
+    const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') return;
+      pointer = { x: e.offsetX, y: e.offsetY, clientX: e.clientX, clientY: e.clientY };
+      pointerDirty = true;
+    };
+    const onPointerLeave = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') return;
+      pointer = null;
+      if (!pinned) setHover(null, null, false);
+    };
+    const onPointerDown = (e: PointerEvent) => { pressedAt = { x: e.clientX, y: e.clientY }; };
+    const onPointerUp = (e: PointerEvent) => {
+      const from = pressedAt;
+      pressedAt = null;
+      if (state !== 'orbit' || !from || Math.hypot(e.clientX - from.x, e.clientY - from.y) > CLICK_SLOP_PX) return;
+      pointer = { x: e.offsetX, y: e.offsetY, clientX: e.clientX, clientY: e.clientY };
+      const id = pick();
+      if (e.pointerType === 'touch') {
+        // A tap shows the tooltip and pins it, as in the 2D drawing; a tap
+        // on the same cube or on empty floor lets it go.
+        setHover(id === hoveredId && pinned ? null : id, pointer, id !== null);
+        return;
+      }
+      const tx = id ? byId.get(id) : undefined;
+      if (tx) {
+        const keyModifier = e.shiftKey || e.ctrlKey || e.metaKey || e.button === 1;
+        this.zone.run(() => this.txClick.emit({ tx, keyModifier }));
+      }
+    };
+    canvas.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('pointerleave', onPointerLeave);
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointerup', onPointerUp);
+    undo.push(() => {
+      canvas.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('pointerleave', onPointerLeave);
+      canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointerup', onPointerUp);
+    });
 
     // ---- frame loop --------------------------------------------------------
     let firstFrameDrawn = false;
@@ -385,6 +495,14 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         sun.markShadowsDirty();
         if (!moving && !cameraMoving) stage.settle();
       }
+      // Hover follows the pointer, and the cubes moving under a still one.
+      // One pick per frame at most, only in the overview.
+      if (state === 'orbit' && pointer && !pinned && (pointerDirty || moving)) {
+        pointerDirty = false;
+        setHover(pick(), pointer, false);
+      } else if (state !== 'orbit' && hoveredId !== null) {
+        setHover(null, null, false);
+      }
       stage.frame(moving || cameraMoving);
       if (!firstFrameDrawn && stage.directFrames + stage.refinedFrames > 0) {
         firstFrameDrawn = true;
@@ -405,6 +523,17 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         /** Where cube `txid` is drawn now. */
         pose(txid: string) { return field.posesAt(performance.now()).get(txid) ?? null; },
         get camPos() { return [camera.position.x, camera.position.y, camera.position.z]; },
+        get hovered() { return hoveredId; },
+        colorOf(txid: string) { return field.colorOf(txid) ?? null; },
+        /** Where cube `txid`'s top centre is on screen, in viewport pixels, or null. */
+        screenPoint(txid: string) {
+          const t = field.targets().get(txid);
+          if (!t) return null;
+          const edge = t.size - CUBE_GAP;
+          const p = new THREE.Vector3(t.x - half + edge / 2, edge, t.z - half + edge / 2).project(camera);
+          const r = canvas.getBoundingClientRect();
+          return { x: r.left + (p.x + 1) / 2 * r.width, y: r.top + (1 - p.y) / 2 * r.height };
+        },
         get pos() { return [walk.capsule.end.x, walk.capsule.end.y, walk.capsule.end.z]; },
         get onFloor() { return walk.onFloor; },
         /** Largest |x| and |y| of the field's box in normalised device coordinates: within 1 is in view. */

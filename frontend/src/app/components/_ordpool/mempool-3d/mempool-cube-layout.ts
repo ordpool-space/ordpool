@@ -1,5 +1,7 @@
 import { MondrianLayout } from 'ordpool-parser';
-import { defaultMempoolFeeColors, feeLevels } from '@app/app.constants';
+import { ordpoolColorFunction, ordpoolFilterMatch } from '@components/block-overview-graph/utils';
+import TxView from '@components/block-overview-graph/tx-view';
+import { FilterMode, TransactionFlags } from '@app/shared/filters.utils';
 import { TransactionStripped } from '@interfaces/node-api.interface';
 
 /** Where one transaction's cube stands: its corner on the floor grid and its edge length. */
@@ -69,24 +71,39 @@ export function layoutMempoolCubes(txs: readonly TransactionStripped[], unitVbyt
 /** RGB in 0..1. */
 export type Rgb = readonly [number, number, number];
 
-const feePalette: Rgb[] = defaultMempoolFeeColors.map((hex) => [
-  parseInt(hex.slice(0, 2), 16) / 255,
-  parseInt(hex.slice(2, 4), 16) / 255,
-  parseInt(hex.slice(4, 6), 16) / 255,
-]);
-/** The 2D drawing's colour for an accelerated transaction (utils.ts, defaultAuditColors.accelerated). */
-const ACCELERATED: Rgb = [0x8f / 255, 0x5f / 255, 0xf6 / 255];
+/** The active filter chips: the flags they stand for and how they combine. */
+export interface CubeFilter {
+  flags: bigint;
+  mode: FilterMode;
+}
+
+/** No chip active: every transaction matches. */
+export const NO_FILTER: CubeFilter = { flags: 0n, mode: 'or' };
+
+/** A transaction's flags as the 2D drawing reads them (TxView.bigintFlags): acceleration counts as a flag. */
+export function txFlags(tx: TransactionStripped): bigint {
+  return tx.flags ? BigInt(tx.flags) | (tx.acc ? TransactionFlags.acceleration : 0n) : 0n;
+}
 
 /**
- * A transaction's colour: the 2D drawing's fee-level palette by its own fee
- * rate (fee / vsize, as defaultColorFunction colours), purple when it is
- * accelerated.
+ * A transaction's cube colour: the 2D drawing's own colour function
+ * (ordpoolColorFunction) with the same filter match, so both views colour a
+ * transaction alike. That function gives some colours with transparency (a
+ * filtered-out transaction, a cat); a cube is opaque, so those are laid over
+ * `backdrop`, the colour the 2D drawing's canvas shows through.
  */
-export function cubeColor(tx: TransactionStripped): Rgb {
-  if (tx.acc) {
-    return ACCELERATED;
-  }
-  const rate = tx.fee / tx.vsize;
-  const level = feeLevels.findIndex((lvl) => Math.max(0, rate) < lvl) - 1;
-  return feePalette[level] ?? feePalette[feePalette.length - 1];
+export function cubeColor(tx: TransactionStripped, filter: CubeFilter, backdrop: Rgb): Rgb {
+  const match = ordpoolFilterMatch(txFlags(tx), filter.flags, filter.mode);
+  // ordpoolColorFunction reads fee, vsize and flags, all on TransactionStripped.
+  const c = ordpoolColorFunction(tx as unknown as TxView, Date.now() / 1000, match);
+  const a = c.a ?? 1;
+  return [c.r * a + backdrop[0] * (1 - a), c.g * a + backdrop[1] * (1 - a), c.b * a + backdrop[2] * (1 - a)];
+}
+
+/** A CSS hex colour (#rgb or #rrggbb) as RGB; null when it is not one. */
+export function hexToRgb(hex: string): Rgb | null {
+  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return null;
+  const h = m[1].length === 3 ? m[1].split('').map((c) => c + c).join('') : m[1];
+  return [parseInt(h.slice(0, 2), 16) / 255, parseInt(h.slice(2, 4), 16) / 255, parseInt(h.slice(4, 6), 16) / 255];
 }

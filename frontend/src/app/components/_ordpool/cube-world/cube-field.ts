@@ -8,6 +8,9 @@ export type Rgb = readonly [number, number, number];
 /** The street between two cubes: every cube is drawn this much smaller than its slot. */
 export const CUBE_GAP = 0.5;
 
+/** How much brighter the cube under the pointer is drawn, with a lift so even a dark cube shows it. */
+export const HIGHLIGHT_LIFT = 1.6;
+
 /**
  * A field of cubes on one InstancedMesh whose layout can change: each
  * setLayout() plans the motion from what is on screen to the new layout
@@ -22,6 +25,8 @@ export class CubeField {
   private readonly geometry: InstanceType<Three['BoxGeometry']>;
   private readonly material: InstanceType<Three['MeshLambertMaterial']>;
   private tracks = new Map<string, CubeTrack>();
+  private highlighted: string | null = null;
+  private boundsDirty = true;
   private ids: string[] = [];
   private colors = new Map<string, Rgb>();
   private readonly matrix: InstanceType<Three['Matrix4']>;
@@ -90,15 +95,44 @@ export class CubeField {
       this.mesh = this.createMesh(Math.ceil(this.ids.length * 1.5));
     }
     this.mesh.count = this.ids.length;
-    for (let i = 0; i < this.ids.length; i++) {
-      const c = this.colors.get(this.ids[i]) ?? [1, 1, 1];
-      this.color.setRGB(c[0], c[1], c[2]);
-      this.mesh.setColorAt(i, this.color);
-    }
-    if (this.mesh.instanceColor) {
-      this.mesh.instanceColor.needsUpdate = true;
-    }
+    this.writeColors();
     this.writePoses(now);
+  }
+
+  /** New colours for the cubes on screen, without moving them (a filter changed). */
+  setColors(colors: ReadonlyMap<string, Rgb>): void {
+    for (const [id, c] of colors) {
+      if (this.colors.has(id)) this.colors.set(id, c);
+    }
+    this.writeColors();
+  }
+
+  /**
+   * Lightens cube `id` as the one under the pointer, as the 2D drawing
+   * lightens its hovered square; null lightens none.
+   */
+  setHighlight(id: string | null): void {
+    if (id === this.highlighted) return;
+    this.highlighted = id;
+    this.writeColors();
+  }
+
+  /** The cube a ray from the camera meets first, or null. */
+  pick(raycaster: InstanceType<Three['Raycaster']>): string | null {
+    if (this.boundsDirty) {
+      // The mesh's bounding sphere is what the raycast tests first; the
+      // cubes moved since it was taken.
+      this.mesh.computeBoundingSphere();
+      this.mesh.computeBoundingBox();
+      this.boundsDirty = false;
+    }
+    const hits = raycaster.intersectObject(this.mesh, false);
+    for (const hit of hits) {
+      const id = hit.instanceId === undefined ? undefined : this.ids[hit.instanceId];
+      // A cube on its way out is no longer part of the block.
+      if (id !== undefined && this.tracks.get(id)?.kind !== 'leave') return id;
+    }
+    return null;
   }
 
   /**
@@ -125,20 +159,19 @@ export class CubeField {
     if (gone) {
       this.ids = [...this.tracks.keys()];
       this.mesh.count = this.ids.length;
-      for (let i = 0; i < this.ids.length; i++) {
-        const c = this.colors.get(this.ids[i]) ?? [1, 1, 1];
-        this.color.setRGB(c[0], c[1], c[2]);
-        this.mesh.setColorAt(i, this.color);
-      }
-      if (this.mesh.instanceColor) {
-        this.mesh.instanceColor.needsUpdate = true;
-      }
+      if (this.highlighted !== null && !this.tracks.has(this.highlighted)) this.highlighted = null;
+      this.writeColors();
     }
     // A cube that arrived this frame still needs its final pose written.
     if (moving || gone || arrived) {
       this.writePoses(now);
     }
     return moving;
+  }
+
+  /** The colour cube `id` is given, before any highlight; for tests. */
+  colorOf(id: string): Rgb | undefined {
+    return this.colors.get(id);
   }
 
   /** Which cube instance `index` (from a raycast) stands for. */
@@ -157,7 +190,21 @@ export class CubeField {
     this.material.dispose();
   }
 
+  private writeColors(): void {
+    for (let i = 0; i < this.ids.length; i++) {
+      const id = this.ids[i];
+      const c = this.colors.get(id) ?? [1, 1, 1];
+      const k = id === this.highlighted ? HIGHLIGHT_LIFT : 1;
+      this.color.setRGB(Math.min(1, c[0] * k + (k - 1) * 0.15), Math.min(1, c[1] * k + (k - 1) * 0.15), Math.min(1, c[2] * k + (k - 1) * 0.15));
+      this.mesh.setColorAt(i, this.color);
+    }
+    if (this.mesh.instanceColor) {
+      this.mesh.instanceColor.needsUpdate = true;
+    }
+  }
+
   private writePoses(now: number): void {
+    this.boundsDirty = true;
     for (let i = 0; i < this.ids.length; i++) {
       const track = this.tracks.get(this.ids[i]);
       if (!track) continue;

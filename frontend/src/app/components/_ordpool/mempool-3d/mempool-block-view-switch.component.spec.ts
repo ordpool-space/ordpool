@@ -6,8 +6,9 @@ import { Subject } from 'rxjs';
 // is tested with both replaced by NO_ERRORS_SCHEMA placeholders.
 jest.mock('./mempool-3d.component', () => ({ Mempool3dComponent: class {} }));
 
-import { StateService } from '@app/services/state.service';
+import { defaultEnv, StateService } from '@app/services/state.service';
 import { WebsocketService } from '@app/services/websocket.service';
+import { Router } from '@angular/router';
 import { TransactionStripped } from '@interfaces/node-api.interface';
 import { MempoolBlockViewSwitchComponent } from './mempool-block-view-switch.component';
 import * as preference from './mempool-view-preference';
@@ -19,12 +20,14 @@ function render(opts: { webgl2: boolean; stored?: string; tracked?: boolean; sta
   localStorage.clear();
   if (opts.stored) localStorage.setItem(preference.MEMPOOL_VIEW_KEY, opts.stored);
   const live$ = new Subject<{ block: number; transactions: Record<string, TransactionStripped> }>();
+  const router = { navigate: jest.fn() };
   const websocket = { startTrackMempoolBlock: jest.fn(() => !opts.tracked), stopTrackMempoolBlock: jest.fn() };
   TestBed.configureTestingModule({
     declarations: [MempoolBlockViewSwitchComponent],
     providers: [
-      { provide: StateService, useValue: { isBrowser: true, blockVSize: 1_000_000, liveMempoolBlockTransactions$: live$, mempoolBlockState: opts.state ?? null } },
+      { provide: StateService, useValue: { env: { ...defaultEnv }, network: '', isBrowser: true, blockVSize: 1_000_000, liveMempoolBlockTransactions$: live$, mempoolBlockState: opts.state ?? null } },
       { provide: WebsocketService, useValue: websocket },
+      { provide: Router, useValue: router },
     ],
     schemas: [NO_ERRORS_SCHEMA],
   });
@@ -33,7 +36,7 @@ function render(opts: { webgl2: boolean; stored?: string; tracked?: boolean; sta
   fixture.detectChanges();
   const root = fixture.nativeElement as HTMLElement;
   const shows = () => (root.querySelector('app-mempool-3d') ? '3d' : root.querySelector('app-mempool-block-overview') ? 'classic' : 'none');
-  return { fixture, root, live$, websocket, shows, cmp: fixture.componentInstance };
+  return { fixture, root, live$, websocket, router, shows, cmp: fixture.componentInstance };
 }
 
 afterEach(() => {
@@ -91,6 +94,36 @@ describe('MempoolBlockViewSwitchComponent', () => {
     fixture.detectChanges();
     expect(shows()).toBe('classic');
     expect(localStorage.getItem(preference.MEMPOOL_VIEW_KEY)).toBeNull();
+  });
+
+  it('shows the filter chips once a transaction carries a flag, above either view', () => {
+    const { fixture, root, live$ } = render({ webgl2: true });
+    fixture.componentRef.setInput('showFilters', true);
+    live$.next({ block: 0, transactions: { a: tx('a') } });
+    fixture.detectChanges();
+    expect(root.querySelector('app-block-filters')).toBeNull();
+    live$.next({ block: 0, transactions: { a: { ...tx('a'), flags: '4' } } });
+    fixture.detectChanges();
+    expect(root.querySelector('app-block-filters')).not.toBeNull();
+  });
+
+  it('applies the chips to both views, and none while nothing carries a flag', async () => {
+    const { live$, cmp } = render({ webgl2: true });
+    cmp.onFilterChanged({ mode: 'and', filters: ['ordpool_inscription'], gradient: 'fee' });
+    await Promise.resolve();
+    expect(cmp.activeFilter).toEqual({ flags: 0n, mode: 'or' });
+    live$.next({ block: 0, transactions: { a: { ...tx('a'), flags: '4' } } });
+    expect(cmp.activeFilter.mode).toBe('and');
+    expect(cmp.activeFilter.flags).toBeGreaterThan(0n);
+  });
+
+  it('opens a clicked transaction, in a new tab with a modifier key', () => {
+    const { cmp, router } = render({ webgl2: true });
+    const open = jest.spyOn(window, 'open').mockImplementation(() => null);
+    cmp.openTx({ tx: tx('ab'), keyModifier: false });
+    expect(router.navigate).toHaveBeenCalledWith([expect.stringMatching(/\/tx\/ab$/)]);
+    cmp.openTx({ tx: tx('cd'), keyModifier: true });
+    expect(open).toHaveBeenCalledWith(expect.stringMatching(/\/tx\/cd$/), '_blank');
   });
 
   it('stops tracking when it goes', () => {

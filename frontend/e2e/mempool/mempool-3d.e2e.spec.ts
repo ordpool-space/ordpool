@@ -1,14 +1,15 @@
 /**
  * The mempool cube field (Mempool3dComponent) in a real browser.
  *
- * Real:   the component, three.js, WebGL, the layout, the motion, the walk and its collision.
+ * Real:   the component, three.js, WebGL, the layout, the motion, the walk and its collision,
+ *         the pointer picking, the filter colouring.
  * Faked:  the transactions. No websocket and no backend: the spec mounts /e2e/mempool-3d with a
  *         generated set (window.__mempool3dFixture) and pushes later sets through
  *         window.__mempool3dPush, the way a projected-block update arrives.
  */
 import { expect, Page, test } from '@playwright/test';
 
-interface Tx { txid: string; fee: number; vsize: number; value: number; rate?: number }
+interface Tx { txid: string; fee: number; vsize: number; value: number; rate?: number; flags?: string }
 interface Hook {
   state: 'orbit' | 'fly-in' | 'walk' | 'fly-out';
   cubes: number;
@@ -23,7 +24,13 @@ interface Hook {
   tick(frames?: number, dt?: number): void;
   setKey(code: string, down: boolean): void;
 }
-type Win = { __mempool3d?: Hook; __mempool3dPush?: (txs: Tx[]) => void };
+type PointerEvt = { kind: 'hover' | 'click'; txid: string | null; pinned?: boolean; keyModifier?: boolean; position?: { x: number; y: number } };
+type Win = {
+  __mempool3d?: Hook & { hovered: string | null; screenPoint(txid: string): { x: number; y: number } | null; colorOf(txid: string): number[] | null };
+  __mempool3dPush?: (txs: Tx[]) => void;
+  __mempool3dFilter?: (flags: string, mode: 'and' | 'or') => void;
+  __mempool3dEvents?: PointerEvt[];
+};
 
 /** A 64-digit txid from a number, so the set is the same on every run. */
 const txid = (n: number) => n.toString(16).padStart(8, '0').repeat(8);
@@ -163,5 +170,66 @@ test.describe('mempool 3D with reduced motion', () => {
     // still be waiting or falling for a couple of seconds.
     const poses = await page.evaluate((ids) => ids.map((i) => (window as unknown as Win).__mempool3d?.pose(i)), txs.map((t) => t.txid));
     expect(poses.filter((p) => !p || p.y !== 0 || p.scale !== 1)).toEqual([]);
+  });
+});
+
+test.describe('mempool 3D pointer and filter', () => {
+  // A few big cubes, so the pointer lands on one without pixel hunting.
+  const big: Tx[] = Array.from({ length: 9 }, (_, i) => ({ txid: txid(i + 1), fee: 2000 * (10 - i), vsize: 2000, value: 0 }));
+  const point = (page: Page, id: string) => page.evaluate((i) => (window as unknown as Win).__mempool3d?.screenPoint(i) ?? null, id);
+  const events = (page: Page) => page.evaluate(() => (window as unknown as Win).__mempool3dEvents ?? []);
+
+  test('hovering a cube reports its transaction where the pointer is, and leaving reports none', async ({ page }) => {
+    await mount(page, big);
+    await settled(page);
+    const p = await point(page, big[0].txid);
+    expect(p).not.toBeNull();
+    if (!p) return;
+    await page.mouse.move(p.x, p.y);
+    await page.waitForFunction((i) => (window as unknown as Win).__mempool3d?.hovered === i, big[0].txid, { polling: 100 });
+    const last = (await events(page)).filter((e) => e.kind === 'hover').at(-1);
+    expect(last).toMatchObject({ txid: big[0].txid, pinned: false });
+    // The tooltip goes where the pointer is (the mouse lands on whole subpixels).
+    expect(Math.abs((last?.position?.x ?? -9) - p.x)).toBeLessThan(0.5);
+    expect(Math.abs((last?.position?.y ?? -9) - p.y)).toBeLessThan(0.5);
+
+    await page.mouse.move(2, 2);
+    await page.waitForFunction(() => (window as unknown as Win).__mempool3d?.hovered === null, undefined, { polling: 100 });
+    expect((await events(page)).at(-1)).toMatchObject({ kind: 'hover', txid: null });
+  });
+
+  test('a click on a cube opens its transaction, a drag across it does not', async ({ page }) => {
+    await mount(page, big);
+    await settled(page);
+    const p = await point(page, big[2].txid);
+    if (!p) throw new Error('cube not on screen');
+    // A short drag that ends on the cube: only the distance tells it from a click.
+    await page.mouse.move(p.x - 12, p.y);
+    await page.mouse.down();
+    await page.mouse.move(p.x, p.y, { steps: 4 });
+    await page.mouse.up();
+    expect(await page.evaluate(() => (window as unknown as Win).__mempool3d?.hovered), 'the drag did not end on the cube').toBe(big[2].txid);
+    expect((await events(page)).filter((e) => e.kind === 'click')).toEqual([]);
+
+    const q = await point(page, big[2].txid);
+    if (!q) throw new Error('cube not on screen');
+    await page.mouse.click(q.x, q.y);
+    await expect.poll(async () => (await events(page)).filter((e) => e.kind === 'click')).toEqual([
+      expect.objectContaining({ txid: big[2].txid, keyModifier: false }),
+    ]);
+  });
+
+  test('the filter greys out the transactions it does not match, and lets them go again', async ({ page }) => {
+    const insc = '4';
+    const txs: Tx[] = [{ ...big[0], flags: insc }, big[1]];
+    await mount(page, txs);
+    await settled(page);
+    const color = (id: string) => page.evaluate((i) => (window as unknown as Win).__mempool3d?.colorOf(i) ?? null, id);
+    const before = { match: await color(txs[0].txid), other: await color(txs[1].txid) };
+    await page.evaluate((f) => (window as unknown as Win).__mempool3dFilter?.(f, 'or'), insc);
+    await expect.poll(() => color(txs[1].txid)).not.toEqual(before.other);
+    expect(await color(txs[0].txid)).toEqual(before.match);
+    await page.evaluate(() => (window as unknown as Win).__mempool3dFilter?.('0', 'or'));
+    await expect.poll(() => color(txs[1].txid)).toEqual(before.other);
   });
 });
