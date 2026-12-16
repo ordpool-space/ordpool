@@ -6,18 +6,22 @@ import { MEMPOOL_VIEW_PREFERENCE } from '@components/_ordpool/mempool-3d/mempool
 // graph's WebGL drawing is not started here; only its 3D bookkeeping runs.
 
 
-function graph(view: '3d' | 'classic') {
+function graph(view: '3d' | 'classic', showFilters = true) {
   const store = new Map<string, string>();
   const g = Object.create(BlockOverviewGraphComponent.prototype) as BlockOverviewGraphComponent;
   Object.assign(g, {
     view,
+    showFilters,
+    webGlEnabled: true,
+    ngZone: { runOutsideAngular: jest.fn() },
+    blockLayoutService: { layout: 'block' },
     cubeTransactions: null,
     cubeHover: null,
     activeFilterFlags: null,
     filterMode: 'and',
     storageService: { getValue: (k: string) => store.get(k) ?? null, setValue: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) },
-    start: jest.fn(),
     scene: {
+      setLayout: jest.fn(),
       txs: {
         coinbase: { txid: 'coinbase', fee: 0, vsize: 200, value: 312_500_000, rate: 0, flags: '0', acc: false, time: 1 },
         a: { txid: 'a', fee: 500, vsize: 100, value: 1_000, rate: 5, flags: '2', acc: false, time: 2 },
@@ -67,5 +71,23 @@ describe('BlockOverviewGraphComponent 3D view', () => {
     const { g } = graph('3d');
     (g as unknown as { activeFilterFlags: bigint }).activeFilterFlags = 6n;
     expect(g.cubeFilter).toEqual({ flags: 6n, mode: 'and' });
+  });
+
+  it('renders nothing in 2D while the cube field shows, and resumes with the current layout on classic', () => {
+    const { g, sync } = graph('3d');
+    sync();
+    const zone = (g as unknown as { ngZone: { runOutsideAngular: jest.Mock } }).ngZone;
+    g.start();
+    expect(zone.runOutsideAngular).not.toHaveBeenCalled();
+    g.chooseView('classic');
+    expect(zone.runOutsideAngular).toHaveBeenCalled();
+    expect((g.scene as unknown as { setLayout: jest.Mock }).setLayout).toHaveBeenCalledWith('block');
+  });
+
+  it('stays 2D where it offers no switch: the drawing nested in the mempool page\'s own 3D switch', () => {
+    const { g, sync } = graph('3d', false);
+    sync();
+    expect(g.cubesShown).toBe(false);
+    expect(g.cubeTransactions).toBeNull();
   });
 });

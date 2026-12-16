@@ -164,7 +164,8 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
     }
     // HACK -- Ordpool block layout: one layout for every block view.
     this.layoutSubscription = this.blockLayoutService.layout$.subscribe((layout) => {
-      if (this.scene) {
+      // While the cube field shows, the drawing is laid out again when it returns.
+      if (this.scene && !this.cubesShown) {
         this.scene.setLayout(layout);
         this.start();
       }
@@ -325,10 +326,22 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
     MEMPOOL_VIEW_PREFERENCE.write(this.storageService, view);
     this.view = view;
     this.cubeHover = null;
+    if (this.cubesShown && this.animationFrameRequest) {
+      cancelAnimationFrame(this.animationFrameRequest);
+      this.animationFrameRequest = null;
+      this.running = false;
+    }
     this.syncCubes();
-    if (view === 'classic') {
+    if (!this.cubesShown) {
+      this.scene?.setLayout(this.blockLayoutService.layout);
       this.start();
     }
+  }
+
+  // HACK -- Ordpool 3D view: the cube field shows only where the drawing offers the
+  // switch (its layout row); a drawing nested in the mempool page's own switch stays 2D.
+  get cubesShown(): boolean {
+    return this.view === '3d' && this.showFilters && this.webGlEnabled;
   }
 
   // HACK -- Ordpool 3D view: 3D could not run here; the classic drawing takes over for this visit.
@@ -336,6 +349,7 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
     this.view = 'classic';
     this.cubeHover = null;
     this.cubeTransactions = null;
+    this.scene?.setLayout(this.blockLayoutService.layout);
     this.start();
   }
 
@@ -348,7 +362,7 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
   // or template order); the cube field gets the same transactions after
   // every change, and nothing while the classic drawing shows.
   private syncCubes(): void {
-    if (this.view !== '3d' || !this.scene) {
+    if (!this.cubesShown || !this.scene) {
       this.cubeTransactions = null;
       return;
     }
@@ -580,6 +594,10 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
   }
 
   start(): void {
+    // HACK -- Ordpool 3D view: while the cube field shows, the drawing does not render at all.
+    if (this.cubesShown) {
+      return;
+    }
     this.running = true;
     this.ngZone.runOutsideAngular(() => this.doRun());
   }

@@ -13,10 +13,10 @@
   </div>
   <app-block-filters *ngIf="webGlEnabled && showFilters && filtersAvailable" [excludeFilters]="excludeFilters" [blockHeight]="blockHeight" [cssWidth]="cssWidth" (onFilterChanged)="setFilterFlags($event)"></app-block-filters>
   <div class="block-overview-graph">
-    <!-- HACK -- Ordpool 3D view: [class.ordpool-under-cubes] keeps the drawing running, unseen, beneath the cube field -->
-    <canvas *browserOnly class="block-overview-canvas" [class.clickable]="!!hoverTx" [class.ordpool-under-cubes]="view === '3d' && !!cubeTransactions" #blockCanvas></canvas>
-    <!-- HACK -- Ordpool 3D view: the cube field over the drawing, which keeps running beneath for the transitions -->
-    @if (view === '3d' && cubeTransactions) {
+    <!-- HACK -- Ordpool 3D view: [class.ordpool-under-cubes] hides the idle drawing beneath the cube field -->
+    <canvas *browserOnly class="block-overview-canvas" [class.clickable]="!!hoverTx" [class.ordpool-under-cubes]="cubesShown" #blockCanvas></canvas>
+    <!-- HACK -- Ordpool 3D view: the cube field in place of the drawing, which does not render meanwhile -->
+    @if (cubesShown && cubeTransactions) {
       <app-mempool-3d class="ordpool-cube-field"
         [transactions]="cubeTransactions"
         [blockVSize]="stateService.blockVSize"
@@ -37,9 +37,9 @@
     }
     <!-- HACK -- Ordpool 3D view: the tooltip follows the cubes while they show -->
     <app-block-overview-tooltip
-      [tx]="view === '3d' && cubeTransactions ? cubeHover?.tx : (selectedTx || hoverTx)"
-      [cursorPosition]="view === '3d' && cubeTransactions ? cubeHover?.position : tooltipPosition"
-      [clickable]="view === '3d' && cubeTransactions ? !!cubeHover?.pinned : !!selectedTx"
+      [tx]="cubesShown ? cubeHover?.tx : (selectedTx || hoverTx)"
+      [cursorPosition]="cubesShown ? cubeHover?.position : tooltipPosition"
+      [clickable]="cubesShown ? !!cubeHover?.pinned : !!selectedTx"
       [auditEnabled]="auditHighlighting"
       [blockConversion]="blockConversion"
       [filterFlags]="activeFilterFlags"
