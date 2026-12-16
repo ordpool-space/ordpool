@@ -68,6 +68,14 @@ jobs:
         grep -n 'ACCELERATOR_BUTTON' dist/mempool/browser/resources/config.js
         grep -q "window.__env.ACCELERATOR_BUTTON = false;" dist/mempool/browser/resources/config.js
 
+    # The address history pages through rbitcoin's offset contract
+    # (ORDPOOL_ADDRESS_PAGING defaults to false in state.service.ts).
+    - name: Sanity-check address paging is on
+      working-directory: frontend
+      run: |
+        grep -n 'ORDPOOL_ADDRESS_PAGING' dist/mempool/browser/resources/config.js
+        grep -q "window.__env.ORDPOOL_ADDRESS_PAGING = true;" dist/mempool/browser/resources/config.js
+
     - name: Sanity-check the deploy artifact
       working-directory: frontend
       run: |
