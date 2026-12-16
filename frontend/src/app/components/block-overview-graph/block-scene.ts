@@ -328,9 +328,7 @@ export default class BlockScene {
     // HACK -- Ordpool block layout: squares need not sit on whole grid
     // cells (the Bitmap drawing), so the hit test reads the squares themselves.
     if (ORDPOOL_LAID_OUT) {
-      // The coinbase placeholder is no transaction yet: nothing to hover or open.
-      const hit = this.txAtGridPoint(this.screenToGridExact(position));
-      return hit && !isCoinbasePlaceholder(hit.txid) ? hit : undefined;
+      return this.txAtGridPoint(this.screenToGridExact(position));
     }
     if (this.layout) {
       const gridPosition = this.screenToGrid(position);

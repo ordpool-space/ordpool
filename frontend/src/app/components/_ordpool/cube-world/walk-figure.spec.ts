@@ -81,3 +81,32 @@ describe('WalkFigureSlot', () => {
     expect(scene.children).not.toContain(fake.root);
   });
 });
+
+describe('WalkFigure shadow', () => {
+  it('casts a shadow from the body\'s depth pass, not from its grid lines', () => {
+    const scene = new THREE.Group();
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(1, 2, 1)));
+    const Ctor = WalkFigure as unknown as new (t: typeof THREE, s: THREE.Object3D, c: THREE.AnimationClip[], col: THREE.Color, h: number) => WalkFigure;
+    const figure = new Ctor(THREE, scene, [], new THREE.Color('#FF9900'), 0.8);
+    const meshes: THREE.Mesh[] = [];
+    figure.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh); });
+    expect(meshes.map((m) => [m.renderOrder, m.castShadow])).toEqual([[2, false], [1, true]]);
+  });
+});
+
+describe('WalkFigureSlot shadow', () => {
+  it('asks for the shadow to be drawn again whenever the figure moves, appears or goes', async () => {
+    const scene = new THREE.Scene();
+    const walk: FigureWalk = { capsule: { start: { x: 0, y: 0.22, z: 0 }, radius: 0.22 }, velocity: { x: 0, z: 0 }, playerState: 'idle', yaw: 0, spawnEye: () => ({ x: 0, y: 0.58, z: 0 }) };
+    const moved = jest.fn();
+    const slot = new WalkFigureSlot(THREE, scene, walk, 0.8, '#FF9900', () => Promise.resolve(new FakeFigure() as unknown as WalkFigure), moved);
+    slot.show();
+    await Promise.resolve(); await Promise.resolve();
+    const afterLoad = moved.mock.calls.length;
+    expect(afterLoad).toBe(1);
+    slot.frame(1 / 60);
+    expect(moved.mock.calls.length).toBe(afterLoad + 1);
+    slot.hide();
+    expect(moved.mock.calls.length).toBe(afterLoad + 2);
+  });
+});

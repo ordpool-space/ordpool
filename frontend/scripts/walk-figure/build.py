@@ -4,9 +4,10 @@ Both come from Quaternius (CC0 1.0, public domain, see README.md beside this scr
 Superhero body of the Universal Base Characters kit and a few clips of the Universal Animation
 Library, on the same 65-bone skeleton.
 
-- figure.glb: the body mesh only (no eyes or brows), its triangles joined back into quads, one UV
-  layer that gives every quad its own unit square, so the walk's shader can draw the quads' edges
-  as a grid; skinned, no normals (the grid shader reads none), no materials, no textures.
+- figure.glb: the body only (no eyes or brows), laid over with an even, coarse quad mesh that
+  follows its curves (voxel remesh to close it, then Quadriflow), skinned with the body's weights;
+  one UV layer that gives every quad its own unit square, so the walk's shader can draw the quads'
+  edges as a grid; no normals (the grid shader reads none), no materials, no textures.
 - moves.glb: the skeleton and the clips the walk plays, nothing else.
 
 Run with Blender (5.x), from the frontend folder:
@@ -18,10 +19,115 @@ import sys
 import bpy
 
 FIGURE_SRC, MOVES_SRC, OUT = sys.argv[sys.argv.index('--') + 1:][:3]
-os.makedirs(OUT, exist_ok=True)
+# The figure's grid: the body is closed into one shell by a voxel remesh of
+# this edge (in the body's metres); 0 keeps the body's own surface.
+VOXEL = float(os.environ.get('WALK_FIGURE_VOXEL', '0.012'))
+# The shell is then laid over with about this many quads that follow the
+# body's curves (Blender's Quadriflow); 0 keeps the shell (axis-aligned quads),
+# and 0 with VOXEL 0 keeps the body's own mesh.
+FACES = int(os.environ.get('WALK_FIGURE_FACES', '1700'))
 
 # The clips the walk plays (WALK_CLIPS in cube-world/walk-figure.ts).
 CLIPS = ['Idle_Loop', 'Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop', 'Jump_Start', 'Jump_Loop', 'Jump_Land']
+
+
+def remesh(body):
+    """An even quad mesh over `body`, skinned by `body`'s weights; `body` goes."""
+    arm_mod = next((m for m in body.modifiers if m.type == 'ARMATURE'), None)
+    rig = arm_mod.object if arm_mod else body.parent
+    suit = body.copy()
+    suit.data = body.data.copy()
+    bpy.context.collection.objects.link(suit)
+    for m in list(suit.modifiers):
+        suit.modifiers.remove(m)
+    suit.vertex_groups.clear()
+    bpy.ops.object.select_all(action='DESELECT')
+    suit.select_set(True)
+    bpy.context.view_layer.objects.active = suit
+    if VOXEL > 0:
+        suit.data.remesh_voxel_size = VOXEL
+        bpy.ops.object.voxel_remesh()
+    else:
+        # The body's own surface, closed: holes filled, duplicates merged.
+        bpy.ops.object.mode_set(mode='EDIT')
+        bpy.ops.mesh.select_all(action='SELECT')
+        bpy.ops.mesh.remove_doubles(threshold=1e-4)
+        bpy.ops.mesh.fill_holes(sides=0)
+        bpy.ops.mesh.quads_convert_to_tris(quad_method='BEAUTY', ngon_method='BEAUTY')
+        bpy.ops.object.mode_set(mode='OBJECT')
+    bpy.ops.object.mode_set(mode='EDIT')
+    bpy.ops.mesh.select_all(action='SELECT')
+    bpy.ops.mesh.remove_doubles(threshold=1e-5)
+    bpy.ops.mesh.delete_loose()
+    bpy.ops.mesh.normals_make_consistent(inside=False)
+    bpy.ops.mesh.select_all(action='DESELECT')
+    bpy.ops.mesh.select_non_manifold()
+    bpy.ops.object.mode_set(mode='OBJECT')
+    # Keep the outer shell only: the voxel grid can close small cavities into
+    # separate inner shells, which Quadriflow refuses.
+    import bmesh
+    bm = bmesh.new()
+    bm.from_mesh(suit.data)
+    islands = []
+    seen = set()
+    for f in bm.faces:
+        if f.index in seen:
+            continue
+        stack, island = [f], []
+        seen.add(f.index)
+        while stack:
+            cur = stack.pop()
+            island.append(cur)
+            for e in cur.edges:
+                for n in e.link_faces:
+                    if n.index not in seen:
+                        seen.add(n.index)
+                        stack.append(n)
+        islands.append(island)
+    islands.sort(key=len, reverse=True)
+    for island in islands[1:]:
+        bmesh.ops.delete(bm, geom=island, context='FACES')
+    bm.to_mesh(suit.data)
+    bm.free()
+    bpy.ops.object.mode_set(mode='EDIT')
+    bpy.ops.mesh.select_all(action='DESELECT')
+    bpy.ops.mesh.select_non_manifold(extend=False, use_wire=True, use_boundary=True, use_multi_face=True, use_non_contiguous=True, use_verts=True)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    print('VOXEL', VOXEL, len(suit.data.polygons), 'shells dropped', len(islands) - 1, 'non-manifold verts', sum(1 for v in suit.data.vertices if v.select))
+    if FACES:
+        # A bare copy of the surface (points and faces only): attributes left
+        # from the glTF import make Quadriflow refuse an otherwise closed mesh.
+        bare = bpy.data.meshes.new('suit-bare')
+        bare.from_pydata([v.co.copy() for v in suit.data.vertices], [], [tuple(p.vertices) for p in suit.data.polygons])
+        bare.update()
+        old = suit.data
+        suit.data = bare
+        bpy.data.meshes.remove(old)
+        # Quadriflow refuses an edge shorter than 1e-4 (Blender's
+        # mesh_is_manifold_consistent); the voxel shell has some. Merged away.
+        bpy.ops.object.mode_set(mode='EDIT')
+        bpy.ops.mesh.select_all(action='SELECT')
+        bpy.ops.mesh.remove_doubles(threshold=5e-4)
+        bpy.ops.mesh.dissolve_degenerate(threshold=5e-4)
+        bpy.ops.mesh.normals_make_consistent(inside=False)
+        bpy.ops.object.mode_set(mode='OBJECT')
+        result = bpy.ops.object.quadriflow_remesh(target_faces=FACES, use_mesh_symmetry=True, use_preserve_sharp=False,
+                                                  use_preserve_boundary=False, smooth_normals=False, seed=0)
+        print('QUADRIFLOW', result, len(suit.data.polygons))
+    for g in body.vertex_groups:
+        suit.vertex_groups.new(name=g.name)
+    dt = suit.modifiers.new('weights', 'DATA_TRANSFER')
+    dt.object = body
+    dt.use_vert_data = True
+    dt.data_types_verts = {'VGROUP_WEIGHTS'}
+    dt.vert_mapping = 'POLYINTERP_NEAREST'
+    dt.layers_vgroup_select_src = 'ALL'
+    dt.layers_vgroup_select_dst = 'NAME'
+    bpy.ops.object.modifier_apply(modifier=dt.name)
+    arm = suit.modifiers.new('rig', 'ARMATURE')
+    arm.object = rig
+    bpy.data.objects.remove(body, do_unlink=True)
+    return suit
 
 
 def figure():
@@ -39,6 +145,8 @@ def figure():
     bpy.ops.mesh.select_all(action='SELECT')
     bpy.ops.mesh.tris_convert_to_quads(face_threshold=3.14159, shape_threshold=3.14159)
     bpy.ops.object.mode_set(mode='OBJECT')
+    if VOXEL or FACES:
+        body = remesh(body)
     for uv in list(body.data.uv_layers):
         body.data.uv_layers.remove(uv)
     for attr in list(body.data.color_attributes):

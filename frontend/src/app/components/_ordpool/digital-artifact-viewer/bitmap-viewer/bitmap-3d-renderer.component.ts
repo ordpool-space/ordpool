@@ -456,7 +456,7 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
     });
     undo.push(() => walk.dispose());
     // The walker, seen from behind: a figure of grid lines in the brand orange.
-    const figure = new WalkFigureSlot(THREE, scene, walk, PLAYER_HEIGHT, '#FF9900');
+    const figure = new WalkFigureSlot(THREE, scene, walk, PLAYER_HEIGHT, '#FF9900', undefined, () => sun.markShadowsDirty());
     undo.push(() => figure.dispose());
     const physicsClock = new THREE.Clock();
 

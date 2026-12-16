@@ -24,5 +24,5 @@ Blender 5.x, from the `frontend` folder, with the two files above unpacked:
   src/resources/walk-figure
 ```
 
-- `figure.glb`: the body mesh only (no eyes, no brows), its triangles joined back into quads, one UV layer that gives every quad its own unit square, so the walk's shader draws the quads' edges as a grid; skinned, without normals, materials or textures.
+- `figure.glb`: the body only (no eyes, no brows), closed into one shell by a voxel remesh and laid over with an even, coarse quad mesh that follows its curves (Quadriflow), skinned with the body's own weights; one UV layer that gives every quad its own unit square, so the walk's shader draws the quads' edges as a grid; without normals, materials or textures. `WALK_FIGURE_VOXEL` and `WALK_FIGURE_FACES` set the shell's voxel edge and the quad count (defaults in `build.py`).
 - `moves.glb`: the skeleton and the clips the walk plays (`CLIPS` in `build.py`, `WALK_CLIPS` in `walk-figure.ts`).

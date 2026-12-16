@@ -17,6 +17,7 @@ import { detectWebGL } from '@app/shared/graphs.utils';
 import { ordpoolVertexShaderSrc, ordpoolFragmentShaderSrc } from '@components/block-overview-graph/_ordpool/ordpool-shaders';
 import { ATLAS_SIZE, OrdpoolInscriptionAtlas } from '@components/block-overview-graph/_ordpool/ordpool-inscription-atlas';
 // HACK -- Ordpool block layout
+import { isCoinbasePlaceholder } from '@components/_ordpool/block-layout/coinbase-placeholder';
 import { BlockLayoutService } from '@components/_ordpool/block-layout/block-layout.service';
 // HACK -- Ordpool 3D view
 import { StorageService } from '@app/services/storage.service';
@@ -821,7 +822,8 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
       const x = cssX * window.devicePixelRatio;
       const y = cssY * window.devicePixelRatio;
       const selected = this.scene.getTxAt({ x, y });
-      if (selected && selected.txid) {
+      // HACK -- Ordpool coinbase placeholder: hovered for its note, but no transaction to open
+      if (selected && selected.txid && !isCoinbasePlaceholder(selected.txid)) {
         this.txClickEvent.emit({ tx: selected, keyModifier });
       }
     }

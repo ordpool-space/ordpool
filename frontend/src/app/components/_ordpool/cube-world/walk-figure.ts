@@ -96,6 +96,9 @@ export class WalkFigure {
       const pass = mesh.clone();
       pass.material = depth;
       pass.renderOrder = 1;
+      // The body casts a shadow in the scene's sun as the cubes do (three draws
+      // it into the shadow map with its own skinned depth material).
+      pass.castShadow = true;
       mesh.parent?.add(pass);
     }
     // Feet at the origin, `height` tall.
@@ -212,6 +215,8 @@ export class WalkFigureSlot {
     private readonly height: number,
     private readonly color: string,
     private readonly loadFigure = (): Promise<WalkFigure> => WalkFigure.load(THREE, height, color),
+    /** Called whenever the figure moved, appeared or went: its shadow has to be drawn again. */
+    private readonly moved: () => void = () => undefined,
   ) {}
 
   /** The figure, once loaded; for tests. */
@@ -230,6 +235,7 @@ export class WalkFigureSlot {
       figure.visible = this.shown;
       this.scene.add(figure.root);
       if (this.shown) this.standAtSpawn();
+      this.moved();
     }).catch(() => {
       // Without its figure the walk still works, with the camera behind an empty spot.
       this.loading = null;
@@ -244,13 +250,17 @@ export class WalkFigureSlot {
     if (this.figure) {
       this.figure.visible = true;
       this.standAtSpawn();
+      this.moved();
     }
   }
 
   /** Back in the overview. */
   hide(): void {
     this.shown = false;
-    if (this.figure) this.figure.visible = false;
+    if (this.figure) {
+      this.figure.visible = false;
+      this.moved();
+    }
   }
 
   /** One walking frame, after the walk's own. */
@@ -258,6 +268,7 @@ export class WalkFigureSlot {
     if (!this.figure || !this.shown) return;
     const c = this.walk.capsule;
     this.figure.update(dt, { x: c.start.x, y: c.start.y - c.radius, z: c.start.z }, this.walk.velocity, this.walk.playerState);
+    this.moved();
   }
 
   dispose(): void {

@@ -320,7 +320,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
     }, { camera, collider, spawn: walkSpawn(), worldRadius: grid.fadeEndRadius, follow: WALK_FOLLOW });
     undo.push(() => walk.dispose());
     // The walker, seen from behind: a figure of grid lines in the brand orange.
-    const figure = new WalkFigureSlot(THREE, scene, walk, PLAYER_HEIGHT, '#FF9900');
+    const figure = new WalkFigureSlot(THREE, scene, walk, PLAYER_HEIGHT, '#FF9900', undefined, () => sun.markShadowsDirty());
     undo.push(() => figure.dispose());
     /** The cubes as the walk collides with them: where they are heading, a street narrower. */
     const updateCollider = () => {
@@ -425,9 +425,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
       const r = canvas.getBoundingClientRect();
       ndc.set((pointer.x / r.width) * 2 - 1, -(pointer.y / r.height) * 2 + 1);
       raycaster.setFromCamera(ndc, camera);
-      const id = field.pick(raycaster);
-      // The coinbase placeholder is no transaction yet: nothing to hover or open.
-      return id && !isCoinbasePlaceholder(id) ? id : null;
+      return field.pick(raycaster);
     };
     const onPointerMove = (e: PointerEvent) => {
       if (e.pointerType === 'touch') return;
@@ -453,7 +451,8 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         return;
       }
       const tx = id ? byId.get(id) : undefined;
-      if (tx) {
+      // The coinbase placeholder shows its note on hover, but is no transaction to open.
+      if (tx && !isCoinbasePlaceholder(tx.txid)) {
         const keyModifier = e.shiftKey || e.ctrlKey || e.metaKey || e.button === 1;
         this.zone.run(() => this.txClick.emit({ tx, keyModifier }));
       }

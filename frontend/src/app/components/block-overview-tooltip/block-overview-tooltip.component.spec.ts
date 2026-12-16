@@ -14,6 +14,7 @@ import { TestBed } from '@angular/core/testing';
 
 import { DigitalArtifactsFetcherService } from '@app/services/ordinals/digital-artifacts-fetcher.service';
 import { BlockOverviewTooltipComponent } from './block-overview-tooltip.component';
+import { coinbasePlaceholder } from '@components/_ordpool/block-layout/coinbase-placeholder';
 
 /**
  * The tooltip reaches its final height AFTER placement: the Digital Artifacts
@@ -103,5 +104,30 @@ describe('BlockOverviewTooltipComponent placement', () => {
     // Same size, same cursor -> nothing changes -> no write, no change detection.
     (component as any).placeAgainstCursor();
     expect(cdMock.markForCheck).not.toHaveBeenCalled();
+  });
+});
+
+describe('BlockOverviewTooltipComponent coinbase placeholder', () => {
+  function create() {
+    TestBed.configureTestingModule({ providers: [{ provide: DigitalArtifactsFetcherService, useValue: { fetchArtifacts: () => ({ pipe: () => ({}) }) } }] });
+    const cd = { markForCheck: jest.fn() };
+    const zone = { run: (fn: () => void) => fn() } as unknown as NgZone;
+    return TestBed.runInInjectionContext(() => new BlockOverviewTooltipComponent(cd as unknown as ChangeDetectorRef, zone));
+  }
+
+  it('shows the note for the place kept for the coinbase, without reading the placeholder as a transaction', () => {
+    const tooltip = create();
+    tooltip.tx = coinbasePlaceholder(345, 980_410, 1_000_000);
+    expect(() => tooltip.ngOnChanges({ tx: { currentValue: tooltip.tx } })).not.toThrow();
+    expect(tooltip.coinbasePlaceholder).toBe(true);
+    expect(tooltip.txid).toBe('');
+  });
+
+  it('reads a real transaction as before', () => {
+    const tooltip = create();
+    tooltip.tx = { txid: 'ab'.repeat(32), fee: 500, vsize: 100, value: 1_000, rate: 5, flags: '0' };
+    tooltip.ngOnChanges({ tx: { currentValue: tooltip.tx } });
+    expect(tooltip.coinbasePlaceholder).toBe(false);
+    expect(tooltip.txid).toBe('ab'.repeat(32));
   });
 });

@@ -10,6 +10,7 @@ import { DigitalArtifact, DigitalArtifactAnalyserService, OrdpoolTransactionFlag
 import { Observable, catchError, of, startWith } from 'rxjs';
 import { DigitalArtifactsFetcherService } from '@app/services/ordinals/digital-artifacts-fetcher.service';
 import { computeTooltipPosition } from './block-overview-tooltip.position';
+import { isCoinbasePlaceholder } from '@components/_ordpool/block-layout/coinbase-placeholder'; // HACK -- Ordpool coinbase placeholder
 
 @Component({
   selector: 'app-block-overview-tooltip',
@@ -33,6 +34,8 @@ export class BlockOverviewTooltipComponent implements OnChanges, AfterViewInit, 
   digitalArtifacts$: Observable<DigitalArtifact[]> = of(null);
 
   txid = '';
+  // HACK -- Ordpool coinbase placeholder: the tooltip shows the place reserved for the coinbase
+  coinbasePlaceholder = false;
   time: number = 0;
   fee = 0;
   value = 0;
@@ -106,6 +109,13 @@ export class BlockOverviewTooltipComponent implements OnChanges, AfterViewInit, 
         y: changes.cursorPosition.currentValue.y,
       };
       this.placeAgainstCursor();
+    }
+
+    // HACK -- Ordpool coinbase placeholder: the reserved place says what it is, nothing more.
+    this.coinbasePlaceholder = !!this.tx && isCoinbasePlaceholder(this.tx.txid);
+    if (this.coinbasePlaceholder) {
+      this.cd.markForCheck();
+      return;
     }
 
     if (this.tx && (changes.tx || changes.filterFlags || changes.filterMode)) {

@@ -1,5 +1,6 @@
 import { BlockOverviewGraphComponent } from '@components/block-overview-graph/block-overview-graph.component';
 import { MEMPOOL_VIEW_PREFERENCE } from '@components/_ordpool/mempool-3d/mempool-view-preference';
+import { COINBASE_PLACEHOLDER_TXID } from '@components/_ordpool/block-layout/coinbase-placeholder';
 
 // The 3D view on every block drawing: the graph hands the cube field the
 // transactions its scene holds, in the scene's order, while 3D shows. The
@@ -89,5 +90,19 @@ describe('BlockOverviewGraphComponent 3D view', () => {
     sync();
     expect(g.cubesShown).toBe(false);
     expect(g.cubeTransactions).toBeNull();
+  });
+});
+
+describe('BlockOverviewGraphComponent coinbase placeholder', () => {
+  it('opens no transaction for a click on the place kept for the coinbase, and opens a real one', () => {
+    const g = Object.create(BlockOverviewGraphComponent.prototype) as BlockOverviewGraphComponent;
+    let hit = { txid: COINBASE_PLACEHOLDER_TXID };
+    const emitted: unknown[] = [];
+    Object.assign(g, { scene: { getTxAt: () => hit }, txClickEvent: { emit: (e: unknown) => emitted.push(e) } });
+    g.onTxClick(1, 1);
+    expect(emitted).toEqual([]);
+    hit = { txid: 'ab'.repeat(32) };
+    g.onTxClick(1, 1);
+    expect(emitted).toEqual([{ tx: hit, keyModifier: false }]);
   });
 });

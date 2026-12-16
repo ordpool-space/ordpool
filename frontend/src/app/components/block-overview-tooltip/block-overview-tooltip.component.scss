@@ -256,3 +256,11 @@ th, td {
   }
 }
 // HACK -- Ordpool: END content fits the panel.
+
+// HACK -- Ordpool coinbase placeholder: a short note instead of the table.
+.coinbase-placeholder-note {
+  margin: 0;
+  max-width: 280px;
+  font-size: 13px;
+  line-height: 1.4;
+}
