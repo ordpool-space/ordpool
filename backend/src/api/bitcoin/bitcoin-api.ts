@@ -280,7 +280,7 @@ class BitcoinApi implements AbstractBitcoinApi {
     return this.$getRawTransaction(txids[0]);
   }
 
-  async $getAddressTransactionSummary(address: string): Promise<IEsploraApi.AddressTxSummary[]> {
+  async $getAddressTransactionSummary(address: string, limit: number): Promise<IEsploraApi.AddressTxSummary[]> { // HACK -- Ordpool: limit
     throw new Error('Method getAddressTransactionSummary not supported by the Bitcoin RPC API.');
   }
 

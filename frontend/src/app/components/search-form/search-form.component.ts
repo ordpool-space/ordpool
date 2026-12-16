@@ -128,15 +128,23 @@ export class SearchFormComponent implements OnInit {
           ]);
         }
         this.isTypeaheading$.next(true);
+        // HACK -- Ordpool: no address completion, rbitcoin (the Esplora upstream) has no /address-prefix route; a full address still matches regexAddress
+        const addressPrefixResults$ = of([]);
         if (!this.stateService.networkSupportsLightning()) {
           return zip(
+            /* HACK -- Ordpool: no /address-prefix upstream
             this.electrsApiService.getAddressesByPrefix$(text).pipe(catchError(() => of([]))),
+            */
+            addressPrefixResults$,
             [{ nodes: [], channels: [] }],
             this.getMiningPools()
           );
         }
         return zip(
+          /* HACK -- Ordpool: no /address-prefix upstream
           this.electrsApiService.getAddressesByPrefix$(text).pipe(catchError(() => of([]))),
+          */
+          addressPrefixResults$,
           this.apiService.lightningSearch$(text).pipe(catchError(() => of({
             nodes: [],
             channels: [],
