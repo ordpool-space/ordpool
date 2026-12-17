@@ -87,6 +87,17 @@ function render(runestone: ParsedRunestone['runestone'], cenotaph: ParsedRunesto
 const text = (root: HTMLElement, testid: string): string =>
   Array.from(root.querySelectorAll(`[data-testid="${testid}"]`)).map((e) => (e.textContent ?? '').replace(/[ \t\r\n]+/g, ' ').trim()).join(' | ');
 
+// The two lines of an attempt: the sentence before the line break and the one after it.
+const lines = (root: HTMLElement, testid: string): string[] => {
+  const el = root.querySelector(`[data-testid="${testid}"]`);
+  const html = el?.innerHTML ?? '';
+  return html.split(/<br[^>]*data-testid="rune-pending-break"[^>]*>/).map((part) => {
+    const div = document.createElement('div');
+    div.innerHTML = part;
+    return (div.textContent ?? '').replace(/[ \t\r\n]+/g, ' ').trim();
+  });
+};
+
 describe('RunestoneViewerComponent: etchings (mapping B-08, B-11, B-12, B-15)', () => {
   it('FE-05: says the runestone creates the rune only when ord names it', () => {
     const root = render({ etching: { runeName: 'COOK•THE•MEMPOOL', divisibility: 0, terms: { amount: 210n, cap: 100000000n } } } as never, null,
@@ -103,6 +114,8 @@ describe('RunestoneViewerComponent: etchings (mapping B-08, B-11, B-12, B-15)', 
   it('an unconfirmed etching is an attempt that ord decides once it confirms', () => {
     const root = render({ etching: { runeName: 'A', divisibility: 0 } } as never, null, { height: 'unconfirmed', ordEtching: null });
     expect(text(root, 'rune-etching-outcome')).toBe('This runestone attempts to etch the Rune A. ord decides whether the etching is valid once the transaction confirms. Its properties:');
+    expect(lines(root, 'rune-etching-outcome'))
+      .toEqual(['This runestone attempts to etch the Rune A.', 'ord decides whether the etching is valid once the transaction confirms. Its properties:']);
   });
 
   it('a confirmed etching that ord has not indexed yet waits for ord, not for the confirmation', () => {
@@ -162,8 +175,11 @@ describe('RunestoneViewerComponent: mints (mapping B-05, B-07, B-09)', () => {
     expect(text(render(mint, null, { height: 'unconfirmed', runes: { '840000:65': rune({}) } }), 'rune-mint-effect'))
       .toBe('This runestone attempts to mint 🍳 COOK•THE•MEMPOOL. ord decides whether the mint is valid once the transaction confirms.');
     TestBed.resetTestingModule();
-    expect(text(render(mint, null, { height: 979349, runes: { '840000:65': rune({}) } }), 'rune-mint-effect'))
+    const indexing = render(mint, null, { height: 979349, runes: { '840000:65': rune({}) } });
+    expect(text(indexing, 'rune-mint-effect'))
       .toBe('This runestone attempts to mint 🍳 COOK•THE•MEMPOOL. ord decides whether the mint is valid once it has indexed this transaction.');
+    expect(lines(indexing, 'rune-mint-effect'))
+      .toEqual(['This runestone attempts to mint 🍳 COOK•THE•MEMPOOL.', 'ord decides whether the mint is valid once it has indexed this transaction.']);
   });
 });
 
@@ -235,6 +251,10 @@ describe('RunestoneViewerComponent: cenotaphs and empty runestones (mapping B-13
     expect(text(root, 'rune-cenotaph-etching'))
       .toBe('It attempts to etch the Rune NAME. ord decides whether the cenotaph still etches this rune once it has indexed this transaction.');
     expect(text(root, 'rune-cenotaph-mint')).not.toContain('unknown until');
+    expect(lines(root, 'rune-cenotaph-etching'))
+      .toEqual(['It attempts to etch the Rune NAME.', 'ord decides whether the cenotaph still etches this rune once it has indexed this transaction.']);
+    expect(lines(root, 'rune-cenotaph-mint'))
+      .toEqual(['It attempts to mint 🍳 COOK•THE•MEMPOOL, and anything minted is burned.', 'ord decides whether the mint counts against the cap once it has indexed this transaction.']);
   });
 
   it('ENV-12: shows a valid runestone without instructions', () => {

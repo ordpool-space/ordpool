@@ -12,7 +12,7 @@
         @switch (outcome.kind) {
           @case ('created') { This runestone creates the Rune {{ outcome.spacedRune }} with the following properties: }
           @case ('rejected') { This runestone tries to etch a Rune, but the protocol rejected the etching: it creates no rune. Its properties: }
-          @case ('unknown') { This runestone attempts to etch {{ etching.runeName !== undefined ? 'the Rune ' + etching.runeName : 'a Rune' }}. {{ effects.pendingDecisionText(outcome.reason, 'etching') }} Its properties: }
+          @case ('unknown') { This runestone attempts to etch {{ etching.runeName !== undefined ? 'the Rune ' + etching.runeName : 'a Rune' }}.<br data-testid="rune-pending-break"> {{ effects.pendingDecisionText(outcome.reason, 'etching') }} Its properties: }
         }
       } @else {
         <span class="skeleton-loader"></span>
@@ -215,7 +215,7 @@
           @case ('closed') { No effect: the mint of <strong><app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/></strong> closed at block {{ effect.end }}. }
           @case ('cap-zero') { No effect: <strong><app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/></strong> allows no mints. }
           @case ('unknown') {
-            This runestone attempts to mint <strong><app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/></strong>. {{ effects.pendingDecisionText(effect.reason, 'mint') }}
+            This runestone attempts to mint <strong><app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/></strong>.<br data-testid="rune-pending-break"> {{ effects.pendingDecisionText(effect.reason, 'mint') }}
           }
         }
       } @else {
@@ -365,7 +365,7 @@
         @switch (cenotaphEtching.kind) {
           @case ('created') { It still etches the Rune {{ cenotaphEtching.spacedRune }}, with no supply. }
           @case ('rejected') { Its etching of {{ cenotaph.etching }} creates no rune. }
-          @case ('unknown') { It attempts to etch the Rune {{ cenotaph.etching }}. {{ effects.pendingDecisionText(cenotaphEtching.reason, 'cenotaph-etching') }} }
+          @case ('unknown') { It attempts to etch the Rune {{ cenotaph.etching }}.<br data-testid="rune-pending-break"> {{ effects.pendingDecisionText(cenotaphEtching.reason, 'cenotaph-etching') }} }
         }
       } @else {
         <span class="skeleton-loader"></span>
@@ -379,7 +379,7 @@
         @let cenotaphMint = effects.mintEffect(cenotaphMintEntry.answer, cenotaphFacts.position);
         @switch (cenotaphMint.kind) {
           @case ('credited') { Its mint of <app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/> counts against the cap, and the {{ cenotaphMint.amountText ?? 'units' }} it mints are burned. }
-          @case ('unknown') { It attempts to mint <app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/>, and anything minted is burned. {{ effects.pendingDecisionText(cenotaphMint.reason, 'cenotaph-mint') }} }
+          @case ('unknown') { It attempts to mint <app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/>, and anything minted is burned.<br data-testid="rune-pending-break"> {{ effects.pendingDecisionText(cenotaphMint.reason, 'cenotaph-mint') }} }
           @default { Its mint of {{ mint.block }}:{{ mint.tx }} has no effect. }
         }
       } @else {
