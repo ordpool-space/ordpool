@@ -85,6 +85,17 @@ describe('Cat21ViewerComponent: what the transaction did with its cat, in its te
     expect(root.querySelector('[data-testid="cat21-mint-sentence"] .skeleton-loader')).not.toBeNull();
   });
 
+  // The unconfirmed notice uses a readable notice box: in ordpool's theme
+  // alert-info renders dark brown on light orange (8.1:1, measured in a
+  // browser), alert-dark rendered white on light grey (about 1.4:1).
+  it('the unconfirmed notice uses the readable alert-info box', async () => {
+    const root = await render(cat(false));
+    const notice = root.querySelector('[data-testid="cat21-unconfirmed-notice"]');
+    expect(notice?.classList.contains('alert-info')).toBe(true);
+    expect(notice?.classList.contains('alert-dark')).toBe(false);
+    expect((notice?.textContent ?? '').replace(/\s+/g, ' ')).toContain('The CAT-21 artwork and traits will be revealed once the transaction is included in a block.');
+  });
+
   it('a thumbnail (minimal) and a view without details carry no sentence and ask nobody', async () => {
     expect(sentence(await render(cat(true), { minimal: true }))).toBe('');
     TestBed.resetTestingModule();
