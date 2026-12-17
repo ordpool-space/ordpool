@@ -14,6 +14,7 @@ import { DigitalArtifactType, ParsedRunestone } from 'ordpool-parser';
 
 import { COMPACT_EDICT_ROWS, RunestoneViewerComponent } from './runestone-viewer.component';
 import { BigIntFormatterPipe } from './big-int-formatter.pipe';
+import { RunestoneIdToLinkComponent } from './runestone-id-to-link.component';
 import { OrdApiService, OrdApiRune, RuneLookup } from '../../../../services/ordinals/ord-api.service';
 import { ElectrsApiService } from '../../../../services/electrs-api.service';
 
@@ -65,7 +66,7 @@ function render(runestone: ParsedRunestone['runestone'], cenotaph: ParsedRunesto
     }),
   };
   TestBed.configureTestingModule({
-    declarations: [RunestoneViewerComponent, BigIntFormatterPipe, RelativeUrlStubPipe, NumberSuffixStubPipe],
+    declarations: [RunestoneViewerComponent, RunestoneIdToLinkComponent, BigIntFormatterPipe, RelativeUrlStubPipe, NumberSuffixStubPipe],
     providers: [
       { provide: OrdApiService, useValue: ordApi },
       { provide: ElectrsApiService, useValue: electrs },
@@ -99,9 +100,21 @@ describe('RunestoneViewerComponent: etchings (mapping B-08, B-11, B-12, B-15)', 
     expect(text(root, 'rune-etching-outcome')).not.toContain('creates the Rune');
   });
 
-  it('claims nothing for an unconfirmed etching', () => {
+  it('an unconfirmed etching is an attempt that ord decides once it confirms', () => {
     const root = render({ etching: { runeName: 'A', divisibility: 0 } } as never, null, { height: 'unconfirmed', ordEtching: null });
-    expect(text(root, 'rune-etching-outcome')).toBe('Whether this etching creates a Rune is unknown until the transaction confirms. Its properties:');
+    expect(text(root, 'rune-etching-outcome')).toBe('This runestone attempts to etch the Rune A. ord decides whether the etching is valid once the transaction confirms. Its properties:');
+  });
+
+  it('a confirmed etching that ord has not indexed yet waits for ord, not for the confirmation', () => {
+    const root = render({ etching: { runeName: 'COOK•THE•MEMPOOL', divisibility: 0 } } as never, null, { height: 979349, ordEtching: null });
+    expect(text(root, 'rune-etching-outcome'))
+      .toBe('This runestone attempts to etch the Rune COOK•THE•MEMPOOL. ord decides whether the etching is valid once it has indexed this transaction. Its properties:');
+  });
+
+  it('an unnamed etching attempts to etch a Rune, without a name', () => {
+    const root = render({ etching: { divisibility: 0 } } as never, null, { height: 'unconfirmed', ordEtching: null });
+    expect(text(root, 'rune-etching-outcome'))
+      .toBe('This runestone attempts to etch a Rune. ord decides whether the etching is valid once the transaction confirms. Its properties:');
   });
 
   it('RUN-08: shows the reserved name ord assigned to an unnamed etching', () => {
@@ -123,17 +136,17 @@ describe('RunestoneViewerComponent: mints (mapping B-05, B-07, B-09)', () => {
 
   it('shows the minted amount when ord shows the mint was open and below its cap', () => {
     const root = render(mint, null, { height: 845000, runes: { '840000:65': rune({}) } });
-    expect(text(root, 'rune-mint-effect')).toBe('210');
+    expect(text(root, 'rune-mint-effect')).toBe('210 🍳 COOK•THE•MEMPOOL');
   });
 
   it('FE-02: a rune without terms: no effect, and no TypeError (live /rune/840000:28)', () => {
     const root = render(mint, null, { height: 845000, runes: { '840000:65': rune({ terms: null }) } });
-    expect(text(root, 'rune-mint-effect')).toBe('No effect: has no open mint.');
+    expect(text(root, 'rune-mint-effect')).toBe('No effect: 🍳 COOK•THE•MEMPOOL has no open mint.');
   });
 
   it('a mint after the window closed has no effect', () => {
     const root = render(mint, null, { height: 848064, runes: { '840000:65': rune({}) } });
-    expect(text(root, 'rune-mint-effect')).toBe('No effect: the mint of closed at block 848064.');
+    expect(text(root, 'rune-mint-effect')).toBe('No effect: the mint of 🍳 COOK•THE•MEMPOOL closed at block 848064.');
   });
 
   it('a mint of an id no rune has: no effect, no endless skeleton (live 8400000:1)', () => {
@@ -143,10 +156,14 @@ describe('RunestoneViewerComponent: mints (mapping B-05, B-07, B-09)', () => {
   });
 
   it('unknown, not a guess, when ord does not answer or the tx is unconfirmed', () => {
-    expect(text(render(mint, null, { height: 845000 }), 'rune-mint-effect')).toBe('Mint of , effect unknown.');
+    expect(text(render(mint, null, { height: 845000 }), 'rune-mint-effect'))
+      .toBe('This runestone attempts to mint 840000:65. Whether the mint is valid could not be looked up.');
     TestBed.resetTestingModule();
     expect(text(render(mint, null, { height: 'unconfirmed', runes: { '840000:65': rune({}) } }), 'rune-mint-effect'))
-      .toBe('Mint of , effect unknown until the transaction confirms.');
+      .toBe('This runestone attempts to mint 🍳 COOK•THE•MEMPOOL. ord decides whether the mint is valid once the transaction confirms.');
+    TestBed.resetTestingModule();
+    expect(text(render(mint, null, { height: 979349, runes: { '840000:65': rune({}) } }), 'rune-mint-effect'))
+      .toBe('This runestone attempts to mint 🍳 COOK•THE•MEMPOOL. ord decides whether the mint is valid once it has indexed this transaction.');
   });
 });
 
@@ -203,7 +220,21 @@ describe('RunestoneViewerComponent: cenotaphs and empty runestones (mapping B-13
     const root = render(null, { flaws: ['unrecognized_even_tag'], etching: 'NAME', mint: { block: 840000n, tx: 65 } } as never,
       { height: 845000, ordEtching: 'NAME', runes: { '840000:65': rune({}) } });
     expect(text(root, 'rune-cenotaph-etching')).toBe('It still etches the Rune NAME, with no supply.');
-    expect(text(root, 'rune-cenotaph-mint')).toBe(`Its mint of counts against the cap, and the 210 it mints are burned.`);
+    expect(text(root, 'rune-cenotaph-mint')).toBe(`Its mint of 🍳 COOK•THE•MEMPOOL counts against the cap, and the 210 it mints are burned.`);
+  });
+
+  it('a cenotaph ord has not decided yet attempts its etching and mint, and says what ord decides', () => {
+    const cenotaph = { flaws: ['unrecognized_even_tag'], etching: 'NAME', mint: { block: 840000n, tx: 65 } } as never;
+    let root = render(null, cenotaph, { height: 'unconfirmed', ordEtching: null, runes: { '840000:65': rune({}) } });
+    expect(text(root, 'rune-cenotaph-etching'))
+      .toBe('It attempts to etch the Rune NAME. ord decides whether the cenotaph still etches this rune once the transaction confirms.');
+    expect(text(root, 'rune-cenotaph-mint'))
+      .toBe('It attempts to mint 🍳 COOK•THE•MEMPOOL, and anything minted is burned. ord decides whether the mint counts against the cap once the transaction confirms.');
+    TestBed.resetTestingModule();
+    root = render(null, cenotaph, { height: 979349, ordEtching: null, runes: { '840000:65': rune({}) } });
+    expect(text(root, 'rune-cenotaph-etching'))
+      .toBe('It attempts to etch the Rune NAME. ord decides whether the cenotaph still etches this rune once it has indexed this transaction.');
+    expect(text(root, 'rune-cenotaph-mint')).not.toContain('unknown until');
   });
 
   it('ENV-12: shows a valid runestone without instructions', () => {

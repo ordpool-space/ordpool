@@ -133,6 +133,36 @@ export function createdRuneName(outcome: EtchingOutcome | undefined): string | u
   return outcome?.kind === 'created' ? outcome.spacedRune : undefined;
 }
 
+/** What ord decides about a runestone or cenotaph while indexing it. */
+export type PendingDecision = 'etching' | 'mint' | 'cenotaph-etching' | 'cenotaph-mint';
+
+const DECISION_CLAUSE: Record<PendingDecision, string> = {
+  'etching': 'the etching is valid',
+  'mint': 'the mint is valid',
+  'cenotaph-etching': 'the cenotaph still etches this rune',
+  'cenotaph-mint': 'the mint counts against the cap',
+};
+
+/**
+ * The sentence for an etching or mint whose effect is not known here. ord
+ * decides it while indexing (`rune_updater.rs`: an etching's name must be
+ * unlocked at that height, not reserved, not taken, with a commitment old
+ * enough; a mint must fall in its window and under its cap). Until then the
+ * runestone is an attempt, and the sentence names what it waits for. A
+ * missing answer from our backend or from ord is said as such: that is a
+ * lookup that failed, not a decision still to come.
+ */
+export function pendingDecisionText(reason: UnknownReason | 'cap-reached-since', decision: PendingDecision): string {
+  const clause = DECISION_CLAUSE[decision];
+  switch (reason) {
+    case 'unconfirmed': return `ord decides whether ${clause} once the transaction confirms.`;
+    case 'not-indexed': return `ord decides whether ${clause} once it has indexed this transaction.`;
+    case 'no-tx-answer':
+    case 'no-ord-answer': return `Whether ${clause} could not be looked up.`;
+    case 'cap-reached-since': return 'The rune has reached its cap since, so whether this mint was within it is unknown.';
+  }
+}
+
 /**
  * An edict's destination. `output == number of outputs` splits across every
  * non-OP_RETURN output (rune_updater.rs). A larger output never reaches a

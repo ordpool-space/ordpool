@@ -6,7 +6,7 @@ jest.mock('ordpool-sdk', () => ({
 }));
 
 import {
-  edictAmountText, edictDestination, etchingOutcome, isEtchedRuneRef, mintEffect, mintEnd, mintStart, runeAmountText, RuneEntryFacts, TxPosition,
+  edictAmountText, edictDestination, etchingOutcome, isEtchedRuneRef, mintEffect, mintEnd, mintStart, pendingDecisionText, runeAmountText, RuneEntryFacts, TxPosition,
 } from './runestone-effects';
 
 const NBSP = ' ';
@@ -94,6 +94,33 @@ describe('etchingOutcome reads ord /tx etching', () => {
     expect(etchingOutcome(null, { height: 'unconfirmed', ordHeight: 979000 })).toEqual({ kind: 'unknown', reason: 'unconfirmed' });
     expect(etchingOutcome(undefined, at(840000))).toEqual({ kind: 'unknown', reason: 'no-ord-answer' });
     expect(etchingOutcome(null, { height: 979001, ordHeight: 979000 })).toEqual({ kind: 'unknown', reason: 'not-indexed' });
+  });
+});
+
+describe('pendingDecisionText: an attempt that ord has not decided yet', () => {
+  it('names the event that lets ord decide: the confirmation, or ord indexing the transaction', () => {
+    expect(pendingDecisionText('unconfirmed', 'etching')).toBe('ord decides whether the etching is valid once the transaction confirms.');
+    expect(pendingDecisionText('not-indexed', 'etching')).toBe('ord decides whether the etching is valid once it has indexed this transaction.');
+    expect(pendingDecisionText('unconfirmed', 'mint')).toBe('ord decides whether the mint is valid once the transaction confirms.');
+    expect(pendingDecisionText('not-indexed', 'mint')).toBe('ord decides whether the mint is valid once it has indexed this transaction.');
+  });
+
+  it('a cenotaph asks ord other questions: whether it still etches, whether its mint counts', () => {
+    expect(pendingDecisionText('unconfirmed', 'cenotaph-etching'))
+      .toBe('ord decides whether the cenotaph still etches this rune once the transaction confirms.');
+    expect(pendingDecisionText('not-indexed', 'cenotaph-mint'))
+      .toBe('ord decides whether the mint counts against the cap once it has indexed this transaction.');
+    expect(pendingDecisionText('no-ord-answer', 'cenotaph-mint')).toBe('Whether the mint counts against the cap could not be looked up.');
+  });
+
+  it('says the answer is missing, not pending, when our backend or ord did not answer', () => {
+    expect(pendingDecisionText('no-ord-answer', 'etching')).toBe('Whether the etching is valid could not be looked up.');
+    expect(pendingDecisionText('no-tx-answer', 'mint')).toBe('Whether the mint is valid could not be looked up.');
+  });
+
+  it('a cap reached since: ord counted the mint or not, and today\'s count cannot tell which', () => {
+    expect(pendingDecisionText('cap-reached-since', 'mint'))
+      .toBe('The rune has reached its cap since, so whether this mint was within it is unknown.');
   });
 });
 

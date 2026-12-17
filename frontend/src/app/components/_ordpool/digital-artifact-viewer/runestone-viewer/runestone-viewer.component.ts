@@ -4,7 +4,7 @@ import { OrdApiService, RuneEntry } from '../../../../services/ordinals/ord-api.
 import { ElectrsApiService } from '../../../../services/electrs-api.service';
 import { catchError, combineLatest, map, Observable, of, shareReplay, startWith } from 'rxjs';
 import {
-  capOrZero, createdRuneName, edictAmountText, edictDestination, etchingAmountText, etchingOutcome, isEtchedRuneRef, mintEffect, runeAmountText,
+  capOrZero, createdRuneName, edictAmountText, edictDestination, etchingAmountText, etchingOutcome, isEtchedRuneRef, mintEffect, pendingDecisionText, runeAmountText,
   RuneEntryFacts, TxPosition,
 } from './runestone-effects';
 
@@ -85,7 +85,7 @@ export class RunestoneViewerComponent {
 
   private entryCache = new Map<string, Observable<{ answer: RuneEntryAnswer } | undefined>>();
 
-  readonly effects = { createdRuneName, mintEffect, etchingOutcome, edictDestination, isEtchedRuneRef, runeAmountText, capOrZero, etchingAmountText, edictAmountText };
+  readonly effects = { createdRuneName, mintEffect, etchingOutcome, pendingDecisionText, edictDestination, isEtchedRuneRef, runeAmountText, capOrZero, etchingAmountText, edictAmountText };
 
   private _runestone: ParsedRunestone | undefined;
   runestone: RunestoneSpec | undefined = undefined;
