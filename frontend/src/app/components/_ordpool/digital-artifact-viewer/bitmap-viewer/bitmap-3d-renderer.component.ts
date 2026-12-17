@@ -587,6 +587,11 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
     undo.push(() => controls.removeEventListener('change', onControlsChange));
 
     let firstFrameDrawn = false;
+    // Set only through the E2E hook `hold`: a spec that drives the walk with
+    // `tick` stops the page's own frames, so its physics run once per tick
+    // and no frame is drawn between its calls (software WebGL on a CI runner
+    // spends seconds per frame and every page.evaluate waits behind it).
+    let heldByTest = false;
     const animate = () => {
       animFrame = requestAnimationFrame(animate);
 
@@ -691,6 +696,7 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
           // work worth dropping; both clocks are still read so the first
           // frame back does not integrate the whole absence in one step.
           const dt = physicsClock.getDelta();
+          if (heldByTest) break;
           if (stage.offScreen) walk.skipFrame(); else { walk.frame(dt); figure.frame(dt); }
           break;
         }
@@ -702,7 +708,7 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
 
       // 'orbit' is a still scene drawn on demand; every other state is
       // mid-animation and draws every frame, straight to the screen.
-      stage.frame(state !== 'orbit');
+      if (!heldByTest) stage.frame(state !== 'orbit');
       // The chunk carrying three.js is large enough that the gap between
       // the click and this frame is worth covering; the viewer holds a
       // placeholder until it hears this.
@@ -778,6 +784,9 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
           if (state !== 'pfp') return;
           for (let i = 0; i < frames; i++) { walk.frame(dt); figure.frame(dt); }
         },
+        // Stops (true) or restarts (false) the page's own walk physics and
+        // drawing, for a spec that steps the walk only with `tick`.
+        hold(on: boolean) { heldByTest = on; },
         // Drive keyboard state without dispatching DOM events.
         setKey(code: string, down: boolean) { walk.setKey(code, down); },
         // Fire the one-shot jump (same path as the on-screen jump button).

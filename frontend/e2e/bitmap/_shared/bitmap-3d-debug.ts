@@ -38,6 +38,8 @@ export interface Bitmap3dDebug {
   touchOn: boolean;
   pfpOn: boolean;
   tick(frames?: number, dt?: number): void;
+  /** Stops (true) or restarts (false) the page's own walk physics and drawing. */
+  hold(on: boolean): void;
   setKey(code: string, down: boolean): void;
   jump(): void;
 }
@@ -84,6 +86,15 @@ export const waitForState = (page: Page, target: Bitmap3dDebug['state']) =>
  */
 export const tick = (page: Page, frames: number) =>
   page.evaluate(n => (window as unknown as Win).__bitmap3d?.tick(n), frames);
+
+/**
+ * Hands the walk to the spec: the page's own frames stop stepping the
+ * physics and drawing, so only `tick` moves the player and nothing is drawn
+ * between the spec's calls. For specs that read physics only; a spec that
+ * waits on frames (`polling: 'raf'`) must not hold.
+ */
+export const holdLoop = (page: Page) =>
+  page.evaluate(() => (window as unknown as Win).__bitmap3d?.hold(true));
 
 export const setKey = (page: Page, code: string, down: boolean) =>
   page.evaluate(
