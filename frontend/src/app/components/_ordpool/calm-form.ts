@@ -78,13 +78,15 @@ export function coinCardOf(row: CoinRow, snap: CoinCardSnapshot, fee: CandidateF
 
 /**
  * A stable test id for one content line of a card, by what it links to: a cat
- * by number, a cat by its sat, a rare sat, an inscription or a rune. The text
- * itself is the SDK's and is never read here.
+ * by number, a cat by its sat, a rare sat, an inscription or a rune. A cat and
+ * a rare sat both link a cat21.space sat page, and the SDK's line carries no
+ * kind, so those two are told apart by the SDK's words: a cat line counts cats
+ * ("A cat, number unknown", "2 cats, numbers unknown").
  */
 export function coinLineTestId(line: CoinCardContentLine): string {
   const href = line.href ?? '';
   if (href.includes('/cat/')) return 'utxo-cat-link';
-  if (href.includes('/sat/')) return line.text.startsWith('Cat') ? 'utxo-cat-sat-link' : 'utxo-rare-sat-link';
+  if (href.includes('/sat/')) return /\bcats?\b/.test(line.text) ? 'utxo-cat-sat-link' : 'utxo-rare-sat-link';
   return 'utxo-content-line';
 }
 

@@ -22,7 +22,7 @@ import { secp256k1 } from '@noble/curves/secp256k1';
 import * as btc from '@scure/btc-signer';
 import { hex } from '@scure/base';
 import {
-  Cat21ApiService, Cat21Service, catInscriptionFixture, KnownOrdinalWalletType, LAST_CONNECTED_WALLET, Network,
+  Cat21ApiService, Cat21Service, catIdOfCat21OrdKey, catInscriptionFixture, KnownOrdinalWalletType, LAST_CONNECTED_WALLET, Network,
   OutputFixture, shortenIdentifier, TxnOutput, UtxoContentScanner, WalletInfo, WalletService,
 } from 'ordpool-sdk';
 import { electrsConfirmedUtxoFixture } from 'ordpool-sdk/testing';
@@ -176,10 +176,11 @@ export class FakeNetwork {
   readonly utxosByAddress = new Map<string, TxnOutput[]>();
   readonly scans = new Map<string, CoinScan>();
   /**
-   * Cat number per cat inscription id, answered on cat21-ord's
-   * `GET /inscription/<id>` with the SDK's `catInscriptionFixture(id, number)`:
-   * the captured cat21-ord record with this cat's id and number. An id not
-   * listed answers 404, which the scanner reads as an unknown number.
+   * Cat number per cat21-ord key (`<mint txid>i0`, the form cat21-ord lists in
+   * `/output.cats` and is asked by), answered on cat21-ord's
+   * `GET /inscription/<key>` with the SDK's `catInscriptionFixture(catId,
+   * number)`: the captured cat21-ord record with this cat's key and number. A
+   * key not listed answers 404, which the scanner reads as an unknown number.
    */
   readonly catNumbers = new Map<string, number>();
   readonly requested: string[] = [];
@@ -225,7 +226,7 @@ export class FakeNetwork {
     if (catMatch) {
       const number = this.catNumbers.get(catMatch[1]);
       if (number === undefined) { return fail(404, `no cat number for ${catMatch[1]}`); }
-      return json(catInscriptionFixture(catMatch[1], number));
+      return json(catInscriptionFixture(catIdOfCat21OrdKey(catMatch[1]), number));
     }
     const outputMatch = url.match(/^http:\/\/(ord|cat21-ord)\.test\/output\/(.+)$/);
     if (outputMatch) {

@@ -20,8 +20,8 @@ jest.mock('ordpool-sdk', () => ({
   WalletCapability: {
     Cat21Mint: 'cat21-mint',
     Cat21Transfer: 'cat21-transfer',
-    Cat21OfferCreate: 'cat21-offer-create',
-    Cat21OfferAccept: 'cat21-offer-accept',
+    Cat21BidCreate: 'cat21-bid-create',
+    Cat21BidAccept: 'cat21-bid-accept',
     Inscription: 'inscription',
     InscriptionParentChild: 'inscription-parent-child',
     SignMessage: 'sign-message',
