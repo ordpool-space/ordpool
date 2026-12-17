@@ -33,10 +33,11 @@ jobs:
     # backend-integration.yml.
     runs-on: ubuntu-latest
     # Per shard. Shard 1 carries the desktop bitmap-3d file and
-    # form-alignment, about 18 min of tests on a typical runner and about
-    # 24 min on the slowest runner seen, plus about 2 min of install and
-    # setup. 45 leaves about twice the typical share as headroom.
-    timeout-minutes: 45
+    # form-alignment: between 17 and 23 min of tests in the runs measured
+    # (run 49983157437: 23.7 min for the step with the dev server start,
+    # 26.4 min for the whole job). 60 leaves more than twice the slowest
+    # measured job as headroom.
+    timeout-minutes: 60
     strategy:
       matrix:
         node: ["26.12.1"]
