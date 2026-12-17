@@ -174,7 +174,7 @@ export class CubeFaces {
   get state(): Array<{ id: string; detailed: boolean; artifact: string | null; cat: boolean }> {
     return [...this.dressed.keys()].map((id) => {
       const art = this.details.get(id)?.artifact;
-      const what = !art ? null : art.kind === 'image' ? `image ${art.width}x${art.height}` : `${art.kind} ${art.title}`;
+      const what = !art ? null : art.kind === 'image' ? `image ${art.width}x${art.height}` : art.kind === 'newspaper' ? `newspaper ${art.date}` : `${art.kind} ${art.title}`;
       return { id, detailed: this.dressed.get(id)?.detailed ?? false, artifact: what, cat: this.cats.has(id) };
     });
   }

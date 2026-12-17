@@ -11,7 +11,9 @@ import { FactRow, FlowSide } from './cube-face-content';
 export type ArtifactArt =
   | { kind: 'image'; image: CanvasImageSource; width: number; height: number; pixelated: boolean }
   | { kind: 'text'; title: string; text: string }
-  | { kind: 'label'; title: string; subtitle?: string };
+  | { kind: 'label'; title: string; subtitle?: string }
+  /** The genesis block's newspaper: the date and headline its coinbase cites, and the whole message as written. */
+  | { kind: 'newspaper'; date: string; headline: string; quote: string };
 
 const WHITE = '#fff';
 const HALO = 'rgba(0, 0, 0, 0.6)';
@@ -185,9 +187,10 @@ export function paintQr(size: number, modules: { size: number; get(row: number, 
 /**
  * Left face: the transaction's artifact on its own opaque ground, as the
  * timeline cube's screen: an image fitted whole, text in a monospace block,
- * or a title for what cannot be drawn here.
+ * the genesis block's newspaper, or a title for what cannot be drawn here.
  */
 export function paintArtifact(size: number, font: string, art: ArtifactArt): HTMLCanvasElement {
+  if (art.kind === 'newspaper') return paintNewspaper(size, art);
   const { c, g } = canvas(size);
   g.fillStyle = '#000';
   g.fillRect(0, 0, size, size);
@@ -246,5 +249,87 @@ function wrap(g: CanvasRenderingContext2D, text: string, width: number): string[
     lines.push(line);
     if (lines.length > 40) break;
   }
+  return lines;
+}
+
+/**
+ * A front page of our own drawing for the genesis coinbase's citation: aged
+ * newsprint, the cited date and headline in a serif face, columns of type
+ * suggested by grey lines, a picture block, and the coinbase message itself
+ * as the caption. No masthead, logo or photograph of the real paper.
+ */
+function paintNewspaper(size: number, art: { date: string; headline: string; quote: string }): HTMLCanvasElement {
+  const { c, g } = canvas(size);
+  const u = size / 256;
+  g.fillStyle = '#ece4d2';
+  g.fillRect(0, 0, size, size);
+  const pad = 14 * u;
+  const ink = '#1d1b18';
+  g.fillStyle = ink;
+  g.fillRect(pad, pad, size - 2 * pad, 2 * u);
+  g.fillRect(pad, 38 * u, size - 2 * pad, 0.8 * u);
+  g.textBaseline = 'middle';
+  g.textAlign = 'center';
+  g.font = `italic ${Math.round(9 * u)}px Georgia, 'Times New Roman', serif`;
+  g.fillText(art.date, size / 2, 28 * u);
+  // Headline: as large as fits in three lines.
+  g.textAlign = 'left';
+  g.textBaseline = 'top';
+  const maxW = size - 2 * pad;
+  let px = 26 * u;
+  let lines: string[] = [];
+  for (; px > 10 * u; px *= 0.94) {
+    g.font = `bold ${Math.round(px)}px Georgia, 'Times New Roman', serif`;
+    lines = wordWrap(g, art.headline, maxW);
+    if (lines.length <= 3) break;
+  }
+  let y = 44 * u;
+  for (const line of lines) {
+    g.fillText(line, pad, y);
+    y += px * 1.08;
+  }
+  y += 6 * u;
+  // Three columns of type, the middle one around a picture block.
+  const colGap = 6 * u;
+  const colW = (maxW - 2 * colGap) / 3;
+  const bottom = size - 40 * u;
+  g.fillStyle = 'rgba(29, 27, 24, 0.35)';
+  for (let col = 0; col < 3; col++) {
+    const x = pad + col * (colW + colGap);
+    let ly = y;
+    if (col === 1) {
+      g.fillStyle = 'rgba(29, 27, 24, 0.55)';
+      g.fillRect(x, ly, colW, colW * 0.75);
+      g.fillStyle = 'rgba(29, 27, 24, 0.35)';
+      ly += colW * 0.75 + 4 * u;
+    }
+    for (let k = 0; ly < bottom; k++, ly += 5 * u) {
+      // A paragraph ends short now and then.
+      const w = (k % 7 === 6) ? colW * 0.55 : colW;
+      g.fillRect(x, ly, w, 2 * u);
+    }
+  }
+  g.fillStyle = ink;
+  g.fillRect(pad, size - 34 * u, maxW, 0.8 * u);
+  g.font = `${Math.round(7.5 * u)}px monospace`;
+  const caption = wordWrap(g, `"${art.quote}"`, maxW);
+  caption.slice(0, 3).forEach((line, i) => g.fillText(line, pad, size - 30 * u + i * 9 * u));
+  return c;
+}
+
+/** Breaks `text` into lines no wider than `width`, at spaces. */
+function wordWrap(g: CanvasRenderingContext2D, text: string, width: number): string[] {
+  const lines: string[] = [];
+  let line = '';
+  for (const word of text.split(' ')) {
+    const next = line ? `${line} ${word}` : word;
+    if (g.measureText(next).width > width && line) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = next;
+    }
+  }
+  if (line) lines.push(line);
   return lines;
 }

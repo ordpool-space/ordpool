@@ -1,8 +1,9 @@
 import { DigitalArtifactsParserService, DigitalArtifactType, OrdpoolTransactionFlags } from 'ordpool-parser';
-import { artifactsShownAt, btc, factRows, flowSides, mayCarryArtifact, pickArtifact, protocolsOf } from './cube-face-content';
+import { artifactsShownAt, btc, coinbaseMessage, newspaperCitation, factRows, flowSides, mayCarryArtifact, pickArtifact, protocolsOf } from './cube-face-content';
 const inscriptionWithRunestone = require('./fixtures/tx-inscription-with-runestone.json');
 const genesisCat = require('./fixtures/tx-genesis-cat.json');
 const labitbu = require('./fixtures/tx-labitbu.json');
+const genesisCoinbase = require('./fixtures/tx-genesis-coinbase.json');
 
 /** What the cube faces show, on real transactions (fixtures/README.md) and the flag windows. */
 describe('cube face content', () => {
@@ -71,5 +72,14 @@ describe('cube face content', () => {
     expect(f.outputs).toEqual({ shares: [0.25, 0.25, 0.5], count: 4 });
     // A side without value (no inputs with a prevout value) splits evenly.
     expect(flowSides([0, 0], [5], 12).inputs.shares).toEqual([0.5, 0.5]);
+  });
+
+  it('reads the newspaper the genesis coinbase cites', () => {
+    const message = coinbaseMessage(genesisCoinbase.vin[0].scriptsig);
+    expect(message).toBe('The Times 03/Jan/2009 Chancellor on brink of second bailout for banks');
+    expect(newspaperCitation(message as string)).toEqual({ paper: 'The Times', date: '03/Jan/2009', headline: 'Chancellor on brink of second bailout for banks' });
+    expect(newspaperCitation('Mined by someone')).toBe(null);
+    // A push of binary bytes is no message: the genesis output's 65-byte public key.
+    expect(coinbaseMessage(genesisCoinbase.vout[0].scriptpubkey)).toBe(null);
   });
 });

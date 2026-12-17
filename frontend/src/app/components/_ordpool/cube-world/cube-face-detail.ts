@@ -1,7 +1,8 @@
 import { createCatHash, DigitalArtifactsParserService, DigitalArtifactType, MooncatParser } from 'ordpool-parser';
 import { Transaction } from '@interfaces/electrs.interface';
 import { artifactArt } from './cube-face-artifact';
-import { artifactsShownAt, pickArtifact } from './cube-face-content';
+import { artifactsShownAt, coinbaseMessage, newspaperCitation, pickArtifact } from './cube-face-content';
+import { ArtifactArt } from './cube-face-painter';
 import { FaceDetail } from './cube-faces';
 
 /** At most this many full transactions load at once, so walking past many cubes does not flood the API. */
@@ -29,6 +30,8 @@ export class CubeFaceDetailLoader {
         inputs: tx.vin.filter((v) => !v.is_coinbase).map((v) => v.prevout?.value ?? 0),
         outputs: tx.vout.map((v) => v.value),
       };
+      const paper = genesisNewspaper(tx);
+      if (paper) return { flow, artifact: paper, cat: null };
       if (!artifacts) return { flow, artifact: null, cat: null };
       const list = DigitalArtifactsParserService.parse(tx);
       const chosen = pickArtifact(list, height);
@@ -63,4 +66,17 @@ export function catPixels(tx: Transaction): ReadonlyArray<ReadonlyArray<string |
   if (!blockId) return MooncatParser.parsePlaceholder().catData;
   const feeRate = tx.fee / (tx.weight / 4);
   return MooncatParser.parse(createCatHash(tx.txid, blockId), feeRate).catData;
+}
+
+/**
+ * The genesis block's coinbase as a newspaper front page: its message cites
+ * the paper of the day it was mined, and its cube shows a page of our own
+ * drawing with that date and headline. Null for every other transaction.
+ */
+export function genesisNewspaper(tx: Transaction): ArtifactArt | null {
+  const input = tx.vin[0];
+  if (tx.status?.block_height !== 0 || !input?.is_coinbase) return null;
+  const message = coinbaseMessage(input.scriptsig ?? '');
+  const citation = message ? newspaperCitation(message) : null;
+  return citation && message ? { kind: 'newspaper', date: citation.date, headline: citation.headline, quote: message } : null;
 }

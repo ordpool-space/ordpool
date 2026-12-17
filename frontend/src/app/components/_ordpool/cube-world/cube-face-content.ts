@@ -159,3 +159,41 @@ export function flowSides(inputs: readonly number[], outputs: readonly number[],
   };
   return { inputs: side(inputs), outputs: side(outputs) };
 }
+
+/**
+ * The longest push of printable ASCII in a coinbase scriptSig (hex), at least
+ * 8 characters: the message a miner wrote into it, or null when there is none.
+ */
+export function coinbaseMessage(scriptSigHex: string): string | null {
+  const bytes = scriptSigHex.match(/../g)?.map((h) => parseInt(h, 16)) ?? [];
+  let best: string | null = null;
+  for (let i = 0; i < bytes.length;) {
+    const op = bytes[i++];
+    let len = 0;
+    // OP_PUSHBYTES_1..75 carry their length in the opcode; OP_PUSHDATA1/2 in the next 1 or 2 bytes.
+    if (op >= 0x01 && op <= 0x4b) len = op;
+    else if (op === 0x4c) len = bytes[i++] ?? 0;
+    else if (op === 0x4d) { len = (bytes[i] ?? 0) | ((bytes[i + 1] ?? 0) << 8); i += 2; }
+    else continue;
+    const push = bytes.slice(i, i + len);
+    i += len;
+    if (push.length >= 8 && push.every((b) => b >= 0x20 && b <= 0x7e)) {
+      const text = String.fromCharCode(...push);
+      if (!best || text.length > best.length) best = text;
+    }
+  }
+  return best;
+}
+
+/** A newspaper citation as the genesis coinbase writes one: "<paper> <dd/Mon/yyyy> <headline>". */
+export interface NewspaperCitation {
+  paper: string;
+  date: string;
+  headline: string;
+}
+
+/** Splits a coinbase message into a newspaper citation, or null when it is not one. */
+export function newspaperCitation(message: string): NewspaperCitation | null {
+  const m = /^(.+?) (\d{2}\/[A-Za-z]{3}\/\d{4}) (.+)$/.exec(message);
+  return m ? { paper: m[1], date: m[2], headline: m[3] } : null;
+}
