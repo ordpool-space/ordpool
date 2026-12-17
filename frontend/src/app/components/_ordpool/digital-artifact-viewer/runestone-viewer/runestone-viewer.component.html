@@ -304,6 +304,46 @@
           <div class="smaller-text" data-testid="rune-edicts-more">+ {{ edicts.length - compactEdictRows }} more edicts</div>
         }
 
+        @if (showDetails) {
+          <div class="mt-3" data-testid="rune-edicts-result">
+            @let edictResult = edictResult$ | async;
+            @if (!edictResult) {
+              <span class="skeleton-loader"></span>
+            } @else if (edictResult.kind === 'pending') {
+              Once the transaction confirms, each edict will move up to its amount, as far as the inputs hold that rune.
+            } @else if (edictResult.kind === 'not-indexed') {
+              ord has not indexed this transaction yet, so what each output received is not known yet.
+            } @else if (edictResult.kind === 'unknown') {
+              What each output received could not be looked up.
+            } @else {
+              What the outputs received, as ord indexed them:
+              <ul class="mt-2 mb-0">
+                @for (output of edictResult.outputs; track output.vout) {
+                  <li data-testid="rune-edict-received">
+                    @if (output.kind === 'received') {
+                      Output <a [routerLink]="['/tx/' | relativeUrl, transactionId]" fragment="flow=&vout={{ output.vout }}">{{ output.vout }}</a> received:
+                      <ul class="mb-1">
+                        @for (pile of output.piles; track $index) {
+                          <li data-testid="rune-edict-received-pile">{{ pile }}</li>
+                        }
+                      </ul>
+                    } @else if (output.kind === 'none') {
+                      Output {{ output.vout }} received no runes.
+                    } @else if (output.kind === 'spent') {
+                      Output {{ output.vout }} was spent since; ord no longer lists what it received.
+                    } @else {
+                      What output {{ output.vout }} received could not be looked up.
+                    }
+                  </li>
+                }
+              </ul>
+              @if (edictResult.more) {
+                <div data-testid="rune-edicts-more-outputs">And {{ edictResult.more }} more outputs.</div>
+              }
+            }
+          </div>
+        }
+
       </div>
     </div>
 

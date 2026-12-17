@@ -218,6 +218,53 @@ export function pendingDecisionText(reason: UnknownReason | 'cap-reached-since',
   }
 }
 
+/** What one output received from the transaction, as ord indexed it. */
+export type OutputReceived =
+  | { vout: number; kind: 'received'; piles: string[] }
+  | { vout: number; kind: 'none' }
+  | { vout: number; kind: 'spent' }
+  | { vout: number; kind: 'unknown' };
+
+/**
+ * One output's line from ord's `/output` answer: the balances it holds
+ * (all from this transaction, which created it), rendered as ord renders a
+ * pile followed by the rune name. ord drops a spent output's balances, so a
+ * spent output says so instead of "no runes". `null` (ord knows no such
+ * output) or `undefined` (no answer): unknown.
+ */
+export function outputReceived(
+  vout: number,
+  answer: { spent: boolean; runes: Record<string, { amount: string | number | bigint; divisibility: number; symbol: string | null }> } | null | undefined,
+): OutputReceived {
+  if (!answer) return { vout, kind: 'unknown' };
+  if (answer.spent) return { vout, kind: 'spent' };
+  const piles = Object.entries(answer.runes).map(([name, balance]) => `${formatRunePile(balance)} ${name}`);
+  return piles.length ? { vout, kind: 'received', piles } : { vout, kind: 'none' };
+}
+
+/** The most outputs whose received runes the viewer reads for one runestone. */
+export const EDICT_RESULT_MAX_OUTPUTS = 10;
+
+/**
+ * The outputs the edicts send runes to, once each and in order: an edict's
+ * own output, or every output for `output == number of outputs`
+ * (rune_updater.rs), never an OP_RETURN (ord allocates nothing there) and
+ * nothing past the last output. At most `EDICT_RESULT_MAX_OUTPUTS`; `more`
+ * counts the rest.
+ */
+export function edictResultOutputs(edicts: { output: number }[], outputCount: number, opReturnVouts: ReadonlySet<number>): { vouts: number[]; more: number } {
+  const wanted = new Set<number>();
+  for (const edict of edicts) {
+    if (edict.output === outputCount) {
+      for (let vout = 0; vout < outputCount; vout++) { wanted.add(vout); }
+    } else if (edict.output < outputCount) {
+      wanted.add(edict.output);
+    }
+  }
+  const vouts = [...wanted].filter((vout) => !opReturnVouts.has(vout)).sort((a, b) => a - b);
+  return { vouts: vouts.slice(0, EDICT_RESULT_MAX_OUTPUTS), more: Math.max(0, vouts.length - EDICT_RESULT_MAX_OUTPUTS) };
+}
+
 /**
  * An edict's destination. `output == number of outputs` splits across every
  * non-OP_RETURN output (rune_updater.rs). A larger output never reaches a

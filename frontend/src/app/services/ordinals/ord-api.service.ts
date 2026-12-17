@@ -3,7 +3,7 @@ import { inject, Injectable } from '@angular/core';
 import { catchError, map, Observable, of, shareReplay, tap, throwError } from 'rxjs';
 
 import { environment } from '../../../environments/environment';
-import { parseOrdJson, WalletService } from 'ordpool-sdk';
+import { RuneBalance, WalletService, parseOrdJson, readRuneBalances } from 'ordpool-sdk';
 
 /** See OrdApiService.getRuneLookup. */
 export interface RuneLookup {
@@ -251,6 +251,19 @@ export class OrdApiService {
   getInscriptionNumber(inscriptionId: string): Observable<number | null> {
     return this.getOrdJson<{ id: string; number: number }>(`/inscription/${inscriptionId}`, { notFoundIsAnswer: true }).pipe(
       map((inscription) => (inscription.id === inscriptionId && Number.isInteger(inscription.number) ? inscription.number : null)),
+      catchError((e: unknown) => e instanceof HttpErrorResponse && e.status === 404 ? of(null) : throwError(() => e)),
+    );
+  }
+
+  /**
+   * The runes an output holds, from ord's `/output/<outpoint>` (`runes`,
+   * read losslessly: amounts exceed 2^53). ord drops an output's balances
+   * once it is spent, so a spent output lists none. `null` when ord knows no
+   * such output (404). Display read; any other failure errors.
+   */
+  getOutputRunes(outpoint: string): Observable<{ indexed: boolean; spent: boolean; runes: Record<string, RuneBalance> } | null> {
+    return this.getOrdJson<{ indexed?: boolean; spent?: boolean; runes?: Record<string, unknown> }>(`/output/${outpoint}`, { lossless: true, notFoundIsAnswer: true }).pipe(
+      map((output) => ({ indexed: output.indexed === true, spent: output.spent === true, runes: readRuneBalances(output.runes) ?? {} })),
       catchError((e: unknown) => e instanceof HttpErrorResponse && e.status === 404 ? of(null) : throwError(() => e)),
     );
   }

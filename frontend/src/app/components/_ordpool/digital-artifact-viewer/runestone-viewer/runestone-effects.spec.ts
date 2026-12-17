@@ -6,7 +6,7 @@ jest.mock('ordpool-sdk', () => ({
 }));
 
 import {
-  edictAmountText, edictDestination, etchingOutcome, isEtchedRuneRef, mintEffect, mintEnd, mintStart, attemptVerb, cenotaphMintBurnClause, effectTense, pendingDecisionText, uncommonGoodsMintEffect, runeAmountText, RuneEntryFacts, TxPosition,
+  edictAmountText, edictDestination, etchingOutcome, isEtchedRuneRef, mintEffect, mintEnd, mintStart, attemptVerb, edictResultOutputs, EDICT_RESULT_MAX_OUTPUTS, cenotaphMintBurnClause, effectTense, pendingDecisionText, uncommonGoodsMintEffect, runeAmountText, RuneEntryFacts, TxPosition,
 } from './runestone-effects';
 
 const NBSP = ' ';
@@ -162,6 +162,22 @@ describe('pendingDecisionText: an attempt that ord has not decided yet', () => {
   it('a cap reached since: ord counted the mint or not, and today\'s count cannot tell which', () => {
     expect(pendingDecisionText('cap-reached-since', 'mint'))
       .toBe('The rune has reached its cap since, so whether this mint was within it is unknown.');
+  });
+});
+
+describe('edictResultOutputs: the outputs whose received runes the viewer reads', () => {
+  it('the edicts\' destinations, once each, in order, no OP_RETURN, nothing past the last output', () => {
+    expect(edictResultOutputs([{ output: 2 }, { output: 0 }, { output: 2 }, { output: 1 }, { output: 9 }], 4, new Set([1])))
+      .toEqual({ vouts: [0, 2], more: 0 });
+  });
+
+  it('output == number of outputs means every output except OP_RETURN', () => {
+    expect(edictResultOutputs([{ output: 3 }], 3, new Set([2]))).toEqual({ vouts: [0, 1], more: 0 });
+  });
+
+  it('at most EDICT_RESULT_MAX_OUTPUTS, and how many more there are', () => {
+    expect(EDICT_RESULT_MAX_OUTPUTS).toBe(10);
+    expect(edictResultOutputs([{ output: 25 }], 25, new Set())).toEqual({ vouts: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], more: 15 });
   });
 });
 

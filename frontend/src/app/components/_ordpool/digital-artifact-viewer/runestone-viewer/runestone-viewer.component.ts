@@ -2,9 +2,9 @@ import { ChangeDetectionStrategy, Component, Input, inject } from '@angular/core
 import { Cenotaph, ParsedRunestone, RunestoneSpec } from 'ordpool-parser';
 import { OrdApiService, RuneEntry } from '../../../../services/ordinals/ord-api.service';
 import { ElectrsApiService } from '../../../../services/electrs-api.service';
-import { catchError, combineLatest, map, Observable, of, shareReplay, startWith } from 'rxjs';
+import { catchError, combineLatest, forkJoin, map, Observable, of, shareReplay, startWith, switchMap } from 'rxjs';
 import {
-  attemptVerb, capOrZero, cenotaphMintBurnClause, createdRuneName, edictAmountText, edictDestination, etchingAmountText, effectTense, etchingOutcome, isEtchedRuneRef, mintEffect, pendingDecisionText, runeAmountText, uncommonGoodsMintEffect,
+  attemptVerb, capOrZero, edictResultOutputs, outputReceived, OutputReceived, cenotaphMintBurnClause, createdRuneName, edictAmountText, edictDestination, etchingAmountText, effectTense, etchingOutcome, isEtchedRuneRef, mintEffect, pendingDecisionText, runeAmountText, uncommonGoodsMintEffect,
   RuneEntryFacts, TxPosition,
 } from './runestone-effects';
 
@@ -12,9 +12,18 @@ import {
 export interface RunestoneTxFacts {
   position: TxPosition;
   outputCount: number | null;
+  /** the transaction's OP_RETURN outputs, which receive no runes */
+  opReturnVouts: ReadonlySet<number>;
   /** ord's `/tx` etching; `undefined` when ord did not answer */
   ordEtching: string | null | undefined;
 }
+
+/** What the edicts' outputs received, in the tense of the transaction. */
+export type EdictResult =
+  | { kind: 'pending' }
+  | { kind: 'not-indexed' }
+  | { kind: 'unknown' }
+  | { kind: 'done'; outputs: OutputReceived[]; more: number };
 
 /** ord's `/rune/<id>` entry as the effect rules read it; `null` no such rune, `undefined` no answer. */
 export type RuneEntryAnswer = RuneEntryFacts | null | undefined;
@@ -112,6 +121,7 @@ export class RunestoneViewerComponent {
       this.cenotaph = parsedRunestone.cenotaph;
       this.transactionId = parsedRunestone.transactionId;
       this.facts$ = this.loadFacts(parsedRunestone);
+      this.edictResult$ = this.loadEdictResult(parsedRunestone, this.facts$);
       return;
     }
 
@@ -119,6 +129,36 @@ export class RunestoneViewerComponent {
     this.cenotaph = undefined;
     this.transactionId = undefined;
     this.facts$ = of(undefined);
+    this.edictResult$ = of(undefined);
+  }
+
+  /**
+   * What the edicts' outputs received: in the mempool they will receive, in
+   * a block ord has not indexed it is not known yet, and once ord has
+   * indexed it each output's balances say. `undefined` while loading.
+   */
+  edictResult$: Observable<EdictResult | undefined> = of(undefined);
+
+  private loadEdictResult(parsed: ParsedRunestone, facts$: Observable<RunestoneTxFacts | undefined>): Observable<EdictResult | undefined> {
+    const edicts = parsed.runestone?.edicts ?? [];
+    if (!edicts.length) { return of(undefined); }
+    return facts$.pipe(
+      switchMap((facts): Observable<EdictResult | undefined> => {
+        if (!facts) { return of(undefined); }
+        const { height, ordHeight } = facts.position;
+        if (height === 'unconfirmed') { return of({ kind: 'pending' }); }
+        if (height === null || ordHeight === null || facts.outputCount === null) { return of({ kind: 'unknown' }); }
+        if (ordHeight < height) { return of({ kind: 'not-indexed' }); }
+        const { vouts, more } = edictResultOutputs(edicts, facts.outputCount, facts.opReturnVouts);
+        if (!vouts.length) { return of({ kind: 'done', outputs: [], more }); }
+        return forkJoin(vouts.map((vout) => this.ordApiService.getOutputRunes(`${parsed.transactionId}:${vout}`).pipe(
+          map((answer) => outputReceived(vout, answer)),
+          catchError(() => of(outputReceived(vout, undefined))),
+        ))).pipe(map((outputs): EdictResult => ({ kind: 'done', outputs, more })));
+      }),
+      startWith(undefined),
+      shareReplay({ refCount: true, bufferSize: 1 }),
+    );
   }
 
   private loadFacts(parsed: ParsedRunestone): Observable<RunestoneTxFacts | undefined> {
@@ -127,8 +167,9 @@ export class RunestoneViewerComponent {
       map((tx) => ({
         height: tx.status?.confirmed ? tx.status.block_height : 'unconfirmed' as const,
         outputCount: tx.vout.length,
+        opReturnVouts: new Set(tx.vout.flatMap((v, i) => (v.scriptpubkey_type === 'op_return' ? [i] : []))),
       })),
-      catchError(() => of({ height: null, outputCount: null })),
+      catchError(() => of({ height: null, outputCount: null, opReturnVouts: new Set<number>() })),
     );
     const ordHeight$ = this.ordApiService.getIndexedHeight().pipe(catchError(() => of(null)));
     const ordEtching$: Observable<string | null | undefined> = etches
@@ -138,6 +179,7 @@ export class RunestoneViewerComponent {
       map(([tx, ordHeight, ordEtching]): RunestoneTxFacts => ({
         position: { height: tx.height, ordHeight },
         outputCount: tx.outputCount,
+        opReturnVouts: tx.opReturnVouts,
         ordEtching,
       })),
       startWith(undefined),

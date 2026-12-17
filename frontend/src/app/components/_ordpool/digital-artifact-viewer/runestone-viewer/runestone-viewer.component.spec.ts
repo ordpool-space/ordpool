@@ -47,11 +47,19 @@ interface World {
   outputs?: number;
   ordEtching?: string | null;
   runes?: Record<string, OrdApiRune | null>;
+  /** vouts that are OP_RETURN */
+  opReturn?: number[];
+  /** ord's `/output/<txid>:<vout>`: balances, `null` (404), `'down'` */
+  outputRunes?: Record<number, { spent: boolean; runes: Record<string, { amount: string; divisibility: number; symbol: string | null }> } | null | 'down'>;
 }
 
 function render(runestone: ParsedRunestone['runestone'], cenotaph: ParsedRunestone['cenotaph'], world: World, showDetails = true): HTMLElement {
   const ordApi = {
     getIndexedHeight: () => of(979348),
+    getOutputRunes: (outpoint: string) => {
+      const answer = world.outputRunes?.[Number(outpoint.split(':')[1])];
+      return answer === 'down' || answer === undefined ? throwError(() => new Error('down')) : of(answer === null ? null : { indexed: true, ...answer });
+    },
     getTxEtching: () => (world.ordEtching === undefined ? throwError(() => new Error('down')) : of(world.ordEtching)),
     getRuneLookup: (block: number | bigint, tx: number): Observable<RuneLookup> => {
       const found = world.runes?.[`${block}:${tx}`];
@@ -63,7 +71,7 @@ function render(runestone: ParsedRunestone['runestone'], cenotaph: ParsedRunesto
   const electrs = {
     getTransaction$: () => world.height === 'loading' ? NEVER : of({
       status: world.height === 'unconfirmed' ? { confirmed: false } : { confirmed: true, block_height: world.height },
-      vout: new Array(world.outputs ?? 3).fill({}),
+      vout: Array.from({ length: world.outputs ?? 3 }, (_, i) => (world.opReturn?.includes(i) ? { scriptpubkey_type: 'op_return' } : {})),
     }),
   };
   TestBed.configureTestingModule({
@@ -285,6 +293,57 @@ describe('RunestoneViewerComponent: edicts (mapping B-06)', () => {
   it('0:0 without an etching is ignored, as ord skips it', () => {
     const root = render({ edicts: [{ id: { block: 0n, tx: 0 }, amount: 5n, output: 1 }] } as never, null, { height: 840000 });
     expect(text(root, 'rune-edict-amount')).toBe('Ignored: no rune is etched here');
+  });
+});
+
+// What the edicts moved is the indexer's answer: ord's `/output` balances of
+// the outputs they name. A spent output's balances are gone from ord's index.
+describe('RunestoneViewerComponent: what the edict outputs received, in the tense of the transaction', () => {
+  afterEach(() => TestBed.resetTestingModule());
+  const goods = { divisibility: 0, symbol: '⧈' };
+  const edicts = (outputs: number[]) => ({ edicts: outputs.map((output) => ({ id: { block: 840000n, tx: 65 }, amount: 888n, output })) }) as never;
+  const result = (root: HTMLElement): string => text(root, 'rune-edicts-result');
+  const lines = (root: HTMLElement): string[] => Array.from(root.querySelectorAll('[data-testid="rune-edict-received"]')).map((e) => (e.textContent ?? '').replace(/[ \t\r\n]+/g, ' ').trim());
+
+  it('in the mempool: each edict will move up to its amount', () => {
+    expect(result(render(edicts([0]), null, { height: 'unconfirmed', runes: { '840000:65': rune({}) } })))
+      .toBe('Once the transaction confirms, each edict will move up to its amount, as far as the inputs hold that rune.');
+  });
+
+  it('in a block ord has not indexed: not known yet', () => {
+    expect(result(render(edicts([0]), null, { height: 979349, runes: { '840000:65': rune({}) } })))
+      .toBe('ord has not indexed this transaction yet, so what each output received is not known yet.');
+  });
+
+  it('in a block ord has indexed: what each output received, a spent one said as such, no OP_RETURN asked', () => {
+    const root = render(edicts([0, 1, 2, 3]), null, {
+      height: 845000, outputs: 4, opReturn: [3], runes: { '840000:65': rune({}) },
+      outputRunes: {
+        0: { spent: false, runes: { 'RSIC•GENESIS•RUNE': { amount: '888', ...goods }, 'PUPS•WORLD•PEACE': { amount: '2042069000000000000000', divisibility: 18, symbol: 'P' } } },
+        1: { spent: false, runes: {} },
+        2: { spent: true, runes: {} },
+      },
+    });
+    expect(result(root).startsWith('What the outputs received, as ord indexed them:')).toBe(true);
+    expect(lines(root).map((l) => (l.startsWith('Output 0 received:') ? 'Output 0 received:' : l))).toEqual([
+      'Output 0 received:',
+      'Output 1 received no runes.',
+      'Output 2 was spent since; ord no longer lists what it received.',
+    ]);
+    // one rune per line
+    expect(Array.from(root.querySelectorAll('[data-testid="rune-edict-received-pile"]')).map((e) => e.textContent?.trim()))
+      .toEqual([`888${NBSP}⧈ RSIC•GENESIS•RUNE`, `2042.069${NBSP}P PUPS•WORLD•PEACE`]);
+  });
+
+  it('ord does not answer for an output: that line says so', () => {
+    const root = render(edicts([0, 1]), null, { height: 845000, outputs: 2, runes: { '840000:65': rune({}) }, outputRunes: { 0: 'down', 1: null } });
+    expect(lines(root)).toEqual(['What output 0 received could not be looked up.', 'What output 1 received could not be looked up.']);
+  });
+
+  it('more outputs than it reads: says how many more', () => {
+    const root = render(edicts([25]), null, { height: 845000, outputs: 25, runes: { '840000:65': rune({}) }, outputRunes: Object.fromEntries(Array.from({ length: 25 }, (_, i) => [i, { spent: false, runes: {} }])) });
+    expect(lines(root).length).toBe(10);
+    expect(text(root, 'rune-edicts-more-outputs')).toBe('And 15 more outputs.');
   });
 });
 
