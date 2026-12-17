@@ -96,9 +96,13 @@ export class OrdApiService {
    * display-only fallback, so a display read walks to UniSat only when
    * our own ord fails; a trusted read stays on ord.ordpool.space.
    *
+   * Pass `{ notFoundIsAnswer: true }` where ord's 404 means "there is no
+   * such thing" (a rune id never etched): a 404 from an upstream ends the
+   * walk instead of asking the next one, so the caller sees the 404.
+   *
    * See audit findings M7 + companion rule in workspace CLAUDE.md.
    */
-  private getOrdJson<T>(path: string, options: { trusted?: boolean; lossless?: boolean } = {}): Observable<T> {
+  private getOrdJson<T>(path: string, options: { trusted?: boolean; lossless?: boolean; notFoundIsAnswer?: boolean } = {}): Observable<T> {
     const headers = new HttpHeaders().set('Accept', 'application/json');
     const [first, ...rest] = this.upstreams;
     if (!first) {
@@ -117,7 +121,9 @@ export class OrdApiService {
       return chain;
     }
     for (const base of rest) {
-      chain = chain.pipe(catchError(() => get(base)));
+      chain = chain.pipe(catchError((e: unknown) => options.notFoundIsAnswer && e instanceof HttpErrorResponse && e.status === 404
+        ? throwError(() => e)
+        : get(base)));
     }
     return chain;
   }
@@ -163,7 +169,7 @@ export class OrdApiService {
     }
 
     // Fetch data from the API and cache it
-    return this.getOrdJson<OrdApiRune>(`/rune/${blockHeight}:${transactionNumber}`, { lossless: true }).pipe(
+    return this.getOrdJson<OrdApiRune>(`/rune/${blockHeight}:${transactionNumber}`, { lossless: true, notFoundIsAnswer: true }).pipe(
       tap(rune => {
         this.runeCache.set(cacheKey, { timestamp: now, rune });
       })

@@ -6,7 +6,7 @@ jest.mock('ordpool-sdk', () => ({
 }));
 
 import {
-  edictAmountText, edictDestination, etchingOutcome, isEtchedRuneRef, mintEffect, mintEnd, mintStart, pendingDecisionText, runeAmountText, RuneEntryFacts, TxPosition,
+  edictAmountText, edictDestination, etchingOutcome, isEtchedRuneRef, mintEffect, mintEnd, mintStart, attemptVerb, cenotaphMintBurnClause, effectTense, pendingDecisionText, uncommonGoodsMintEffect, runeAmountText, RuneEntryFacts, TxPosition,
 } from './runestone-effects';
 
 const NBSP = ' ';
@@ -94,6 +94,47 @@ describe('etchingOutcome reads ord /tx etching', () => {
     expect(etchingOutcome(null, { height: 'unconfirmed', ordHeight: 979000 })).toEqual({ kind: 'unknown', reason: 'unconfirmed' });
     expect(etchingOutcome(undefined, at(840000))).toEqual({ kind: 'unknown', reason: 'no-ord-answer' });
     expect(etchingOutcome(null, { height: 979001, ordHeight: 979000 })).toEqual({ kind: 'unknown', reason: 'not-indexed' });
+  });
+});
+
+describe('uncommonGoodsMintEffect: ord\'s hardcoded rune 1:0, height 840000 to before 1050000', () => {
+  it('in the mempool it will mint 1, unless the next block is already past the window', () => {
+    expect(uncommonGoodsMintEffect({ height: 'unconfirmed', ordHeight: 979000 })).toEqual({ kind: 'will-credit', amountText: '1', end: 1050000 });
+    expect(uncommonGoodsMintEffect({ height: 'unconfirmed', ordHeight: null })).toEqual({ kind: 'will-credit', amountText: '1', end: 1050000 });
+    expect(uncommonGoodsMintEffect({ height: 'unconfirmed', ordHeight: 1049999 })).toEqual({ kind: 'closed', end: 1050000 });
+  });
+
+  it('in a block it minted 1 inside the window and nothing from 1050000 on, without asking ord', () => {
+    expect(uncommonGoodsMintEffect({ height: 840000, ordHeight: null })).toEqual({ kind: 'credited', amountText: '1' });
+    expect(uncommonGoodsMintEffect({ height: 1049999, ordHeight: 900000 })).toEqual({ kind: 'credited', amountText: '1' });
+    expect(uncommonGoodsMintEffect({ height: 1050000, ordHeight: 1050000 })).toEqual({ kind: 'closed', end: 1050000 });
+  });
+
+  it('unknown only when our backend did not answer where the transaction is', () => {
+    expect(uncommonGoodsMintEffect({ height: null, ordHeight: 979000 })).toEqual({ kind: 'unknown', reason: 'no-tx-answer' });
+  });
+});
+
+describe('effectTense: whether a protocol effect has happened', () => {
+  it('done once the transaction is in a block, pending in the mempool, unknown without an answer', () => {
+    expect(effectTense({ height: 840000, ordHeight: null })).toBe('done');
+    expect(effectTense({ height: 'unconfirmed', ordHeight: 979000 })).toBe('pending');
+    expect(effectTense({ height: null, ordHeight: 979000 })).toBe('unknown');
+  });
+});
+
+describe('attemptVerb and cenotaphMintBurnClause: the tense of an undecided attempt', () => {
+  it('attempted in a block, attempts in the mempool or while unknown', () => {
+    expect(attemptVerb({ height: 840000, ordHeight: null })).toBe('attempted');
+    expect(attemptVerb({ height: 'unconfirmed', ordHeight: 979000 })).toBe('attempts');
+    expect(attemptVerb({ height: null, ordHeight: 979000 })).toBe('attempts');
+    expect(attemptVerb(undefined)).toBe('attempts');
+  });
+
+  it('a cenotaph burned what it minted, will burn it, or burns it when the tense is unknown', () => {
+    expect(cenotaphMintBurnClause({ height: 840000, ordHeight: null })).toBe('anything it minted was burned');
+    expect(cenotaphMintBurnClause({ height: 'unconfirmed', ordHeight: null })).toBe('anything it mints will be burned');
+    expect(cenotaphMintBurnClause({ height: null, ordHeight: null })).toBe('anything it mints is burned');
   });
 });
 

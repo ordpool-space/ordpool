@@ -4,7 +4,7 @@ import { OrdApiService, RuneEntry } from '../../../../services/ordinals/ord-api.
 import { ElectrsApiService } from '../../../../services/electrs-api.service';
 import { catchError, combineLatest, map, Observable, of, shareReplay, startWith } from 'rxjs';
 import {
-  capOrZero, createdRuneName, edictAmountText, edictDestination, etchingAmountText, etchingOutcome, isEtchedRuneRef, mintEffect, pendingDecisionText, runeAmountText,
+  attemptVerb, capOrZero, cenotaphMintBurnClause, createdRuneName, edictAmountText, edictDestination, etchingAmountText, effectTense, etchingOutcome, isEtchedRuneRef, mintEffect, pendingDecisionText, runeAmountText, uncommonGoodsMintEffect,
   RuneEntryFacts, TxPosition,
 } from './runestone-effects';
 
@@ -85,7 +85,7 @@ export class RunestoneViewerComponent {
 
   private entryCache = new Map<string, Observable<{ answer: RuneEntryAnswer } | undefined>>();
 
-  readonly effects = { createdRuneName, mintEffect, etchingOutcome, pendingDecisionText, edictDestination, isEtchedRuneRef, runeAmountText, capOrZero, etchingAmountText, edictAmountText };
+  readonly effects = { attemptVerb, cenotaphMintBurnClause, createdRuneName, effectTense, mintEffect, uncommonGoodsMintEffect, etchingOutcome, pendingDecisionText, edictDestination, isEtchedRuneRef, runeAmountText, capOrZero, etchingAmountText, edictAmountText };
 
   private _runestone: ParsedRunestone | undefined;
   runestone: RunestoneSpec | undefined = undefined;
@@ -173,6 +173,11 @@ export class RunestoneViewerComponent {
 
   get isUncommonGoods() {
     return OrdApiService.isUncommonGoods(this.runestone?.mint?.block, this.runestone?.mint?.tx);
+  }
+
+  /** Whether a mint names UNCOMMON•GOODS, whose effect follows from the height alone (`uncommonGoodsMintEffect`). */
+  isGoods(mint: { block: number | bigint; tx: number }): boolean {
+    return OrdApiService.isUncommonGoods(mint.block, mint.tx);
   }
 
 
