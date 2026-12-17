@@ -358,3 +358,85 @@ describe('the backend\'s own Esplora calls while rbitcoin is not ready', () => {
     } finally { await close(server); }
   });
 });
+
+describe('rbitcoin restarts: the socket is gone before /readyz says so', () => {
+  const GATE_LINE = 'Esplora upstream not ready, gating Esplora requests: no server on the socket (ENOENT)';
+  const errs = (): string[] => (logger.err as jest.Mock).mock.calls.map((c) => c[0]);
+  const saved = { socket: config.ESPLORA.UNIX_SOCKET_PATH, url: config.ESPLORA.REST_API_URL, fallback: config.ESPLORA.FALLBACK };
+  beforeEach(() => { (logger.err as jest.Mock).mockClear(); });
+  afterEach(() => {
+    config.ESPLORA.UNIX_SOCKET_PATH = saved.socket;
+    config.ESPLORA.REST_API_URL = saved.url;
+    config.ESPLORA.FALLBACK = saved.fallback;
+    setEsploraReadiness(undefined);
+  });
+
+  test('closeOnSocketGone closes the gate on ENOENT and ECONNREFUSED with one line, leaves it open on any other error, and the next "ok" opens it', async () => {
+    const f = readyzFetch([READY, READY]);
+    const g = new RbitcoinReadiness(DEFAULT_READYZ_URL, f.fetchFn);
+    await g.poll();
+    expect(g.closeOnSocketGone(Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }))).toBe(false);
+    expect(g.closeOnSocketGone(new Error('upstream timeout after 15000 ms'))).toBe(false);
+    expect(g.isReady()).toBe(true);
+    expect(g.closeOnSocketGone(Object.assign(new Error('connect ENOENT /run/rbitcoin/esplora.sock'), { code: 'ENOENT' }))).toBe(true);
+    expect(g.closeOnSocketGone(Object.assign(new Error('connect ECONNREFUSED /run/rbitcoin/esplora.sock'), { code: 'ECONNREFUSED' }))).toBe(true);
+    expect([g.isReady(), g.why()]).toEqual([false, 'no server on the socket (ECONNREFUSED)']);
+    expect(warnings()).toEqual([GATE_LINE]);
+    await g.poll();
+    expect(g.isReady()).toBe(true);
+    expect(notices()).toEqual([`Esplora upstream ready (${DEFAULT_READYZ_URL})`, `Esplora upstream ready (${DEFAULT_READYZ_URL})`]);
+  });
+
+  test('the proxy: requests after the socket vanished answer 503 "upstream not ready", the gate closes, one line in the log', async () => {
+    const s = await esploraSocket();
+    const gate = await gateAfter(READY);
+    const limiter = new EsploraProxyLimiter(limits().classes);
+    const app = express();
+    app.use('/api', createElectrsProxyMiddleware('http://127.0.0.1:9', () => undefined, s.socketPath, limits(), limiter, '', gate));
+    const server = http.createServer(app);
+    await listen(server, 0);
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
+    try {
+      await s.stop();
+      // Concurrent, as the mempool sync and visitors ask at once: all of them
+      // can be on their way to the socket before the first error closes the gate.
+      const rs = await Promise.all([`/tx/${T}`, '/address/bc1qpdld3l8zk35tux47c4td3ucf7l95e0gg4hxzel', '/block-height/1', `/tx/${T}/status`].map((r) => request(url + r)));
+      expect(rs.map((r) => [r.status, r.body, r.headers['retry-after']])).toEqual(Array(4).fill([503, 'upstream not ready', '15']));
+      const later = await request(`${url}/tx/${T}`);
+      expect([later.status, later.body]).toEqual([503, 'upstream not ready']);
+      expect(gate.isReady()).toBe(false);
+      expect(warnings()).toEqual([GATE_LINE]);
+      expect(errs()).toEqual([]);
+    } finally { await close(server); }
+  });
+
+  test('esplora-api: calls after the socket vanished fail with EsploraNotReadyError, no host failure, one line in the log', async () => {
+    const s = await esploraSocket();
+    config.ESPLORA.UNIX_SOCKET_PATH = s.socketPath;
+    config.ESPLORA.REST_API_URL = 'http://127.0.0.1:9';
+    config.ESPLORA.FALLBACK = [];
+    const a = new ElectrsApi();
+    const gate = await gateAfter(READY);
+    setEsploraReadiness(gate);
+    await s.stop();
+    const results = await Promise.allSettled([a.$getRawMempool(), a.$getAddress('bc1qpdld3l8zk35tux47c4td3ucf7l95e0gg4hxzel'), a.$getRawMempool()]);
+    expect(results.map((r) => r.status === 'rejected' && r.reason instanceof EsploraNotReadyError)).toEqual([true, true, true]);
+    await expect(a.$getRawMempool()).rejects.toBeInstanceOf(EsploraNotReadyError);
+    expect(gate.isReady()).toBe(false);
+    expect((a as unknown as { failoverRouter: { activeHost: { failures: number } } }).failoverRouter.activeHost.failures).toBe(0);
+    expect(warnings()).toEqual([GATE_LINE]);
+    expect(errs()).toEqual([]);
+  });
+
+  test('esploraFetch: a request after the socket vanished fails with EsploraNotReadyError and closes the gate', async () => {
+    const s = await esploraSocket();
+    const gate = await gateAfter(READY);
+    setEsploraReadiness(gate);
+    const f = makeEsploraFetch({ baseUrl: 'http://127.0.0.1:3000', socketPath: s.socketPath });
+    await s.stop();
+    await expect(f(`http://127.0.0.1:3000/tx/${T}`)).rejects.toBeInstanceOf(EsploraNotReadyError);
+    await expect(f(`http://127.0.0.1:3000/tx/${T}`)).rejects.toBeInstanceOf(EsploraNotReadyError);
+    expect(gate.isReady()).toBe(false);
+    expect(warnings()).toEqual([GATE_LINE]);
+  });
+});

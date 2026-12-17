@@ -578,6 +578,15 @@ export function createElectrsProxyMiddleware(
       proxyReq.on('error', (err) => {
         // A timeout has answered 503 already; a client that went away gets nothing.
         if (bodyTooLarge || timedOut || res.destroyed) { return; }
+        // HACK -- Ordpool: no server on rbitcoin's socket (a restart) closes the
+        // readiness gate at once, and the answer is the closed gate's.
+        if (gate?.closeOnSocketGone(err)) {
+          if (!res.headersSent) {
+            limiter.noteGated();
+            sendNotReady(res);
+          }
+          return;
+        }
         logger.warn(`electrs proxy error for ${req.method} ${req.url}: ${err.message}`);
         if (!res.headersSent) {
           res.status(502).send('electrs proxy error');
