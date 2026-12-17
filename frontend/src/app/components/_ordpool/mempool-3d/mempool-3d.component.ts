@@ -1,4 +1,6 @@
-import { AfterViewInit, ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, EventEmitter, inject, Input, NgZone, OnDestroy, Output, ViewChild } from '@angular/core';
+import { AfterViewInit, ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, EventEmitter, inject, Input, LOCALE_ID, NgZone, OnDestroy, Output, ViewChild } from '@angular/core';
+import { formatNumber } from '@angular/common';
+import { firstValueFrom } from 'rxjs';
 import { environment } from '@environments/environment';
 import { TransactionStripped } from '@interfaces/node-api.interface';
 import { bitmapBrandOrange } from '@components/_ordpool/digital-artifact-viewer/bitmap-viewer/bitmap-brand-color';
@@ -15,6 +17,13 @@ import { WalkFigureSlot } from '@components/_ordpool/cube-world/walk-figure';
 import { WalkOverlayComponent } from '@components/_ordpool/cube-world/walk-overlay.component';
 import { spawnZ } from '@components/_ordpool/cube-world/walk-physics';
 import { isCoinbasePlaceholder } from '@components/_ordpool/block-layout/coinbase-placeholder';
+import { CubeFaces, FaceReach } from '@components/_ordpool/cube-world/cube-faces';
+import { CubeFaceDetailLoader } from '@components/_ordpool/cube-world/cube-face-detail';
+import { FaceTx } from '@components/_ordpool/cube-world/cube-face-content';
+import { ElectrsApiService } from '@app/services/electrs-api.service';
+import { OrdApiService } from '@app/services/ordinals/ord-api.service';
+import { StateService } from '@app/services/state.service';
+import { FeeRoundingPipe } from '@app/shared/pipes/fee-rounding/fee-rounding.pipe';
 import { CubeFilter, cubeColor, hexToRgb, layoutMempoolCubes, MempoolCubeLayout, NO_FILTER, Rgb as CubeRgb } from './mempool-cube-layout';
 import { BlockLayoutKind, DEFAULT_BLOCK_LAYOUT, vbytesPerUnit } from '@components/_ordpool/block-layout/block-layout';
 
@@ -31,6 +40,15 @@ export interface CubeHover {
   position: { x: number; y: number };
   pinned: boolean;
 }
+
+/**
+ * How far the cubes' faces reach, by their size on screen: the walk and a
+ * zoomed-in overview dress the cubes that fill the view, the whole-block
+ * overview none.
+ */
+const FACE_REACH: FaceReach = { minShare: 0.08, max: 24, detailMax: 6, px: 128 };
+/** Frames between two choices of the cubes that carry faces. */
+const FACE_EVERY = 8;
 
 /** A pointer that moved less than this between press and release clicked; more, it dragged the view. */
 const CLICK_SLOP_PX = 6;
@@ -71,6 +89,13 @@ const CLICK_SLOP_PX = 6;
 export class Mempool3dComponent implements AfterViewInit, OnDestroy {
   private zone = inject(NgZone);
   private cd = inject(ChangeDetectorRef);
+  private locale = inject(LOCALE_ID);
+  private stateService = inject(StateService);
+  private electrs = inject(ElectrsApiService);
+  private ordApi = inject(OrdApiService);
+
+  /** The block's height, null for a block not yet mined: the cubes' faces show only what can exist there. */
+  @Input() blockHeight: number | null = null;
 
   @ViewChild('host', { static: true }) host!: ElementRef<HTMLDivElement>;
   @ViewChild('overlay', { static: true }) overlay!: WalkOverlayComponent;
@@ -248,6 +273,74 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
     scene.add(field.group);
     undo.push(() => field.dispose());
 
+    // ---- the cubes' faces, near the eye only -----------------------------
+    const feeRounding = new FeeRoundingPipe(this.locale);
+    const loader = new CubeFaceDetailLoader(
+      (txid) => firstValueFrom(this.electrs.getTransaction$(txid)),
+      async (block, tx) => {
+        try {
+          const lookup = await firstValueFrom(this.ordApi.getRuneLookup(block, tx));
+          return lookup.rune?.entry.spaced_rune ?? null;
+        } catch {
+          // ord gave no answer: the face shows the rune's id instead.
+          return null;
+        }
+      },
+    );
+    const faceFont = getComputedStyle(document.body).fontFamily || 'sans-serif';
+    const faces = new CubeFaces(THREE, {
+      tx: (id): FaceTx | null => {
+        const t = byId.get(id);
+        if (!t || isCoinbasePlaceholder(t.txid)) return null;
+        return { txid: t.txid, fee: t.fee, vsize: t.vsize, value: t.value, rate: t.rate, flags: t.flags ? BigInt(t.flags) : 0n };
+      },
+      height: () => this.blockHeight,
+      color: (id) => field.colorOf(id),
+      rate: (r) => (this.stateService.rateUnits$.value === 'wu'
+        ? [feeRounding.transform(r / 4), 'sat/WU']
+        : [feeRounding.transform(r), 'sat/vB']),
+      num: (n) => formatNumber(n, this.locale, '1.0-0'),
+      url: (txid) => `${this.stateService.env.MEMPOOL_WEBSITE_URL}/tx/${txid}`,
+      detail: (txid, artifacts) => loader.load(txid, this.blockHeight, artifacts),
+      font: faceFont,
+      // A drawing landed: one more frame, through the refined path when the view is still.
+      changed: () => stage.requestRender(),
+    }, FACE_REACH);
+    field.group.add(faces.group);
+    undo.push(() => faces.dispose());
+    let faceFrame = 0;
+    /** Set when the cubes to dress may have changed: the camera or the field moved, or a new layout came. */
+    let facesStale = true;
+    const faceEye = new THREE.Vector3();
+    const faceDir = new THREE.Vector3();
+    const lastView = new THREE.Matrix4();
+    /**
+     * The faces' share of a frame: they follow moving cubes, are chosen again
+     * (at most every FACE_EVERY frames) when the view or the field changed,
+     * and the cats turn while walking. Returns whether the cats moved.
+     */
+    const facesFrame = (now: number, dt: number, fieldMoving: boolean, walking: boolean) => {
+      if (fieldMoving) {
+        faces.follow((id) => field.boxOf(id, now));
+        facesStale = true;
+      }
+      if (!camera.matrixWorld.equals(lastView)) {
+        lastView.copy(camera.matrixWorld);
+        facesStale = true;
+      }
+      if (++faceFrame >= FACE_EVERY && facesStale) {
+        faceFrame = 0;
+        facesStale = false;
+        faceEye.copy(camera.position).sub(field.group.position);
+        camera.getWorldDirection(faceDir);
+        faces.update(field.boxesAt(now), { eye: faceEye, dir: faceDir, fov: camera.fov, aspect: camera.aspect });
+      }
+      // The cats turn only on the walk, where every frame is drawn anyway; in
+      // the still overview they stand, so the view settles and its shadows
+      // are not drawn again each frame.
+      return walking && faces.animate(dt);
+    };
+
     const sun = createSunLighting(THREE, extent, mobile);
     addSunLighting(THREE, scene, sun);
     undo.push(() => sun.dispose());
@@ -372,6 +465,8 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
     this.recolour = () => {
       if (!this.latest) return;
       field.setColors(colorsFor(this.latest));
+      // The QR codes carry the cubes' colours.
+      faces.recolor();
       stage.changed();
     };
 
@@ -470,9 +565,12 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
 
     // ---- frame loop --------------------------------------------------------
     let firstFrameDrawn = false;
+    let lastFrameAt = performance.now();
     const loop = () => {
       frameId = requestAnimationFrame(loop);
       const now = performance.now();
+      const frameDt = Math.min((now - lastFrameAt) / 1000, 0.1);
+      lastFrameAt = now;
       let cameraMoving = false;
       switch (state) {
         case 'orbit':
@@ -508,6 +606,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
           }
           break;
       }
+      const fieldWasMoving = moving;
       if (moving) {
         moving = field.update(now);
         // The shadows follow the cubes while they move, and once more for
@@ -523,7 +622,10 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
       } else if (state !== 'orbit' && hoveredId !== null) {
         setHover(null, null, false);
       }
-      stage.frame(moving || cameraMoving);
+      // Cats turn over their cubes: the view and their shadows draw on.
+      const catsTurning = !stage.offScreen && facesFrame(now, frameDt, fieldWasMoving, state === 'walk');
+      if (catsTurning) sun.markShadowsDirty();
+      stage.frame(moving || cameraMoving || catsTurning);
       if (!firstFrameDrawn && stage.directFrames + stage.refinedFrames > 0) {
         firstFrameDrawn = true;
         this.zone.run(() => this.ready.emit());
@@ -544,6 +646,33 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         pose(txid: string) { return field.posesAt(performance.now()).get(txid) ?? null; },
         get camPos() { return [camera.position.x, camera.position.y, camera.position.z]; },
         get hovered() { return hoveredId; },
+        /** The cubes that carry faces, nearest first, and whether each loaded its full transaction; and the cats on top. */
+        get faces() { return { cubes: faces.state, cats: faces.catCount }; },
+        /**
+         * In the overview, puts the camera close to cube `txid`, looking at it
+         * from `dir` (default the iso direction) at `k` times its edge, with a
+         * field of view of `fov` degrees (default the overview's). Returns
+         * false when the cube is not in the field or the view is not the overview.
+         */
+        viewCube(txid: string, dir: [number, number, number] = [1, 1, 1], k = 2.5, fov = FOV_ISO) {
+          const box = field.boxOf(txid, performance.now());
+          if (!box || state !== 'orbit') return false;
+          const c = new THREE.Vector3(box.x + box.edge / 2, box.y + box.edge / 2, box.z + box.edge / 2).add(field.group.position);
+          const d = new THREE.Vector3(...dir).normalize();
+          userMoved = true;
+          controls.target.copy(c);
+          camera.position.copy(c).addScaledVector(d, box.edge * k + 1);
+          camera.near = 0.05;
+          camera.fov = fov;
+          camera.updateProjectionMatrix();
+          controls.update();
+          stage.changed();
+          return true;
+        },
+        /** Every cube's id with its edge in slots, largest first; for picking one to look at. */
+        get cubeSizes() { return [...field.targets().entries()].sort((a, b) => b[1].size - a[1].size).map(([id, t]) => [id, t.size] as const); },
+        /** The flags of cube `txid` as its summary carries them (decimal string), or null. */
+        flagsOf(txid: string) { return byId.get(txid)?.flags ?? null; },
         colorOf(txid: string) { return field.colorOf(txid) ?? null; },
         /** Where cube `txid`'s top centre is on screen, in viewport pixels, or null. */
         screenPoint(txid: string) {

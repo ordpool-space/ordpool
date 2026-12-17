@@ -19,6 +19,7 @@
     @if (cubesShown && cubeTransactions) {
       <app-mempool-3d class="ordpool-cube-field"
         [transactions]="cubeTransactions"
+        [blockHeight]="blockHeight"
         [blockVSize]="stateService.blockVSize"
         [filter]="cubeFilter"
         [layout]="blockLayoutService.layout$ | async"

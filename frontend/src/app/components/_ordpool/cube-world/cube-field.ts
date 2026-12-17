@@ -11,6 +11,22 @@ export const CUBE_GAP = 0.5;
 /** How much brighter the cube under the pointer is drawn, with a lift so even a dark cube shows it. */
 export const HIGHLIGHT_LIFT = 1.6;
 
+/** A cube as drawn: the corner it stands on (field coordinates) and its edge. */
+export interface CubeBoxNow {
+  x: number;
+  y: number;
+  z: number;
+  edge: number;
+}
+
+/** The box a pose is drawn as: a street narrower than its slot, shrinking around its centre. */
+export function drawnBox(p: CubePose): CubeBoxNow {
+  const full = Math.max(0, p.size - CUBE_GAP);
+  const edge = full * p.scale;
+  const inset = (full - edge) / 2;
+  return { x: p.x + inset, y: p.y + inset, z: p.z + inset, edge };
+}
+
 /**
  * A field of cubes on one InstancedMesh whose layout can change: each
  * setLayout() plans the motion from what is on screen to the new layout
@@ -203,19 +219,34 @@ export class CubeField {
     }
   }
 
+  /**
+   * Where cube `id` is drawn at `now`, in field coordinates: the corner it
+   * stands on and its edge; null when it is not in the field or on its way out.
+   */
+  boxOf(id: string, now: number): CubeBoxNow | null {
+    const track = this.tracks.get(id);
+    if (!track || track.kind === 'leave') return null;
+    return drawnBox(poseAt(track, now));
+  }
+
+  /** Every cube's drawn box at `now`, the ones on their way out excluded. */
+  boxesAt(now: number): Map<string, CubeBoxNow> {
+    const out = new Map<string, CubeBoxNow>();
+    for (const [id, track] of this.tracks) {
+      if (track.kind !== 'leave') out.set(id, drawnBox(poseAt(track, now)));
+    }
+    return out;
+  }
+
   private writePoses(now: number): void {
     this.boundsDirty = true;
     for (let i = 0; i < this.ids.length; i++) {
       const track = this.tracks.get(this.ids[i]);
       if (!track) continue;
-      const p = poseAt(track, now);
-      const full = Math.max(0, p.size - CUBE_GAP);
-      const edge = full * p.scale;
-      // A shrinking cube shrinks around its centre, not its corner.
-      const inset = (full - edge) / 2;
-      this.position.set(p.x + inset, p.y + inset, p.z + inset);
+      const box = drawnBox(poseAt(track, now));
+      this.position.set(box.x, box.y, box.z);
       // Zero scale makes a degenerate matrix; a hair above it draws nothing visible.
-      const s = Math.max(edge, 1e-4);
+      const s = Math.max(box.edge, 1e-4);
       this.scale.set(s, s, s);
       this.matrix.compose(this.position, this.rotation, this.scale);
       this.mesh.setMatrixAt(i, this.matrix);
