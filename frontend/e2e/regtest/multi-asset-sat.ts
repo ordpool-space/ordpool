@@ -2,7 +2,7 @@ import { expect } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
-  catInscriptionId,
+  cat21OrdKeyOfMint,
   getOrdInscription,
   rpc,
   waitForOrdStockInscription,
@@ -22,8 +22,8 @@ import {
 export interface MultiAssetSat {
   sat: number;
   inscriptionId: string;
-  /** cat21-ord's cats on `<reveal>:0`, as its /output lists them */
-  catIds: string[];
+  /** cat21-ord's keys (`<mint txid>i0`) for the cats on `<reveal>:0`, as its /output lists them */
+  cat21OrdKeys: string[];
   catNumbers: number[];
 }
 
@@ -45,7 +45,7 @@ async function ordText(base: string, p: string): Promise<string> {
  * `/inscription/<cat>` for each cat number. A jsdom spec of the coin card
  * replays them, so its input is what the real indexers answered.
  */
-async function captureScanAnswers(label: string, revealTxId: string, catIds: string[]): Promise<void> {
+async function captureScanAnswers(label: string, revealTxId: string, cat21OrdKeys: string[]): Promise<void> {
   const { ordStock, ord } = regtestServiceUrls();
   const outpoint = `${revealTxId}:0`;
   const capture = {
@@ -55,7 +55,7 @@ async function captureScanAnswers(label: string, revealTxId: string, catIds: str
     outpoint,
     ordOutput: await ordText(ordStock, `/output/${outpoint}`),
     cat21OrdOutput: await ordText(ord, `/output/${outpoint}`),
-    cat21OrdInscriptions: Object.fromEntries(await Promise.all(catIds.map(async (id) => [id, await ordText(ord, `/inscription/${id}`)] as const))),
+    cat21OrdInscriptions: Object.fromEntries(await Promise.all(cat21OrdKeys.map(async (id) => [id, await ordText(ord, `/inscription/${id}`)] as const))),
   };
   const dir = path.resolve(__dirname, '../../test-results/multi-asset-sat');
   fs.mkdirSync(dir, { recursive: true });
@@ -77,12 +77,12 @@ export async function readMultiAssetSat(commitTxId: string, revealTxId: string, 
   const sat = inscription.sat as number;
 
   // cat21-ord: the reveal's cat sits on the very same sat
-  const revealCat = await getOrdInscription(catInscriptionId(revealTxId));
+  const revealCat = await getOrdInscription(cat21OrdKeyOfMint(revealTxId));
   expect(revealCat.satpoint).toBe(`${revealTxId}:0:0`);
   expect(revealCat.sat).toBe(sat);
 
   // the commit's cat flowed with the commit output into the reveal's first sat
-  const commitCat = await getOrdInscription(catInscriptionId(commitTxId));
+  const commitCat = await getOrdInscription(cat21OrdKeyOfMint(commitTxId));
   expect(commitCat.satpoint).toBe(`${revealTxId}:0:0`);
   expect(commitCat.sat).toBe(sat);
 
@@ -90,14 +90,14 @@ export async function readMultiAssetSat(commitTxId: string, revealTxId: string, 
   const stockOutput = await ordJson<{ inscriptions: string[] }>(ordStock, `/output/${revealTxId}:0`);
   expect(stockOutput.inscriptions).toEqual([inscriptionId]);
   const catOutput = await ordJson<{ cats: string[] }>(ord, `/output/${revealTxId}:0`);
-  expect([...catOutput.cats].sort()).toEqual([catInscriptionId(commitTxId), catInscriptionId(revealTxId)].sort());
+  expect([...catOutput.cats].sort()).toEqual([cat21OrdKeyOfMint(commitTxId), cat21OrdKeyOfMint(revealTxId)].sort());
 
   if (captureLabel) { await captureScanAnswers(captureLabel, revealTxId, catOutput.cats); }
 
   return {
     sat,
     inscriptionId,
-    catIds: catOutput.cats,
+    cat21OrdKeys: catOutput.cats,
     catNumbers: [commitCat.number, revealCat.number].sort((a, b) => a - b),
   };
 }
