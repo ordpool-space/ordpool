@@ -32,10 +32,20 @@ jobs:
     # inaccessible to ordpool, so jobs would queue forever. Same reason as
     # backend-integration.yml.
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Per shard. Shard 1 carries the desktop bitmap-3d file and
+    # form-alignment, about 18 min of tests on a typical runner and about
+    # 24 min on the slowest runner seen, plus about 2 min of install and
+    # setup. 45 leaves about twice the typical share as headroom.
+    timeout-minutes: 45
     strategy:
       matrix:
         node: ["26.12.1"]
+        # Playwright shards by test group. With `fullyParallel: false` a
+        # group is a whole spec file, assigned by test count in project
+        # order, so the bitmap-3d desktop file and form-alignment always
+        # land in shard 1. A third shard would receive no file at all.
+        shard: [1, 2]
+        shardTotal: [2]
       fail-fast: false
 
     steps:
@@ -91,7 +101,7 @@ jobs:
         # CI=true keeps reuseExistingServer false (always spin up our own)
         # and switches to the GitHub reporter. The browser reaches loopback
         # only and writes its net log to ORDPOOL_E2E_NET_LOG_DIR.
-        run: npm run ordpool-e2e
+        run: npm run ordpool-e2e -- --shard=${{ matrix.shard }}/${{ matrix.shardTotal }}
         working-directory: frontend
         env:
           CI: 'true'
@@ -106,7 +116,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: playwright-report
+          name: playwright-report-shard-${{ matrix.shard }}
           path: |
             frontend/playwright-report/
             net-log
@@ -116,6 +126,6 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: playwright-test-results
+          name: playwright-test-results-shard-${{ matrix.shard }}
           path: frontend/test-results/
           retention-days: 14
