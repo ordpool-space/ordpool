@@ -1,8 +1,30 @@
+<ng-template #creationSentence>
+  @if (showDetails && describeCreation) {
+    <p data-testid="inscription-creation">
+      @let creation = creation$ | async;
+      @if (!creation) {
+        <span class="skeleton-loader"></span>
+      } @else if (creation.kind === 'created') {
+        This transaction created inscription #{{ creation.number }}.
+      } @else if (creation.kind === 'pending') {
+        This transaction will create an inscription once it confirms.
+      } @else if (creation.kind === 'not-indexed') {
+        This transaction created an inscription. ord has not indexed it yet.
+      } @else if (creation.kind === 'not-listed') {
+        This transaction carries an inscription envelope, but ord lists no inscription for it.
+      } @else {
+        This transaction created an inscription. Its number could not be looked up.
+      }
+    </p>
+  }
+</ng-template>
+
 @if (_parsedInscription) {
   @if (delegates.length) {
 
     <div *ngFor="let delegate of delegates">
       <strong>◉ Delegate Inscription:</strong>
+      <ng-container *ngTemplateOutlet="creationSentence"></ng-container>
 
       <p class="smaller-text mt-2">
         <a *ngFor="let delegate of delegates" class="address" [routerLink]="['/tx/' | relativeUrl, delegate.split('i')[0]]" title="{{ delegate }}">
@@ -19,6 +41,7 @@
 
               <app-inscription-viewer 
                 *ngIf="inscription.inscriptionId === delegateInscription.inscriptionId"
+                [describeCreation]="false"
                 [showDetails]="showDetails"
                 [parsedInscription]="inscription"
               />
@@ -35,6 +58,7 @@
 
     <strong >◉ Inscription: </strong><span title="Content Type">{{ _parsedInscription.contentType }}</span><br>
     <br *ngIf="showDetails">
+    <ng-container *ngTemplateOutlet="creationSentence"></ng-container>
 
     @let bitmapHeight = bitmapHeight$ | async;
     @let showBitmap = showDetails && bitmapHeight !== null;

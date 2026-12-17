@@ -242,6 +242,19 @@ export class OrdApiService {
     return etching$;
   }
 
+  /**
+   * The number ord gave an inscription (`/inscription/<id>`, `number`;
+   * negative for a cursed one), or `null` when ord lists no such inscription
+   * (404) or answers about another id. Display read; any other failure
+   * errors.
+   */
+  getInscriptionNumber(inscriptionId: string): Observable<number | null> {
+    return this.getOrdJson<{ id: string; number: number }>(`/inscription/${inscriptionId}`, { notFoundIsAnswer: true }).pipe(
+      map((inscription) => (inscription.id === inscriptionId && Number.isInteger(inscription.number) ? inscription.number : null)),
+      catchError((e: unknown) => e instanceof HttpErrorResponse && e.status === 404 ? of(null) : throwError(() => e)),
+    );
+  }
+
   /** The height ord has indexed (`/blockheight`). Display read. */
   getIndexedHeight(): Observable<number> {
     return this.getOrdJson<number>('/blockheight');

@@ -6,6 +6,7 @@ import { InscriptionParserService, ParsedInscription } from 'ordpool-parser';
 
 import { InscriptionViewerComponent } from './inscription-viewer.component';
 import { ElectrsApiService } from '../../../../services/electrs-api.service';
+import { OrdApiService } from '../../../../services/ordinals/ord-api.service';
 
 @Pipe({ name: 'relativeUrl', standalone: false })
 class RelativeUrlStubPipe implements PipeTransform { transform(v: string): string { return v; } }
@@ -33,15 +34,22 @@ const MALFORMED_DELEGATE = '010b' + '05' + '0102030405';
 const VALID_DELEGATE = '010b' + '20' + Buffer.from(TARGET, 'hex').reverse().toString('hex');
 const BODY = '00' + '02' + hex('hi');
 
+/** What our ord answers: the inscription's number (`null`: 404), `'down'`, and the height it has indexed. */
+interface OrdWorld { number?: number | null | 'down'; indexedHeight?: number }
+
 function render(
   inscription: ParsedInscription,
   blockHeight = 900000,
   delegateTx: (txid: string) => Observable<unknown> = () => of({ vin: [], vout: [], status: { confirmed: true, block_height: blockHeight } }),
+  ord: OrdWorld = {},
 ): HTMLElement {
   TestBed.configureTestingModule({
     declarations: [InscriptionViewerComponent, RelativeUrlStubPipe, BytesStubPipe, PropertiesStubPipe],
     providers: [{ provide: ElectrsApiService, useValue: {
       getTransaction$: delegateTx,
+    } }, { provide: OrdApiService, useValue: {
+      getInscriptionNumber: () => (ord.number === 'down' ? throwError(() => new HttpErrorResponse({ status: 503 })) : of(ord.number === undefined ? 7 : ord.number)),
+      getIndexedHeight: () => of(ord.indexedHeight ?? 979348),
     } }],
     schemas: [NO_ERRORS_SCHEMA],
   });
@@ -110,5 +118,70 @@ describe('InscriptionViewerComponent bitmap claims (mapping B-60, BMP-04)', () =
   it('shows no bitmap for a .bitmap text that is not text/plain', () => {
     const root = render(inscriptionWith('', body('840000.bitmap'), 'text/html'), 900000);
     expect(root.querySelector('app-bitmap-viewer')).toBeNull();
+  });
+});
+
+describe('InscriptionViewerComponent: the inscription the transaction created or will create, in its tense', () => {
+  afterEach(() => TestBed.resetTestingModule());
+  const sentence = (root: HTMLElement): string =>
+    (root.querySelector('[data-testid="inscription-creation"]')?.textContent ?? '').replace(/[ \t\r\n]+/g, ' ').trim();
+  const tx = (status: unknown) => () => of({ vin: [], vout: [], status });
+
+  it('in the mempool: will create an inscription once it confirms', () => {
+    expect(sentence(render(inscriptionWith('', BODY), 0, tx({ confirmed: false })))).toBe('This transaction will create an inscription once it confirms.');
+  });
+
+  it('in a block, ord lists it: created inscription #N, a cursed one with its negative number', () => {
+    expect(sentence(render(inscriptionWith('', BODY), 900000, undefined, { number: 4711 }))).toBe('This transaction created inscription #4711.');
+    TestBed.resetTestingModule();
+    expect(sentence(render(inscriptionWith('', BODY), 900000, undefined, { number: -12 }))).toBe('This transaction created inscription #-12.');
+  });
+
+  it('in a block ord has not indexed yet: created an inscription, ord has not numbered it yet', () => {
+    expect(sentence(render(inscriptionWith('', BODY), 979349, undefined, { number: null, indexedHeight: 979348 })))
+      .toBe('This transaction created an inscription. ord has not indexed it yet.');
+  });
+
+  it('in a block ord has indexed, and ord lists none: says so, claims nothing', () => {
+    expect(sentence(render(inscriptionWith('', BODY), 900000, undefined, { number: null, indexedHeight: 979348 })))
+      .toBe('This transaction carries an inscription envelope, but ord lists no inscription for it.');
+  });
+
+  it('in a block, ord does not answer: created an inscription, its number could not be looked up', () => {
+    expect(sentence(render(inscriptionWith('', BODY), 900000, undefined, { number: 'down' })))
+      .toBe('This transaction created an inscription. Its number could not be looked up.');
+  });
+
+  it('a delegate\'s own viewer says nothing about creation: only the inscription of this transaction does', () => {
+    const ct = hex('text/plain');
+    const delegateScript = '0063' + '03' + hex('ord') + '0101' + (ct.length / 2).toString(16).padStart(2, '0') + ct + BODY + '68';
+    const txs = (txid: string) => of(txid === TARGET
+      ? { txid: TARGET, vin: [{ witness: [delegateScript, 'c0' + '11'.repeat(32)] }], vout: [], status: { confirmed: true, block_height: 800000 } }
+      : { vin: [], vout: [], status: { confirmed: true, block_height: 900000 } });
+    const root = render(inscriptionWith(VALID_DELEGATE, BODY), 900000, txs, { number: 4711 });
+    expect(root.querySelectorAll('app-inscription-viewer').length).toBe(1);
+    expect(root.querySelectorAll('[data-testid="inscription-creation"]').length).toBe(1);
+    expect(sentence(root)).toBe('This transaction created inscription #4711.');
+  });
+
+  it('the sentence stands under the heading, as in the rune and cat viewers', () => {
+    const plain = render(inscriptionWith('', BODY), 900000, undefined, { number: 4711 }).textContent ?? '';
+    expect(plain.indexOf('◉ Inscription:')).toBeGreaterThanOrEqual(0);
+    expect(plain.indexOf('◉ Inscription:')).toBeLessThan(plain.indexOf('This transaction created inscription #4711.'));
+  });
+
+  it('without details there is no sentence', () => {
+    TestBed.configureTestingModule({
+      declarations: [InscriptionViewerComponent, RelativeUrlStubPipe, BytesStubPipe, PropertiesStubPipe],
+      providers: [
+        { provide: ElectrsApiService, useValue: { getTransaction$: tx({ confirmed: false }) } },
+        { provide: OrdApiService, useValue: { getInscriptionNumber: () => of(1), getIndexedHeight: () => of(1) } },
+      ],
+      schemas: [NO_ERRORS_SCHEMA],
+    });
+    const fixture = TestBed.createComponent(InscriptionViewerComponent);
+    fixture.componentInstance.parsedInscription = inscriptionWith('', BODY);
+    fixture.detectChanges();
+    expect(sentence(fixture.nativeElement as HTMLElement)).toBe('');
   });
 });
