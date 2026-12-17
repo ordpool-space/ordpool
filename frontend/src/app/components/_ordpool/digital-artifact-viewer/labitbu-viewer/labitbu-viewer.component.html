@@ -2,6 +2,7 @@
   <strong>Labitbu:</strong>
   <span class="smaller-text">image/webp</span>
   <br>
+  <p *ngIf="showDetails" data-testid="labitbu-past">This transaction revealed a Labitbu.</p>
   <img [src]="dataUri" alt="Labitbu image" class="labitbu-preview mt-2">
 
   @if (showDetails) {

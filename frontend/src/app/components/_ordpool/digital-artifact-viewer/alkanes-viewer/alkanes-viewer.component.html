@@ -6,9 +6,8 @@
 
     <ng-container *ngIf="showDetails">
       An Alkanes contract invocation.
-      Bitcoin carries the call: which contract, which function, with which arguments.
-      State changes happen at execution time in the Alkanes runtime.<br>
-      <br>
+      Bitcoin carries the call: which contract, which function, with which arguments.<br>
+      <app-artifact-outcome-note *ngIf="showDetails" [kind]="'alkanes'" [txid]="transactionId" />
     </ng-container>
 
     <table class="table table-borderless table-striped" [ngClass]="{ 'smaller-text': !showDetails }">

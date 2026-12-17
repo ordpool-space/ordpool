@@ -2,6 +2,7 @@
   <strong>Stamp:</strong>
   <span title="Content type">{{ _parsed.contentType }}</span>
   <br>
+  <app-artifact-outcome-note *ngIf="showDetails" [kind]="'stamp'" [txid]="_parsed.transactionId" />
 
   @if (isImage && dataUri) {
     <img [src]="dataUri" alt="Stamp image" class="stamp-preview mt-2">

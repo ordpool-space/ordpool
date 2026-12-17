@@ -154,6 +154,7 @@ import { GithubLogin } from '@components/github-login.component/github-login.com
 import { DigitalArtifactViewerComponent } from '@components/_ordpool/digital-artifact-viewer/digital-artifact-viewer.component';
 import { InscriptionViewerComponent } from '@components/_ordpool/digital-artifact-viewer/inscription-viewer/inscription-viewer.component';
 import { Src20ViewerComponent } from '@components/_ordpool/digital-artifact-viewer/src20-viewer/src20-viewer.component';
+import { ArtifactOutcomeNoteComponent } from '@components/_ordpool/digital-artifact-viewer/artifact-outcome-note/artifact-outcome-note.component';
 import { Cat21ViewerComponent } from '@components/_ordpool/digital-artifact-viewer/cat21-viewer/cat21-viewer.component';
 import { OtsViewerComponent } from '@components/_ordpool/digital-artifact-viewer/ots-viewer/ots-viewer.component';
 import { BlockOtsSummaryComponent } from '@components/_ordpool/block-ots-summary/block-ots-summary.component';
@@ -374,6 +375,7 @@ import { HighlightModule } from 'ngx-highlightjs';
     HighlightModule,
     PreviewViewerComponent,
     AtomicalViewerComponent,
+    ArtifactOutcomeNoteComponent,
     MiniInscriptionViewerComponent,
     CapitalizeFirstPipe,
     SafeResourceUrlPipe,
