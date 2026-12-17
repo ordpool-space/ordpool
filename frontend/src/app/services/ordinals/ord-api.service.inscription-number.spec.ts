@@ -39,7 +39,7 @@ describe('OrdApiService.getInscriptionNumber', () => {
     expect(requested).toEqual([`https://ord.ordpool.space/inscription/${ID}`]);
   });
 
-  it('answers null when our ord says 404, without asking the fallback the browser blocks', async () => {
+  it('answers null when our ord says 404, with one request', async () => {
     const { service, requested } = serviceAnswering((url) => (url.includes('ord.ordpool.space') ? 404 : 0));
     await expect(firstValueFrom(service.getInscriptionNumber(ID))).resolves.toBeNull();
     expect(requested).toEqual([`https://ord.ordpool.space/inscription/${ID}`]);

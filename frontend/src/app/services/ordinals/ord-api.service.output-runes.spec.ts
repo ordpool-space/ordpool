@@ -48,7 +48,7 @@ describe('OrdApiService.getOutputRunes', () => {
     await expect(firstValueFrom(service.getOutputRunes(OUTPOINT))).resolves.toEqual({ indexed: true, spent: true, runes: {} });
   });
 
-  it('404 from our ord is null, without the fallback the browser blocks', async () => {
+  it('404 from our ord is null, with one request', async () => {
     const { service, requested } = serviceAnswering((url) => (url.includes('ord.ordpool.space') ? 404 : 0));
     await expect(firstValueFrom(service.getOutputRunes(OUTPOINT))).resolves.toBeNull();
     expect(requested).toEqual([`https://ord.ordpool.space/output/${OUTPOINT}`]);

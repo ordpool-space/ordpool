@@ -5,6 +5,7 @@ import { WalletService } from 'ordpool-sdk';
 
 import { OrdApiService } from './ord-api.service';
 import { environment as prod } from '../../../environments/environment.prod';
+import { environment as dev } from '../../../environments/environment';
 
 /**
  * Mapping X-01 (runes NET-03, NET-04), a deliberate deviation pinned as it
@@ -34,9 +35,12 @@ describe('OrdApiService upstreams by network (mapping X-01)', () => {
     expect(requested[0]).toBe(`https://ord.ordpool.space/tx/${'ab'.repeat(32)}`);
   });
 
-  // D-06, deliberate: a display read walks to UniSat's stock ord when ours fails
-  it('FE-03: display reads fall back to ordinals.unisat.io after our ord instance', () => {
-    expect(prod.ordBaseUrls).toEqual(['https://ord.ordpool.space', 'https://ordinals.unisat.io']);
+  // D-06, deliberate: every ord read goes to our ord instance only. A third-party
+  // ord as display fallback cannot work in the browser: it refuses the
+  // cross-origin read, so a failure of ours turned into CORS errors.
+  it('FE-03: display reads use only our ord instance, in production and in development', () => {
+    expect(prod.ordBaseUrls).toEqual(['https://ord.ordpool.space']);
+    expect(dev.ordBaseUrls).toEqual(['https://ord.ordpool.space']);
   });
 
   it('NET-03: the production build has no testnet ord upstream', () => {

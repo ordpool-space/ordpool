@@ -38,11 +38,10 @@ describe('OrdApiService.getRuneLookup', () => {
     expect(requested.every((u) => u.endsWith('/rune/8400000:1'))).toBe(true);
   });
 
-  // Our ord's 404 is the answer. Walking on to the display fallback (UniSat)
-  // turned it into that host's failure: in the browser UniSat refuses the
-  // cross-origin read (status 0), and "no such rune" became "could not be
-  // looked up".
-  it('takes our ord\'s 404 as the answer and does not ask the fallback, which the browser blocks', async () => {
+  // Our ord's 404 is the answer, asked once: with a display fallback that the
+  // browser blocks (status 0), "no such rune" once read "could not be looked
+  // up" (mapping FE-03 lists only our ord instance).
+  it('takes our ord\'s 404 as the answer, with one request', async () => {
     const requested: string[] = [];
     const http = {
       get: (url: string) => {

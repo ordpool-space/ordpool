@@ -84,7 +84,7 @@ export class OrdApiService {
    * Pass `{ trusted: true }` for security-critical reads (anything that
    * feeds into a PSBT, a signing decision, or wallet-shown ground-
    * truth values like ownership / scriptPubKey). The fallback walk
-   * is then disabled — the first upstream MUST succeed or the call
+   * is then disabled: the first upstream MUST succeed or the call
    * errors out. This enforces the workspace rule that signing-path
    * data only comes from oracles we operate (ord.ordpool.space /
    * ord.cat21.space), never silent third-party fallback.
@@ -92,17 +92,13 @@ export class OrdApiService {
    * Display calls (block info, rune metadata, inscription content)
    * may omit the option; a later upstream in the list is acceptable
    * there since the worst case is a misrendered widget. The mainnet
-   * list is ord.ordpool.space (primary) plus ordinals.unisat.io as a
-   * display-only fallback, so a display read walks to UniSat only when
-   * our own ord fails; a trusted read stays on ord.ordpool.space.
-   *
-   * Pass `{ notFoundIsAnswer: true }` where ord's 404 means "there is no
-   * such thing" (a rune id never etched): a 404 from an upstream ends the
-   * walk instead of asking the next one, so the caller sees the 404.
+   * list holds only ord.ordpool.space (mapping FE-03): a third-party ord
+   * refuses the browser's cross-origin read, so it cannot stand in for
+   * ours.
    *
    * See audit findings M7 + companion rule in workspace CLAUDE.md.
    */
-  private getOrdJson<T>(path: string, options: { trusted?: boolean; lossless?: boolean; notFoundIsAnswer?: boolean } = {}): Observable<T> {
+  private getOrdJson<T>(path: string, options: { trusted?: boolean; lossless?: boolean } = {}): Observable<T> {
     const headers = new HttpHeaders().set('Accept', 'application/json');
     const [first, ...rest] = this.upstreams;
     if (!first) {
@@ -121,9 +117,7 @@ export class OrdApiService {
       return chain;
     }
     for (const base of rest) {
-      chain = chain.pipe(catchError((e: unknown) => options.notFoundIsAnswer && e instanceof HttpErrorResponse && e.status === 404
-        ? throwError(() => e)
-        : get(base)));
+      chain = chain.pipe(catchError(() => get(base)));
     }
     return chain;
   }
@@ -169,7 +163,7 @@ export class OrdApiService {
     }
 
     // Fetch data from the API and cache it
-    return this.getOrdJson<OrdApiRune>(`/rune/${blockHeight}:${transactionNumber}`, { lossless: true, notFoundIsAnswer: true }).pipe(
+    return this.getOrdJson<OrdApiRune>(`/rune/${blockHeight}:${transactionNumber}`, { lossless: true }).pipe(
       tap(rune => {
         this.runeCache.set(cacheKey, { timestamp: now, rune });
       })
@@ -249,7 +243,7 @@ export class OrdApiService {
    * errors.
    */
   getInscriptionNumber(inscriptionId: string): Observable<number | null> {
-    return this.getOrdJson<{ id: string; number: number }>(`/inscription/${inscriptionId}`, { notFoundIsAnswer: true }).pipe(
+    return this.getOrdJson<{ id: string; number: number }>(`/inscription/${inscriptionId}`, {}).pipe(
       map((inscription) => (inscription.id === inscriptionId && Number.isInteger(inscription.number) ? inscription.number : null)),
       catchError((e: unknown) => e instanceof HttpErrorResponse && e.status === 404 ? of(null) : throwError(() => e)),
     );
@@ -262,7 +256,7 @@ export class OrdApiService {
    * such output (404). Display read; any other failure errors.
    */
   getOutputRunes(outpoint: string): Observable<{ indexed: boolean; spent: boolean; runes: Record<string, RuneBalance> } | null> {
-    return this.getOrdJson<{ indexed?: boolean; spent?: boolean; runes?: Record<string, unknown> }>(`/output/${outpoint}`, { lossless: true, notFoundIsAnswer: true }).pipe(
+    return this.getOrdJson<{ indexed?: boolean; spent?: boolean; runes?: Record<string, unknown> }>(`/output/${outpoint}`, { lossless: true }).pipe(
       map((output) => ({ indexed: output.indexed === true, spent: output.spent === true, runes: readRuneBalances(output.runes) ?? {} })),
       catchError((e: unknown) => e instanceof HttpErrorResponse && e.status === 404 ? of(null) : throwError(() => e)),
     );
