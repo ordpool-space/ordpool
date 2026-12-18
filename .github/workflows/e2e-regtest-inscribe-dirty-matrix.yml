@@ -617,8 +617,8 @@ jobs:
           echo "static server never came up after the rebuild"; tail -100 "$ROOT/serve-palindromes-on.log" || true; exit 1
 
       # A coin holding a real palindrome sat (seedPalindromeCoin) on the same
-      # Leather payment address the rune cell leaves: the notice and the card
-      # name the sat with the SDK's line, linked to its page.
+      # Leather payment address the rune cell leaves, picked by hand: the notice
+      # and the card name the sat with the SDK's line, linked to its page.
       - name: Run the rare palindrome cell (Leather, palindromes on)
         if: always()
         working-directory: frontend

@@ -1,8 +1,8 @@
 /**
  * @test-kind e2e
  * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest, and the content scan's rare palindromes switched 'on'), served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock with --index-sats, a coin holding a real rare palindrome sat (seedPalindromeCoin, ordpool-sdk 55cbcd3), Leather 6.102.0 (.crx, onboarded by onboardLeather)
- * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs); Leather's vendor backends (mempool.space reads, leather.io, hiro.so, price feeds, telemetry) -> installLeatherOfflineRoutes (ordpool-sdk, captured)
- * Proves: with the rare palindrome check on, a coin holding a real palindrome sat is named by the SDK's line, linked to that sat's page, in the notice box before the button and on its coin card
+ * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs); Leather's vendor backends -> installLeatherOfflineRoutes (ordpool-sdk, captured)
+ * Proves: with the rare palindrome check on, a coin holding a real palindrome sat, picked by hand, is named by the SDK's line, linked to that sat's page, in the notice box before the button and on its coin card
  */
 /* eslint-disable no-console */
 import { test, expect, BrowserContext, Locator, Page } from '@playwright/test';
@@ -34,9 +34,10 @@ import { coinCard, openCoinList } from './coin-list';
  *
  * It runs on the Leather payment address the notice and rune cells leave
  * holding a 10 000-sat inscribed coin and a 5 000-sat rune coin, and adds a
- * 4 000-sat coin holding a real palindrome sat: the smallest covering coin, so
- * the mint's recommendation, and on a separate-address wallet with no clean
- * coin an asset-notice that names it.
+ * 300 000-sat coin holding a real palindrome sat (the size the SDK's own seed
+ * spec uses: a smaller coin from an early block can hold none). The person
+ * picks that coin in the coin list; on a separate-address wallet the pick is
+ * an asset-notice that names what the coin carries.
  *
  * The sat the seed reports is checked for its link, not for being the first
  * line: on early blocks the SDK names the same sat a second time as a
@@ -48,9 +49,8 @@ import { coinCard, openCoinList } from './coin-list';
 const FRONTEND_URL = regtestServiceUrls().app;
 const MINT_PATH = '/cat21-mint';
 
-// Covering (the mint needs well under it at 1 sat/vB) and below the 5 000-sat
-// rune coin, so it is the smallest covering coin and the one the mint would spend.
-const PALINDROME_COIN_SATS = 4_000;
+// The size the SDK's seed spec proves to hold a palindrome (seed-palindrome.spec.ts).
+const PALINDROME_COIN_SATS = 300_000;
 
 const SDK_E2E_DIR = path.resolve(__dirname, '../../node_modules/ordpool-sdk/e2e');
 const EXT_PATH = process.env.LEATHER_EXT_PATH ?? path.join(SDK_E2E_DIR, 'extensions/leather');
@@ -160,10 +160,9 @@ test('a coin holding a real palindrome sat: the notice and the card name it, lin
   const palOutpoint = `${pal.txid}:${pal.vout}`;
   console.log(`[palindrome-leather] palindrome coin ${palOutpoint} sat=${pal.sat}`);
 
-  // ─── Premise: no clean coin at the address; the palindrome coin is the smallest ─
+  // ─── Premise: the seeded coin is at the address ─────────────────────────
   const pool = await getUtxos(paymentAddress);
   expect(pool.some((u) => `${u.txid}:${u.vout}` === palOutpoint)).toBe(true);
-  expect(Math.min(...pool.map((u) => u.value)), `the palindrome coin must be the smallest coin, pool ${JSON.stringify(pool.map((u) => u.value))}`).toBe(PALINDROME_COIN_SATS);
 
   const knownPagesBeforeReload = new Set(context.pages());
   await page.reload({ waitUntil: 'domcontentloaded' });
@@ -172,6 +171,11 @@ test('a coin holding a real palindrome sat: the notice and the card name it, lin
   const feeRateInput = page.locator('[data-testid="cat21-fee-rate"]').first();
   await feeRateInput.fill('1');
   await feeRateInput.press('Tab');
+
+  // ─── Pick the palindrome coin by hand ─────────────────────────────────
+  await openCoinList(page);
+  const card = coinCard(page, palOutpoint);
+  await card.getByTestId('utxo-row-pick').click();
 
   // ─── The notice names the palindrome sat, linked to its page, before the button ─
   const notice = page.getByTestId('funding-asset-notice');
@@ -185,7 +189,6 @@ test('a coin holding a real palindrome sat: the notice and the card name it, lin
 
   // ─── The coin card names it the same way ─────────────────────────────
   await openCoinList(page);
-  const card = coinCard(page, palOutpoint);
   await expect(card).toHaveAttribute('data-bucket', 'assets');
   expect(await satLine(card, pal.sat)).toBe(noticeLine);
   await shot(page, '02-card');
