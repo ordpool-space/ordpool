@@ -155,11 +155,11 @@ export const outpointOf = (u: { txid: string; vout: number }): string => `${u.tx
  * `catInscriptionFixture` (cat21-ord serves ord's inscription JSON unchanged),
  * with `id`, `satpoint`, `address` and `value` set to this inscription.
  */
-export function ordInscriptionAnswer(id: string, coin: TxnOutput, address: string): unknown {
+export function ordInscriptionAnswer(id: string, coin: TxnOutput, address: string, offset = 0): unknown {
   return {
     ...catInscriptionFixture(parseCatId(coin.txid), 0),
     id,
-    satpoint: `${coin.txid}:${coin.vout}:0`,
+    satpoint: `${coin.txid}:${coin.vout}:${offset}`,
     address,
     value: coin.value,
   };
@@ -265,10 +265,13 @@ export class FakeNetwork {
       if (number === undefined) { return fail(404, `no cat number for ${catMatch[1]}`); }
       return json(catInscriptionFixture(catIdOfCat21OrdKey(catMatch[1]), number));
     }
-    if (url.startsWith(`${environment.ordBaseUrls[0]}/inscription/`)) {
-      const id = url.slice(`${environment.ordBaseUrls[0]}/inscription/`.length);
-      const body = this.ordInscriptions.get(id);
-      return body === undefined ? fail(404, `no inscription ${id}`) : json(body);
+    // ord's /inscription/<id>: on the ord base the page resolves parents with,
+    // and on the scanner's ord, where the SDK reads an inscription's satpoint
+    // on a coin an inscription spends for its own sake (inspectCatUtxo).
+    const inscriptionMatch = url.match(/^(?:https:\/\/ord\.ordpool\.space|http:\/\/ord\.test)\/inscription\/(.+)$/);
+    if (inscriptionMatch && (url.startsWith(`${environment.ordBaseUrls[0]}/`) || url.startsWith(`${HARNESS_CONFIG.ordApiUrl}/`))) {
+      const body = this.ordInscriptions.get(inscriptionMatch[1]);
+      return body === undefined ? fail(404, `no inscription ${inscriptionMatch[1]}`) : json(body);
     }
     // The rare-sat picker reads sat ranges from the ord base the page resolves
     // parents with; the same coin answers there as on the scanner's ord.

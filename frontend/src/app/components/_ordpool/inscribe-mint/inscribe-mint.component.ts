@@ -160,6 +160,9 @@ export class InscribeMintComponent implements OnInit {
   private orchestrator = new InscribeMintOrchestrator({
     getUtxos: (addr) => firstValueFrom(this.cat21.getUtxos(addr)),
     scan: this.fundingScan,
+    // What sits on the coins an inscription spends for its own sake (sat
+    // source, satpoint, padding), from the same scanner the funding scan uses.
+    catUtxoContent: inject(UtxoContentScanner),
     transport: this.transport,
     network: this.network,
     // Derive the wallet topology from the connected wallet. A coin whose scan
@@ -191,9 +194,46 @@ export class InscribeMintComponent implements OnInit {
    */
   readonly repricing = computed(() => !this.snap().previewUpToDate);
 
+  // ---- Asset consent (ordpool-sdk 6002322) --------------------------------
+  /**
+   * The tokens of the requests the person ticked. Starts empty and is never
+   * restored from storage: every checkbox starts unticked.
+   */
+  private consentTokens = signal<ReadonlySet<string>>(new Set());
+
+  /** What the inscription moves off the coins it spends for its own sake, one request per checkbox. */
+  readonly consentRequests = computed(() => this.snap().assetConsentRequests);
+
+  /** Whether the person ticked the request with `token`. */
+  isConsented(token: string): boolean {
+    return this.consentTokens().has(token);
+  }
+
+  /** Tick or untick one request and hand the ticked ones to the SDK, which re-decides. */
+  setConsent(token: string, ticked: boolean): void {
+    const next = new Set(this.consentTokens());
+    if (ticked) { next.add(token); } else { next.delete(token); }
+    this.consentTokens.set(next);
+    this.orchestrator.setAssetConsents([...next].map((t) => ({ token: t })));
+  }
+
+  /**
+   * Drop every tick whose request is gone. A request that changed (another
+   * fee rate, recipient or coin) carries a new token, so it starts unticked,
+   * and a tick never comes back for a request that returns to an old state.
+   */
+  private keepConsentsFor(requests: ReadonlyArray<{ token: string }>): void {
+    const current = new Set(requests.map((r) => r.token));
+    const kept = [...this.consentTokens()].filter((t) => current.has(t));
+    if (kept.length === this.consentTokens().size) { return; }
+    this.consentTokens.set(new Set(kept));
+    this.orchestrator.setAssetConsents(kept.map((t) => ({ token: t })));
+  }
+
   constructor() {
     const unsubscribe = this.orchestrator.subscribe((s) => {
       this.snap.set(s);
+      this.keepConsentsFor(s.assetConsentRequests);
       if (s.simulations !== this.simulationsSubject.value) {
         this.simulationsSubject.next(s.simulations);
       }
@@ -447,6 +487,9 @@ export class InscribeMintComponent implements OnInit {
   /** The SDK's sentence while nothing resolves (`blocked`), or null. */
   readonly blockedReason = computed(() => {
     const cta = this.fundingCta();
+    // A refusal the person can lift has its own voice: the checkboxes with
+    // the SDK's statements stand before the button, which waits for them.
+    if (this.consentRequests().length) { return null; }
     return cta.kind === 'blocked' ? cta.message : null;
   });
 
@@ -1204,6 +1247,7 @@ export class InscribeMintComponent implements OnInit {
     return this.form.invalid
       || this.repricing()
       || !this.hasFundingSource()
+      || !this.snap().assetConsentGiven
       || !this.hasContent
       || this.metadataInvalid
       || this.delegateInvalid

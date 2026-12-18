@@ -584,12 +584,13 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
   });
 
   describe('the rare-sat picker with the real SDK', () => {
-    async function scanPicker(scan: CoinScan): Promise<HTMLElement> {
-      const wallet = separateAddressWallet();
+    async function scanPicker(scan: CoinScan, inscriptionOnTheRareSat = false, wallet: WalletInfo = separateAddressWallet()): Promise<HTMLElement> {
       const satCoin = electrsUtxo('5', COVERING_SCANNED);
       await boot(wallet, electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
       net.utxosByAddress.set(wallet.ordinalsAddress, [satCoin]);
-      net.scans.set(outpointOf(satCoin), scan);
+      // The coin sits at the wallet's ordinals address, so ord names that address, as on chain.
+      net.scans.set(outpointOf(satCoin), scan === 'ord-unavailable' ? scan : { ...scan, ord: { ...scan.ord, address: wallet.ordinalsAddress }, cat21Ord: { ...scan.cat21Ord, address: wallet.ordinalsAddress } });
+      if (inscriptionOnTheRareSat) { net.ordInscriptions.set(INSCRIPTION_ID, ordInscriptionAnswer(INSCRIPTION_ID, satCoin, wallet.ordinalsAddress)); }
       await component.scanForRareSats(wallet.ordinalsAddress);
       fixture.detectChanges();
       const row = q('[data-testid="inscribe-raresat-row-0"]');
@@ -597,12 +598,101 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       return row;
     }
 
-    it('a rare sat on a coin that also carries an inscription: the row names the inscription and the refusal, no Inscribe here', async () => {
+    // ordpool-sdk 6002322: a coin that carries more than the chosen sat is no
+    // longer refused in the picker; the row names what goes along and says
+    // the person confirms it on the next step, and keeps Inscribe here.
+    it('a rare sat on a coin that also carries an inscription: the row names the inscription and the next step, Inscribe here stays', async () => {
       const rare = rareSatOutputFixture();
       const row = await scanPicker({ ...rare, ord: { ...rare.ord, inscriptions: [INSCRIPTION_ID] } as typeof rare.ord });
-      expect(row.querySelector('[data-testid="inscribe-raresat-pick-0"]')).toBeNull();
-      expect(textOf(row.querySelector('[data-testid="inscribe-raresat-content-0"]'))).toContain(INSCRIPTION_LINE);
-      expect(textOf(row.querySelector('[data-testid="inscribe-raresat-refusal-0"]'))).toBe(`The coin holding the chosen sat also carries ${INSCRIPTION_LINE}. Spending it would move or lose them, so it is not used.`);
+      expect(textOf(row.querySelector('[data-testid="inscribe-raresat-pick-0"]'))).toBe('Inscribe here');
+      expect(textOf(row.querySelector('[data-testid="inscribe-raresat-warning-0"] .mint-notice-assets'))).toContain(INSCRIPTION_LINE);
+      expect(textOf(row.querySelector('[data-testid="inscribe-raresat-warning-sentence-0"]'))).toBe('You confirm this on the next step.');
+      expect(row.querySelector('[data-testid="inscribe-raresat-refusal-0"]')).toBeNull();
+      // In place of the coin's content lines, never both.
+      expect(row.querySelector('[data-testid="inscribe-raresat-content-0"]')).toBeNull();
+    });
+
+    // A reinscription (ordpool-sdk 6002322): the chosen sat already carries an
+    // inscription. It is always named, also when everything goes back to the
+    // wallet's own address, and only a ticked checkbox lets the button on.
+    describe('a reinscription onto a sat that already carries an inscription', () => {
+      const REINSCRIPTION_LINE = `I know that this is a reinscription: the new inscription goes onto a sat that already carries Inscription ${INSCRIPTION_ID}.`;
+      let leather: ReturnType<typeof installLeatherSigner>;
+      afterEach(() => leather?.uninstall());
+
+      /** Pick the rare sat that carries `INSCRIPTION_ID` and wait for the SDK's request. */
+      async function pickInscribedSat(): Promise<void> {
+        leather = installLeatherSigner();
+        const rare = rareSatOutputFixture();
+        const row = await scanPicker({ ...rare, ord: { ...rare.ord, inscriptions: [INSCRIPTION_ID] } as typeof rare.ord }, true, separateAddressLeatherWallet());
+        (row.querySelector('[data-testid="inscribe-raresat-pick-0"]') as HTMLButtonElement).click();
+        await settle(() => fixture.detectChanges(), () => !component.repricing() && component.consentRequests().length === 1);
+      }
+      const checkbox = (): HTMLInputElement => {
+        const c = q('[data-testid="inscribe-consent-check-0"]');
+        if (!(c instanceof HTMLInputElement)) { throw new Error('no consent checkbox'); }
+        return c;
+      };
+      const statements = (): string[] => Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="inscribe-consent-0"] [data-testid="inscribe-consent-statement"]')).map((e) => textOf(e));
+
+      it('one checkbox, unticked, its label the SDK statement word for word, before the disabled button', async () => {
+        await pickInscribedSat();
+        expect((fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid^="inscribe-consent-check-"]').length).toBe(1);
+        expect(checkbox().checked).toBe(false);
+        expect(statements()).toEqual([REINSCRIPTION_LINE]);
+        expect(inscribeButton().disabled).toBe(true);
+        // The SDK still carries its refusal until the tick; the page shows the checkbox, not that sentence.
+        expect(q('[data-testid="inscribe-blocked-reason"]')).toBeNull();
+        const consent = q('[data-testid="inscribe-consent"]');
+        expect(consent && (consent.compareDocumentPosition(inscribeButton()) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
+      });
+
+      it('ticking it lets the button on, and Inscribe reaches the wallet', async () => {
+        await pickInscribedSat();
+        checkbox().click();
+        await settle(() => fixture.detectChanges(), () => !component.repricing() && component.fundingCta().kind === 'ready');
+        expect(checkbox().checked).toBe(true);
+        expect(inscribeButton().disabled).toBe(false);
+        inscribeButton().click();
+        await settle(() => fixture.detectChanges(), () => leather.requests.length > 0);
+        expect(leather.requests.length).toBeGreaterThan(0);
+      });
+
+      it('another coin is a new request: its checkbox starts unticked, and the first tick does not come back', async () => {
+        leather = installLeatherSigner();
+        const wallet = separateAddressLeatherWallet();
+        const SECOND_ID = `${'d'.repeat(64)}i0`;
+        const coinA = electrsUtxo('5', COVERING_SCANNED);
+        const coinB = electrsUtxo('6', COVERING_SCANNED);
+        await boot(wallet, electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+        net.utxosByAddress.set(wallet.ordinalsAddress, [coinA, coinB]);
+        const rare = rareSatOutputFixture();
+        for (const [coin, id] of [[coinA, INSCRIPTION_ID], [coinB, SECOND_ID]] as const) {
+          net.scans.set(outpointOf(coin), { ...rare, ord: { ...rare.ord, inscriptions: [id], address: wallet.ordinalsAddress }, cat21Ord: { ...rare.cat21Ord, address: wallet.ordinalsAddress } } as CoinScan);
+          net.ordInscriptions.set(id, ordInscriptionAnswer(id, coin, wallet.ordinalsAddress));
+        }
+        await component.scanForRareSats(wallet.ordinalsAddress);
+        fixture.detectChanges();
+        const pick = (i: number): void => (q(`[data-testid="inscribe-raresat-pick-${i}"]`) as HTMLButtonElement).click();
+        const requestNames = (id: string) => (): boolean => !component.repricing() && component.consentRequests().length === 1 && component.consentRequests()[0].statements.join(' ').includes(id);
+
+        pick(0);
+        await settle(() => fixture.detectChanges(), requestNames(INSCRIPTION_ID));
+        checkbox().click();
+        await settle(() => fixture.detectChanges(), () => !component.repricing() && component.fundingCta().kind === 'ready');
+        expect(inscribeButton().disabled).toBe(false);
+
+        pick(1);
+        await settle(() => fixture.detectChanges(), requestNames(SECOND_ID));
+        expect(checkbox().checked).toBe(false);
+        expect(statements()).toEqual([`I know that this is a reinscription: the new inscription goes onto a sat that already carries Inscription ${SECOND_ID}.`]);
+        expect(inscribeButton().disabled).toBe(true);
+
+        pick(0);
+        await settle(() => fixture.detectChanges(), requestNames(INSCRIPTION_ID));
+        expect(checkbox().checked).toBe(false);
+        expect(inscribeButton().disabled).toBe(true);
+      });
     });
 
     it('a rare sat alone on its coin: Inscribe here, no refusal', async () => {

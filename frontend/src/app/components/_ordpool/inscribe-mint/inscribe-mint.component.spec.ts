@@ -22,7 +22,7 @@ type PickerRow = { utxo: { txid: string; vout: number; value: number }; address:
 /** The options the page last passed to `findRareSatsInOutputs`. */
 let lastRareSatOptions: unknown = null;
 let findRareSatsInOutputsImpl = async (outputs: ReadonlyArray<{ txid: string; vout: number; value: number }>): Promise<PickerRow[]> =>
-  outputs.map((u) => ({ utxo: u, address: ORDINALS_ADDRESS, rareSat: null, status: 'scanned' as const, contentLines: [], refusal: null }));
+  outputs.map((u) => ({ utxo: u, address: ORDINALS_ADDRESS, rareSat: null, status: 'scanned' as const, contentLines: [], refusal: null, warning: null }));
 
 jest.mock('ordpool-sdk', () => {
   const core = jest.requireActual('ordpool-sdk/core');
@@ -59,8 +59,8 @@ import { secp256k1 } from '@noble/curves/secp256k1';
 import { hex } from '@scure/base';
 import * as btc from '@scure/btc-signer';
 import {
-  Cat21Service, InscribeRevealPendingError, UtxoContentScanner, WalletService, assessCompression, revealWeightVerdict, encodeCborDeterministic, simulateInscribeFees, singleAddressCaveat, validateInscribeOperation, formatSats, getDummyKeypair, prepareInscribeFundingInput, toScureNetwork, InscribeInputError, inscribeUserMessage,
-  type CompressionAssessment, type InscribeBroadcastTransport, type InscribeMintOrchestrator, type InscribeSnapshot, type SimulateInscribeFeesResult, type TxnOutput, type UtxoClassification, type WalletInfo,
+  Cat21Service, InscribeRevealPendingError, UtxoContentScanner, WalletService, assessCompression, revealWeightVerdict, encodeCborDeterministic, simulateInscribeFees, singleAddressCaveat, validateInscribeOperation, formatSats, getDummyKeypair, prepareInscribeFundingInput, toScureNetwork, InscribeInputError, inscribeUserMessage, assetConsentRequest, consentGiven, Network,
+  type AssetConsent, type AssetConsentRequest, type CompressionAssessment, type InscribeBroadcastTransport, type InscribeMintOrchestrator, type InscribeSnapshot, type SimulateInscribeFeesResult, type TxnOutput, type UtxoClassification, type WalletInfo,
 } from 'ordpool-sdk';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 
@@ -183,7 +183,7 @@ describe('InscribeMintComponent', () => {
     checkInscriptionsExistImpl = async (ids: ReadonlyArray<string>) =>
       new Map(ids.map((id) => [id, 'exists' as Existence]));
     findRareSatsInOutputsImpl = async (outputs) =>
-      outputs.map((u) => ({ utxo: u, address: ORDINALS_ADDRESS, rareSat: null, status: 'scanned' as const, contentLines: [], refusal: null }));
+      outputs.map((u) => ({ utxo: u, address: ORDINALS_ADDRESS, rareSat: null, status: 'scanned' as const, contentLines: [], refusal: null, warning: null }));
     validateSpy.mockClear();
     simulateSpy.mockClear();
     utxos = [];
@@ -370,6 +370,78 @@ describe('InscribeMintComponent', () => {
   // sat source, a parent) that carries more is refused before anything is
   // built: resolvedFundingStatus null, actionInputRefusal set. The button is
   // off and the SDK's sentence stands above it; never "Checking your coins".
+  // ordpool-sdk 6002322: what an inscription moves off the coins it spends for
+  // its own sake is confirmed, one checkbox per request. On /inscribe the real
+  // SDK reaches one request (a reinscription, funding-cause spec); two
+  // requests (sat source and padding) are built here with the SDK's own
+  // assetConsentRequest, and "all confirmed" is the SDK's consentGiven over
+  // exactly the tokens the page hands to setAssetConsents.
+  describe('asset consent: one checkbox per request', () => {
+    const fee = { kind: 'fee' as const, vout: null, script: null, address: null };
+    const elsewhere = { kind: 'other' as const, vout: 1, script: '0014' + '11'.repeat(20), address: 'bcrt1qzyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3hje8rl' };
+    const twoRequests = (): AssetConsentRequest[] => [
+      assetConsentRequest({ network: Network.Regtest, action: 'inscribe', role: 'sat-source', outpoint: 'a'.repeat(64) + ':0', reason: 'action-input-carries-assets', items: [{ text: 'Inscription ' + 'c'.repeat(64) + 'i0', destination: elsewhere }], unchecked: null, reinscription: null }),
+      assetConsentRequest({ network: Network.Regtest, action: 'inscribe', role: 'padding', outpoint: 'b'.repeat(64) + ':1', reason: 'action-input-carries-assets', items: [{ text: 'Cat #12', destination: fee }], unchecked: null, reinscription: null }),
+    ];
+    let requests: AssetConsentRequest[];
+    let handed: AssetConsent[][];
+
+    /** Show `requests`, each confirmed exactly when the SDK's consentGiven says so for `consents`. */
+    function show(consents: ReadonlyArray<AssetConsent>): void {
+      emit({ assetConsentRequests: requests, assetConsentGiven: requests.every((r) => consentGiven(r, consents)) });
+      fixture.detectChanges();
+    }
+
+    beforeEach(async () => {
+      utxos = [coin('a', 100_000)];
+      walletSubject.next(wallet());
+      fixture.detectChanges();
+      await settle();
+      await (component as any).handleFile(pngFile());
+      await settle();
+      await priced();
+      expect(component.fundingCta().kind).toBe('ready');
+      requests = twoRequests();
+      handed = [];
+      jest.spyOn(orchestrator, 'setAssetConsents').mockImplementation((consents) => { handed.push([...consents]); show(consents); });
+      show([]);
+    });
+
+    const el = (): HTMLElement => fixture.nativeElement as HTMLElement;
+    const box = (i: number): HTMLInputElement => el().querySelector(`[data-testid="inscribe-consent-check-${i}"]`) as HTMLInputElement;
+    const button = (): HTMLButtonElement => el().querySelector('[data-testid="inscribe-btn"]') as HTMLButtonElement;
+
+    it('two requests are two checkboxes, both unticked, each labelled with its statements word for word, one line each', () => {
+      expect(el().querySelectorAll('[data-testid^="inscribe-consent-check-"]').length).toBe(2);
+      expect([box(0).checked, box(1).checked]).toEqual([false, false]);
+      for (const [i, r] of requests.entries()) {
+        const lines = Array.from(el().querySelectorAll(`[data-testid="inscribe-consent-${i}"] [data-testid="inscribe-consent-statement"]`)).map((e) => (e.textContent ?? '').trim());
+        expect(lines).toEqual(r.statements);
+      }
+      expect(button().disabled).toBe(true);
+    });
+
+    it('one tick is not enough; the button enables only with both, and unticking locks it again', () => {
+      box(0).click();
+      fixture.detectChanges();
+      expect(handed[handed.length - 1]).toEqual([{ token: requests[0].token }]);
+      expect(button().disabled).toBe(true);
+      box(1).click();
+      fixture.detectChanges();
+      expect(handed[handed.length - 1]).toEqual([{ token: requests[0].token }, { token: requests[1].token }]);
+      expect(button().disabled).toBe(false);
+      box(0).click();
+      fixture.detectChanges();
+      expect(handed[handed.length - 1]).toEqual([{ token: requests[1].token }]);
+      expect(button().disabled).toBe(true);
+    });
+
+    it('the checkboxes stand before the button', () => {
+      const consent = el().querySelector('[data-testid="inscribe-consent"]');
+      expect(consent && (consent.compareDocumentPosition(button()) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
+    });
+  });
+
   it('a refused action input turns Inscribe off and shows the SDK sentence above it, without minting', async () => {
     walletSubject.next(wallet());
     await (component as any).handleFile(pngFile());

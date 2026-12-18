@@ -223,6 +223,8 @@ async function measureInscribeTargets(feeRatePerVbyte: number): Promise<{ requir
     {
       utxos: { spendableUtxos: async () => [] },
       scan: { classify: async () => 'clean' },
+      // No sat source, satpoint or padding coin here, so the SDK never reads one.
+      catUtxoContent: { inspectCatUtxo: async (outpoint: string) => { throw new Error(`measureInscribeTargets reads no action input, asked for ${outpoint}`); } },
     },
   );
   if (sim.fundingRequirementSats == null || sim.fundingPreferredSats == null) {

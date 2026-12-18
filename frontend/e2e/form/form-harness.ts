@@ -2,7 +2,7 @@ import { Page } from '@playwright/test';
 import * as btc from '@scure/btc-signer';
 import { hex } from '@scure/base';
 import { secp256k1 } from '@noble/curves/secp256k1';
-import { cleanOutputFixture, inscribedOutputFixture, runeOutputFixture } from 'ordpool-sdk';
+import { catInscriptionFixture, cleanOutputFixture, inscribedOutputFixture, parseCatId, rareSatOutputFixture, runeOutputFixture } from 'ordpool-sdk';
 import { electrsConfirmedUtxoFixture } from 'ordpool-sdk/testing';
 import type { Recommendedfees } from '../../src/app/interfaces/websocket.interface';
 
@@ -49,14 +49,16 @@ const INSCRIBED = electrsConfirmedUtxoFixture({ txid: 'a55e'.repeat(16), vout: 0
 /** A coin of 1 BTC: a large change, the widest sat and fiat amounts the ledger shows, and enough for a large inscription at a high rate. */
 const LARGE = electrsConfirmedUtxoFixture({ txid: 'c0c0'.repeat(16), vout: 0, value: 100_000_000 });
 const RUNED = electrsConfirmedUtxoFixture({ txid: 'b0b0'.repeat(16), vout: 0, value: 20_000 });
+/** A coin at the ordinals address whose first sat is rare and already carries the inscription `INSCRIPTION_ID`. */
+const RARE_INSCRIBED = electrsConfirmedUtxoFixture({ txid: 'a1a1'.repeat(16), vout: 0, value: 20_000 });
 /** A long etched rune name: its spacers (U+2022) offer no break point, so a narrow card must wrap it. */
 export const LONG_RUNE_NAME = 'UNCOMMON\u2022GOODS\u2022FOR\u2022EVERY\u2022SINGLE\u2022CAT';
 
 export interface Visit {
   /** A connected Leather wallet, or none. */
   wallet: boolean;
-  /** `clean`: one plain coin; `both`: an inscribed coin and a plain one; `rune`: a coin with a long-named rune and a plain one; `rune-only`: that rune coin alone; `inscribed-only`: the inscribed coin alone; `large`: one plain coin of 100 000 000 sat. */
-  coins?: 'clean' | 'both' | 'rune' | 'rune-only' | 'inscribed-only' | 'large';
+  /** `clean`: one plain coin; `both`: an inscribed coin and a plain one; `rune`: a coin with a long-named rune and a plain one; `rune-only`: that rune coin alone; `inscribed-only`: the inscribed coin alone; `large`: one plain coin of 100 000 000 sat; `rare-inscribed`: a plain coin at the payment address and, at the ordinals address, a coin whose rare first sat already carries an inscription. */
+  coins?: 'clean' | 'both' | 'rune' | 'rune-only' | 'inscribed-only' | 'large' | 'rare-inscribed';
   /** A live fiat rate in the websocket frame (default), a high one, or none: the forms then show sats alone. */
   rate?: boolean | 'high';
 }
@@ -83,8 +85,14 @@ function plainOutputFixture(): ReturnType<typeof cleanOutputFixture> {
  * 477d662). The routed coins are the wallet's own, so ord names its address,
  * as it does on chain. Everything else the scan reads stays as captured.
  */
-function atWalletAddress<T extends { address?: string }>(answer: T): T {
-  return { ...answer, address: LEATHER.paymentAddress };
+function atWalletAddress<T extends { address?: string }>(answer: T, address: string = LEATHER.paymentAddress): T {
+  return { ...answer, address };
+}
+
+/** The rare-sat coin's scan: the SDK's captured rare-sat answer with the inscription on its first sat. */
+function rareInscribedOutputFixture(): ReturnType<typeof rareSatOutputFixture> {
+  const fx = rareSatOutputFixture();
+  return { ord: { ...fx.ord, inscriptions: [INSCRIPTION_ID] }, cat21Ord: fx.cat21Ord } as ReturnType<typeof rareSatOutputFixture>;
 }
 
 export async function visit(page: Page, path: string, { wallet, coins = 'clean', rate = true }: Visit): Promise<void> {
@@ -102,13 +110,23 @@ export async function visit(page: Page, path: string, { wallet, coins = 'clean',
     ws.send(JSON.stringify(rate ? { ...frame, conversions: rate === 'high' ? CONVERSIONS_HIGH : CONVERSIONS } : frame));
   });
   const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
-  await page.route(/\/api\/address\/[^/]+\/utxo$/, (r) => r.fulfill(json(coins === 'both' ? [INSCRIBED, CLEAN] : coins === 'rune' ? [RUNED, CLEAN] : coins === 'rune-only' ? [RUNED] : coins === 'inscribed-only' ? [INSCRIBED] : coins === 'large' ? [LARGE] : [CLEAN])));
+  await page.route(/\/api\/address\/[^/]+\/utxo$/, (r) => r.fulfill(json(coins === 'rare-inscribed' ? (r.request().url().includes(LEATHER.ordinalsAddress) ? [RARE_INSCRIBED] : [CLEAN]) : coins === 'both' ? [INSCRIBED, CLEAN] : coins === 'rune' ? [RUNED, CLEAN] : coins === 'rune-only' ? [RUNED] : coins === 'inscribed-only' ? [INSCRIBED] : coins === 'large' ? [LARGE] : [CLEAN])));
   await page.route(/^https:\/\/ord\.(ordpool|cat21)\.space\/output\//, (r) => {
     const url = r.request().url();
     const outpoint = url.split('/output/')[1];
-    const fx = outpoint.startsWith('a55e') ? inscribedOutputFixture(INSCRIPTION_ID) : outpoint.startsWith('b0b0') ? runeOutputFixture(LONG_RUNE_NAME) : plainOutputFixture();
-    return r.fulfill(json(atWalletAddress(url.includes('ord.cat21.space') ? fx.cat21Ord : fx.ord)));
+    const fx = outpoint.startsWith('a55e') ? inscribedOutputFixture(INSCRIPTION_ID) : outpoint.startsWith('b0b0') ? runeOutputFixture(LONG_RUNE_NAME) : outpoint.startsWith('a1a1') ? rareInscribedOutputFixture() : plainOutputFixture();
+    const owner = outpoint.startsWith('a1a1') ? LEATHER.ordinalsAddress : LEATHER.paymentAddress;
+    return r.fulfill(json(atWalletAddress(url.includes('ord.cat21.space') ? fx.cat21Ord : fx.ord, owner)));
   });
+  // ord's /inscription/<id> for the inscription on the rare sat: the SDK's
+  // captured inscription answer, placed on that coin's first sat.
+  await page.route(/^https:\/\/ord\.ordpool\.space\/inscription\//, (r) => r.fulfill(json({
+    ...catInscriptionFixture(parseCatId(RARE_INSCRIBED.txid), 0),
+    id: INSCRIPTION_ID,
+    satpoint: `${RARE_INSCRIBED.txid}:${RARE_INSCRIBED.vout}:0`,
+    address: LEATHER.ordinalsAddress,
+    value: RARE_INSCRIBED.value,
+  })));
   await page.goto(path, { waitUntil: 'domcontentloaded' });
 }
 

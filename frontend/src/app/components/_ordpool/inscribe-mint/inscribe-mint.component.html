@@ -226,8 +226,13 @@
                 <br>
                 <span class="mint-label">on <span class="text-nowrap" [title]="row.utxo.txid + ':' + row.utxo.vout">{{ row.utxo.txid | shortenString:16 }}:{{ row.utxo.vout }}</span>, offset {{ row.rareSat.offset | number }}</span>
                 <!-- Everything on the coin, in the SDK's lines. -->
-                <ul class="mint-notice-assets" *ngIf="row.contentLines.length" [attr.data-testid]="'inscribe-raresat-content-' + i"><li *ngFor="let line of row.contentLines"><a *ngIf="line.href; else rareSatPlainLine" [href]="line.href" target="_blank" rel="noopener" [title]="line.title ?? ''"><ng-container *ngTemplateOutlet="assetLineText; context: { $implicit: line }"></ng-container></a><ng-template #rareSatPlainLine><span [title]="line.title ?? ''"><ng-container *ngTemplateOutlet="assetLineText; context: { $implicit: line }"></ng-container></span></ng-template>&ngsp;</li></ul>
+                <ul class="mint-notice-assets" *ngIf="row.contentLines.length && !row.warning" [attr.data-testid]="'inscribe-raresat-content-' + i"><li *ngFor="let line of row.contentLines"><a *ngIf="line.href; else rareSatPlainLine" [href]="line.href" target="_blank" rel="noopener" [title]="line.title ?? ''"><ng-container *ngTemplateOutlet="assetLineText; context: { $implicit: line }"></ng-container></a><ng-template #rareSatPlainLine><span [title]="line.title ?? ''"><ng-container *ngTemplateOutlet="assetLineText; context: { $implicit: line }"></ng-container></span></ng-template>&ngsp;</li></ul>
                 <p class="mint-attention" role="alert" *ngIf="row.refusal as refusal" [attr.data-testid]="'inscribe-raresat-refusal-' + i">{{ refusal.userMessage }}</p>
+                <!-- What else goes along with this sat, in the SDK's lines, in place of the coin's content lines; the person confirms it on the next step, so "Inscribe here" stays. -->
+                <div class="mint-attention" *ngIf="row.warning as warning" [attr.data-testid]="'inscribe-raresat-warning-' + i">
+                  <ul class="mint-notice-assets"><li *ngFor="let line of warning.lines"><a *ngIf="line.href; else rareSatWarningLine" [href]="line.href" target="_blank" rel="noopener" [title]="line.title ?? ''"><ng-container *ngTemplateOutlet="assetLineText; context: { $implicit: line }"></ng-container></a><ng-template #rareSatWarningLine><span [title]="line.title ?? ''"><ng-container *ngTemplateOutlet="assetLineText; context: { $implicit: line }"></ng-container></span></ng-template>&ngsp;</li></ul>
+                  <p [attr.data-testid]="'inscribe-raresat-warning-sentence-' + i">{{ warning.sentence }}</p>
+                </div>
               </div>
 
               <!-- Block reason for a selected-but-unbuildable sat -->
@@ -648,6 +653,17 @@
         <!-- The button and, in the line directly above it, the reason it is
              disabled, a dropped pick, a failed click. -->
         <div class="mint-section" data-form-section="action">
+        <!-- What the inscription moves off the coins it spends for its own sake:
+             one checkbox per request, never ticked in advance, its label the
+             SDK's statements word for word, one line each. The button waits
+             until every one is ticked. -->
+        <div class="mint-consent" *ngIf="x.connectedWallet && consentRequests().length" data-testid="inscribe-consent">
+          <label class="mint-consent-item" *ngFor="let req of consentRequests(); let i = index" [attr.data-testid]="'inscribe-consent-' + i">
+            <input type="checkbox" class="form-check-input" [attr.data-testid]="'inscribe-consent-check-' + i"
+                   [checked]="isConsented(req.token)" (change)="setConsent(req.token, $any($event.target).checked)">
+            <span class="mint-consent-statements"><span class="mint-consent-statement" *ngFor="let line of req.statements" data-testid="inscribe-consent-statement">{{ line }}</span></span>
+          </label>
+        </div>
         <div class="mint-reason">
           <ng-container *ngIf="x.connectedWallet">
             <p class="mint-attention" role="alert" data-testid="funding-dropped-selection" *ngIf="droppedSelection() as dropped" [attr.data-reason]="dropped.reason">
