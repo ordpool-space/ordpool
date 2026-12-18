@@ -29,8 +29,8 @@ for (const width of [1280, 390]) {
     const row = page.getByTestId('inscribe-raresat-row-0');
     await expect(row.getByTestId('inscribe-raresat-pick-0')).toHaveText('Inscribe here');
     await expect(page.getByTestId('inscribe-raresat-warning-sentence-0')).toHaveText('You confirm this on the next step.');
-    // The warning lines stand in place of the coin's content lines, never twice.
-    await expect(page.getByTestId('inscribe-raresat-content-0')).toHaveCount(0);
+    // The chosen sat's own line stays; what the warning repeats stands once, below it.
+    await expect(page.getByTestId('inscribe-raresat-content-0').locator('li')).toHaveText(['Rare sat from block 2016']);
     await row.screenshot({ path: `${SHOTS}/${width}-01-picker-row.png` });
 
     await row.getByTestId('inscribe-raresat-pick-0').click();

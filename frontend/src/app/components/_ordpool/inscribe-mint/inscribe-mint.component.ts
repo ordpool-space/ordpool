@@ -204,6 +204,16 @@ export class InscribeMintComponent implements OnInit {
   /** What the inscription moves off the coins it spends for its own sake, one request per checkbox. */
   readonly consentRequests = computed(() => this.snap().assetConsentRequests);
 
+  /**
+   * A picker row's content lines, the chosen sat's own line among them,
+   * without the lines its warning repeats (same text and link): the row names
+   * the sat first, then what goes along with it, each once.
+   */
+  rareSatOwnLines(row: SatPickerRow<unknown>): SatPickerRow<unknown>['contentLines'] {
+    const warned = row.warning?.lines ?? [];
+    return row.contentLines.filter((line) => !warned.some((w) => w.text === line.text && w.href === line.href));
+  }
+
   /** Whether the person ticked the request with `token`. */
   isConsented(token: string): boolean {
     return this.consentTokens().has(token);

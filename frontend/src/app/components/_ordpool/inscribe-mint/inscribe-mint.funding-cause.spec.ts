@@ -608,8 +608,12 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       expect(textOf(row.querySelector('[data-testid="inscribe-raresat-warning-0"] .mint-notice-assets'))).toContain(INSCRIPTION_LINE);
       expect(textOf(row.querySelector('[data-testid="inscribe-raresat-warning-sentence-0"]'))).toBe('You confirm this on the next step.');
       expect(row.querySelector('[data-testid="inscribe-raresat-refusal-0"]')).toBeNull();
-      // In place of the coin's content lines, never both.
-      expect(row.querySelector('[data-testid="inscribe-raresat-content-0"]')).toBeNull();
+      // The chosen sat's own line stays above the warning; a line the warning repeats stands once.
+      const own = Array.from(row.querySelectorAll('[data-testid="inscribe-raresat-content-0"] li')).map((e) => textOf(e));
+      const warned = Array.from(row.querySelectorAll('[data-testid="inscribe-raresat-warning-0"] li')).map((e) => textOf(e));
+      expect(own).toEqual(['Rare sat from block 2016']);
+      expect(warned).toContain(INSCRIPTION_LINE);
+      expect(own.filter((l) => warned.includes(l))).toEqual([]);
     });
 
     // A reinscription (ordpool-sdk 6002322): the chosen sat already carries an
