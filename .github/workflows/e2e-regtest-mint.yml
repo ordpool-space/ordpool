@@ -59,7 +59,7 @@ on:
       - 'frontend/e2e/regtest/cat21-mint-okx.e2e.spec.ts'
       - 'frontend/e2e/regtest/cat21-mint-alby.e2e.spec.ts'
       - 'frontend/e2e/regtest/cat21-mint-xpub.e2e.spec.ts'
-      - 'frontend/e2e/regtest/funding-guard-inscription-refusal.e2e.spec.ts'
+      - 'frontend/e2e/regtest/funding-guard-inscription-named.e2e.spec.ts'
       - 'frontend/e2e/regtest/funding-guard-warning-block-unisat.e2e.spec.ts'
       - 'frontend/e2e/regtest/cat21-mint-dirty-matrix.e2e.spec.ts'
       - 'frontend/e2e/regtest/inscribe-mint.e2e.spec.ts'
@@ -589,14 +589,16 @@ jobs:
             --config=playwright.regtest.config.ts \
             --output=test-results/start-page-redirect
 
-      # THE funding-safety guard proof. The only funding candidate is a REAL
-      # inscribed coin (seedInscribedCoin, 2M sat so it's a covering candidate).
-      # A working guard, reading the stock ord (real inscriptions field),
-      # refuses it: the "asset found" warning shows and the Mint button never
-      # auto-enables. seedInscribedCoin docker-execs the ord wallet, whose
-      # container name the slot's environment carries. Mutation-checked out of
-      # band: at ordBaseUrls=cat21-ord (no inscriptions field) this spec goes RED.
-      - name: Run the funding-guard inscription-refusal spec
+      # The coin picker names a REAL inscribed coin. seedInscribedCoin puts it
+      # among the shared Xverse vault's coins (2M sat, so it covers), and the
+      # scan, reading the stock ord (real inscriptions field), flags its card
+      # and names the inscription by id. The Mint button is not asserted: the
+      # vault's clean leftovers make the funding status vary from run to run;
+      # the notice and the block are proven in the Leather and UniSat specs.
+      # seedInscribedCoin docker-execs the ord wallet, whose container name the
+      # slot's environment carries. Mutation-checked out of band: at
+      # ordBaseUrls=cat21-ord (no inscriptions field) this spec goes RED.
+      - name: Run the funding-guard inscription-named spec
         if: always()
         working-directory: frontend
         env:
@@ -604,11 +606,11 @@ jobs:
           XVERSE_SEED_USER_DATA_DIR: ${{ github.workspace }}/sdk/.e2e-wallet-seed/user-data-dir
         run: |
           xvfb-run --auto-servernum --server-args='-screen 0 1280x900x24' \
-            npx playwright test e2e/regtest/funding-guard-inscription-refusal.e2e.spec.ts \
+            npx playwright test e2e/regtest/funding-guard-inscription-named.e2e.spec.ts \
             --config=playwright.regtest.config.ts \
-            --output=test-results/funding-guard-inscription-refusal
+            --output=test-results/funding-guard-inscription-named
 
-      # The one-address counterpart of the guard-refusal spec above: on a wallet
+      # The one-address counterpart of the inscription-named spec above: on a wallet
       # that keeps ONE address for everything (unisat), a dirty-only funding pool
       # is a blocking WARNING, not a notice. Proves the CTA is DISABLED, the
       # warning shows, the picker is offered and nothing is broadcast, and

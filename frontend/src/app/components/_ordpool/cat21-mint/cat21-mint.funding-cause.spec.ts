@@ -14,7 +14,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { of } from 'rxjs';
 
-import { catOutputFixture, cleanOutputFixture, ContentScanPort, coinsUnavailableFailure, describeTxFailure, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatFiatAmount, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate } from 'ordpool-sdk';
+import { catOutputFixture, cleanOutputFixture, ContentScanPort, coinsUnavailableFailure, describeTxFailure, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, runeOutputFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatFiatAmount, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate } from 'ordpool-sdk';
 /** cat21.space's page for a sat and for a cat, where the SDK's card and notice link them. */
 const cat21SatUrl = (sat: number | string): string => `https://cat21.space/sat/${sat}`;
 const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${catNumber}`;
@@ -44,6 +44,9 @@ const UNKNOWN_SENTENCE = 'Whatever it carries leaves the coin and goes to whoeve
 const SEPARATE_LINE = 'Your wallet pays from a separate payment address.';
 const ONE_ADDRESS_LINE = 'Your wallet keeps bitcoin and assets at one address.';
 const INSCRIPTION_LINE = `Inscription ${shortenIdentifier(INSCRIPTION_ID)}`;
+/** A rune on a coin, and its line as the notice shows it: the captured balance (runeOutputFixture, 1000.00 `@`) under this name. */
+const RUNE_NAME = 'ORDPOOL•NOTICE';
+const RUNE_LINE = `Rune ${RUNE_NAME} 1000 @`;
 const NAMED_ASSETS_TEXT = (layout: string): string =>
   `This payment uses a coin that carries assets ${INSCRIPTION_LINE} ${LEAVE_SENTENCE} ${layout} Choose a coin`;
 const UNNAMED_ASSETS_TEXT = (layout: string): string =>
@@ -84,11 +87,13 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
   let fiatCurrency = 'USD';
   afterEach(() => { conversions = null; fiatCurrency = 'USD'; });
 
-  async function boot(wallet: WalletInfo, coin: TxnOutput, scan: CoinScan | null, scanPort?: ContentScanPort, catNumbers?: ReadonlyMap<string, number>, utxoReadStatus?: number): Promise<void> {
+  async function boot(wallet: WalletInfo, coin: TxnOutput | ReadonlyArray<readonly [TxnOutput, CoinScan | null]>, scan: CoinScan | null, scanPort?: ContentScanPort, catNumbers?: ReadonlyMap<string, number>, utxoReadStatus?: number): Promise<void> {
     net = new FakeNetwork();
-    net.utxosByAddress.set(wallet.paymentAddress, [coin]);
+    // `coin` may also be several coins, each with its own scan answer (`scan` is then ignored).
+    const held = 'txid' in coin ? [[coin, scan] as const] : coin;
+    net.utxosByAddress.set(wallet.paymentAddress, held.map(([c]) => c));
     if (utxoReadStatus !== undefined) { net.utxoReadStatus = utxoReadStatus; }
-    if (scan) { net.scans.set(outpointOf(coin), scan); }
+    held.forEach(([c, s]) => { if (s) { net.scans.set(outpointOf(c), s); } });
     catNumbers?.forEach((number, id) => net.catNumbers.set(id, number));
     net.install();
     TestBed.configureTestingModule({
@@ -277,6 +282,59 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       expect(textOf(q('[data-testid="funding-asset-notice"] [data-testid="funding-notice-layout"]'))).toBe(SEPARATE_LINE);
       expect(textOf(q('[data-testid="funding-asset-notice"]'))).not.toContain(ONE_ADDRESS_LINE);
       expect(textOf(q('[data-testid="funding-asset-notice"] [data-testid="funding-notice-assets"]'))).toBe(INSCRIPTION_LINE);
+    });
+  });
+
+  // A coin the person picks by hand is spent with a notice and the button
+  // enabled. The notice says what is on the coin, and where nothing could be
+  // named it says exactly that: never a box that names nothing and claims
+  // nothing.
+  describe('a hand-picked coin: the notice names what it carries, or says it could not', () => {
+    /** Pick the coin in the row `rowSelector` and wait for the notice. */
+    async function pickCoin(rowSelector: string): Promise<HTMLElement> {
+      const radio = q(`${rowSelector} [data-testid="utxo-row-pick"]`);
+      if (!(radio instanceof HTMLInputElement) || radio.disabled) { throw new Error(`no pickable radio in ${rowSelector}`); }
+      radio.click();
+      await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'notice');
+      const notice = q('[data-testid="funding-asset-notice"]');
+      if (!notice) { throw new Error('no notice after the pick'); }
+      return notice;
+    }
+
+    it('a coin whose scan failed: "contents could not be checked", nothing named, Mint enabled', async () => {
+      await boot(separateAddressWallet(), electrsUtxo('d', COVERING_SCANNED), 'ord-unavailable');
+      const notice = await pickCoin('[data-testid="utxo-row"][data-bucket="failed"]');
+      expect(textOf(notice)).toBe(`This payment uses a coin whose contents could not be checked ${UNKNOWN_SENTENCE} ${SEPARATE_LINE} Choose another coin`);
+      expect(notice.querySelector('[data-testid="funding-notice-assets"]')).toBeNull();
+      expect(mintButton().disabled).toBe(false);
+    });
+
+    it('a coin with assets the scan could not name: "assets that could not be named", Mint enabled', async () => {
+      const coin = electrsUtxo('b', COVERING_UNSCANNED);
+      await boot(oneAddressWallet(), coin, null, bareHasAssetsPort(outpointOf(coin)));
+      const notice = await pickCoin('[data-testid="utxo-row"]');
+      expect(textOf(notice)).toBe(`This payment uses a coin with assets that could not be named ${UNKNOWN_SENTENCE} ${ONE_ADDRESS_LINE} Choose another coin`);
+      expect(mintButton().disabled).toBe(false);
+    });
+
+    it('a rune coin: the notice names the rune', async () => {
+      await boot(oneAddressWallet(), electrsUtxo('9', COVERING_SCANNED), runeOutputFixture(RUNE_NAME));
+      const notice = await pickCoin('[data-testid="utxo-row"][data-bucket="assets"]');
+      expect(textOf(notice.querySelector('[data-testid="funding-notice-heading"]'))).toBe('This payment uses a coin that carries assets');
+      expect(textOf(notice.querySelector('[data-testid="funding-notice-assets"]'))).toBe(RUNE_LINE);
+      expect(mintButton().disabled).toBe(false);
+    });
+
+    it('an inscription coin picked over a clean recommendation: the notice names the inscription id', async () => {
+      const clean = electrsUtxo('e', COVERING_SCANNED);
+      const inscribed = electrsUtxo('a', COVERING_SCANNED);
+      await boot(separateAddressWallet(), [[clean, cleanOutputFixture()], [inscribed, inscribedOutputFixture(INSCRIPTION_ID)]], null);
+      expect(component.fundingCta().kind).toBe('ready');
+      const notice = await pickCoin('[data-testid="utxo-row"][data-bucket="assets"]');
+      expect(textOf(notice)).toBe(`This payment uses a coin that carries assets ${INSCRIPTION_LINE} ${LEAVE_SENTENCE} ${SEPARATE_LINE} Choose another coin`);
+      expect(notice.querySelector('[data-testid="funding-notice-assets"] a')?.getAttribute('title')).toBe(INSCRIPTION_ID);
+      expect(component.resolvedFundingCoin()?.txid).toBe(inscribed.txid);
+      expect(mintButton().disabled).toBe(false);
     });
   });
 

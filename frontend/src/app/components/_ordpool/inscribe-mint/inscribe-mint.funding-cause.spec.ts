@@ -13,7 +13,7 @@ import * as path from 'path';
 import { Observable, of, Subject } from 'rxjs';
 import * as btc from '@scure/btc-signer';
 
-import { catOutputFixture, cleanOutputFixture, ContentScanPort, InscribePreview, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate, InscribeSnapshot } from 'ordpool-sdk';
+import { catOutputFixture, cleanOutputFixture, ContentScanPort, InscribePreview, inscribedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, runeOutputFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate, InscribeSnapshot } from 'ordpool-sdk';
 /** cat21.space's page for a sat and for a cat, where the SDK's card and notice link them. */
 const cat21SatUrl = (sat: number | string): string => `https://cat21.space/sat/${sat}`;
 const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${catNumber}`;
@@ -22,7 +22,7 @@ import { fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 import { SeoService } from '../../../services/seo.service';
 import { StateService } from '../../../services/state.service';
 import {
-  CoinScan, electrsUtxo, FakeNetwork, inputOutpoint, installLeatherSigner, oneAddressWallet, outpointOf, sdkProviders,
+  CoinScan, electrsUtxo, FakeNetwork, inputOutpoint, installLeatherSigner, oneAddressWallet, ordInscriptionAnswer, outpointOf, sdkProviders,
   separateAddressLeatherWallet, separateAddressWallet, settle, textOf,
   shortId,
 } from '../funding-panel.spec-harness';
@@ -43,6 +43,9 @@ const UNKNOWN_SENTENCE = 'Whatever it carries leaves the coin and goes to whoeve
 const SEPARATE_LINE = 'Your wallet pays from a separate payment address.';
 const ONE_ADDRESS_LINE = 'Your wallet keeps bitcoin and assets at one address.';
 const INSCRIPTION_LINE = `Inscription ${shortenIdentifier(INSCRIPTION_ID)}`;
+/** A rune on a coin, and its line as the notice shows it: the captured balance (runeOutputFixture, 1000.00 `@`) under this name. */
+const RUNE_NAME = 'ORDPOOL•NOTICE';
+const RUNE_LINE = `Rune ${RUNE_NAME} 1000 @`;
 const NAMED_ASSETS_TEXT = (layout: string): string =>
   `This payment uses a coin that carries assets ${INSCRIPTION_LINE} ${LEAVE_SENTENCE} ${layout} Choose a coin`;
 const UNNAMED_ASSETS_TEXT = (layout: string): string =>
@@ -70,12 +73,14 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
    * Boot the page for `wallet` holding one `coin` whose two `/output` reads
    * answer `scan`, registered before the page reads anything, and settle the
    * funding panel past scanning once a file is chosen. `scanPort` replaces the orchestrator's
-   * funding port for the unnamed-assets cases.
+   * funding port for the unnamed-assets cases. `coin` may also be several
+   * coins, each with its own scan answer (`scan` is then ignored).
    */
-  async function boot(wallet: WalletInfo, coin: TxnOutput, scan: CoinScan | null, scanPort?: ContentScanPort, catNumbers?: ReadonlyMap<string, number>, recommendedFees$: Observable<ReturnType<typeof recommendedFeesFixture>> = of(recommendedFeesFixture()), settleFunding = true): Promise<void> {
+  async function boot(wallet: WalletInfo, coin: TxnOutput | ReadonlyArray<readonly [TxnOutput, CoinScan | null]>, scan: CoinScan | null, scanPort?: ContentScanPort, catNumbers?: ReadonlyMap<string, number>, recommendedFees$: Observable<ReturnType<typeof recommendedFeesFixture>> = of(recommendedFeesFixture()), settleFunding = true): Promise<void> {
     net = new FakeNetwork();
-    net.utxosByAddress.set(wallet.paymentAddress, [coin]);
-    if (scan) { net.scans.set(outpointOf(coin), scan); }
+    const held = 'txid' in coin ? [[coin, scan] as const] : coin;
+    net.utxosByAddress.set(wallet.paymentAddress, held.map(([c]) => c));
+    held.forEach(([c, s]) => { if (s) { net.scans.set(outpointOf(c), s); } });
     catNumbers?.forEach((number, id) => net.catNumbers.set(id, number));
     net.install();
     TestBed.configureTestingModule({
@@ -344,6 +349,98 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       expect(textOf(q('[data-testid="funding-asset-notice"] [data-testid="funding-notice-layout"]'))).toBe(SEPARATE_LINE);
       expect(textOf(q('[data-testid="funding-asset-notice"]'))).not.toContain(ONE_ADDRESS_LINE);
       expect(textOf(q('[data-testid="funding-asset-notice"] [data-testid="funding-notice-assets"]'))).toBe(INSCRIPTION_LINE);
+    });
+  });
+
+  // A coin the person picks by hand is spent with a notice and the button
+  // enabled. The notice says what is on the coin, and where nothing could be
+  // named it says exactly that: never a box that names nothing and claims
+  // nothing.
+  describe('a hand-picked coin: the notice names what it carries, or says it could not', () => {
+    /** Pick the coin in the row `rowSelector` and wait for the notice. */
+    async function pickCoin(rowSelector: string): Promise<HTMLElement> {
+      const radio = q(`${rowSelector} [data-testid="utxo-row-pick"]`);
+      if (!(radio instanceof HTMLInputElement) || radio.disabled) { throw new Error(`no pickable radio in ${rowSelector}`); }
+      radio.click();
+      await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'notice');
+      const notice = q('[data-testid="funding-asset-notice"]');
+      if (!notice) { throw new Error('no notice after the pick'); }
+      return notice;
+    }
+
+    it('a coin whose scan failed: "contents could not be checked", nothing named, Inscribe enabled', async () => {
+      await boot(separateAddressWallet(), electrsUtxo('d', COVERING_SCANNED), 'ord-unavailable');
+      const notice = await pickCoin('[data-testid="utxo-row"][data-bucket="failed"]');
+      expect(textOf(notice)).toBe(`This payment uses a coin whose contents could not be checked ${UNKNOWN_SENTENCE} ${SEPARATE_LINE} Choose another coin`);
+      expect(notice.querySelector('[data-testid="funding-notice-assets"]')).toBeNull();
+      expect(inscribeButton().disabled).toBe(false);
+    });
+
+    it('a coin with assets the scan could not name: "assets that could not be named", Inscribe enabled', async () => {
+      const coin = electrsUtxo('b', COVERING_UNSCANNED);
+      await boot(oneAddressWallet(), coin, null, bareHasAssetsPort(outpointOf(coin)));
+      const notice = await pickCoin('[data-testid="utxo-row"]');
+      expect(textOf(notice)).toBe(`This payment uses a coin with assets that could not be named ${UNKNOWN_SENTENCE} ${ONE_ADDRESS_LINE} Choose another coin`);
+      expect(inscribeButton().disabled).toBe(false);
+    });
+
+    it('a rune coin: the notice names the rune', async () => {
+      await boot(oneAddressWallet(), electrsUtxo('9', COVERING_SCANNED), runeOutputFixture(RUNE_NAME));
+      const notice = await pickCoin('[data-testid="utxo-row"][data-bucket="assets"]');
+      expect(textOf(notice.querySelector('[data-testid="funding-notice-heading"]'))).toBe('This payment uses a coin that carries assets');
+      expect(textOf(notice.querySelector('[data-testid="funding-notice-assets"]'))).toBe(RUNE_LINE);
+      expect(inscribeButton().disabled).toBe(false);
+    });
+
+    it('an inscription coin picked over a clean recommendation: the notice names the inscription id', async () => {
+      const clean = electrsUtxo('e', COVERING_SCANNED);
+      const inscribed = electrsUtxo('a', COVERING_SCANNED);
+      await boot(separateAddressWallet(), [[clean, cleanOutputFixture()], [inscribed, inscribedOutputFixture(INSCRIPTION_ID)]], null);
+      expect(component.fundingCta().kind).toBe('ready');
+      const notice = await pickCoin('[data-testid="utxo-row"][data-bucket="assets"]');
+      expect(textOf(notice)).toBe(`This payment uses a coin that carries assets ${INSCRIPTION_LINE} ${LEAVE_SENTENCE} ${SEPARATE_LINE} Choose another coin`);
+      expect(notice.querySelector('[data-testid="funding-notice-assets"] a')?.getAttribute('title')).toBe(INSCRIPTION_ID);
+      expect(component.resolvedFundingCoin()?.txid).toBe(inscribed.txid);
+      expect(inscribeButton().disabled).toBe(false);
+    });
+  });
+
+  // SEAM TEST, load-bearing: the SDK's own suite proves withoutActionInputs on
+  // a constructed batch; this proves ordpool's page, resolving a parent id
+  // through ord the way production does, never offers the parent's coin as the
+  // coin that pays. On a one-address wallet that coin sits among the funding
+  // coins, and a commit paid with it conflicts with its own reveal.
+  describe('a batch with a parent on a one-address wallet', () => {
+    it('the parent\'s coin is no funding row and no candidate; the plain coin pays', async () => {
+      const wallet = oneAddressWallet();
+      const parentCoin = electrsUtxo('7', COVERING_SCANNED);
+      const plain = electrsUtxo('e', COVERING_SCANNED);
+      const parentId = `${parentCoin.txid}i0`;
+      await boot(wallet, [[parentCoin, inscribedOutputFixture(parentId)], [plain, cleanOutputFixture()]], null, undefined, undefined, of(recommendedFeesFixture()), false);
+      net.ordInscriptions.set(parentId, ordInscriptionAnswer(parentId, parentCoin, wallet.ordinalsAddress));
+
+      component.selectMode('batch');
+      fixture.detectChanges();
+      const bytes = new TextEncoder().encode('child');
+      const file = new File([bytes], 'child.txt', { type: 'text/plain' });
+      Object.defineProperty(file, 'arrayBuffer', { value: async () => bytes.buffer.slice(0) });
+      const input = q('[data-testid="inscribe-batch-input"]');
+      if (!(input instanceof HTMLInputElement)) { throw new Error('batch input not rendered'); }
+      Object.defineProperty(input, 'files', { value: [file], configurable: true });
+      input.dispatchEvent(new Event('change'));
+      component.addBatchParentRow();
+      component.onBatchParentIdChange(0, parentId);
+      await settle(() => fixture.detectChanges(), () => component.resolvedParents() !== null
+        && component.fundingCta().kind !== 'scanning' && !component.utxoLoading() && !component.repricing());
+
+      expect(component.resolvedParents()?.map((p) => p.outpoint)).toEqual([outpointOf(parentCoin)]);
+      const snap = (component as unknown as { snap: () => InscribeSnapshot }).snap();
+      expect(snap.simulations.map((row) => outpointOf(row.utxo))).toEqual([outpointOf(plain)]);
+      expect(snap.fundingRecommendation.candidates.map(outpointOf)).toEqual([outpointOf(plain)]);
+      expect(component.resolvedFundingCoin()?.txid).toBe(plain.txid);
+      component.openCoinList();
+      fixture.detectChanges();
+      expect((fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="utxo-row"]').length).toBe(1);
     });
   });
 

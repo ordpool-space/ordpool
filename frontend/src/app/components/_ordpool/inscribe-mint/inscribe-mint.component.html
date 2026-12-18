@@ -612,9 +612,10 @@
           <!-- At most one box, directly above the button. -->
           <ng-container *ngIf="!utxoLoading()">
 
-            <!-- asset-notice: a coin with named assets will be spent; the button
-                 stays enabled and the box names the assets before the click. -->
-            <div class="mint-notice" role="alert" *ngIf="fundingCta().kind === 'notice' && !droppedSelection() && noticeView(x.connectedWallet) as v" data-testid="funding-asset-notice">
+            <!-- asset-notice: a coin with assets will be spent; the button stays
+                 enabled and the box says what the coin carries before the click,
+                 also beside a dropped pick, where it names the coin spent instead. -->
+            <div class="mint-notice" role="alert" *ngIf="fundingCta().kind === 'notice' && noticeView(x.connectedWallet) as v" data-testid="funding-asset-notice">
               <strong class="mint-notice-title" data-testid="funding-notice-heading">{{ v.heading }}</strong>&ngsp;
               <ul class="mint-notice-assets" *ngIf="v.assetLines.length" data-testid="funding-notice-assets"><li *ngFor="let line of v.assetLines"><a *ngIf="line.href; else noticePlainLine" [href]="line.href" target="_blank" rel="noopener" [title]="line.title ?? ''"><ng-container *ngTemplateOutlet="assetLineText; context: { $implicit: line }"></ng-container></a><ng-template #noticePlainLine><span [title]="line.title ?? ''"><ng-container *ngTemplateOutlet="assetLineText; context: { $implicit: line }"></ng-container></span></ng-template>&ngsp;</li></ul>&ngsp;
               <p data-testid="funding-notice-sentence">{{ v.sentence }}</p>&ngsp;
@@ -652,7 +653,7 @@
               <ng-container *ngIf="resolvedFundingCoin() as coin; else noFundingCoin">
                 The inscription now spends <span class="mint-nw" data-testid="funding-resolved-outpoint" [title]="coin.txid + ':' + coin.vout">{{ coin.txid | shortenString:16 }}:{{ coin.vout }}</span> (<span class="mint-nw">{{ sat(coin.value) }}</span>).
               </ng-container>
-              <ng-template #noFundingCoin>No other coin funds the inscription right now.</ng-template>
+              <ng-template #noFundingCoin>&ngsp;No other coin funds the inscription right now.&ngsp;</ng-template>
               <button type="button" class="mint-link" (click)="openCoinList()">Choose another coin</button>
             </p>
 

@@ -8,7 +8,8 @@
  *   - `globalThis.fetch`: electrs `GET /api/address/:a/utxo` from the SDK's
  *     captured row (`electrsConfirmedUtxoFixture`, ordpool-sdk/testing), ord
  *     and cat21-ord `GET /output/:outpoint` from the SDK's canonical
- *     `/output` fixtures, or an HTTP 503 for a coin whose scan must fail.
+ *     `/output` fixtures, or an HTTP 503 for a coin whose scan must fail;
+ *     ord `GET /inscription/:id` for a batch parent (`ordInscriptionAnswer`).
  *     Every other URL is answered 404, the indexer status reads on the mint
  *     hero fall back to their empty state on it.
  *   - WalletService's storage: a persisted `LAST_CONNECTED_WALLET`, which is
@@ -23,11 +24,12 @@ import * as btc from '@scure/btc-signer';
 import { hex } from '@scure/base';
 import {
   Cat21ApiService, Cat21Service, catIdOfCat21OrdKey, catInscriptionFixture, KnownOrdinalWalletType, LAST_CONNECTED_WALLET, Network,
-  OutputFixture, shortenIdentifier, TxnOutput, UtxoContentScanner, WalletInfo, WalletService,
+  OutputFixture, parseCatId, shortenIdentifier, TxnOutput, UtxoContentScanner, WalletInfo, WalletService,
 } from 'ordpool-sdk';
 import { electrsConfirmedUtxoFixture } from 'ordpool-sdk/testing';
 
 import { bitcoinNetwork, cat21Config } from '@app/services/ordinals/sdk-tokens';
+import { environment } from '../../../environments/environment';
 
 export const HARNESS_CONFIG = {
   mempoolApiUrl: 'http://electrs.test',
@@ -136,6 +138,22 @@ export function electrsUtxo(byte: string, value: number): TxnOutput {
 export const outpointOf = (u: { txid: string; vout: number }): string => `${u.txid}:${u.vout}`;
 
 /**
+ * ord's `GET /inscription/<id>` answer for an inscription sitting on `coin`
+ * at `address`. The shape is the captured record behind the SDK's
+ * `catInscriptionFixture` (cat21-ord serves ord's inscription JSON unchanged),
+ * with `id`, `satpoint`, `address` and `value` set to this inscription.
+ */
+export function ordInscriptionAnswer(id: string, coin: TxnOutput, address: string): unknown {
+  return {
+    ...catInscriptionFixture(parseCatId(coin.txid), 0),
+    id,
+    satpoint: `${coin.txid}:${coin.vout}:0`,
+    address,
+    value: coin.value,
+  };
+}
+
+/**
  * `id` as the `shortenString:16` pipe shows it: the first and last eight
  * characters around `...` (FAMILY_UX, "A long identifier is shortened in the
  * middle").
@@ -183,6 +201,13 @@ export class FakeNetwork {
    * key not listed answers 404, which the scanner reads as an unknown number.
    */
   readonly catNumbers = new Map<string, number>();
+  /**
+   * ord's `GET /inscription/<id>` answer per inscription id, on the ord base
+   * the inscribe page resolves a batch's parent ids with
+   * (`environment.ordBaseUrls[0]`). Build it with `ordInscriptionAnswer`. An
+   * id not listed answers 404.
+   */
+  readonly ordInscriptions = new Map<string, unknown>();
   readonly requested: string[] = [];
   /** Raw transactions posted to electrs `POST /api/tx`, in order. */
   readonly broadcasts: string[] = [];
@@ -227,6 +252,11 @@ export class FakeNetwork {
       const number = this.catNumbers.get(catMatch[1]);
       if (number === undefined) { return fail(404, `no cat number for ${catMatch[1]}`); }
       return json(catInscriptionFixture(catIdOfCat21OrdKey(catMatch[1]), number));
+    }
+    if (url.startsWith(`${environment.ordBaseUrls[0]}/inscription/`)) {
+      const id = url.slice(`${environment.ordBaseUrls[0]}/inscription/`.length);
+      const body = this.ordInscriptions.get(id);
+      return body === undefined ? fail(404, `no inscription ${id}`) : json(body);
     }
     const outputMatch = url.match(/^http:\/\/(ord|cat21-ord)\.test\/output\/(.+)$/);
     if (outputMatch) {

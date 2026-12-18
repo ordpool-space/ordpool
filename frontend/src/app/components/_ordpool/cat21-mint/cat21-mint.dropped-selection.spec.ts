@@ -14,13 +14,13 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { of } from 'rxjs';
 
-import { cleanOutputFixture, inscribedOutputFixture, recommendedFeesFixture, TxnOutput, UtxoContentScanner, WalletInfo } from 'ordpool-sdk';
+import { cleanOutputFixture, inscribedOutputFixture, recommendedFeesFixture, shortenIdentifier, TxnOutput, UtxoContentScanner, WalletInfo } from 'ordpool-sdk';
 
 import { SeoService } from '../../../services/seo.service';
 import { StateService } from '../../../services/state.service';
 import {
   electrsUtxo, FakeNetwork, inputOutpoint, installLeatherSigner, cardOutpoint, namedOutpoint, outpointOf, sdkProviders,
-  separateAddressLeatherWallet, settle, shortOutpointOf, textOf,
+  oneAddressWallet, separateAddressLeatherWallet, settle, shortOutpointOf, textOf,
 } from '../funding-panel.spec-harness';
 import { Cat21MintComponent } from './cat21-mint.component';
 import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
@@ -55,8 +55,8 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
   });
 
   /** Boot the page for a separate-address Leather wallet holding `coins`, all clean, and settle past scanning. */
-  async function boot(coins: TxnOutput[]): Promise<void> {
-    wallet = separateAddressLeatherWallet();
+  async function boot(coins: TxnOutput[], connected: WalletInfo = separateAddressLeatherWallet()): Promise<void> {
+    wallet = connected;
     leather = installLeatherSigner();
     net = new FakeNetwork();
     net.utxosByAddress.set(wallet.paymentAddress, coins);
@@ -143,6 +143,70 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
 
     it('shows no dropped-selection notice', () => {
       expect(q('[data-testid="funding-dropped-selection"]')).toBeNull();
+    });
+  });
+
+  // The coin the mint spends instead may carry assets. While the drop is
+  // shown the button stays enabled, so the notice naming those assets is
+  // shown too, before any click: never an enabled button beside a notice
+  // the page holds back.
+  describe('gone, and the coin spent instead carries an inscription', () => {
+    const REPLACEMENT_INSCRIPTION = 'd'.repeat(64) + 'i0';
+
+    beforeEach(async () => {
+      await boot([small, large]);
+      await pick(small);
+      net.utxosByAddress.set(wallet.paymentAddress, [large]);
+      net.scans.set(outpointOf(large), inscribedOutputFixture(REPLACEMENT_INSCRIPTION));
+      TestBed.inject(UtxoContentScanner).reset();
+      component.retryFundingScan();
+      await settle(() => fixture.detectChanges(), () => component.droppedSelection() !== null && component.fundingCta().kind === 'notice');
+    });
+
+    it('names the replacement coin\'s inscription beside the drop, with the button enabled', () => {
+      expect(q('[data-testid="funding-dropped-selection"]')?.getAttribute('data-reason')).toBe('gone');
+      expect(mintButton().disabled).toBe(false);
+      const notice = q('[data-testid="funding-asset-notice"]');
+      expect(textOf(notice?.querySelector('[data-testid="funding-notice-heading"]') ?? null)).toBe('This payment uses a coin that carries assets');
+      expect(textOf(notice?.querySelector('[data-testid="funding-notice-assets"]') ?? null)).toBe(`Inscription ${shortenIdentifier(REPLACEMENT_INSCRIPTION)}`);
+      expect(notice?.querySelector('[data-testid="funding-notice-assets"] a')?.getAttribute('title')).toBe(REPLACEMENT_INSCRIPTION);
+    });
+
+    it('Mint refuses the first click unsigned, and the next click signs only the coin the notice named before it', async () => {
+      mintButton().click();
+      await settle(() => fixture.detectChanges(), () => component.fundingReconfirm() !== null && component.droppedSelection() === null);
+      expect(leather.requests).toEqual([]);
+      expect(resolvedOutpoint()).toBe(outpointOf(large));
+      expect(q('[data-testid="funding-asset-notice"] [data-testid="funding-notice-assets"] a')?.getAttribute('title')).toBe(REPLACEMENT_INSCRIPTION);
+
+      mintButton().click();
+      await settle(() => fixture.detectChanges(), () => net.broadcasts.length > 0 || component.mintCat21Error() !== '');
+      expect(leather.requests.map((r) => inputOutpoint(r.psbt, r.signAtIndex))).toEqual([outpointOf(large)]);
+    });
+  });
+
+  // On a wallet with one address, the coin spent instead of a dropped pick is
+  // only what recommendFunding allows there: a coin with assets is
+  // expert-required, so the button is disabled until the person picks again.
+  describe('gone on a one-address wallet, and the only coin left carries an inscription', () => {
+    beforeEach(async () => {
+      await boot([small, large], oneAddressWallet());
+      await pick(small);
+      net.utxosByAddress.set(wallet.paymentAddress, [large]);
+      net.scans.set(outpointOf(large), inscribedOutputFixture('d'.repeat(64) + 'i0'));
+      TestBed.inject(UtxoContentScanner).reset();
+      component.retryFundingScan();
+      await settle(() => fixture.detectChanges(), () => component.droppedSelection() !== null && component.fundingCta().kind === 'warning');
+    });
+
+    it('the mint spends no coin and the button is disabled', () => {
+      expect(q('[data-testid="funding-dropped-selection"]')?.getAttribute('data-reason')).toBe('gone');
+      expect(component.resolvedFundingCoin()).toBeNull();
+      expect(textOf(q('[data-testid="funding-dropped-selection"]'))).toBe(
+        `The coin you picked, ${shortOutpointOf(small)}, is no longer available. No other coin funds the mint right now. Choose another coin`,
+      );
+      expect(mintButton().disabled).toBe(true);
+      expect(q('[data-testid="funding-asset-notice"]')).toBeNull();
     });
   });
 
