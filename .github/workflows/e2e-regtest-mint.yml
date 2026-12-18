@@ -33,6 +33,7 @@ on:
       # The regtest Playwright config (retries, timeouts) is load-bearing for
       # every spec below, so a change to it must re-run the lane.
       - 'frontend/playwright.regtest.config.ts'
+      - 'frontend/e2e/tsconfig.json'
       # The page-driven components these specs actually boot. A template or
       # formatting change here (e.g. grouping the Fund address into chunks)
       # breaks the specs WITHOUT touching their files, and frontend/src/**
@@ -133,6 +134,12 @@ jobs:
 
       - name: Install frontend npm deps (brings ordpool-sdk into node_modules)
         run: npm ci
+        working-directory: frontend
+
+      # Playwright runs the e2e specs without a type check, so a field the SDK
+      # made required fails here in seconds, before the stack comes up.
+      - name: Type-check the e2e specs
+        run: npm run typecheck:e2e
         working-directory: frontend
 
       # The stack runs in a machine-wide slot (ordpool-sdk e2e/README.md,
