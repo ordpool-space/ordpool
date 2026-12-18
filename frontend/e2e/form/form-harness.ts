@@ -76,15 +76,15 @@ function plainOutputFixture(): ReturnType<typeof cleanOutputFixture> {
 }
 
 /**
- * A captured `/output` answer without its `address`. The SDK's fixtures come
- * from regtest (`bcrt1...` addresses) and the page under test is the mainnet
- * app, whose content scan refuses an ord address from another network; an
- * answer without an address is classified under the scan's own network
- * (ordpool-sdk dc5820b). Everything the scan reads besides the address stays.
+ * A captured `/output` answer at the connected wallet's address. The SDK's
+ * fixtures come from regtest (`bcrt1...` addresses) and the page under test is
+ * the mainnet app: its content scan refuses an ord address from another
+ * network, and an answer without an address is never clean (ordpool-sdk
+ * 477d662). The routed coins are the wallet's own, so ord names its address,
+ * as it does on chain. Everything else the scan reads stays as captured.
  */
-function withoutAddress<T extends { address?: string }>(answer: T): Omit<T, 'address'> {
-  const { address: _regtestAddress, ...rest } = answer;
-  return rest;
+function atWalletAddress<T extends { address?: string }>(answer: T): T {
+  return { ...answer, address: LEATHER.paymentAddress };
 }
 
 export async function visit(page: Page, path: string, { wallet, coins = 'clean', rate = true }: Visit): Promise<void> {
@@ -107,7 +107,7 @@ export async function visit(page: Page, path: string, { wallet, coins = 'clean',
     const url = r.request().url();
     const outpoint = url.split('/output/')[1];
     const fx = outpoint.startsWith('a55e') ? inscribedOutputFixture(INSCRIPTION_ID) : outpoint.startsWith('b0b0') ? runeOutputFixture(LONG_RUNE_NAME) : plainOutputFixture();
-    return r.fulfill(json(withoutAddress(url.includes('ord.cat21.space') ? fx.cat21Ord : fx.ord)));
+    return r.fulfill(json(atWalletAddress(url.includes('ord.cat21.space') ? fx.cat21Ord : fx.ord)));
   });
   await page.goto(path, { waitUntil: 'domcontentloaded' });
 }

@@ -421,6 +421,20 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
     });
   });
 
+  // ordpool-sdk 477d662: an ord answer without an address is never clean (the
+  // scan cannot tell which network it read), so the coin is unchecked: the
+  // warning says so and the button stays off.
+  describe('an ord answer without an address', () => {
+    it('the only coin is unchecked, never clean: unknown-content warning, button disabled', async () => {
+      const fx = cleanOutputFixture();
+      const { address: _ordAddress, ...ordWithoutAddress } = fx.ord;
+      await boot(separateAddressWallet(), electrsUtxo('3', COVERING_SCANNED), { ...fx, ord: ordWithoutAddress as typeof fx.ord });
+      expect(component.fundingCta().kind).toBe('warning');
+      expect(q('[data-testid="funding-warning"]')?.getAttribute('data-cause')).toBe('unknown-content');
+      expect(inscribeButton().disabled).toBe(true);
+    });
+  });
+
   // Every funding box stands BEFORE the button it explains, in every state:
   // a reader meets what the coin carries, or that it could not be named or
   // checked, before the click (HQ rule: a notice shown after the click does
