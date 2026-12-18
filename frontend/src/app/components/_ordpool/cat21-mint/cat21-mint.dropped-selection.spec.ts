@@ -187,13 +187,16 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
 
   // On a wallet with one address, the coin spent instead of a dropped pick is
   // only what recommendFunding allows there: a coin with assets is
-  // expert-required, so the button is disabled until the person picks again.
+  // expert-required, so the button is disabled until the person picks again,
+  // and the warning naming what that coin carries stands before the button.
   describe('gone on a one-address wallet, and the only coin left carries an inscription', () => {
+    const ONLY_COIN_INSCRIPTION = 'd'.repeat(64) + 'i0';
+
     beforeEach(async () => {
       await boot([small, large], oneAddressWallet());
       await pick(small);
       net.utxosByAddress.set(wallet.paymentAddress, [large]);
-      net.scans.set(outpointOf(large), inscribedOutputFixture('d'.repeat(64) + 'i0'));
+      net.scans.set(outpointOf(large), inscribedOutputFixture(ONLY_COIN_INSCRIPTION));
       TestBed.inject(UtxoContentScanner).reset();
       component.retryFundingScan();
       await settle(() => fixture.detectChanges(), () => component.droppedSelection() !== null && component.fundingCta().kind === 'warning');
@@ -202,11 +205,20 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
     it('the mint spends no coin and the button is disabled', () => {
       expect(q('[data-testid="funding-dropped-selection"]')?.getAttribute('data-reason')).toBe('gone');
       expect(component.resolvedFundingCoin()).toBeNull();
-      expect(textOf(q('[data-testid="funding-dropped-selection"]'))).toBe(
-        `The coin you picked, ${shortOutpointOf(small)}, is no longer available. No other coin funds the mint right now. Choose another coin`,
-      );
       expect(mintButton().disabled).toBe(true);
       expect(q('[data-testid="funding-asset-notice"]')).toBeNull();
+    });
+
+    it('the warning names the inscription before the disabled button, and the drop line points to it', () => {
+      const warning = q('[data-testid="funding-warning"]');
+      if (!warning) { throw new Error('no warning beside the dropped pick'); }
+      expect(warning.getAttribute('data-cause')).toBe('named-assets');
+      expect(textOf(warning.querySelector('[data-testid="funding-warning-assets"]'))).toBe(`Inscription ${shortenIdentifier(ONLY_COIN_INSCRIPTION)}`);
+      expect(warning.querySelector('[data-testid="funding-warning-assets"] a')?.getAttribute('title')).toBe(ONLY_COIN_INSCRIPTION);
+      expect(warning.compareDocumentPosition(mintButton()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(textOf(q('[data-testid="funding-dropped-selection"]'))).toBe(
+        `The coin you picked, ${shortOutpointOf(small)}, is no longer available. No plain coin covers the mint right now. The warning above says why. Choose another coin`,
+      );
     });
   });
 

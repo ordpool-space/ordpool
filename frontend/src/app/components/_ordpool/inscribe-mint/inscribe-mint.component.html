@@ -624,9 +624,10 @@
             </div>
 
             <!-- expert-required: blocked until the person picks a coin; the coin
-                 list is open below the cost line. -->
+                 list is open below the cost line. Also beside a dropped pick,
+                 where it says what the coins that could pay carry. -->
             <div class="mint-notice" role="alert" data-testid="funding-warning" [attr.data-cause]="warningCause()"
-              *ngIf="fundingCta().kind === 'warning' && !selectedPaymentOutput && !droppedSelection() && warningView(x.connectedWallet) as v">
+              *ngIf="fundingCta().kind === 'warning' && !selectedPaymentOutput && warningView(x.connectedWallet) as v">
               <strong class="mint-notice-title" data-testid="funding-notice-heading">{{ v.heading }}</strong>&ngsp;
               <ul class="mint-notice-assets" *ngIf="v.assetLines.length" data-testid="funding-warning-assets"><li *ngFor="let line of v.assetLines"><a *ngIf="line.href; else warningPlainLine" [href]="line.href" target="_blank" rel="noopener" [title]="line.title ?? ''"><ng-container *ngTemplateOutlet="assetLineText; context: { $implicit: line }"></ng-container></a><ng-template #warningPlainLine><span [title]="line.title ?? ''"><ng-container *ngTemplateOutlet="assetLineText; context: { $implicit: line }"></ng-container></span></ng-template>&ngsp;</li></ul>&ngsp;
               <p data-testid="funding-notice-sentence">{{ v.sentence }}</p>&ngsp;
@@ -653,7 +654,7 @@
               <ng-container *ngIf="resolvedFundingCoin() as coin; else noFundingCoin">
                 The inscription now spends <span class="mint-nw" data-testid="funding-resolved-outpoint" [title]="coin.txid + ':' + coin.vout">{{ coin.txid | shortenString:16 }}:{{ coin.vout }}</span> (<span class="mint-nw">{{ sat(coin.value) }}</span>).
               </ng-container>
-              <ng-template #noFundingCoin>&ngsp;No other coin funds the inscription right now.&ngsp;</ng-template>
+              <ng-template #noFundingCoin>&ngsp;<ng-container *ngIf="fundingCta().kind === 'warning'; else noCoinCovers">No plain coin covers the inscription right now. The warning above says why.</ng-container><ng-template #noCoinCovers>No other coin funds the inscription right now.</ng-template>&ngsp;</ng-template>
               <button type="button" class="mint-link" (click)="openCoinList()">Choose another coin</button>
             </p>
 
@@ -671,7 +672,7 @@
               <button type="button" class="mint-link" data-testid="coin-list-toggle" (click)="toggleCoinList()">See your coins</button>
             </p>
 
-            <div *ngIf="isSingleAddressWallet(x.connectedWallet) && fundingCta().kind !== 'notice' && !(fundingCta().kind === 'warning' && !selectedPaymentOutput && !droppedSelection())">
+            <div *ngIf="isSingleAddressWallet(x.connectedWallet) && fundingCta().kind !== 'notice' && !(fundingCta().kind === 'warning' && !selectedPaymentOutput)">
               <div class="mint-muted" data-testid="single-address-note"><ng-container *ngIf="custodyCaveatParts(x.connectedWallet) as c"><span data-testid="caveat-first">{{ c.first }}</span>&ngsp;<details class="mint-why" *ngIf="c.rest"><summary>Why?</summary>&ngsp;<span data-testid="caveat-rest">{{ c.rest }}</span></details></ng-container></div>
             </div>
 
