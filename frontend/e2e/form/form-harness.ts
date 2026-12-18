@@ -62,6 +62,20 @@ export interface Visit {
 }
 
 /**
+ * The SDK's clean coin on sats a mainnet scan also calls plain. The captured
+ * answer spans 100 000 sats from 664 999 899 946, which on mainnet (the rare
+ * palindrome check always on) holds the 3D palindrome 664 999 999 466; its
+ * first 10 000 sats hold none (the SDK's findPalindromeSats over that range
+ * answers []).
+ */
+function plainOutputFixture(): ReturnType<typeof cleanOutputFixture> {
+  const fx = cleanOutputFixture();
+  const start = fx.ord.sat_ranges[0][0];
+  const ranges: Array<[number, number]> = [[start, start + 10_000]];
+  return { ord: { ...fx.ord, sat_ranges: ranges }, cat21Ord: { ...fx.cat21Ord, sat_ranges: ranges } } as ReturnType<typeof cleanOutputFixture>;
+}
+
+/**
  * A captured `/output` answer without its `address`. The SDK's fixtures come
  * from regtest (`bcrt1...` addresses) and the page under test is the mainnet
  * app, whose content scan refuses an ord address from another network; an
@@ -92,7 +106,7 @@ export async function visit(page: Page, path: string, { wallet, coins = 'clean',
   await page.route(/^https:\/\/ord\.(ordpool|cat21)\.space\/output\//, (r) => {
     const url = r.request().url();
     const outpoint = url.split('/output/')[1];
-    const fx = outpoint.startsWith('a55e') ? inscribedOutputFixture(INSCRIPTION_ID) : outpoint.startsWith('b0b0') ? runeOutputFixture(LONG_RUNE_NAME) : cleanOutputFixture();
+    const fx = outpoint.startsWith('a55e') ? inscribedOutputFixture(INSCRIPTION_ID) : outpoint.startsWith('b0b0') ? runeOutputFixture(LONG_RUNE_NAME) : plainOutputFixture();
     return r.fulfill(json(withoutAddress(url.includes('ord.cat21.space') ? fx.cat21Ord : fx.ord)));
   });
   await page.goto(path, { waitUntil: 'domcontentloaded' });
