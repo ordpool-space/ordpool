@@ -272,11 +272,14 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       expect(mintButton().disabled).toBe(false);
     });
 
-    it('asset-notice: a named-asset coin on a separate-address wallet is marked recommended and priced, CTA enabled', async () => {
+    // A coin with assets is never "Recommended" (ordpool-sdk 5857c66): the
+    // coin the flow would spend is marked "Best fit" in its place.
+    it('asset-notice: a named-asset coin on a separate-address wallet is marked Best fit, never Recommended, and priced, CTA enabled', async () => {
       const coin = electrsUtxo('f', COVERING_SCANNED);
       await boot(separateAddressWallet(), coin, inscribedOutputFixture(INSCRIPTION_ID));
       expect(component.fundingCta().kind).toBe('notice');
-      expect(textOf(q('[data-testid="utxo-recommended"]'))).toBe('Recommended');
+      expect(textOf(q('[data-testid="utxo-best-fit-spent"]'))).toBe('Best fit');
+      expect(q('[data-testid="utxo-recommended"]')).toBeNull();
       expect(textOf(q('[data-testid="mint-total-cost"]'))).toMatch(TOTAL_LINE);
       expect(mintButton().disabled).toBe(false);
     });

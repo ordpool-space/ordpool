@@ -409,6 +409,7 @@ export class InscribeMintComponent implements OnInit {
     | { kind: 'warning'; cause: ExpertRequiredCause | null; assets: UtxoAssetDetail | undefined }
     | { kind: 'insufficient' }
     | { kind: 'scanning' }
+    | { kind: 'blocked'; message: string | null }
   >(() => {
     const status = this.snap().resolvedFundingStatus;
     switch (status) {
@@ -423,7 +424,10 @@ export class InscribeMintComponent implements OnInit {
       }
       case 'insufficient': return { kind: 'insufficient' };
       case 'scanning': return { kind: 'scanning' };
-      case null: return { kind: 'scanning' };
+      // Nothing resolves: an input the inscription spends for its own sake was
+      // refused (a sat source or parent coin that carries more), or the last
+      // recompute failed. The SDK's sentence says which; the button stays off.
+      case null: return { kind: 'blocked', message: this.snap().actionInputRefusal?.userMessage ?? this.snap().userMessage };
     }
     const _exhaustive: never = status;
     return _exhaustive;
@@ -438,6 +442,12 @@ export class InscribeMintComponent implements OnInit {
   readonly hasFundingSource = computed(() => {
     const kind = this.fundingCta().kind;
     return kind === 'ready' || kind === 'notice';
+  });
+
+  /** The SDK's sentence while nothing resolves (`blocked`), or null. */
+  readonly blockedReason = computed(() => {
+    const cta = this.fundingCta();
+    return cta.kind === 'blocked' ? cta.message : null;
   });
 
   /** Why the `warning` state blocks, for the copy branch: `named-assets`,
@@ -1447,7 +1457,9 @@ export class InscribeMintComponent implements OnInit {
       // Cat21Service.getUtxos dedupes electrs's transient double-listing at
       // the source, so both this scan and the funding pick get a clean list.
       const utxos = await firstValueFrom(this.cat21.getUtxos(ordinalsAddress));
-      this.rareSatRows = await findRareSatsInOutputs(utxos, { ordBaseUrl: environment.ordBaseUrls[0] });
+      // `scan` reads the whole coin, so each row names what else it carries
+      // and carries the SDK's refusal when that rules the sat out.
+      this.rareSatRows = await findRareSatsInOutputs(utxos, { ordBaseUrl: environment.ordBaseUrls[0], scan: this.fundingScan });
     } catch {
       this.rareSatError = 'Could not scan for rare sats. Please try again.';
       this.rareSatRows = null;

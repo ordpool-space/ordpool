@@ -13,7 +13,7 @@ import * as path from 'path';
 import { Observable, of, Subject } from 'rxjs';
 import * as btc from '@scure/btc-signer';
 
-import { catOutputFixture, cleanOutputFixture, ContentScanPort, InscribePreview, inscribedOutputFixture, notIndexedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, runeOutputFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate, InscribeSnapshot } from 'ordpool-sdk';
+import { catOutputFixture, cleanOutputFixture, ContentScanPort, InscribePreview, inscribedOutputFixture, notIndexedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, runeOutputFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate, InscribeSnapshot, parseCatId, toScureNetwork, Cat21SdkConfig, Network } from 'ordpool-sdk';
 /** cat21.space's page for a sat and for a cat, where the SDK's card and notice link them. */
 const cat21SatUrl = (sat: number | string): string => `https://cat21.space/sat/${sat}`;
 const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${catNumber}`;
@@ -22,7 +22,7 @@ import { fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 import { SeoService } from '../../../services/seo.service';
 import { StateService } from '../../../services/state.service';
 import {
-  CoinScan, electrsUtxo, FakeNetwork, inputOutpoint, installLeatherSigner, oneAddressWallet, ordInscriptionAnswer, outpointOf, sdkProviders,
+  CoinScan, electrsUtxo, FakeNetwork, HARNESS_CONFIG, HARNESS_NETWORK, inputOutpoint, installLeatherSigner, oneAddressWallet, ordInscriptionAnswer, outpointOf, sdkProviders,
   separateAddressLeatherWallet, separateAddressWallet, settle, textOf,
   shortId,
 } from '../funding-panel.spec-harness';
@@ -72,7 +72,11 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
   afterEach(() => {
     fixture?.destroy();
     globalThis.fetch = realFetch;
+    sdkConfig = HARNESS_CONFIG;
   });
+
+  /** The SDK config the next boot builds its services with; a spec swaps the content-scan setting. */
+  let sdkConfig: Cat21SdkConfig = HARNESS_CONFIG;
 
   /**
    * Boot the page for `wallet` holding one `coin` whose two `/output` reads
@@ -93,7 +97,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       imports: [CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
       schemas: [NO_ERRORS_SCHEMA],
       providers: [
-        ...sdkProviders(wallet),
+        ...sdkProviders(wallet, sdkConfig),
         ...(scanPort ? [{ provide: fundingContentScan, useValue: scanPort }] : []),
         { provide: StateService, useValue: { recommendedFees$, conversions$: of(null), fiatCurrency$: of('USD') } },
         { provide: SeoService, useValue: { setTitle: () => undefined, setDescription: () => undefined } },
@@ -340,11 +344,14 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       expect(inscribeButton().disabled).toBe(false);
     });
 
-    it('asset-notice: a named-asset coin on a separate-address wallet is marked recommended, CTA enabled', async () => {
+    // A coin with assets is never "Recommended" (ordpool-sdk 5857c66): the
+    // coin the flow would spend is marked "Best fit" in its place.
+    it('asset-notice: a named-asset coin on a separate-address wallet is marked Best fit, never Recommended, CTA enabled', async () => {
       const coin = electrsUtxo('f', COVERING_SCANNED);
       await boot(separateAddressWallet(), coin, inscribedOutputFixture(INSCRIPTION_ID));
       expect(component.fundingCta().kind).toBe('notice');
-      expect(textOf(q('[data-testid="utxo-recommended"]'))).toBe('Recommended');
+      expect(textOf(q('[data-testid="utxo-best-fit-spent"]'))).toBe('Best fit');
+      expect(q('[data-testid="utxo-recommended"]')).toBeNull();
       expect(inscribeButton().disabled).toBe(false);
     });
 
@@ -537,15 +544,74 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
   // through ord the way production does, never offers the parent's coin as the
   // coin that pays. On a one-address wallet that coin sits among the funding
   // coins, and a commit paid with it conflicts with its own reveal.
-  describe('a batch with a parent on a one-address wallet', () => {
-    it('the parent\'s coin is no funding row and no candidate; the plain coin pays', async () => {
-      const wallet = oneAddressWallet();
-      const parentCoin = electrsUtxo('7', COVERING_SCANNED);
-      const plain = electrsUtxo('e', COVERING_SCANNED);
-      const parentId = `${parentCoin.txid}i0`;
-      await boot(wallet, [[parentCoin, inscribedOutputFixture(parentId)], [plain, cleanOutputFixture()]], null, undefined, undefined, of(recommendedFeesFixture()), false);
-      net.ordInscriptions.set(parentId, ordInscriptionAnswer(parentId, parentCoin, wallet.ordinalsAddress));
+  // SEAM TEST, load-bearing: the SDK's own suite proves checkActionInputs;
+  // this proves ordpool's picker hands findRareSatsInOutputs the content scan
+  // and renders what comes back. A sat-source coin that carries an inscription
+  // beside its rare sat is named and refused, and offers no "Inscribe here".
+  // ordpool-sdk 5857c66: with the rare palindrome check on, a coin whose sats
+  // hold a rare palindrome carries an asset, worded and linked by the SDK.
+  // Mainnet always has the check on; the harness runs on regtest, where a
+  // setting turns it on, as one e2e lane does.
+  describe('a rare palindrome sat, with the palindrome check on', () => {
+    const PALIBLOCK = 55_123_432_155; // the SDK's own paliblock example (sat-palindrome.node.spec.ts)
 
+    it('the notice names the palindrome sat, linked to its sat page, before the button', async () => {
+      sdkConfig = { ...HARNESS_CONFIG, contentScan: { network: Network.Regtest, rarePalindromes: 'on' } };
+      const clean = cleanOutputFixture();
+      const ranges: Array<[number, number]> = [[PALIBLOCK, PALIBLOCK + COVERING_SCANNED]];
+      const scan: CoinScan = { ord: { ...clean.ord, sat_ranges: ranges } as typeof clean.ord, cat21Ord: { ...clean.cat21Ord, sat_ranges: ranges } as typeof clean.cat21Ord };
+      await boot(separateAddressWallet(), electrsUtxo('9', COVERING_SCANNED), scan);
+      const notice = q('[data-testid="funding-asset-notice"]');
+      if (!notice) { throw new Error('no notice for a palindrome coin'); }
+      expect(textOf(notice.querySelector('[data-testid="funding-notice-assets"]'))).toBe(`Rare sat: Paliblock palindrome ${PALIBLOCK}`);
+      expect(notice.querySelector('[data-testid="funding-notice-assets"] a')?.getAttribute('href')).toBe(cat21SatUrl(PALIBLOCK));
+      expect(notice.compareDocumentPosition(inscribeButton()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+  });
+
+  describe('the rare-sat picker with the real SDK', () => {
+    async function scanPicker(scan: CoinScan): Promise<HTMLElement> {
+      const wallet = separateAddressWallet();
+      const satCoin = electrsUtxo('5', COVERING_SCANNED);
+      await boot(wallet, electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      net.utxosByAddress.set(wallet.ordinalsAddress, [satCoin]);
+      net.scans.set(outpointOf(satCoin), scan);
+      await component.scanForRareSats(wallet.ordinalsAddress);
+      fixture.detectChanges();
+      const row = q('[data-testid="inscribe-raresat-row-0"]');
+      if (!row) { throw new Error('no rare-sat row'); }
+      return row;
+    }
+
+    it('a rare sat on a coin that also carries an inscription: the row names the inscription and the refusal, no Inscribe here', async () => {
+      const rare = rareSatOutputFixture();
+      const row = await scanPicker({ ...rare, ord: { ...rare.ord, inscriptions: [INSCRIPTION_ID] } as typeof rare.ord });
+      expect(row.querySelector('[data-testid="inscribe-raresat-pick-0"]')).toBeNull();
+      expect(textOf(row.querySelector('[data-testid="inscribe-raresat-content-0"]'))).toContain(INSCRIPTION_LINE);
+      expect(textOf(row.querySelector('[data-testid="inscribe-raresat-refusal-0"]'))).toBe(`The coin holding the chosen sat also carries ${INSCRIPTION_LINE}. Spending it would move or lose them, so it is not used.`);
+    });
+
+    it('a rare sat alone on its coin: Inscribe here, no refusal', async () => {
+      const row = await scanPicker(rareSatOutputFixture());
+      expect(textOf(row.querySelector('[data-testid="inscribe-raresat-pick-0"]'))).toBe('Inscribe here');
+      expect(row.querySelector('[data-testid="inscribe-raresat-refusal-0"]')).toBeNull();
+    });
+  });
+
+  describe('a batch with a parent on a one-address wallet', () => {
+    const wallet = oneAddressWallet();
+    const parentCoin = electrsUtxo('7', COVERING_SCANNED);
+    const plain = electrsUtxo('e', COVERING_SCANNED);
+    const parentId = `${parentCoin.txid}i0`;
+
+    /** A batch of one file whose parent `parentId` sits on `parentCoin`, scanned as `parentScan`, resolved through ord the way production does. */
+    async function bootBatchWithParent(parentScan: CoinScan): Promise<void> {
+      // The parent's coin sits at the wallet's ordinals address, so ord names
+      // that address for it, as it does on chain; the reveal returns it there.
+      if (parentScan === 'ord-unavailable') { throw new Error('a parent needs an ord answer'); }
+      const atWallet: CoinScan = { ...parentScan, ord: { ...parentScan.ord, address: wallet.ordinalsAddress } };
+      await boot(wallet, [[parentCoin, atWallet], [plain, cleanOutputFixture()]], null, undefined, undefined, of(recommendedFeesFixture()), false);
+      net.ordInscriptions.set(parentId, ordInscriptionAnswer(parentId, parentCoin, wallet.ordinalsAddress));
       component.selectMode('batch');
       fixture.detectChanges();
       const bytes = new TextEncoder().encode('child');
@@ -559,7 +625,19 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       component.onBatchParentIdChange(0, parentId);
       await settle(() => fixture.detectChanges(), () => component.resolvedParents() !== null
         && component.fundingCta().kind !== 'scanning' && !component.utxoLoading() && !component.repricing());
+    }
 
+    /** Inscribe is live and nothing stands in its way: no refusal, no notice, no warning. */
+    function expectNothingInTheWay(): void {
+      expect(component.fundingCta().kind).toBe('ready');
+      expect(q('[data-testid="inscribe-blocked-reason"]')).toBeNull();
+      expect(q('[data-testid="funding-asset-notice"]')).toBeNull();
+      expect(q('[data-testid="funding-warning"]')).toBeNull();
+      expect(inscribeButton().disabled).toBe(false);
+    }
+
+    it('the parent\'s coin is no funding row and no candidate; the plain coin pays', async () => {
+      await bootBatchWithParent(inscribedOutputFixture(parentId));
       expect(component.resolvedParents()?.map((p) => p.outpoint)).toEqual([outpointOf(parentCoin)]);
       const snap = (component as unknown as { snap: () => InscribeSnapshot }).snap();
       expect(snap.simulations.map((row) => outpointOf(row.utxo))).toEqual([outpointOf(plain)]);
@@ -568,6 +646,23 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       component.openCoinList();
       fixture.detectChanges();
       expect((fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="utxo-row"]').length).toBe(1);
+    });
+
+    // ordpool-sdk 5857c66 (Johannes' decision): whatever else sits on a parent
+    // coin goes back unchanged to the address it was found at, so it is no
+    // reason for a notice or a block.
+    it('a parent coin that carries a second inscription: Inscribe stays live, no refusal, no notice', async () => {
+      const fx = inscribedOutputFixture(parentId);
+      await bootBatchWithParent({ ...fx, ord: { ...fx.ord, inscriptions: [parentId, '8'.repeat(64) + 'i0'] } as typeof fx.ord });
+      expectNothingInTheWay();
+      expect((component as unknown as { snap: () => InscribeSnapshot }).snap().actionInputRefusal).toBeNull();
+    });
+
+    it('a parent the SDK inscribed itself, with the free cat of its own mint on the coin, is usable as a parent', async () => {
+      const fx = inscribedOutputFixture(parentId);
+      await bootBatchWithParent({ ord: fx.ord, cat21Ord: catOutputFixture(parseCatId(parentCoin.txid)).cat21Ord });
+      expectNothingInTheWay();
+      expect((component as unknown as { snap: () => InscribeSnapshot }).snap().actionInputRefusal).toBeNull();
     });
   });
 
@@ -715,7 +810,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
         let outputs = 0n;
         for (let i = 0; i < commit.outputsLength; i++) {
           const out = commit.getOutput(i);
-          expect(out.script && btc.Address(btc.NETWORK).encode(btc.OutScript.decode(out.script))).not.toBe(wallet.paymentAddress);
+          expect(out.script && btc.Address(toScureNetwork(HARNESS_NETWORK)).encode(btc.OutScript.decode(out.script))).not.toBe(wallet.paymentAddress);
           outputs += out.amount ?? 0n;
         }
         const commitFee = Number(BigInt(coin.value) - outputs);
@@ -824,7 +919,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       let change = 0n;
       for (let i = 0; i < commit.outputsLength; i++) {
         const out = commit.getOutput(i);
-        if (out.script && btc.Address(btc.NETWORK).encode(btc.OutScript.decode(out.script)) === wallet.paymentAddress) { change += out.amount ?? 0n; }
+        if (out.script && btc.Address(toScureNetwork(HARNESS_NETWORK)).encode(btc.OutScript.decode(out.script)) === wallet.paymentAddress) { change += out.amount ?? 0n; }
       }
       const postage = BigInt(component.postageControl.value);
       expect(Number(BigInt(coin.value) - change - postage)).toBe(cardFee);

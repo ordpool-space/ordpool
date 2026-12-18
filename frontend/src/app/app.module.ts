@@ -33,8 +33,8 @@ import { DatePipe } from '@angular/common';
 import { HttpRetryInterceptor } from '@app/services/http-retry.interceptor';
 import { DigitalArtifactsFetcherService } from '@app/services/ordinals/digital-artifacts-fetcher.service';
 import { BlockchainApiService } from '@app/services/ordinals/blockchain-api.service';
-import { Cat21ApiService, Cat21Service, UtxoContentScanner, WalletService, Network } from 'ordpool-sdk';
-import { cat21Config, bitcoinNetwork } from '@app/services/ordinals/sdk-tokens';
+import { Cat21ApiService, Cat21SdkConfig, Cat21Service, UtxoContentScanner, WalletService, Network } from 'ordpool-sdk';
+import { cat21Config, bitcoinNetwork, contentScanFor } from '@app/services/ordinals/sdk-tokens';
 import { environment } from '@environments/environment';
 import { BlockstreamApiService } from '@app/services/ordinals/blockstream-api.service';
 import { OrdpoolStatsComponent } from '@components/_ordpool/ordpool-stats/ordpool-stats.component';
@@ -72,7 +72,9 @@ const providers = [
   // environment. The Cat21Service / WalletService / Cat21ApiService
   // classes themselves live in ordpool-sdk; only the bridging is local.
   { provide: bitcoinNetwork, useValue: Network.Mainnet },
-  { provide: cat21Config, useValue: {
+  // A factory, not a value: `contentScan` follows `bitcoinNetwork`, which the
+  // regtest e2e builds switch to Network.Regtest.
+  { provide: cat21Config, useFactory: (): Cat21SdkConfig => ({
     mempoolApiUrl: environment.apiBaseUrl,
     cat21ApiUrl: environment.cat21BaseUrl,
     // Our ord instance (first entry, ord.ordpool.space) for the
@@ -81,7 +83,8 @@ const providers = [
     // operate.
     ordApiUrl: environment.ordBaseUrls[0],
     cat21OrdApiUrl: environment.cat21OrdBaseUrl,
-  } },
+    contentScan: contentScanFor(inject(bitcoinNetwork)),
+  }) },
   // The SDK's stateful classes are plain (no @Injectable) — ordpool
   // registers them here as root singletons, constructing each with the
   // tokens above. StorageService structurally satisfies the SDK's

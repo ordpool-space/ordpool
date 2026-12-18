@@ -9,7 +9,8 @@
  *     captured row (`electrsConfirmedUtxoFixture`, ordpool-sdk/testing), ord
  *     and cat21-ord `GET /output/:outpoint` from the SDK's canonical
  *     `/output` fixtures, or an HTTP 503 for a coin whose scan must fail;
- *     ord `GET /inscription/:id` for a batch parent (`ordInscriptionAnswer`).
+ *     ord `GET /inscription/:id` for a batch parent (`ordInscriptionAnswer`),
+ *     and the same `/output` answers on the ord base the rare-sat picker reads.
  *     Every other URL is answered 404, the indexer status reads on the mint
  *     hero fall back to their empty state on it.
  *   - WalletService's storage: a persisted `LAST_CONNECTED_WALLET`, which is
@@ -23,19 +24,30 @@ import { secp256k1 } from '@noble/curves/secp256k1';
 import * as btc from '@scure/btc-signer';
 import { hex } from '@scure/base';
 import {
-  Cat21ApiService, Cat21Service, catIdOfCat21OrdKey, catInscriptionFixture, KnownOrdinalWalletType, LAST_CONNECTED_WALLET, Network,
+  Cat21ApiService, Cat21SdkConfig, Cat21Service, catIdOfCat21OrdKey, toScureNetwork, catInscriptionFixture, KnownOrdinalWalletType, LAST_CONNECTED_WALLET, Network,
   OutputFixture, parseCatId, shortenIdentifier, TxnOutput, UtxoContentScanner, WalletInfo, WalletService,
 } from 'ordpool-sdk';
 import { electrsConfirmedUtxoFixture } from 'ordpool-sdk/testing';
 
-import { bitcoinNetwork, cat21Config } from '@app/services/ordinals/sdk-tokens';
+import { bitcoinNetwork, cat21Config, contentScanFor } from '@app/services/ordinals/sdk-tokens';
 import { environment } from '../../../environments/environment';
 
-export const HARNESS_CONFIG = {
+/**
+ * The network the harness runs on: regtest, the chain the SDK's captured
+ * `/output` fixtures come from (their ord addresses are `bcrt1...`). The
+ * content scan refuses an ord address from another network, so wallets,
+ * services and scan all name this one.
+ */
+export const HARNESS_NETWORK = Network.Regtest;
+const HARNESS_SCURE_NETWORK = toScureNetwork(HARNESS_NETWORK);
+
+export const HARNESS_CONFIG: Cat21SdkConfig = {
   mempoolApiUrl: 'http://electrs.test',
   cat21ApiUrl: 'http://cat21-api.test',
   ordApiUrl: 'http://ord.test',
   cat21OrdApiUrl: 'http://cat21-ord.test',
+  // The setting app.module.ts builds for the network the harness runs on.
+  contentScan: contentScanFor(HARNESS_NETWORK),
 };
 
 /** A deterministic private key from one repeated byte. Only for building real addresses and signatures. */
@@ -60,9 +72,9 @@ export function separateAddressWallet(): WalletInfo {
   const ord = pubkeyFrom(0x22);
   return {
     type: KnownOrdinalWalletType.xverse,
-    paymentAddress: btc.p2wpkh(pay).address!, // why: p2wpkh of a valid compressed key always has an address
+    paymentAddress: btc.p2wpkh(pay, HARNESS_SCURE_NETWORK).address!, // why: p2wpkh of a valid compressed key always has an address
     paymentPublicKey: hex.encode(pay),
-    ordinalsAddress: btc.p2tr(ord.slice(1)).address!, // why: p2tr of a valid x-only key always has an address
+    ordinalsAddress: btc.p2tr(ord.slice(1), undefined, HARNESS_SCURE_NETWORK).address!, // why: p2tr of a valid x-only key always has an address
     ordinalsPublicKey: hex.encode(ord),
     signingSupported: true,
   };
@@ -116,7 +128,7 @@ export function inputOutpoint(psbt: btc.Transaction, index: number): string {
  */
 export function oneAddressWallet(): WalletInfo {
   const key = pubkeyFrom(0x33);
-  const address = btc.p2tr(key.slice(1)).address!; // why: p2tr of a valid x-only key always has an address
+  const address = btc.p2tr(key.slice(1), undefined, HARNESS_SCURE_NETWORK).address!; // why: p2tr of a valid x-only key always has an address
   return {
     type: KnownOrdinalWalletType.unisat,
     paymentAddress: address,
@@ -258,6 +270,14 @@ export class FakeNetwork {
       const body = this.ordInscriptions.get(id);
       return body === undefined ? fail(404, `no inscription ${id}`) : json(body);
     }
+    // The rare-sat picker reads sat ranges from the ord base the page resolves
+    // parents with; the same coin answers there as on the scanner's ord.
+    if (url.startsWith(`${environment.ordBaseUrls[0]}/output/`)) {
+      const scan = this.scans.get(url.slice(`${environment.ordBaseUrls[0]}/output/`.length));
+      if (!scan) { return fail(404, `no fixture for ${url}`); }
+      if (scan === 'ord-unavailable') { return fail(503, 'ord unavailable'); }
+      return json(scan.ord);
+    }
     const outputMatch = url.match(/^http:\/\/(ord|cat21-ord)\.test\/output\/(.+)$/);
     if (outputMatch) {
       const scan = this.scans.get(outputMatch[2]);
@@ -269,8 +289,12 @@ export class FakeNetwork {
   }
 }
 
-/** The SDK providers `app.module.ts` registers, constructed for real. */
-export function sdkProviders(wallet: WalletInfo) {
+/**
+ * The SDK providers `app.module.ts` registers, constructed for real. `config`
+ * defaults to the harness's own; a spec passes another content-scan setting
+ * (rare palindromes on) through it.
+ */
+export function sdkProviders(wallet: WalletInfo, config: Cat21SdkConfig = HARNESS_CONFIG) {
   const stored = new Map<string, string>([[LAST_CONNECTED_WALLET, JSON.stringify(wallet)]]);
   const storage = {
     getValue: (k: string) => stored.get(k) ?? null,
@@ -278,12 +302,12 @@ export function sdkProviders(wallet: WalletInfo) {
     removeItem: (k: string) => { stored.delete(k); },
   };
   return [
-    { provide: bitcoinNetwork, useValue: Network.Mainnet },
-    { provide: cat21Config, useValue: HARNESS_CONFIG },
-    { provide: Cat21ApiService, useFactory: () => new Cat21ApiService(HARNESS_CONFIG) },
-    { provide: UtxoContentScanner, useFactory: () => new UtxoContentScanner(HARNESS_CONFIG) },
-    { provide: WalletService, useFactory: () => new WalletService({ storage, network: Network.Mainnet }) },
-    { provide: Cat21Service, useFactory: () => new Cat21Service(HARNESS_CONFIG, Network.Mainnet) },
+    { provide: bitcoinNetwork, useValue: HARNESS_NETWORK },
+    { provide: cat21Config, useValue: config },
+    { provide: Cat21ApiService, useFactory: () => new Cat21ApiService(config) },
+    { provide: UtxoContentScanner, useFactory: () => new UtxoContentScanner(config) },
+    { provide: WalletService, useFactory: () => new WalletService({ storage, network: HARNESS_NETWORK }) },
+    { provide: Cat21Service, useFactory: () => new Cat21Service(config, HARNESS_NETWORK) },
   ];
 }
 

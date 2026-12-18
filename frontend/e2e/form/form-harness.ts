@@ -61,6 +61,18 @@ export interface Visit {
   rate?: boolean | 'high';
 }
 
+/**
+ * A captured `/output` answer without its `address`. The SDK's fixtures come
+ * from regtest (`bcrt1...` addresses) and the page under test is the mainnet
+ * app, whose content scan refuses an ord address from another network; an
+ * answer without an address is classified under the scan's own network
+ * (ordpool-sdk dc5820b). Everything the scan reads besides the address stays.
+ */
+function withoutAddress<T extends { address?: string }>(answer: T): Omit<T, 'address'> {
+  const { address: _regtestAddress, ...rest } = answer;
+  return rest;
+}
+
 export async function visit(page: Page, path: string, { wallet, coins = 'clean', rate = true }: Visit): Promise<void> {
   if (wallet) {
     await page.addInitScript((w) => { localStorage.setItem('LAST_CONNECTED_WALLET', w); }, JSON.stringify(LEATHER));
@@ -81,7 +93,7 @@ export async function visit(page: Page, path: string, { wallet, coins = 'clean',
     const url = r.request().url();
     const outpoint = url.split('/output/')[1];
     const fx = outpoint.startsWith('a55e') ? inscribedOutputFixture(INSCRIPTION_ID) : outpoint.startsWith('b0b0') ? runeOutputFixture(LONG_RUNE_NAME) : cleanOutputFixture();
-    return r.fulfill(json(url.includes('ord.cat21.space') ? fx.cat21Ord : fx.ord));
+    return r.fulfill(json(withoutAddress(url.includes('ord.cat21.space') ? fx.cat21Ord : fx.ord)));
   });
   await page.goto(path, { waitUntil: 'domcontentloaded' });
 }

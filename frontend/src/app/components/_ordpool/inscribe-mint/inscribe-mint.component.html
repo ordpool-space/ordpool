@@ -213,7 +213,8 @@
                    class="mint-card"
                    [ngClass]="{ selected: row === selectedRareSat }"
                    [attr.data-testid]="'inscribe-raresat-row-' + i">
-                <button type="button" class="btn float-end"
+                <!-- A sat the SDK refuses (its coin carries more than that sat) gets no button. -->
+                <button type="button" class="btn float-end" *ngIf="!row.refusal"
                         [class.btn-primary]="row !== selectedRareSat"
                         [class.btn-outline-secondary]="row === selectedRareSat"
                         [attr.data-testid]="'inscribe-raresat-pick-' + i"
@@ -224,6 +225,9 @@
                 sat {{ row.rareSat.sat | number }}
                 <br>
                 <span class="mint-label">on <span class="text-nowrap" [title]="row.utxo.txid + ':' + row.utxo.vout">{{ row.utxo.txid | shortenString:16 }}:{{ row.utxo.vout }}</span>, offset {{ row.rareSat.offset | number }}</span>
+                <!-- Everything on the coin, in the SDK's lines. -->
+                <ul class="mint-notice-assets" *ngIf="row.contentLines.length" [attr.data-testid]="'inscribe-raresat-content-' + i"><li *ngFor="let line of row.contentLines"><a *ngIf="line.href; else rareSatPlainLine" [href]="line.href" target="_blank" rel="noopener" [title]="line.title ?? ''"><ng-container *ngTemplateOutlet="assetLineText; context: { $implicit: line }"></ng-container></a><ng-template #rareSatPlainLine><span [title]="line.title ?? ''"><ng-container *ngTemplateOutlet="assetLineText; context: { $implicit: line }"></ng-container></span></ng-template>&ngsp;</li></ul>
+                <p class="mint-attention" role="alert" *ngIf="row.refusal as refusal" [attr.data-testid]="'inscribe-raresat-refusal-' + i">{{ refusal.userMessage }}</p>
               </div>
 
               <!-- Block reason for a selected-but-unbuildable sat -->
@@ -586,6 +590,8 @@
               <span class="mint-coin-tag mint-muted">
                 <span *ngIf="card.badge === 'Recommended'" data-testid="utxo-recommended">{{ card.badge }}</span>
                 <span *ngIf="card.badge === 'Best fit, not picked'" data-testid="utxo-best-fit">{{ card.badge }}</span>
+                <!-- A coin with assets the flow would spend is never "Recommended". -->
+                <span *ngIf="card.badge === 'Best fit'" data-testid="utxo-best-fit-spent">{{ card.badge }}</span>
               </span>
               <span class="mint-coin-line mint-muted" *ngIf="card.feeLine" data-testid="utxo-row-fee">{{ card.feeLine }}</span>
               <span class="mint-coin-line mint-muted" data-testid="utxo-row-outpoint" [title]="card.outpointTitle">{{ card.outpointLine }}</span>
@@ -686,6 +692,7 @@
           <p class="mint-danger" role="alert" *ngIf="weightMessage() as msg" data-testid="inscribe-weight-message">{{ msg }}</p>
           <p class="mint-danger" role="alert" *ngIf="mintGateError" data-testid="inscribe-gate-error">{{ mintGateError }}</p>
           <p class="mint-danger" role="alert" *ngIf="mintError() as err" data-testid="inscribe-error-message">{{ err }}</p>
+          <p class="mint-danger" role="alert" *ngIf="!mintError() && blockedReason() as reason" data-testid="inscribe-blocked-reason">{{ reason }}</p>
           <p class="mint-danger" role="alert" *ngIf="utxoError() as err" data-testid="utxo-error">{{ err }}</p>
         </div>
 

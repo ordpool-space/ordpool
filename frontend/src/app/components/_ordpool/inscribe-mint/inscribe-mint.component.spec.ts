@@ -17,9 +17,12 @@ let checkInscriptionsExistImpl = async (ids: ReadonlyArray<string>): Promise<Map
   new Map(ids.map((id) => [id, 'exists' as Existence]));
 
 // Rare-sat scan (ord /output + /sat). Default: every coin scanned, none rare.
-type PickerRow = { utxo: { txid: string; vout: number; value: number }; address: string | null; rareSat: { sat: number; offset: number; rarity: string } | null; status: 'scanned' | 'unknown' };
+type PickerContentLine = { text: string; title: string | null; href: string | null };
+type PickerRow = { utxo: { txid: string; vout: number; value: number }; address: string | null; rareSat: { sat: number; offset: number; rarity: string } | null; status: 'scanned' | 'unknown'; contentLines: PickerContentLine[]; refusal: { code: string; userMessage: string } | null };
+/** The options the page last passed to `findRareSatsInOutputs`. */
+let lastRareSatOptions: unknown = null;
 let findRareSatsInOutputsImpl = async (outputs: ReadonlyArray<{ txid: string; vout: number; value: number }>): Promise<PickerRow[]> =>
-  outputs.map((u) => ({ utxo: u, address: ORDINALS_ADDRESS, rareSat: null, status: 'scanned' as const }));
+  outputs.map((u) => ({ utxo: u, address: ORDINALS_ADDRESS, rareSat: null, status: 'scanned' as const, contentLines: [], refusal: null }));
 
 jest.mock('ordpool-sdk', () => {
   const core = jest.requireActual('ordpool-sdk/core');
@@ -37,7 +40,7 @@ jest.mock('ordpool-sdk', () => {
     UtxoContentScanner: class UtxoContentScanner {},
     WalletService: class WalletService {},
     checkInscriptionsExist: (ids: ReadonlyArray<string>) => checkInscriptionsExistImpl(ids),
-    findRareSatsInOutputs: (outputs: ReadonlyArray<{ txid: string; vout: number; value: number }>) => findRareSatsInOutputsImpl(outputs),
+    findRareSatsInOutputs: (outputs: ReadonlyArray<{ txid: string; vout: number; value: number }>, options: unknown) => { lastRareSatOptions = options; return findRareSatsInOutputsImpl(outputs); },
     // No etching link, so panel renders stay deterministic.
     lookupRuneEtching: jest.fn(async () => ({ kind: 'unavailable' as const })),
     // Observed, not replaced: the real functions run and the tests read their arguments.
@@ -59,7 +62,7 @@ import {
   Cat21Service, InscribeRevealPendingError, UtxoContentScanner, WalletService, assessCompression, revealWeightVerdict, encodeCborDeterministic, simulateInscribeFees, singleAddressCaveat, validateInscribeOperation, formatSats, getDummyKeypair, prepareInscribeFundingInput, toScureNetwork, InscribeInputError, inscribeUserMessage,
   type CompressionAssessment, type InscribeBroadcastTransport, type InscribeMintOrchestrator, type InscribeSnapshot, type SimulateInscribeFeesResult, type TxnOutput, type UtxoClassification, type WalletInfo,
 } from 'ordpool-sdk';
-import { bitcoinNetwork, cat21Config } from '@app/services/ordinals/sdk-tokens';
+import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 
 import { InscribeMintComponent, type ViableInscribeSimulation } from './inscribe-mint.component';
 import { RelativeUrlPipe } from '@app/shared/pipes/relative-url/relative-url.pipe';
@@ -180,7 +183,7 @@ describe('InscribeMintComponent', () => {
     checkInscriptionsExistImpl = async (ids: ReadonlyArray<string>) =>
       new Map(ids.map((id) => [id, 'exists' as Existence]));
     findRareSatsInOutputsImpl = async (outputs) =>
-      outputs.map((u) => ({ utxo: u, address: ORDINALS_ADDRESS, rareSat: null, status: 'scanned' as const }));
+      outputs.map((u) => ({ utxo: u, address: ORDINALS_ADDRESS, rareSat: null, status: 'scanned' as const, contentLines: [], refusal: null }));
     validateSpy.mockClear();
     simulateSpy.mockClear();
     utxos = [];
@@ -363,6 +366,31 @@ describe('InscribeMintComponent', () => {
 
   // A reveal too heavy to relay says so before the click: the SDK's verdict
   // (revealWeight.tooHeavy) with its userMessage, as one line above the button.
+  // ordpool-sdk 5857c66: a coin the inscription spends for its own sake (the
+  // sat source, a parent) that carries more is refused before anything is
+  // built: resolvedFundingStatus null, actionInputRefusal set. The button is
+  // off and the SDK's sentence stands above it; never "Checking your coins".
+  it('a refused action input turns Inscribe off and shows the SDK sentence above it, without minting', async () => {
+    walletSubject.next(wallet());
+    await (component as any).handleFile(pngFile());
+    await settle();
+    const userMessage = 'The coin holding the sat you picked also carries other assets, so it cannot be inscribed onto.';
+    emit({
+      resolvedFundingStatus: null,
+      actionInputRefusal: { role: 'sat-source', outpoint: 'a'.repeat(64) + ':0', code: 'action-input-carries-assets', userMessage, assets: null },
+      userMessage,
+    });
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(component.fundingCta().kind).toBe('blocked');
+    expect((el.querySelector('[data-testid="inscribe-blocked-reason"]')?.textContent ?? '').trim()).toBe(userMessage);
+    expect(el.querySelector('[data-testid="funding-scanning-reason"]')).toBeNull();
+    const button = el.querySelector('[data-testid="inscribe-btn"]') as HTMLButtonElement | null;
+    expect(button?.disabled).toBe(true);
+    button?.click();
+    expect(mintSpy).not.toHaveBeenCalled();
+  });
+
   // A pick the SDK replaced because its coin has no scan answer yet
   // (DroppedSelection.reason 'not-scanned', ordpool-sdk ad62e0c) is worded by
   // the SDK's droppedPickLine, never by a sentence of the page's own.
@@ -744,9 +772,10 @@ describe('InscribeMintComponent', () => {
       await fund(wallet(), [pending]);
       expect(component.fundingCta().kind).toBe('scanning');
       expect(component.hasFundingSource()).toBe(false);
-      // The snapshot type also allows no resolved verdict at all; that holds too.
+      // No resolved verdict at all means nothing resolves (a refused input or
+      // a failed recompute, ordpool-sdk 5857c66): blocked, the CTA still off.
       emit({ resolvedFundingStatus: null });
-      expect(component.fundingCta().kind).toBe('scanning');
+      expect(component.fundingCta().kind).toBe('blocked');
       expect(component.hasFundingSource()).toBe(false);
     });
 
@@ -1055,7 +1084,7 @@ describe('InscribeMintComponent', () => {
   describe('Rare-sat picker (ord --sat targeting)', () => {
     const coin = (txid: string, vout = 0) => ({ txid, vout, value: 10_000, status: { confirmed: true } });
     const row = (over: Partial<PickerRow>): PickerRow => ({
-      utxo: coin('a'.repeat(64)), address: ORDINALS_ADDRESS, rareSat: null, status: 'scanned', ...over,
+      utxo: coin('a'.repeat(64)), address: ORDINALS_ADDRESS, rareSat: null, status: 'scanned', contentLines: [], refusal: null, ...over,
     });
 
     it('scan splits rows into rare candidates, common, and unknown', async () => {
@@ -1084,6 +1113,44 @@ describe('InscribeMintComponent', () => {
       await component.scanForRareSats(ORDINALS_ADDRESS);
       expect(component.rareSatCandidates.length).toBe(0);
       expect(component.rareSatUnknownCount).toBe(1);
+    });
+
+    // ordpool-sdk 5857c66: a row names everything on its coin (contentLines)
+    // and, when the SDK refuses the sat (the coin carries more than that
+    // sat), its refusal: the sentence replaces "Inscribe here", no button.
+    it('a refused row shows what the coin carries and the SDK refusal, and no Inscribe here button', async () => {
+      walletSubject.next(wallet());
+      fixture.detectChanges();
+      const refusal = { code: 'action-input-carries-assets', userMessage: 'This sat sits on a coin that also carries other assets, so it cannot be inscribed onto here.' };
+      findRareSatsInOutputsImpl = async () => [row({
+        rareSat: { sat: 1, offset: 0, rarity: 'rare' },
+        contentLines: [{ text: 'Inscription 11111111…111111i0', title: '1'.repeat(64) + 'i0', href: null }, { text: 'Rare sat from block 0', title: null, href: null }],
+        refusal,
+      })];
+      await component.scanForRareSats(ORDINALS_ADDRESS);
+      fixture.detectChanges();
+      const el = fixture.nativeElement as HTMLElement;
+      const rowEl = el.querySelector('[data-testid="inscribe-raresat-row-0"]');
+      expect(rowEl).not.toBeNull();
+      expect(rowEl?.querySelector('[data-testid="inscribe-raresat-pick-0"]')).toBeNull();
+      expect((rowEl?.querySelector('[data-testid="inscribe-raresat-refusal-0"]')?.textContent ?? '').trim()).toBe(refusal.userMessage);
+      expect((rowEl?.querySelector('[data-testid="inscribe-raresat-content-0"]')?.textContent ?? '').replace(/\s+/g, ' ').trim()).toBe('Inscription 11111111…111111i0 Rare sat from block 0');
+    });
+
+    it('the scan reads each whole coin through the funding content scan, so the SDK can name and refuse', async () => {
+      await component.scanForRareSats(ORDINALS_ADDRESS);
+      expect((lastRareSatOptions as { scan?: unknown }).scan).toBe(TestBed.inject(fundingContentScan));
+    });
+
+    it('an allowed row keeps its Inscribe here button and shows no refusal', async () => {
+      walletSubject.next(wallet());
+      fixture.detectChanges();
+      findRareSatsInOutputsImpl = async () => [row({ rareSat: { sat: 1, offset: 0, rarity: 'rare' }, contentLines: [{ text: 'Rare sat from block 0', title: null, href: null }] })];
+      await component.scanForRareSats(ORDINALS_ADDRESS);
+      fixture.detectChanges();
+      const el = fixture.nativeElement as HTMLElement;
+      expect((el.querySelector('[data-testid="inscribe-raresat-pick-0"]')?.textContent ?? '').trim()).toBe('Inscribe here');
+      expect(el.querySelector('[data-testid="inscribe-raresat-refusal-0"]')).toBeNull();
     });
 
     it('pickRareSat selects, re-pick and clearRareSat both clear', async () => {

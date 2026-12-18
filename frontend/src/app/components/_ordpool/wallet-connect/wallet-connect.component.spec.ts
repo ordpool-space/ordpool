@@ -46,11 +46,16 @@ import {
   Cat21Service,
   WalletCapability,
   WalletService,
+  makeWatchOnlyProbe,
   scanWatchOnly,
   walletPickerView,
 } from 'ordpool-sdk';
 
 import { WalletConnectComponent } from './wallet-connect.component';
+import { cat21Config } from '@app/services/ordinals/sdk-tokens';
+
+/** The SDK config the app provides; the watch-only probe takes its content-scan setting from it. */
+const SDK_CONFIG = { mempoolApiUrl: 'http://m', cat21ApiUrl: 'http://c', ordApiUrl: 'http://o', cat21OrdApiUrl: 'http://co', contentScan: { network: 'mainnet' } };
 
 /** Flush pending promise microtasks + one macrotask so `from(Promise)` emits. */
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -104,6 +109,7 @@ describe('WalletConnectComponent watch-only (xpub) flow', () => {
       providers: [
         { provide: WalletService, useValue: walletService },
         { provide: Cat21Service, useValue: { pendingMints$: jest.fn(() => of([])) } },
+        { provide: cat21Config, useValue: SDK_CONFIG },
         { provide: NgbModal, useValue: { open: jest.fn(), hasOpenModals: jest.fn(() => false) } },
         { provide: HttpClient, useValue: http },
         { provide: ChangeDetectorRef, useValue: { markForCheck: jest.fn(), detectChanges: jest.fn() } },
@@ -149,6 +155,8 @@ describe('WalletConnectComponent watch-only (xpub) flow', () => {
     expect(scanWatchOnly).toHaveBeenCalledWith(
       expect.objectContaining({ extendedPublicKey: 'zpub-key', network: 'mainnet', probe: expect.any(Function) }),
     );
+    // The probe classifies coins under the app's own content-scan setting.
+    expect(makeWatchOnlyProbe).toHaveBeenCalledWith(expect.objectContaining({ contentScan: SDK_CONFIG.contentScan }));
     expect(component.xpubScanResult).toBe(scan);
     // auto-picked payment (addr1) sits at scanned index 1
     expect(component.xpubPaymentIndex).toBe(1);
@@ -252,6 +260,7 @@ describe('WalletConnectComponent picker: platform + install-state detection', ()
           },
         },
         { provide: Cat21Service, useValue: { pendingMints$: jest.fn(() => of([])) } },
+        { provide: cat21Config, useValue: SDK_CONFIG },
         { provide: NgbModal, useValue: { open: jest.fn(), hasOpenModals: jest.fn(() => false) } },
         { provide: HttpClient, useValue: { get: jest.fn() } },
         { provide: ChangeDetectorRef, useValue: { markForCheck: jest.fn(), detectChanges: jest.fn() } },

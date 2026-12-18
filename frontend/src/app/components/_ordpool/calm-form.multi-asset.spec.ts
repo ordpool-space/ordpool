@@ -1,5 +1,7 @@
 import { firstValueFrom } from 'rxjs';
-import { Cat21SdkConfig, TxnOutput, UtxoContentScanner, bucketOf } from 'ordpool-sdk';
+import { Cat21SdkConfig, Network, TxnOutput, UtxoContentScanner, bucketOf } from 'ordpool-sdk';
+
+import { contentScanFor } from '@app/services/ordinals/sdk-tokens';
 
 import { CoinRow, coinCardOf, coinLineTestId } from './calm-form';
 
@@ -47,7 +49,8 @@ describe('coin card for a coin carrying an inscription and two cats (captured re
   afterEach(() => { globalThis.fetch = realFetch; });
 
   it('names the inscription and both cats, each linked, the cats by number and never by a key', async () => {
-    const scanner = new UtxoContentScanner({ ordApiUrl: ORD, cat21OrdApiUrl: CAT21_ORD } as Cat21SdkConfig);
+    // Captured regtest answers, so the scan runs for regtest (it refuses an ord address from another network).
+    const scanner = new UtxoContentScanner({ ordApiUrl: ORD, cat21OrdApiUrl: CAT21_ORD, contentScan: contentScanFor(Network.Regtest) } as Cat21SdkConfig);
     const scan = await firstValueFrom(scanner.scan(outpoint));
     expect(scan.kind).toBe('scanned-with-assets');
 
