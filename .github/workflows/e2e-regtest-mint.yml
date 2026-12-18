@@ -55,6 +55,7 @@ on:
       # too.
       - 'frontend/src/app/components/master-page/**'
       - 'frontend/e2e/regtest/cat21-mint.e2e.spec.ts'
+      - 'frontend/e2e/regtest/separate-address-never-funding-xverse.e2e.spec.ts'
       - 'frontend/e2e/regtest/cat21-mint-unisat.e2e.spec.ts'
       - 'frontend/e2e/regtest/cat21-mint-leather.e2e.spec.ts'
       - 'frontend/e2e/regtest/cat21-mint-okx.e2e.spec.ts'
@@ -672,6 +673,21 @@ jobs:
             npx playwright test e2e/regtest/inscribe-mint.e2e.spec.ts \
             --config=playwright.regtest.config.ts \
             --output=test-results/inscribe-mint
+
+      # Matrix row 12: on a wallet with a separate payment address the cat and
+      # inscription coins of the ordinals address are never funding, on
+      # /inscribe and /cat21-mint; both survive a real inscribe and a mint.
+      - name: Run the separate-address never-funding spec (Xverse)
+        if: always()
+        working-directory: frontend
+        env:
+          XVERSE_EXT_PATH: ${{ github.workspace }}/sdk/e2e/extensions/xverse
+          XVERSE_SEED_USER_DATA_DIR: ${{ github.workspace }}/sdk/.e2e-wallet-seed/user-data-dir
+        run: |
+          xvfb-run --auto-servernum --server-args='-screen 0 1280x900x24' \
+            npx playwright test e2e/regtest/separate-address-never-funding-xverse.e2e.spec.ts \
+            --config=playwright.regtest.config.ts \
+            --output=test-results/separate-address-never-funding
 
       # Same stack, non-native wallet: /inscribe via Unisat. Proves the
       # connector's mainnet→bcrt address shim carries the page-driven flow.

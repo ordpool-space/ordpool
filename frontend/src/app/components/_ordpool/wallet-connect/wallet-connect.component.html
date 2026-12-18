@@ -210,7 +210,7 @@
       </div>
 
       <ul class="list-unstyled my-flex-container">
-        <li title="{{ x.connectedWallet.ordinalsAddress || 'None'}}">
+        <li data-testid="connected-ordinals-address" title="{{ x.connectedWallet.ordinalsAddress || 'None'}}">
           <span class="label">Ordinals Address:</span>
           <span class="address">{{ (x.connectedWallet.ordinalsAddress | shortenString) || 'None' }}</span>
           <app-clipboard [button]="true" [text]="x.connectedWallet.ordinalsAddress"
