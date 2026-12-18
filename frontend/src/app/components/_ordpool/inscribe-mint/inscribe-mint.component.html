@@ -649,7 +649,8 @@
                 <ng-container *ngSwitchCase="'gone'">The coin you picked, <span class="mint-nw" data-testid="funding-dropped-outpoint" [title]="dropped.txid + ':' + dropped.vout">{{ dropped.txid | shortenString:16 }}:{{ dropped.vout }}</span>, is no longer available.</ng-container>
                 <ng-container *ngSwitchCase="'below-requirement'">The coin you picked, <span class="mint-nw" data-testid="funding-dropped-outpoint" [title]="dropped.txid + ':' + dropped.vout">{{ dropped.txid | shortenString:16 }}:{{ dropped.vout }}</span>, no longer covers this inscription at {{ cfeeRate.value }} sat/vB.</ng-container>
                 <ng-container *ngSwitchCase="'contents-changed'">The coin you picked, <span class="mint-nw" data-testid="funding-dropped-outpoint" [title]="dropped.txid + ':' + dropped.vout">{{ dropped.txid | shortenString:16 }}:{{ dropped.vout }}</span>, now carries something that was not shown when you picked it.</ng-container>
-                <ng-container *ngSwitchDefault>The coin you picked, <span class="mint-nw" data-testid="funding-dropped-outpoint" [title]="dropped.txid + ':' + dropped.vout">{{ dropped.txid | shortenString:16 }}:{{ dropped.vout }}</span>, can no longer be spent as picked.</ng-container>
+                <!-- Every other reason ('not-scanned' and any the SDK adds) in the SDK's own words. -->
+                <ng-container *ngSwitchDefault>{{ droppedLine(dropped) }}</ng-container>
               </ng-container>
               <ng-container *ngIf="resolvedFundingCoin() as coin; else noFundingCoin">
                 The inscription now spends <span class="mint-nw" data-testid="funding-resolved-outpoint" [title]="coin.txid + ':' + coin.vout">{{ coin.txid | shortenString:16 }}:{{ coin.vout }}</span> (<span class="mint-nw">{{ sat(coin.value) }}</span>).

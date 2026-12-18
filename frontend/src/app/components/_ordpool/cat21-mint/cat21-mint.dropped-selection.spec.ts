@@ -38,6 +38,11 @@ const LARGE = 40_000;
 /** A fee rate at which {@link SMALL} no longer covers the mint and {@link LARGE} still does; both asserted, never assumed. */
 const RAISED_RATE = '100';
 
+// These specs run the real ordpool-sdk through many event-loop turns per
+// test; on a loaded machine one hook can need more than Jest's default 5 s,
+// and a hook that times out keeps running into the next test.
+jest.setTimeout(30_000);
+
 describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
   let net: FakeNetwork;
   let fixture: ComponentFixture<Cat21MintComponent>;

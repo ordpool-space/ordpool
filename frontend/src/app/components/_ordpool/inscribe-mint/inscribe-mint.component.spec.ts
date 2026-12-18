@@ -363,6 +363,21 @@ describe('InscribeMintComponent', () => {
 
   // A reveal too heavy to relay says so before the click: the SDK's verdict
   // (revealWeight.tooHeavy) with its userMessage, as one line above the button.
+  // A pick the SDK replaced because its coin has no scan answer yet
+  // (DroppedSelection.reason 'not-scanned', ordpool-sdk ad62e0c) is worded by
+  // the SDK's droppedPickLine, never by a sentence of the page's own.
+  it('a pick replaced because its coin has not been checked yet shows the SDK sentence', async () => {
+    walletSubject.next(wallet());
+    await (component as any).handleFile(pngFile());
+    await settle();
+    emit({ droppedSelection: { txid: 'a'.repeat(64), vout: 0, reason: 'not-scanned' } });
+    fixture.detectChanges();
+    const line = (fixture.nativeElement as HTMLElement).querySelector('[data-testid="funding-dropped-selection"]');
+    expect(line?.getAttribute('data-reason')).toBe('not-scanned');
+    expect((line?.textContent ?? '').replace(/\s+/g, ' ')).toContain('What the coin you picked holds has not been checked yet, so it was replaced.');
+    expect(line?.textContent ?? '').not.toContain('can no longer be spent as picked');
+  });
+
   it('a too-heavy reveal shows the SDK sentence above the button, before any click', async () => {
     walletSubject.next(wallet());
     await (component as any).handleFile(pngFile());
@@ -673,7 +688,7 @@ describe('InscribeMintComponent', () => {
     const INSCRIPTION_ON_COIN = 'e'.repeat(64) + 'i0';
     const carriesInscription: UtxoClassification = {
       verdict: 'has-assets',
-      assets: { inscriptionIds: [INSCRIPTION_ON_COIN], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null },
+      assets: { inscriptionIds: [INSCRIPTION_ON_COIN], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], incomplete: false },
     };
     const outpoint = (u: TxnOutput) => `${u.txid}:${u.vout}`;
 
@@ -782,8 +797,8 @@ describe('InscribeMintComponent', () => {
       const onPicked = 'b'.repeat(64) + 'i0';
       const small = coin('a', 60_000);
       const large = coin('b', 100_000);
-      verdicts.set(outpoint(small), { verdict: 'has-assets', assets: { inscriptionIds: [onRecommended], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null } });
-      verdicts.set(outpoint(large), { verdict: 'has-assets', assets: { inscriptionIds: [onPicked], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null } });
+      verdicts.set(outpoint(small), { verdict: 'has-assets', assets: { inscriptionIds: [onRecommended], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], incomplete: false } });
+      verdicts.set(outpoint(large), { verdict: 'has-assets', assets: { inscriptionIds: [onPicked], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], incomplete: false } });
       await fund(wallet(), [small, large]);
 
       const recommended = orchestrator.getSnapshot().fundingRecommendation.recommended;

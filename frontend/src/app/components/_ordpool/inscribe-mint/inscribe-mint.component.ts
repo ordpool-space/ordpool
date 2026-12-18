@@ -6,7 +6,7 @@ import { AbstractControl, FormControl, FormGroup, Validators } from '@angular/fo
 import { BehaviorSubject, combineLatest, debounceTime, filter, firstValueFrom, map, shareReplay, Subject, take, tap } from 'rxjs';
 
 import { detectMimeType } from 'ordpool-parser';
-import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, esploraInscribeTransport, findRareSatsInOutputs, getMinimumUtxoSize, addressVerificationChunks, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, SatPickerRow, singleAddressCaveat, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE } from 'ordpool-sdk';
+import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, esploraInscribeTransport, findRareSatsInOutputs, getMinimumUtxoSize, addressVerificationChunks, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, SatPickerRow, singleAddressCaveat, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, droppedPickLine, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE } from 'ordpool-sdk';
 import { shownFeeRate } from '../shown-fee-rate';
 import { FeeSeed } from '../fee-seed';
 import { CoinListState, coinCardOf, coinLineTestId, fiatOf, noticeFor, splitCaveat } from '../calm-form';
@@ -445,13 +445,6 @@ export class InscribeMintComponent implements OnInit {
   readonly warningCause = computed(() => {
     const cta = this.fundingCta();
     return cta.kind === 'warning' ? cta.cause : null;
-  });
-
-  /** The assets the recommended coin carries in the `named-assets` warning, so
-   *  the warning names them the way the notice does. Null otherwise. */
-  readonly warningAssets = computed(() => {
-    const cta = this.fundingCta();
-    return cta.kind === 'warning' && cta.cause === 'named-assets' ? cta.assets ?? null : null;
   });
 
   // ---- State-machine projections ------------------------------------------
@@ -1754,16 +1747,18 @@ export class InscribeMintComponent implements OnInit {
 
   /**
    * The notice box while the funding is blocked (expert-required), from the
-   * SDK: the named assets on the best-fit coin, assets the scan could not
-   * name, or a scan that got no answer.
+   * SDK: the best-fit coin as its scan left it (bucket and assets), so the
+   * SDK's words cover named assets, assets the scan could not name, a scan
+   * that got no answer, and found assets beside content ord could not check.
    */
   warningView(wallet: WalletInfo | null | undefined): FundingNoticeView | null {
-    const cause = this.warningCause();
-    const pick: FundingNoticePick = cause === 'named-assets'
-      ? { bucket: 'assets', assets: this.warningAssets() ?? undefined }
-      : cause === 'unnamed-assets' ? { bucket: 'assets' } : { bucket: 'failed' };
+    const coin = this.snap().fundingRecommendation.recommended;
+    const pick: FundingNoticePick = coin ? { bucket: coin.bucket, assets: coin.assets } : { bucket: 'failed' };
     return noticeFor(pick, wallet, (name) => this.runeTxEtching(name));
   }
+
+  /** The line for a replaced pick whose reason has no sentence of the page's own, from the SDK. */
+  readonly droppedLine = droppedPickLine;
 
   /** A sat amount in the visitor's currency at the live rate, from the SDK; null without a rate. */
   readonly fiat = fiatOf;

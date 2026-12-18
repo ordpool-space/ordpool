@@ -4,7 +4,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, Validators } from '@angular/forms';
 import { BehaviorSubject, catchError, combineLatest, filter, firstValueFrom, map, of, shareReplay, take, tap } from 'rxjs';
 
-import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, addressVerificationChunks, bucketOf, calculateRecommendedFundingSats, expertRequiredCause, isFundingSelectionChangedError, outpointKey, singleAddressCaveat, usesSingleAddress, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE } from 'ordpool-sdk';
+import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, addressVerificationChunks, bucketOf, calculateRecommendedFundingSats, expertRequiredCause, isFundingSelectionChangedError, outpointKey, singleAddressCaveat, usesSingleAddress, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, droppedPickLine, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE } from 'ordpool-sdk';
 import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
 import { FiatRate, fiatRate$ } from '../fiat-available';
 import { shownFeeRate } from '../shown-fee-rate';
@@ -366,13 +366,6 @@ export class Cat21MintComponent implements OnInit {
     return cta.kind === 'warning' ? cta.cause : null;
   });
 
-  /** The assets the recommended coin carries in the `named-assets` warning, so
-   *  the warning names them the way the notice does. Null otherwise. */
-  readonly warningAssets = computed(() => {
-    const cta = this.fundingCta();
-    return cta.kind === 'warning' && cta.cause === 'named-assets' ? cta.assets ?? null : null;
-  });
-
   // State-machine projections: read-only views of the snapshot's `state`
   // shaped to match the template bindings so the HTML stays unchanged.
   private state = computed(() => this.snap().state);
@@ -659,16 +652,18 @@ export class Cat21MintComponent implements OnInit {
 
   /**
    * The notice box while the funding is blocked (expert-required), from the
-   * SDK: the named assets on the best-fit coin, assets the scan could not
-   * name, or a scan that got no answer.
+   * SDK: the best-fit coin as its scan left it (bucket and assets), so the
+   * SDK's words cover named assets, assets the scan could not name, a scan
+   * that got no answer, and found assets beside content ord could not check.
    */
   warningView(wallet: WalletInfo | null | undefined): FundingNoticeView | null {
-    const cause = this.warningCause();
-    const pick: FundingNoticePick = cause === 'named-assets'
-      ? { bucket: 'assets', assets: this.warningAssets() ?? undefined }
-      : cause === 'unnamed-assets' ? { bucket: 'assets' } : { bucket: 'failed' };
+    const coin = this.snap().fundingRecommendation.recommended;
+    const pick: FundingNoticePick = coin ? { bucket: coin.bucket, assets: coin.assets } : { bucket: 'failed' };
     return noticeFor(pick, wallet, (name) => this.runeTxEtching(name));
   }
+
+  /** The line for a replaced pick whose reason has no sentence of the page's own, from the SDK. */
+  readonly droppedLine = droppedPickLine;
 
   /** A sat amount in the visitor's currency at the live rate, from the SDK; null without a rate. */
   readonly fiat = fiatOf;

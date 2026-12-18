@@ -58,6 +58,11 @@ const COVERING_SCANNED = 20_000;
 /** Covers the inscription and is above the auto-scan ceiling, so only the funding port classifies it. */
 const COVERING_UNSCANNED = 60_000;
 
+// These specs run the real ordpool-sdk through many event-loop turns per
+// test; on a loaded machine one hook can need more than Jest's default 5 s,
+// and a hook that times out keeps running into the next test.
+jest.setTimeout(30_000);
+
 describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
   let net: FakeNetwork;
   let fixture: ComponentFixture<InscribeMintComponent>;
@@ -349,6 +354,63 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       expect(textOf(q('[data-testid="funding-asset-notice"] [data-testid="funding-notice-layout"]'))).toBe(SEPARATE_LINE);
       expect(textOf(q('[data-testid="funding-asset-notice"]'))).not.toContain(ONE_ADDRESS_LINE);
       expect(textOf(q('[data-testid="funding-asset-notice"] [data-testid="funding-notice-assets"]'))).toBe(INSCRIPTION_LINE);
+    });
+  });
+
+  // ordpool-sdk ad62e0c, UtxoAssetDetail.incomplete: assets were found but
+  // ord could not answer for everything (here a full ord sending `runes: null`,
+  // which is "not indexed for runes"). The coin is never "named": the box names
+  // what was found and says the rest could not be checked.
+  describe('incomplete: an inscription found, runes not indexed', () => {
+    const INCOMPLETE_INSCRIPTION = '1'.repeat(64) + 'i0';
+    /** The captured inscribed answer with ord's `runes` null, as an ord without a rune index sends it. */
+    const incompleteScan = (): CoinScan => {
+      const fx = inscribedOutputFixture(INCOMPLETE_INSCRIPTION);
+      return { ...fx, ord: { ...fx.ord, runes: null } as unknown as typeof fx.ord };
+    };
+    const INCOMPLETE_TEXT = `Inscription ${shortenIdentifier(INCOMPLETE_INSCRIPTION)} Other content on this coin could not be checked`;
+
+    it('the only coin: the warning names the inscription, says the rest could not be checked, and stands before the disabled button', async () => {
+      await boot(separateAddressWallet(), electrsUtxo('1', COVERING_SCANNED), incompleteScan());
+      const warning = q('[data-testid="funding-warning"]');
+      if (!warning) { throw new Error('no warning for an incomplete coin'); }
+      expect(warning.getAttribute('data-cause')).toBe('unknown-content');
+      expect(textOf(warning.querySelector('[data-testid="funding-notice-heading"]'))).toBe('This payment uses a coin whose contents could not be checked');
+      expect(textOf(warning.querySelector('[data-testid="funding-warning-assets"]'))).toBe(INCOMPLETE_TEXT);
+      expect(inscribeButton().disabled).toBe(true);
+      expect(warning.compareDocumentPosition(inscribeButton()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('picked by hand over a clean coin: the notice names the inscription and says the rest could not be checked, before the button', async () => {
+      const clean = electrsUtxo('e', COVERING_SCANNED);
+      const incomplete = electrsUtxo('1', COVERING_SCANNED);
+      await boot(separateAddressWallet(), [[clean, cleanOutputFixture()], [incomplete, incompleteScan()]], null);
+      const radio = q('[data-testid="utxo-row"][data-bucket="assets"] [data-testid="utxo-row-pick"]');
+      if (!(radio instanceof HTMLInputElement) || radio.disabled) { throw new Error('no pickable radio on the incomplete coin'); }
+      radio.click();
+      await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'notice');
+      const notice = q('[data-testid="funding-asset-notice"]');
+      if (!notice) { throw new Error('no notice after the pick'); }
+      expect(textOf(notice.querySelector('[data-testid="funding-notice-heading"]'))).toBe('This payment uses a coin whose contents could not be checked');
+      expect(textOf(notice.querySelector('[data-testid="funding-notice-assets"]'))).toBe(INCOMPLETE_TEXT);
+      expect(inscribeButton().disabled).toBe(false);
+      expect(notice.compareDocumentPosition(inscribeButton()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+  });
+
+  // ordpool-sdk ad62e0c, UtxoAssetDetail.rareSats: every rare sat on a coin is
+  // named, each linked to its sat page, not only the rarest.
+  describe('a coin with two block starts', () => {
+    it('its card shows two rare-sat lines, each linked to /sat/<n>', async () => {
+      const rare = rareSatOutputFixture();
+      const twoStarts: Array<[number, number]> = [[10_080_000_000_000, 10_080_000_010_000], [735_000_000_000, 735_000_010_000]];
+      const scan: CoinScan = {
+        ord: { ...rare.ord, sat_ranges: twoStarts, value: COVERING_SCANNED } as typeof rare.ord,
+        cat21Ord: { ...rare.cat21Ord, sat_ranges: twoStarts, value: COVERING_SCANNED } as typeof rare.cat21Ord,
+      };
+      await boot(oneAddressWallet(), electrsUtxo('2', COVERING_SCANNED), scan);
+      const links = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="utxo-row"] [data-testid="utxo-rare-sat-link"]'));
+      expect(links.map((a) => a.getAttribute('href'))).toEqual([cat21SatUrl(10_080_000_000_000), cat21SatUrl(735_000_000_000)]);
     });
   });
 
