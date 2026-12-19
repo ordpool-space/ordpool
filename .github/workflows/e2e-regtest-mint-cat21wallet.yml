@@ -385,10 +385,10 @@ jobs:
 
       # Nothing a spec's browser did may leave the runner: every launch was
       # offline (launchWalletContext), and the net logs prove it.
-      - name: Check the net logs for requests that left the machine
+      - name: Check the net logs (nothing left the machine, every host tried is on the list)
         if: always()
         working-directory: frontend
-        run: node node_modules/ordpool-sdk/scripts/check-net-log.mjs "$ORDPOOL_E2E_NET_LOG_DIR"
+        run: node node_modules/ordpool-sdk/scripts/check-net-log.mjs "$ORDPOOL_E2E_NET_LOG_DIR" --allow e2e/net-log-allow/wallet-hosts.txt
 
       - name: Upload Playwright artifacts
         if: always()

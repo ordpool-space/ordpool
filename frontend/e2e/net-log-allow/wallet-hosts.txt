@@ -1,0 +1,108 @@
+# Hosts the regtest e2e lanes with wallet extensions may TRY (regtest mint,
+# regtest mint with cat21-wallet, the inscribe dirty-coin matrix). Read by
+# ordpool-sdk's check-net-log.mjs --allow. Listed means tried and caught by
+# the SDK's offline routes or blocked in the browser, never reached: the same
+# check still fails on any request that left the machine. A host joins this
+# list only through a range Security signed off, with a comment saying who
+# tries it and why. Who tries each host is read from the net logs' request
+# initiators and the wallet each log belongs to (run 50536086792, 50536091091,
+# 50536089005).
+
+# Chrome itself ("not an origin" as initiator): the autofill service in every
+# wallet's log, the Web Store metadata of the installed extension, and the
+# device check-in.
+content-autofill.googleapis.com
+chromewebstore.googleapis.com
+android.clients.google.com
+
+# Our own hosts, tried by the cat21-wallet extension (initiator
+# chrome-extension://lkbcmnjdbaddkdidfmfjopbmjaogndlc, or none for its
+# background worker): its mainnet price feed (/api/v1/prices) and its ord
+# reads (/output, /address, /cat, /inscription). None comes from the page.
+api.ordpool.space
+ord.ordpool.space
+ord.cat21.space
+
+# cat21-wallet extension: Leather's staging UTXO backend it still carries
+# (/v1/utxos/wpkh(xpub...)); the family rule moves it to our own backend.
+staging.api.leather.io
+
+# Xverse extension: its own backends per network, Spark and Breez services,
+# its analytics, and the Stacks APIs it reads.
+api-3.xverse.app
+api-signet.xverse.app
+api-testnet4.xverse.app
+btc-1.xverse.app
+btc-testnet4.xverse.app
+0.spark.lightspark.com
+2.spark.flashnet.xyz
+spark-operator.breez.technology
+beta.sbtc-mempool.tech
+api.mainnet.hiro.so
+api.testnet.hiro.so
+
+# Leather extension: its backends, the Stacks and Bitcoin data services it
+# reads, price feeds, feature flags, crash reports and analytics.
+api.leather.io
+leather.mempool.space
+leatherapi.bestinslot.xyz
+api.hiro.so
+api.bnsv2.com
+api.bitflowapis.finance
+api.chainalysis.com
+api.coingecko.com
+api1.binance.com
+# the site icon of the connected page (/s2/favicons?domain=http://localhost:4200)
+www.google.com
+stampchain.io
+70cnou7r.apicdn.sanity.io
+avatar.vercel.sh
+app.launchdarkly.com
+events.launchdarkly.com
+o4504203991318528.ingest.us.sentry.io
+
+# Analytics tried by Leather and Xverse.
+api-js.mixpanel.com
+
+# Leather (its wallet-config.json) and Unisat (MetaMask's phishing list),
+# both from GitHub.
+raw.githubusercontent.com
+
+# Unisat extension: its wallet API and the phishing list it loads
+# (cdn.jsdelivr.net/gh/MetaMask/eth-phishing-detect).
+wallet-api.unisat.io
+wallet-api.unisat.space
+cdn.jsdelivr.net
+
+# Wizz extension: its backends, the RGB++ APIs, and mempool.space's
+# historical price (/api/v1/historical-price), which the extension asks for
+# itself; nothing of ours calls mempool.space.
+configs.wizz.cash
+ep.wizz.cash
+mkt.wizz.cash
+ordx.wizz.cash
+api.rgbpp.io
+api.signet.rgbpp.io
+api.testnet.rgbpp.io
+mempool.space
+
+# OKX extension: its backends under its several domains, and its
+# DNS-over-HTTPS endpoints, two of them by IP (/v2/support/doh/plugin/wallet).
+wallet.okex.org
+wallet.okx.com
+wallet.ouxyi.cash
+web3.okx.com
+web3.chouyi.pink
+web3.ouchyi.bid
+static.okx.com
+static.coinall.ltd
+wsdexpri.coinall.ltd
+wsdexpri.okx.com
+www.okx-doh.com
+www.okx-httpdns.com
+47.57.9.204
+47.75.96.239
+
+# Alby: an auth URL at example.invalid (/auth?type=auth); the .invalid
+# top-level domain never resolves.
+example.invalid

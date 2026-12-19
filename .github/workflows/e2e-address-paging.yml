@@ -104,10 +104,10 @@ jobs:
           CI: 'true'
           ORDPOOL_E2E_NET_LOG_DIR: ${{ github.workspace }}/net-log
 
-      - name: Check the net logs for requests that left the machine
+      - name: Check the net logs (nothing left the machine, every host tried is on the list)
         if: always()
         working-directory: frontend
-        run: node node_modules/ordpool-sdk/scripts/check-net-log.mjs "${{ github.workspace }}/net-log"
+        run: node node_modules/ordpool-sdk/scripts/check-net-log.mjs "${{ github.workspace }}/net-log" --allow e2e/net-log-allow/app-hosts.txt
 
       - name: Upload Playwright report
         if: always()
