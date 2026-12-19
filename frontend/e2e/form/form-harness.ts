@@ -45,7 +45,9 @@ const CONVERSIONS = { time: 1764399600, USD: 90_000, EUR: 78_000 };
 const CONVERSIONS_HIGH = { time: 1764399600, USD: 250_000, EUR: 220_000 };
 
 const CLEAN = electrsConfirmedUtxoFixture({ txid: 'c1ea'.repeat(16), vout: 0, value: 40_000 });
+/** A coin carrying the inscription `INSCRIPTION_ID` 1000 sats in, off its first sat: a new inscription or cat goes onto sat 0, so this inscription leaves with the coin and the notice names it. */
 const INSCRIBED = electrsConfirmedUtxoFixture({ txid: 'a55e'.repeat(16), vout: 0, value: 20_000 });
+const INSCRIBED_OFFSET = 1000;
 /** A coin of 1 BTC: a large change, the widest sat and fiat amounts the ledger shows, and enough for a large inscription at a high rate. */
 const LARGE = electrsConfirmedUtxoFixture({ txid: 'c0c0'.repeat(16), vout: 0, value: 100_000_000 });
 const RUNED = electrsConfirmedUtxoFixture({ txid: 'b0b0'.repeat(16), vout: 0, value: 20_000 });
@@ -124,14 +126,16 @@ export async function visit(page: Page, path: string, { wallet, coins = 'clean',
     return r.fulfill(json(atWalletAddress(url.includes('ord.cat21.space') ? fx.cat21Ord : fx.ord, owner)));
   });
   // Stock ord's /inscription/<id> for the inscription on the coin this visit
-  // serves (the rare-sat coin at the ordinals address, or the inscribed coin
-  // at the payment address): the SDK's verbatim stock-ord capture
-  // (inscribedAt0CoinAnswers), placed on that coin's first sat.
-  const inscribedCoin = coins === 'rare-inscribed' ? { coin: RARE_INSCRIBED, address: LEATHER.ordinalsAddress } : { coin: INSCRIBED, address: LEATHER.paymentAddress };
+  // serves: the SDK's verbatim stock-ord capture (inscribedAt0CoinAnswers),
+  // placed on the rare-sat coin's first sat at the ordinals address, or
+  // INSCRIBED_OFFSET sats into the inscribed coin at the payment address.
+  const inscribedCoin = coins === 'rare-inscribed'
+    ? { coin: RARE_INSCRIBED, address: LEATHER.ordinalsAddress, offset: 0 }
+    : { coin: INSCRIBED, address: LEATHER.paymentAddress, offset: INSCRIBED_OFFSET };
   await page.route(/^https:\/\/ord\.ordpool\.space\/inscription\//, (r) => r.fulfill(json({
     ...Object.values(inscribedAt0CoinAnswers().ordInscriptions)[0],
     id: INSCRIPTION_ID,
-    satpoint: `${inscribedCoin.coin.txid}:${inscribedCoin.coin.vout}:0`,
+    satpoint: `${inscribedCoin.coin.txid}:${inscribedCoin.coin.vout}:${inscribedCoin.offset}`,
     address: inscribedCoin.address,
     value: inscribedCoin.coin.value,
   })));

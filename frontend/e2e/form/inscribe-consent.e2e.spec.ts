@@ -1,10 +1,11 @@
 import { test, expect, Locator, Page } from '@playwright/test';
 import * as path from 'node:path';
+import { shortenIdentifier } from 'ordpool-sdk';
 import { visit, textFile, INSCRIBED_COIN_INSCRIPTION } from './form-harness';
 
 /**
  * What the spend forms say about the sat the new output lands on, in the SDK's
- * words (ordpool-sdk f0cd363), each state saved as a screenshot at 1280 and 390:
+ * words (ordpool-sdk 2a9bbf1), each state saved as a screenshot at 1280 and 390:
  *
  * - A reinscription onto a rare sat at the wallet's own ordinals address: both
  *   inscriptions stay the wallet's, so one info line, no checkbox, the button on.
@@ -16,12 +17,12 @@ import { visit, textFile, INSCRIBED_COIN_INSCRIPTION } from './form-harness';
  *   before the disabled button with "Choose another coin".
  */
 const SHOTS = path.resolve(__dirname, '../../test-results/inscribe-consent');
-const INFO = `The new inscription is inscribed on a sat that already carries Inscription ${INSCRIBED_COIN_INSCRIPTION}. Both stay yours.`;
+const INFO = `The new inscription is inscribed on a sat that already carries Inscription ${shortenIdentifier(INSCRIBED_COIN_INSCRIPTION)}. Both stay yours.`;
 const UNCHECKED_STATEMENT = 'I know that the contents of this coin could not be checked, and whatever is on it goes to the miner as fee, where it is lost.';
 const INSCRIBE_LEAD = 'The coin paying for this inscription could not be checked for what sits on the sat the new inscription goes onto. Confirm it below to use this coin.';
 const MINT_LEAD = 'The coin paying for this mint could not be checked for what sits on the sat the new cat goes onto. Confirm it below to use this coin.';
 /** The cat's cat21-ord record (the SDK's captured one) places it on another coin, so the scan cannot place it on this one. */
-const CAT_REFUSAL = 'The coin paying for this mint carries Cat #0 without a position on it, so it is not used.';
+const CAT_REFUSAL = 'The coin paying for this mint carries Cat #0, which has no position on the coin, so it is not used.';
 
 /** The element's text stays inside the action column, and the page never scrolls sideways. */
 async function expectInsideColumn(el: Locator): Promise<void> {
