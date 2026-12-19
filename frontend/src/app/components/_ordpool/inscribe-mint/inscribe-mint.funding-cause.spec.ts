@@ -15,7 +15,7 @@ import { Observable, of, Subject } from 'rxjs';
 import * as btc from '@scure/btc-signer';
 import { hex } from '@scure/base';
 
-import { ContentScanPort, InscribePreview, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate, rareSatInSentence, rareSatGroupInSentence, InscribeSnapshot, parseCatId, toScureNetwork, Cat21SdkConfig, Network } from 'ordpool-sdk';
+import { ContentScanPort, InscribePreview, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate, rareSatInSentence, rareSatGroupInSentence, keepNumbersOnOneLine, InscribeSnapshot, parseCatId, toScureNetwork, Cat21SdkConfig, Network } from 'ordpool-sdk';
 /** cat21.space's page for a sat and for a cat, where the SDK's card and notice link them. */
 const cat21SatUrl = (sat: number | string): string => `https://cat21.space/sat/${sat}`;
 const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${catNumber}`;
@@ -721,11 +721,11 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
        * (ordpool-sdk 9cf0510a), in its own words (rareSatGroupInSentence).
        */
       const PICKED_RARE = rareSatGroupInSentence([{ sat: String(rareSatOutputFixture().ord.sat_ranges[0][0]), block: 2016, kind: 'rare' }]);
-      // `infoLines` reads the page through `textOf`, which folds every run of
-      // whitespace (the SDK's no-break space in "block 2016" included) to one space.
+      // Pinned with the SDK's no-break spaces ("block 2016" stays on one line):
+      // the lines are read raw below, not folded.
       const infoLine = (id: string): string =>
-        `The new inscription is inscribed on a sat that already carries Inscription ${shortenIdentifier(id)}, which is also ${PICKED_RARE}. Both stay yours.`.replace(/\s+/g, ' ');
-      const infoLines = (): string[] => Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="inscribe-landing-info-line"]')).map((e) => textOf(e));
+        keepNumbersOnOneLine(`The new inscription is inscribed on a sat that already carries Inscription ${shortenIdentifier(id)}, which is also ${PICKED_RARE}. Both stay yours.`);
+      const infoLines = (): string[] => Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="inscribe-landing-info-line"]')).map((e) => (e.textContent ?? '').trim());
       let leather: ReturnType<typeof installLeatherSigner>;
       afterEach(() => leather?.uninstall());
 

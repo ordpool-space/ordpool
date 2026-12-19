@@ -39,7 +39,7 @@ import {
   getOrdInscription,
   getUtxos,
 } from 'ordpool-sdk/e2e';
-import { shortenIdentifier } from 'ordpool-sdk';
+import { keepNumbersOnOneLine, shortenIdentifier } from 'ordpool-sdk';
 import { rareSatAt } from './landing-rare';
 import { connectedWalletButton, readPaymentAddress } from './payment-address';
 import { coinCard, expectCatCoinRefusedThenPickAnother, openCoinList } from './coin-list';
@@ -1041,7 +1041,10 @@ async function mintPayingACatToTheMiner(opts: { label: string; valueSats: number
   await expect(page.getByTestId('mint-consent-lead')).toHaveText(
     `The coin paying for this mint carries Cat #${n}, which leaves your wallet with this transaction. Confirm it below to use this coin.`,
   );
-  await expect(page.getByTestId('mint-consent-statement')).toHaveText([`I know that Cat #${n} goes to the miner as fee and is lost.`]);
+  const statement = keepNumbersOnOneLine(`I know that Cat #${n} goes to the miner as fee and is lost.`);
+  await expect(page.getByTestId('mint-consent-statement')).toHaveText([statement]);
+  // toHaveText folds whitespace; the raw text keeps the SDK's no-break space ("Cat #6 goes").
+  expect(await page.getByTestId('mint-consent-statement').evaluateAll((els) => els.map((e) => (e.textContent ?? '').trim()))).toEqual([statement]);
   const check = page.getByTestId('mint-consent-check-0');
   await expect(check).not.toBeChecked();
   await expect(page.locator('[data-testid^="mint-consent-check-"]')).toHaveCount(1);
