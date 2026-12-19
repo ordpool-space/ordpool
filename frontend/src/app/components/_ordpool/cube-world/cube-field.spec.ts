@@ -79,3 +79,36 @@ describe('CubeField', () => {
     expect([...field.targets().entries()]).toEqual([['b', { x: 3, z: 3, size: 1 }]]);
   });
 });
+
+describe('cube field images', () => {
+  /** A layout from [id, x, z, size] rows. */
+  const layout = (rows: Array<[string, number, number, number]>) => new Map<string, CubeTarget>(rows.map(([id, x, z, size]) => [id, { x, z, size }]));
+  /** Each instance's image attribute (u, v, edge, on) by cube id. */
+  const images = (field: CubeField) => {
+    const attr = field.instances.geometry.getAttribute('aImg') as THREE.InstancedBufferAttribute;
+    const out = new Map<string, number[]>();
+    for (let i = 0; i < field.count; i++) out.set(field.idAt(i) as string, Array.from(attr.array.slice(i * 4, i * 4 + 4)));
+    return out;
+  };
+
+  it('puts an image rect on the cubes that have one and none on the rest, and keeps it when the cubes are renumbered', () => {
+    const field = new CubeField(THREE, 4, timing);
+    field.setLayout(layout([['a', 0, 0, 2], ['b', 2, 0, 2]]), new Map([['a', red], ['b', blue]]), 0);
+    field.setImages(new Map([['b', { u: 0.25, v: 0.5, size: 0.125 }]]));
+    expect(images(field).get('a')).toEqual([0, 0, 0, 0]);
+    expect(images(field).get('b')).toEqual([0.25, 0.5, 0.125, 1]);
+    // 'a' leaves, 'c' comes: 'b' keeps its image wherever its instance lands.
+    field.setLayout(layout([['c', 0, 0, 2], ['b', 2, 0, 2]]), new Map([['c', red]]), 0);
+    field.update(10_000);
+    expect(images(field).get('b')).toEqual([0.25, 0.5, 0.125, 1]);
+    expect(images(field).get('c')).toEqual([0, 0, 0, 0]);
+  });
+
+  it('carries the image attribute over when the mesh grows', () => {
+    const field = new CubeField(THREE, 1, timing);
+    field.setImages(new Map([['z', { u: 0.5, v: 0.5, size: 0.25 }]]));
+    field.setLayout(layout([['x', 0, 0, 1], ['y', 1, 0, 1], ['z', 2, 0, 1]]), new Map(), 0);
+    expect(field.instances.geometry.getAttribute('aImg').count).toBeGreaterThanOrEqual(3);
+    expect(images(field).get('z')).toEqual([0.5, 0.5, 0.25, 1]);
+  });
+});
