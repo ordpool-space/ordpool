@@ -2,7 +2,7 @@
  * @test-kind e2e
  * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest, and the content scan's rare palindromes switched 'on'), served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock with --index-sats, a coin holding a real rare palindrome sat (seedPalindromeCoin, ordpool-sdk 55cbcd3), Leather 6.102.0 (.crx, onboarded by onboardLeather)
  * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs); Leather's vendor backends -> installLeatherOfflineRoutes (ordpool-sdk, captured)
- * Proves: with the rare palindrome check on, a coin holding a real palindrome sat, picked by hand, is named by the SDK's line, linked to that sat's page, in the notice box before the button and on its coin card
+ * Proves: with the rare palindrome check on, a coin that opens on a real palindrome sat, picked by hand, gets the SDK's info line for that sat before the button (the new cat lands on it at the wallet's own address), the notice does not name it, no checkbox asks, and its coin card names it, linked to that sat's page
  */
 /* eslint-disable no-console */
 import { test, expect, BrowserContext, Locator, Page } from '@playwright/test';
@@ -25,6 +25,7 @@ import {
 } from 'ordpool-sdk/e2e';
 import { connectedWalletButton, readPaymentAddress } from './payment-address';
 import { coinCard, openCoinList } from './coin-list';
+import { rareSatsAt } from './landing-rare';
 
 /**
  * E2E (regtest): the rare palindrome line (ordpool-sdk 5857c66). Mainnet always
@@ -36,8 +37,9 @@ import { coinCard, openCoinList } from './coin-list';
  * holding a 10 000-sat inscribed coin and a 5 000-sat rune coin, and adds a
  * 300 000-sat coin holding a real palindrome sat (the size the SDK's own seed
  * spec uses: a smaller coin from an early block can hold none). The person
- * picks that coin in the coin list; on a separate-address wallet the pick is
- * an asset-notice that names what the coin carries.
+ * picks that coin in the coin list. The seed starts the coin on its
+ * palindrome sat, so that sat is the one the new cat goes onto, at the
+ * wallet's own ordinals address: an info line, not a notice item.
  *
  * The sat the seed reports is checked for its link, not for being the first
  * line: on early blocks the SDK names the same sat a second time as a
@@ -177,19 +179,28 @@ test('a coin holding a real palindrome sat: the notice and the card name it, lin
   const card = coinCard(page, palOutpoint);
   await card.getByTestId('utxo-row-pick').click();
 
-  // ─── The notice names the palindrome sat, linked to its page, before the button ─
-  const notice = page.getByTestId('funding-asset-notice');
-  await expect(notice).toBeVisible();
-  const noticeLine = await satLine(notice.getByTestId('funding-notice-assets'), pal.sat);
-  console.log(`[palindrome-leather] notice line: ${noticeLine}`);
-  expect(noticeLine).toMatch(new RegExp(`^Rare sat: .*palindrome ${pal.sat}$`));
+  // ─── The palindrome sat is the landing sat: one info line, out of the notice ─
+  // The seeded coin opens on its palindrome sat, the sat the new cat goes onto,
+  // and that sat goes to the wallet's own ordinals address. The SDK says so in
+  // one info line, every rare sat the scan names there read from the index;
+  // the notice does not name that sat, and no checkbox asks.
+  const landing = await rareSatsAt(palOutpoint, 0, 'on');
+  console.log(`[palindrome-leather] landing sat: ${JSON.stringify(landing)}`);
+  expect(landing.length, 'premise: the seeded coin opens on its palindrome sat').toBeGreaterThan(0);
+  const info = page.getByTestId('mint-landing-info-line');
+  await expect(info).toHaveText([`The new cat is minted on ${landing.join(' and ')}. The rare sat is not lost: it stays yours and now carries the new cat.`]);
+  await expect(page.locator(`[data-testid="funding-asset-notice"] a[href$="/sat/${pal.sat}"]`)).toHaveCount(0);
+  await expect(page.locator('[data-testid^="mint-consent-check-"]')).toHaveCount(0);
   const mintButton = page.getByTestId('mint-cat-button');
-  expect(await notice.evaluate((box, button) => Boolean(box.compareDocumentPosition(button as Node) & Node.DOCUMENT_POSITION_FOLLOWING), await mintButton.elementHandle())).toBe(true);
-  await shot(page, '01-notice');
+  await expect(mintButton).toBeEnabled();
+  expect(await info.first().evaluate((line, button) => Boolean(line.compareDocumentPosition(button as Node) & Node.DOCUMENT_POSITION_FOLLOWING), await mintButton.elementHandle())).toBe(true);
+  await shot(page, '01-info');
 
   // ─── The coin card names it the same way ─────────────────────────────
   await openCoinList(page);
   await expect(card).toHaveAttribute('data-bucket', 'assets');
-  expect(await satLine(card, pal.sat)).toBe(noticeLine);
+  const cardLine = await satLine(card, pal.sat);
+  console.log(`[palindrome-leather] card line: ${cardLine}`);
+  expect(cardLine).toMatch(new RegExp(`^Rare sat: .*palindrome ${pal.sat}$`));
   await shot(page, '02-card');
 });
