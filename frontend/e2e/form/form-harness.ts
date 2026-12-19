@@ -45,9 +45,15 @@ const CONVERSIONS = { time: 1764399600, USD: 90_000, EUR: 78_000 };
 const CONVERSIONS_HIGH = { time: 1764399600, USD: 250_000, EUR: 220_000 };
 
 const CLEAN = electrsConfirmedUtxoFixture({ txid: 'c1ea'.repeat(16), vout: 0, value: 40_000 });
-/** A coin carrying the inscription `INSCRIPTION_ID` 1000 sats in, off its first sat: a new inscription or cat goes onto sat 0, so this inscription leaves with the coin and the notice names it. */
+/**
+ * A coin carrying the inscription `INSCRIPTION_ID` 19 000 sats in: past the
+ * mint's cat output and past an inscribe's commit output, in the sats the
+ * change returns home, so on both forms the notice names it. ordpool-sdk
+ * 282ddbe9 follows every asset through the built transaction; one that the
+ * commit output or the fee takes asks for a box instead.
+ */
 const INSCRIBED = electrsConfirmedUtxoFixture({ txid: 'a55e'.repeat(16), vout: 0, value: 20_000 });
-const INSCRIBED_OFFSET = 1000;
+const INSCRIBED_OFFSET = 19_000;
 /** A coin of 1 BTC: a large change, the widest sat and fiat amounts the ledger shows, and enough for a large inscription at a high rate. */
 const LARGE = electrsConfirmedUtxoFixture({ txid: 'c0c0'.repeat(16), vout: 0, value: 100_000_000 });
 const RUNED = electrsConfirmedUtxoFixture({ txid: 'b0b0'.repeat(16), vout: 0, value: 20_000 });
