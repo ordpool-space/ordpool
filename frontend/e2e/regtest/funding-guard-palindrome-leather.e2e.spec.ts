@@ -184,6 +184,11 @@ test('a coin holding a real palindrome sat: the notice and the card name it, lin
   // and that sat goes to the wallet's own ordinals address. The SDK says so in
   // one info line, every rare sat the scan names there read from the index;
   // the notice does not name that sat, and no checkbox asks.
+  // The scan names a sat once per palindrome form, and ordpool-sdk 6944f74d
+  // joins those entries with " and ", so a sat with two forms reads twice in
+  // the line. This expectation pins that output deliberately; the next SDK
+  // range names one sat once with its forms in parentheses, and this line
+  // changes with that pin.
   const landing = await rareSatsAt(palOutpoint, 0, 'on');
   console.log(`[palindrome-leather] landing sat: ${JSON.stringify(landing)}`);
   expect(landing.length, 'premise: the seeded coin opens on its palindrome sat').toBeGreaterThan(0);
