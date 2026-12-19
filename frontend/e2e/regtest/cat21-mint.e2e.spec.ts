@@ -1057,9 +1057,16 @@ async function mintPayingACatToTheMiner(opts: { label: string; valueSats: number
   const mintBtn = page.getByTestId('mint-cat-button');
   await expect(mintBtn).toBeDisabled();
   if (!opts.pickByHand) {
-    // Nobody picked: the page resolved this coin as the recommendation.
-    await openCoinList(page);
-    await expect(coinCard(page, coinOutpoint).locator('[data-testid^="utxo-recommended"]')).toHaveCount(1);
+    // Nobody picked: the sentence above names this coin's cat, so the page
+    // resolved this coin by itself. Its offer opens the list, where the
+    // coin's row carries the same sentence as a mark to confirm.
+    await page.getByTestId('funding-refusal-choose-coin').click();
+    await expect(page.getByTestId('coin-list')).toBeVisible();
+    const row = coinCard(page, coinOutpoint);
+    const mark = row.getByTestId('utxo-landing-mark');
+    await expect(mark).toHaveText(`The coin paying for this mint carries Cat #${n}, which leaves your wallet with this transaction. Confirm it below to use this coin.`);
+    await expect(mark).toHaveAttribute('data-kind', 'confirm');
+    console.log(`[${opts.label}] row labels: ${JSON.stringify(await row.locator('[data-testid^="utxo-recommended"], [data-testid^="utxo-best-fit"]').allInnerTexts())}`);
   }
   await shot(page, `${opts.label}-01-box-unticked`);
 
