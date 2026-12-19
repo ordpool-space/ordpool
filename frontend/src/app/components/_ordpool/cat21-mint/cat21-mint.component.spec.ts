@@ -1301,7 +1301,7 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
   // page never lets a resolved status stand in for the confirmation.
   it('the mint button stays off while a request is unconfirmed, also beside a resolved coin, and comes on once it is confirmed', async () => {
     await connectReal(dualAddr());
-    const request = assetConsentRequest({ network: Network.Regtest, action: 'mint', role: 'funding', outpoint: 'a'.repeat(64) + ':0', reason: 'funding-sat-unconfirmed', items: [], unchecked: { destinations: [{ kind: 'fee', vout: null, script: null, address: null }] }, reinscription: null });
+    const request = assetConsentRequest({ network: Network.Regtest, action: 'mint', role: 'funding', outpoint: 'a'.repeat(64) + ':0', reason: 'funding-sat-unconfirmed', items: [], unchecked: { destinations: [{ kind: 'fee', vout: null, script: null, address: null }], known: [] }, reinscription: null });
     const button = (): HTMLButtonElement => (fixture.nativeElement as HTMLElement).querySelector('[data-testid="mint-cat-button"]') as HTMLButtonElement;
     // emit rebases on the orchestrator's own snapshot, so every emit carries the whole resolved state.
     const resolvedWith = (given: boolean): void => emit({ resolvedFundingStatus: 'ready', resolvedFundingUtxo: annotatedCoin(utxo({ value: 50_000 }), 'clean'), previewUpToDate: true, assetConsentRequests: [request], assetConsentGiven: given });

@@ -123,6 +123,8 @@
                 <ng-container *ngFor="let line of card.contentLines; let last = last"><a *ngIf="line.href; else plainLine" [href]="line.href" target="_blank" rel="noopener" [title]="line.title ?? ''" [attr.data-testid]="coinLineTestId(line)"><ng-container *ngTemplateOutlet="assetLineText; context: { $implicit: line }"></ng-container></a><ng-template #plainLine><span [title]="line.title ?? ''"><ng-container *ngTemplateOutlet="assetLineText; context: { $implicit: line }"></ng-container></span></ng-template><br *ngIf="!last"></ng-container>
               </span>
               <span class="mint-coin-line mint-muted" *ngIf="card.disabledReason" data-testid="utxo-cant-fund">{{ card.disabledReason }}</span>
+              <!-- What sits on this coin's landing sat, in the SDK's words: a checkbox would be asked (confirm) or the coin is not used (hard). -->
+              <span class="mint-coin-line mint-attention" *ngIf="landingMark(row) as mark" data-testid="utxo-landing-mark" [attr.data-kind]="mark.kind">{{ mark.userMessage }}</span>
               <span class="mint-coin-line mint-muted" *ngFor="let note of card.statusNotes" data-testid="utxo-status-note">{{ note }}</span>
               <!-- The scan action for a coin not checked yet or whose check failed, from the SDK. -->
               <span class="mint-coin-line" *ngIf="card.scanAction as scan"><button type="button" class="mint-link" data-testid="utxo-row-scan" (click)="scanRow(row)">{{ scan.label }}</button></span>

@@ -4,12 +4,12 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, Validators } from '@angular/forms';
 import { BehaviorSubject, catchError, combineLatest, filter, firstValueFrom, map, of, shareReplay, take, tap } from 'rxjs';
 
-import { AssetConsent, AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, addressVerificationChunks, bucketOf, calculateRecommendedFundingSats, expertRequiredCause, isFundingSelectionChangedError, outpointKey, singleAddressCaveat, usesSingleAddress, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, droppedPickLine, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE } from 'ordpool-sdk';
+import { AssetConsent, AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, addressVerificationChunks, bucketOf, calculateRecommendedFundingSats, expertRequiredCause, isFundingSelectionChangedError, outpointKey, singleAddressCaveat, usesSingleAddress, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, droppedPickLine, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE, isConsentRefusalCode, LandingRefusal } from 'ordpool-sdk';
 import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
 import { FiatRate, fiatRate$ } from '../fiat-available';
 import { shownFeeRate } from '../shown-fee-rate';
 import { FeeSeed } from '../fee-seed';
-import { CoinListState, coinCardOf, coinLineTestId, fiatOf, noticeFor, splitCaveat } from '../calm-form';
+import { CoinListState, coinCardOf, coinLineTestId, fiatOf, landingMarkOf, noticeFor, splitCaveat } from '../calm-form';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 import { StateService } from '../../../services/state.service';
 import { SeoService } from '../../../services/seo.service';
@@ -402,13 +402,14 @@ export class Cat21MintComponent implements OnInit {
 
   /**
    * The SDK's sentence above the checkboxes when the funding coin's sat needs a
-   * confirmation (`funding-sat-unconfirmed`, "... Confirm it below to use this
-   * coin."). Every other refusal a checkbox lifts stays unsaid: the
-   * checkboxes speak for it.
+   * confirmation (`funding-sat-unconfirmed`, `funding-sat-position-unknown`,
+   * "... Confirm it below to use this coin."), or when a confirmation given
+   * no longer matches what goes along (`asset-consent-stale`). Every other
+   * refusal a checkbox lifts stays unsaid: the checkboxes speak for it.
    */
   readonly consentLead = computed(() => {
     const refusal = this.snap().actionInputRefusal;
-    return this.consentRequests().length && refusal?.code === 'funding-sat-unconfirmed' ? refusal.userMessage : null;
+    return this.consentRequests().length && refusal && isConsentRefusalCode(refusal.code) ? refusal.userMessage : null;
   });
 
   /**
@@ -691,10 +692,13 @@ export class Cat21MintComponent implements OnInit {
     return expertRequiredListLine(this.snap().fundingRecommendation);
   }
 
-  /** The notice box for the coin the action will spend, from the SDK. */
+  /**
+   * The notice box for the coin the action will spend, from the SDK. The coin
+   * goes in unchanged: it carries `landingCovered`, what its landing sat keeps
+   * as the wallet's own, which the info line names and the notice leaves out.
+   */
   noticeView(wallet: WalletInfo | null | undefined): FundingNoticeView | null {
-    const coin = this.snap().resolvedFundingUtxo;
-    return noticeFor(coin ? { bucket: coin.bucket, assets: coin.assets } : null, wallet, (name) => this.runeTxEtching(name));
+    return noticeFor(this.snap().resolvedFundingUtxo, wallet, (name) => this.runeTxEtching(name));
   }
 
   /**
@@ -731,6 +735,11 @@ export class Cat21MintComponent implements OnInit {
   readonly coinListAriaLabel = COIN_LIST_ARIA_LABEL;
   /** A test id for one content line of a card. */
   readonly coinLineTestId = coinLineTestId;
+
+  /** What the landing check found on `row`'s landing sat, from the SDK (`landingRefusal`), or null. */
+  landingMark(row: ViableSimulation): LandingRefusal | null {
+    return landingMarkOf(row, this.snap());
+  }
 
   /** Every string of `row`'s card, from the SDK's `coinCardView`. */
   coinCard(row: ViableSimulation, fiat: FiatRate | null): CoinCardView {

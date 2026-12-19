@@ -26,7 +26,7 @@ import { StateService } from '../../../services/state.service';
 import {
   CoinScan, electrsUtxo, FakeNetwork, inputOutpoint, installLeatherSigner, oneAddressWallet, outpointOf, sdkProviders,
   separateAddressLeatherWallet, separateAddressWallet, settle, textOf,
-  shortId,
+  leavingInscriptionFixture, shortId,
 } from '../funding-panel.spec-harness';
 import { Cat21MintComponent } from './cat21-mint.component';
 import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
@@ -43,11 +43,14 @@ const INSCRIPTION_ID = 'c'.repeat(64) + 'i0';
 const LEAVE_SENTENCE = 'They leave the coin and go to whoever this transaction pays, back to you as change, or to the miners.';
 const UNKNOWN_SENTENCE = 'Whatever it carries leaves the coin and goes to whoever this transaction pays, back to you as change, or to the miners.';
 const SEPARATE_LINE = 'Your wallet pays from a separate payment address.';
-/** The SDK's userMessage and statement for a funding coin whose first sat, where the new cat lands, could not be read (ordpool-sdk f0cd363). */
+/** The SDK's userMessage and statement for a funding coin whose first sat, where the new cat lands, could not be read (ordpool-sdk 2a9bbf1). */
 const UNCHECKED_LANDING_LEAD = 'The coin paying for this mint could not be checked for what sits on the sat the new cat goes onto. Confirm it below to use this coin.';
-/** The SDK's userMessage for a funding coin with a cat it cannot place (ordpool-sdk f0cd363). */
-const CAT_ON_LANDING_SAT_REFUSAL = 'The coin paying for this mint carries a cat whose number is not known without a position on it, so it is not used.';
+/** The SDK's userMessage for a funding coin with a cat it cannot place (ordpool-sdk 2a9bbf1). */
+const CAT_ON_LANDING_SAT_REFUSAL = 'The coin paying for this mint carries a cat whose number is not known, and it has no position on the coin, so it is not used.';
 const UNCHECKED_FEE_STATEMENT = 'I know that the contents of this coin could not be checked, and whatever is on it goes to the miner as fee, where it is lost.';
+/** The SDK's userMessage and statement for a funding coin whose scan named an inscription but whose read could not say on which sat (ordpool-sdk 2a9bbf1, `funding-sat-position-unknown`). */
+const positionUnknownLead = (id: string): string => `The coin paying for this mint carries Inscription ${shortenIdentifier(id)}, but on which of its sats could not be checked. Confirm it below to use this coin.`;
+const positionUnknownStatement = (id: string): string => `I know that this coin carries Inscription ${id}, but not on which of its sats, so the new cat may go onto it, and it goes to the miner as fee, where it is lost.`;
 const ONE_ADDRESS_LINE = 'Your wallet keeps bitcoin and assets at one address.';
 const INSCRIPTION_LINE = `Inscription ${shortenIdentifier(INSCRIPTION_ID)}`;
 /** A rune on a coin, and its line as the notice shows it: the captured balance (runeOutputFixture, 1000.00 `@`) under this name. */
@@ -147,7 +150,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
 
   describe('named-assets: a one-address wallet whose only covering coin carries a named inscription', () => {
     beforeEach(async () => {
-      await boot(oneAddressWallet(), electrsUtxo('a', COVERING_SCANNED), inscribedOutputFixture(INSCRIPTION_ID));
+      await boot(oneAddressWallet(), electrsUtxo('a', COVERING_SCANNED), leavingInscriptionFixture(INSCRIPTION_ID));
     });
 
     it('renders the named-assets warning, naming the inscription, with the CTA disabled', () => {
@@ -282,7 +285,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
     // coin the flow would spend is marked "Best fit" in its place.
     it('asset-notice: a named-asset coin on a separate-address wallet is marked Best fit, never Recommended, and priced, CTA enabled', async () => {
       const coin = electrsUtxo('f', COVERING_SCANNED);
-      await boot(separateAddressWallet(), coin, inscribedOutputFixture(INSCRIPTION_ID));
+      await boot(separateAddressWallet(), coin, leavingInscriptionFixture(INSCRIPTION_ID));
       expect(component.fundingCta().kind).toBe('notice');
       expect(textOf(q('[data-testid="utxo-best-fit-spent"]'))).toBe('Best fit');
       expect(q('[data-testid="utxo-recommended"]')).toBeNull();
@@ -292,7 +295,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
 
     // The separate-address branch of the notice (audit F3).
     it('asset-notice on a separate-address wallet keeps the reassurance and names the coin\'s assets', async () => {
-      await boot(separateAddressWallet(), electrsUtxo('f', COVERING_SCANNED), inscribedOutputFixture(INSCRIPTION_ID));
+      await boot(separateAddressWallet(), electrsUtxo('f', COVERING_SCANNED), leavingInscriptionFixture(INSCRIPTION_ID));
       expect(textOf(q('[data-testid="funding-asset-notice"] [data-testid="funding-notice-layout"]'))).toBe(SEPARATE_LINE);
       expect(textOf(q('[data-testid="funding-asset-notice"]'))).not.toContain(ONE_ADDRESS_LINE);
       expect(textOf(q('[data-testid="funding-asset-notice"] [data-testid="funding-notice-assets"]'))).toBe(INSCRIPTION_LINE);
@@ -330,10 +333,10 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       const radio = q('[data-testid="utxo-row"][data-bucket="assets"] [data-testid="utxo-row-pick"]');
       if (!(radio instanceof HTMLInputElement) || radio.disabled) { throw new Error('no pickable radio on the incomplete coin'); }
       radio.click();
-      // Runes unread: the sat the new cat lands on is unchecked, so the SDK asks before this coin pays.
+      // The scan named the inscription, but with runes unread the read cannot say which sat it is on, so the SDK asks before this coin pays.
       await settle(() => fixture.detectChanges(), () => component.consentRequests().length === 1);
-      expect(textOf(q('[data-testid="mint-consent-lead"]'))).toBe(UNCHECKED_LANDING_LEAD);
-      expect(textOf(q('[data-testid="mint-consent-0"] [data-testid="mint-consent-statement"]'))).toBe(UNCHECKED_FEE_STATEMENT);
+      expect(textOf(q('[data-testid="mint-consent-lead"]'))).toBe(positionUnknownLead(INCOMPLETE_INSCRIPTION));
+      expect(textOf(q('[data-testid="mint-consent-0"] [data-testid="mint-consent-statement"]'))).toBe(positionUnknownStatement(INCOMPLETE_INSCRIPTION));
       expect(q('[data-testid="funding-asset-notice"]')).toBeNull();
       expect(mintButton().disabled).toBe(true);
       (q('[data-testid="mint-consent-check-0"]') as HTMLInputElement).click();
@@ -398,13 +401,13 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
     };
 
     it('asset-notice: a named inscription on a separate-address wallet', async () => {
-      await boot(separateAddressWallet(), electrsUtxo('f', COVERING_SCANNED), inscribedOutputFixture(INSCRIPTION_ID));
+      await boot(separateAddressWallet(), electrsUtxo('f', COVERING_SCANNED), leavingInscriptionFixture(INSCRIPTION_ID));
       expect(component.fundingCta().kind).toBe('notice');
       expectBefore(q('[data-testid="funding-asset-notice"]'));
     });
 
     it('expert-required, named assets: a one-address wallet whose only coin carries an inscription', async () => {
-      await boot(oneAddressWallet(), electrsUtxo('a', COVERING_SCANNED), inscribedOutputFixture(INSCRIPTION_ID));
+      await boot(oneAddressWallet(), electrsUtxo('a', COVERING_SCANNED), leavingInscriptionFixture(INSCRIPTION_ID));
       expect(q('[data-testid="funding-warning"]')?.getAttribute('data-cause')).toBe('named-assets');
       expect(mintButton().disabled).toBe(true);
       expectBefore(q('[data-testid="funding-warning"]'));
@@ -519,10 +522,29 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       expect(mintButton().disabled).toBe(false);
     });
 
-    it('an inscription coin picked over a clean recommendation: the notice names the inscription id', async () => {
+    it('an inscription coin picked over a clean recommendation, its inscription on the landing sat: named once, as the SDK info line, and no notice', async () => {
       const clean = electrsUtxo('e', COVERING_SCANNED);
       const inscribed = electrsUtxo('a', COVERING_SCANNED);
       await boot(separateAddressWallet(), [[clean, cleanOutputFixture()], [inscribed, inscribedOutputFixture(INSCRIPTION_ID)]], null);
+      (q('[data-testid="utxo-row"][data-bucket="assets"] [data-testid="utxo-row-pick"]') as HTMLInputElement).click();
+      await settle(() => fixture.detectChanges(), () => component.resolvedFundingCoin()?.txid === inscribed.txid && component.landingInfo().length === 1);
+      // The new cat goes onto the inscribed sat, and both stay with the wallet:
+      // the SDK says so once, and the notice that would say the inscription
+      // leaves the coin is not there.
+      expect(Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="mint-landing-info-line"]')).map((e) => textOf(e)))
+        .toEqual([`The new cat is minted on the sat of ${INSCRIPTION_LINE}. It is not lost: it stays yours and now also carries the new cat.`]);
+      // Information, not a warning: no warning style around it, and not on the button.
+      expect(q('[data-testid="mint-landing-info"]')?.closest('.mint-danger, .mint-attention, button')).toBeNull();
+      expect(q('[data-testid="mint-landing-info"]')).not.toBeNull();
+      expect(q('[data-testid="funding-asset-notice"]')).toBeNull();
+      expect(q('[data-testid^="mint-consent-check-"]')).toBeNull();
+      expect(mintButton().disabled).toBe(false);
+    });
+
+    it('an inscription coin picked over a clean recommendation, its inscription off the landing sat: the notice names the inscription id', async () => {
+      const clean = electrsUtxo('e', COVERING_SCANNED);
+      const inscribed = electrsUtxo('a', COVERING_SCANNED);
+      await boot(separateAddressWallet(), [[clean, cleanOutputFixture()], [inscribed, leavingInscriptionFixture(INSCRIPTION_ID)]], null);
       expect(component.fundingCta().kind).toBe('ready');
       const notice = await pickCoin('[data-testid="utxo-row"][data-bucket="assets"]');
       expect(textOf(notice)).toBe(`This payment uses a coin that carries assets ${INSCRIPTION_LINE} ${LEAVE_SENTENCE} ${SEPARATE_LINE} Choose another coin`);
@@ -573,7 +595,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
     it('a separate-address wallet whose only covering coin carries a named inscription signs and broadcasts a mint spending that coin', async () => {
       leather = installLeatherSigner();
       const coin = electrsUtxo('f', COVERING_SCANNED);
-      await boot(separateAddressLeatherWallet(), coin, inscribedOutputFixture(INSCRIPTION_ID));
+      await boot(separateAddressLeatherWallet(), coin, leavingInscriptionFixture(INSCRIPTION_ID));
       expect(component.fundingCta().kind).toBe('notice');
       expect(textOf(q('[data-testid="funding-asset-notice"]'))).toContain(INSCRIPTION_LINE);
 
@@ -895,6 +917,47 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       fixture.detectChanges();
       expect(component.verdictFeeRate()).toBe(7);
       expect(textOf(q('[data-testid="funding-insufficient-rate"]'))).toBe('7 sat/vB');
+    });
+  });
+
+  // What the SDK's landing check found on a coin it read, as that coin's row
+  // mark (`landingRefusal`), and the recommendation label it allows
+  // (`recommendedUsable`): a coin refused outright is never "Recommended" or
+  // "Best fit", even while it stays the recommendation for want of another.
+  describe('row marks and the recommendation label, from the landing check', () => {
+    const HARD = 'The coin paying for this mint carries a cat whose number is not known, and it has no position on the coin, so it is not used.';
+    const rowOf = (txid: string): HTMLElement => {
+      const row = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('[data-testid="utxo-row"]'))
+        .find((r) => (r.querySelector('[data-testid="utxo-row-outpoint"]')?.getAttribute('title') ?? '').startsWith(txid));
+      if (!row) { throw new Error(`no row for ${txid}`); }
+      return row;
+    };
+    const badges = (row: HTMLElement): string[] => Array.from(row.querySelectorAll('[data-testid^="utxo-recommended"], [data-testid^="utxo-best-fit"]')).map((e) => textOf(e));
+
+    it('the only covering coin, refused outright: no label on it, and its row carries the SDK sentence', async () => {
+      const cat = electrsUtxo('d', COVERING_SCANNED);
+      await boot(separateAddressWallet(), cat, catOutputFixture());
+      await settle(() => fixture.detectChanges(), () => component.fundingCta().kind !== 'scanning' && q('[data-testid="utxo-landing-mark"]') !== null);
+      const row = rowOf(cat.txid);
+      expect(badges(row)).toEqual([]);
+      const mark = row.querySelector('[data-testid="utxo-landing-mark"]');
+      expect(textOf(mark)).toBe(HARD);
+      expect(mark?.getAttribute('data-kind')).toBe('hard');
+      expect(mintButton().disabled).toBe(true);
+    });
+
+    it('a refused coin passed over for another: the refused row carries the SDK sentence, the coin that pays keeps its label and no mark', async () => {
+      const cat = electrsUtxo('d', COVERING_SCANNED);
+      const inscribed = electrsUtxo('a', COVERING_SCANNED + 5_000);
+      await boot(separateAddressWallet(), [[cat, catOutputFixture()], [inscribed, leavingInscriptionFixture(INSCRIPTION_ID)]], null);
+      await settle(() => fixture.detectChanges(), () => component.fundingCta().kind !== 'scanning' && component.resolvedFundingCoin()?.txid === inscribed.txid);
+      const refused = rowOf(cat.txid);
+      expect(badges(refused)).toEqual([]);
+      expect(textOf(refused.querySelector('[data-testid="utxo-landing-mark"]'))).toBe(HARD);
+      const paying = rowOf(inscribed.txid);
+      expect(badges(paying)).toEqual(['Best fit']);
+      expect(paying.querySelector('[data-testid="utxo-landing-mark"]')).toBeNull();
+      expect(mintButton().disabled).toBe(false);
     });
   });
 });

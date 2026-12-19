@@ -25,7 +25,7 @@ import * as btc from '@scure/btc-signer';
 import { hex } from '@scure/base';
 import {
   Cat21ApiService, Cat21SdkConfig, Cat21Service, catIdOfCat21OrdKey, toScureNetwork, catInscriptionFixture, KnownOrdinalWalletType, LAST_CONNECTED_WALLET, Network,
-  inscribedAt0CoinAnswers, OutputFixture, shortenIdentifier, TxnOutput, UtxoContentScanner, WalletInfo, WalletService,
+  inscribedAt0CoinAnswers, inscribedOutputFixture, OutputFixture, shortenIdentifier, TxnOutput, UtxoContentScanner, WalletInfo, WalletService,
 } from 'ordpool-sdk';
 import { electrsConfirmedUtxoFixture } from 'ordpool-sdk/testing';
 
@@ -197,8 +197,22 @@ export function cardOutpoint(el: Element | null): string {
   return title;
 }
 
-/** What the fake network answers for one coin's two `/output` reads. */
-export type CoinScan = OutputFixture | 'ord-unavailable';
+/**
+ * What the fake network answers for one coin: both `/output` reads, and where
+ * stock ord's `/inscription` places each inscription the scan names
+ * (`inscriptionOffset`, the sat offset into the coin; 0 when absent).
+ */
+export type CoinScan = (OutputFixture & { inscriptionOffset?: number }) | 'ord-unavailable';
+
+/**
+ * A coin carrying `id` 1000 sats in, off its first sat: the new inscription
+ * or cat goes onto sat 0, so this inscription leaves with the coin and the
+ * funding notice names it. At offset 0 it would stay under the new output and
+ * be told as an info line instead.
+ */
+export function leavingInscriptionFixture(id: string): OutputFixture & { inscriptionOffset: number } {
+  return { ...inscribedOutputFixture(id), inscriptionOffset: 1000 };
+}
 
 /**
  * The fake network. `scans` is mutable so a spec can change what ord answers
@@ -245,7 +259,7 @@ export class FakeNetwork {
       if (scan === 'ord-unavailable' || !(scan.ord.inscriptions ?? []).includes(id)) { continue; }
       const [txid, vout] = outpoint.split(':');
       const value = (scan.ord as { value?: number }).value ?? 0;
-      return ordInscriptionAnswer(id, { txid, vout: Number(vout), value } as TxnOutput, (scan.ord as { address?: string }).address ?? '');
+      return ordInscriptionAnswer(id, { txid, vout: Number(vout), value } as TxnOutput, (scan.ord as { address?: string }).address ?? '', scan.inscriptionOffset ?? 0);
     }
     return undefined;
   }

@@ -18,7 +18,7 @@ import { cleanOutputFixture, inscribedOutputFixture, recommendedFeesFixture, sho
 import { SeoService } from '../../../services/seo.service';
 import { StateService } from '../../../services/state.service';
 import {
-  electrsUtxo, FakeNetwork, inputOutpoint, installLeatherSigner, cardOutpoint, namedOutpoint, outpointOf, sdkProviders,
+  electrsUtxo, FakeNetwork, inputOutpoint, installLeatherSigner, cardOutpoint, leavingInscriptionFixture, namedOutpoint, outpointOf, sdkProviders,
   oneAddressWallet, separateAddressLeatherWallet, settle, shortOutpointOf, textOf,
 } from '../funding-panel.spec-harness';
 import { InscribeMintComponent } from './inscribe-mint.component';
@@ -207,7 +207,7 @@ describe('InscribeMintComponent dropped selection (real ordpool-sdk)', () => {
       await boot([small, large]);
       await pick(small);
       net.utxosByAddress.set(wallet.paymentAddress, [large]);
-      net.scans.set(outpointOf(large), inscribedOutputFixture(REPLACEMENT_INSCRIPTION));
+      net.scans.set(outpointOf(large), leavingInscriptionFixture(REPLACEMENT_INSCRIPTION));
       TestBed.inject(UtxoContentScanner).reset();
       component.retryFundingScan();
       await settle(() => fixture.detectChanges(), () => component.droppedSelection() !== null && component.fundingCta().kind === 'notice');

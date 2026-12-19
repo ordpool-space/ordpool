@@ -1,5 +1,5 @@
 import { computed, Signal, signal } from '@angular/core';
-import { CandidateFeeRow, formatFiatAmount, CoinCardContentLine, CoinCardView, coinCardView, FundingNoticePick, FundingNoticeView, fundingNoticeView, FundingRecommendationStatus, outpointKey, toAssetDetail, TxnOutput, usesSingleAddress, UtxoScanBucket, UtxoScanState, WalletInfo } from 'ordpool-sdk';
+import { CandidateFeeRow, formatFiatAmount, CoinCardContentLine, CoinCardView, coinCardView, FundingNoticePick, FundingNoticeView, fundingNoticeView, FundingRecommendationStatus, LandingRefusal, outpointKey, toAssetDetail, TxnOutput, usesSingleAddress, UtxoScanBucket, UtxoScanState, WalletInfo } from 'ordpool-sdk';
 import type { FiatRate } from './fiat-available';
 
 /**
@@ -42,7 +42,13 @@ export interface CoinRow {
 /** The snapshot fields a coin card reads; both orchestrators' snapshots have them. */
 export interface CoinCardSnapshot {
   feeRate: number | null;
-  fundingRecommendation: { status: FundingRecommendationStatus; recommended: { txid: string; vout: number } | null };
+  fundingRecommendation: {
+    status: FundingRecommendationStatus;
+    recommended: { txid: string; vout: number } | null;
+    candidates: ReadonlyArray<{ txid: string; vout: number; landingRefusal?: LandingRefusal | null }>;
+  };
+  /** False when the recommended coin is refused outright by the landing check: it then carries no "Recommended" or "Best fit". */
+  recommendedUsable: boolean;
   resolvedFundingUtxo: { txid: string; vout: number } | null;
 }
 
@@ -64,7 +70,9 @@ export function coinCardOf(row: CoinRow, snap: CoinCardSnapshot, fee: CandidateF
     },
     {
       feeRate: snap.feeRate,
-      recommendation: snap.fundingRecommendation,
+      // A recommended coin the landing check refuses outright stays the
+      // recommendation for want of another, but is never labelled as one.
+      recommendation: snap.recommendedUsable ? snap.fundingRecommendation : null,
       pickedOutpoint: snap.resolvedFundingUtxo ? outpointKey(snap.resolvedFundingUtxo) : null,
       // A coin the simulation cannot fund at this rate is the one card that
       // cannot be picked; its fee row says so even before the flow prices it.
@@ -74,6 +82,17 @@ export function coinCardOf(row: CoinRow, snap: CoinCardSnapshot, fee: CandidateF
       fiat,
     },
   );
+}
+
+/**
+ * What the SDK's landing check found on this coin's landing sat (the sat the
+ * new inscription or cat would go onto), as the row's mark: its sentence, and
+ * whether a checkbox lifts it (`confirm`) or the coin is refused (`hard`).
+ * Null for a coin the check passed or did not read: no claim either way.
+ */
+export function landingMarkOf(row: CoinRow, snap: CoinCardSnapshot): LandingRefusal | null {
+  const key = outpointKey(row.paymentOutput);
+  return snap.fundingRecommendation.candidates.find((c) => outpointKey(c) === key)?.landingRefusal ?? null;
 }
 
 /**
