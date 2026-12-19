@@ -35,6 +35,9 @@ import {
   seedInscribedCoin,
   getStockOrdInscription,
   waitForOrdStockSync,
+  waitForOrdSync,
+  getOrdInscription,
+  getUtxos,
 } from 'ordpool-sdk/e2e';
 import { shortenIdentifier } from 'ordpool-sdk';
 import { rareSatAt } from './landing-rare';
@@ -968,4 +971,134 @@ test('manual override: typing 100 mints a "purple cat" — high rate ends up on-
 test('manual override: typing 1 while the picker suggests 100 (mempool hot) — low rate ends up on-chain', async () => {
   const { rate } = await ordpoolMintAtRate({ rate: 1, scenarioLabel: 'hot-mempool', mockFeesAsHigh: true });
   expect(Math.abs(rate - 1)).toBeLessThan(1);
+});
+
+/**
+ * A cat in the last sats of the coin that pays a mint goes to the miner as
+ * fee: the SDK asks for a box first, and only the tick lets the mint through.
+ *
+ * `seedCatCoin` with `catOffset` puts a real cat at `valueSats - 546` of a
+ * coin at the page's payment address (cat21-ord reports the satpoint). The
+ * mint's fee takes the coin's last sats, so the cat leaves with it.
+ *
+ * Two ways the page reaches such a coin, one test each:
+ *   - picked by hand out of a pool where other coins cover (15_000 sats at
+ *     10 sat/vB, the SDK's own regtest case);
+ *   - as the recommendation, when no other coin covers: 1_000_000 sats at
+ *     1000 sat/vB (the field's maximum), a fee no other coin in this lane's
+ *     pool covers (each is at most 100_000 sats, checked before the page
+ *     reads anything).
+ *
+ * What each proves: the SDK's sentence above one unticked box, whose
+ * statement says the cat goes to the miner, Mint disabled until the tick and
+ * enabled after it; the notice does not name the cat again. On chain the mint
+ * spends that coin and cat21-ord no longer places the cat on any output of
+ * the mint: on regtest it records it on ord's null outpoint (ord's block
+ * reward follows the mainnet schedule, regtest's coinbase claims less), which
+ * is where a fee sat past the coinbase outputs goes; ordpool-sdk 282ddbe9
+ * pins the same.
+ */
+const NULL_OUTPOINT = `${'0'.repeat(64)}:4294967295`;
+
+async function mintPayingACatToTheMiner(opts: { label: string; valueSats: number; feeRate: string; pickByHand: boolean }): Promise<void> {
+  if (!sharedPaymentAddress) throw new Error(SHARED_ADDR_UNSET);
+  const paymentAddress = sharedPaymentAddress;
+
+  // ─── 1. A real cat in the coin's last 546 sats ───────────────
+  const catOffset = opts.valueSats - 546;
+  const catCoin = await seedCatCoin({ ordinalsAddress: paymentAddress, valueSats: opts.valueSats, extras: { catOffset } });
+  const coinOutpoint = `${catCoin.txid}:${catCoin.vout}`;
+  expect(catCoin.cat.satpoint).toBe(`${coinOutpoint}:${catOffset}`);
+  const n = catCoin.cat.catNumber;
+  const rare = await rareSatAt(coinOutpoint);
+  console.log(`[${opts.label}] Cat #${n} on ${catCoin.cat.satpoint}, landing sat: ${rare ?? 'plain'}`);
+
+  if (!opts.pickByHand) {
+    // Premise: no other coin at the address comes near this one, so at the
+    // field's maximum rate only this coin covers the mint.
+    const others = (await getUtxos(paymentAddress)).filter((u) => `${u.txid}:${u.vout}` !== coinOutpoint);
+    console.log(`[${opts.label}] other coins: ${JSON.stringify(others.map((u) => u.value))}`);
+    expect(Math.max(0, ...others.map((u) => u.value)), 'every other coin is at most 100_000 sats').toBeLessThanOrEqual(100_000);
+  }
+
+  // ─── 2. A fresh page; this coin is read from the real services ──
+  const page = await context.newPage();
+  await page.route('**/output/*', async (route) => {
+    const m = route.request().url().match(/\/output\/([0-9a-f]{64}):(\d+)(?:\?|#|$)/i);
+    if (m && `${m[1].toLowerCase()}:${m[2]}` === coinOutpoint.toLowerCase()) { await route.continue(); return; }
+    await route.fallback();
+  });
+  await page.goto(`${FRONTEND_URL}${MINT_PATH}`, { waitUntil: 'domcontentloaded' });
+  await reconnectXverse(page, new Set(context.pages()));
+  const feeRateInput = page.locator('[data-testid="cat21-fee-rate"]').first();
+  await feeRateInput.fill(opts.feeRate);
+  await feeRateInput.press('Tab');
+
+  if (opts.pickByHand) {
+    await openCoinList(page);
+    const row = coinCard(page, coinOutpoint);
+    await expect(row).toHaveAttribute('data-bucket', 'assets');
+    await row.getByTestId('utxo-row-pick').click();
+  }
+
+  // ─── 3. One box, the SDK's words, Mint waits for the tick ──────
+  await expect(page.getByTestId('mint-consent-lead')).toHaveText(
+    `The coin paying for this mint carries Cat #${n}, which leaves your wallet with this transaction. Confirm it below to use this coin.`,
+  );
+  await expect(page.getByTestId('mint-consent-statement')).toHaveText([`I know that Cat #${n} goes to the miner as fee and is lost.`]);
+  const check = page.getByTestId('mint-consent-check-0');
+  await expect(check).not.toBeChecked();
+  await expect(page.locator('[data-testid^="mint-consent-check-"]')).toHaveCount(1);
+  const info = page.getByTestId('mint-landing-info-line');
+  if (rare) {
+    await expect(info).toHaveText([`The new cat is minted on ${rare}. The rare sat is not lost: it stays yours and now carries the new cat.`]);
+  } else {
+    await expect(info).toHaveCount(0);
+  }
+  await expect(page.locator('[data-testid="funding-asset-notice"]', { hasText: `Cat #${n}` })).toHaveCount(0);
+  const mintBtn = page.getByTestId('mint-cat-button');
+  await expect(mintBtn).toBeDisabled();
+  if (!opts.pickByHand) {
+    // Nobody picked: the page resolved this coin as the recommendation.
+    await openCoinList(page);
+    await expect(coinCard(page, coinOutpoint).locator('[data-testid^="utxo-recommended"]')).toHaveCount(1);
+  }
+  await shot(page, `${opts.label}-01-box-unticked`);
+
+  await check.check();
+  await expect(mintBtn).toBeEnabled();
+  await shot(page, `${opts.label}-02-box-ticked`);
+
+  // ─── 4. Mint, then read where the cat went ──────────────────────
+  const knownBeforeSign = new Set(context.pages());
+  await mintBtn.click();
+  await approveXverseSignPopup({ context, knownPages: knownBeforeSign, label: `Xverse ${opts.label} sign` });
+  const success = page.getByTestId('mint-success');
+  await expect(success).toBeVisible();
+  const href = await success.locator('a').first().getAttribute('href');
+  const txidMatch = href?.match(/\/tx\/([0-9a-f]{64})/);
+  if (!txidMatch) throw new Error(`mint success links no tx: ${href}`);
+  const mintTxid = txidMatch[1];
+
+  const tip = mineBlocks(1);
+  await waitForElectrsSync(tip);
+  const mintTx = await waitForTxConfirmed(mintTxid);
+  await waitForOrdSync(tip);
+  expect(mintTx.vin.map((v: { txid: string; vout: number }) => `${v.txid}:${v.vout}`)).toContain(coinOutpoint);
+  const minted = mintTx.vout.reduce((sum: number, o: { value: number }) => sum + o.value, 0);
+  console.log(`[${opts.label}] mint ${mintTxid} fee=${opts.valueSats - minted} (inputs beyond this coin: ${mintTx.vin.length - 1})`);
+  const placed = await getOrdInscription(catCoin.cat.id);
+  expect(placed.satpoint?.split(':').slice(0, 2).join(':'), `Cat #${n} after the mint`).toBe(NULL_OUTPOINT);
+  for (let vout = 0; vout < mintTx.vout.length; vout++) {
+    expect(await getCat21OrdOutputCats(`${mintTxid}:${vout}`)).not.toContain(catCoin.cat.id);
+  }
+  await shot(page, `${opts.label}-03-minted`);
+}
+
+test('a cat in the last sats of a coin picked by hand goes to the miner: one box, Mint only after the tick', async () => {
+  await mintPayingACatToTheMiner({ label: 'fee-cat-picked', valueSats: 15_000, feeRate: '10', pickByHand: true });
+});
+
+test('a cat in the last sats of the only covering coin, the recommendation: one box, Mint only after the tick', async () => {
+  await mintPayingACatToTheMiner({ label: 'fee-cat-recommended', valueSats: 1_000_000, feeRate: '1000', pickByHand: false });
 });
