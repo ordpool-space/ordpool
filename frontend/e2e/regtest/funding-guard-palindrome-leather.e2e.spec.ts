@@ -25,7 +25,7 @@ import {
 } from 'ordpool-sdk/e2e';
 import { connectedWalletButton, readPaymentAddress } from './payment-address';
 import { coinCard, openCoinList } from './coin-list';
-import { rareSatsAt } from './landing-rare';
+import { rareSatAt } from './landing-rare';
 
 /**
  * E2E (regtest): the rare palindrome line (ordpool-sdk 5857c66). Mainnet always
@@ -182,18 +182,13 @@ test('a coin holding a real palindrome sat: the notice and the card name it, lin
   // ─── The palindrome sat is the landing sat: one info line, out of the notice ─
   // The seeded coin opens on its palindrome sat, the sat the new cat goes onto,
   // and that sat goes to the wallet's own ordinals address. The SDK says so in
-  // one info line, every rare sat the scan names there read from the index;
-  // the notice does not name that sat, and no checkbox asks.
-  // The scan names a sat once per palindrome form, and ordpool-sdk 6944f74d
-  // joins those entries with " and ", so a sat with two forms reads twice in
-  // the line. This expectation pins that output deliberately; the next SDK
-  // range names one sat once with its forms in parentheses, and this line
-  // changes with that pin.
-  const landing = await rareSatsAt(palOutpoint, 0, 'on');
-  console.log(`[palindrome-leather] landing sat: ${JSON.stringify(landing)}`);
-  expect(landing.length, 'premise: the seeded coin opens on its palindrome sat').toBeGreaterThan(0);
+  // one info line naming that sat once, with every kind the scan lists for it,
+  // read from the index; the notice does not name that sat, and no checkbox asks.
+  const landing = await rareSatAt(palOutpoint, 0, 'on');
+  console.log(`[palindrome-leather] landing sat: ${landing}`);
+  if (landing === null) throw new Error('premise: the seeded coin opens on its palindrome sat');
   const info = page.getByTestId('mint-landing-info-line');
-  await expect(info).toHaveText([`The new cat is minted on ${landing.join(' and ')}. The rare sat is not lost: it stays yours and now carries the new cat.`]);
+  await expect(info).toHaveText([`The new cat is minted on ${landing}. The rare sat is not lost: it stays yours and now carries the new cat.`]);
   await expect(page.locator(`[data-testid="funding-asset-notice"] a[href$="/sat/${pal.sat}"]`)).toHaveCount(0);
   await expect(page.locator('[data-testid^="mint-consent-check-"]')).toHaveCount(0);
   const mintButton = page.getByTestId('mint-cat-button');

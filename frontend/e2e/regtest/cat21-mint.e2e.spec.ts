@@ -993,11 +993,9 @@ test('manual override: typing 1 while the picker suggests 100 (mempool hot) — 
  * statement says the cat goes to the miner, Mint disabled until the tick and
  * enabled after it; the notice does not name the cat again. On chain the mint
  * spends that coin and cat21-ord no longer places the cat on any output of
- * the mint, but where the miner's fee sats go: the coinbase of the block, or
- * ord's null outpoint when that coinbase claims less than ord's block reward.
+ * the mint, but on the coinbase of the block that mined it, where the miner's
+ * fee sats go.
  */
-const NULL_OUTPOINT = `${'0'.repeat(64)}:4294967295`;
-
 async function mintPayingACatToTheMiner(opts: { label: string; valueSats: number; feeRate: string; pickByHand: boolean }): Promise<void> {
   if (!sharedPaymentAddress) throw new Error(SHARED_ADDR_UNSET);
   const paymentAddress = sharedPaymentAddress;
@@ -1092,23 +1090,16 @@ async function mintPayingACatToTheMiner(opts: { label: string; valueSats: number
   expect(mintTx.vin.map((v: { txid: string; vout: number }) => `${v.txid}:${v.vout}`)).toContain(coinOutpoint);
   const minted = mintTx.vout.reduce((sum: number, o: { value: number }) => sum + o.value, 0);
   console.log(`[${opts.label}] mint ${mintTxid} fee=${opts.valueSats - minted} (inputs beyond this coin: ${mintTx.vin.length - 1})`);
-  // Where ord puts a fee sat: on the coinbase of the block that mined the
-  // mint, when that coinbase claims at least ord's block reward; past it on
-  // the null outpoint otherwise. ord takes the reward from the mainnet
-  // schedule (`Height::subsidy`, 50 BTC below height 210 000) on every
-  // network, and regtest halves every 150 blocks, so which one applies
-  // follows the height of this block; ordpool-sdk 282ddbe9 reads it the same way.
+  // A fee sat lands on the coinbase of the block that mined the mint
+  // (cat21-ord 0aafa19e, the build ordpool-sdk pins for regtest, takes the
+  // block reward from the network's own schedule).
   const blockHash = mintTx.status.block_hash;
   if (!blockHash) throw new Error(`mint ${mintTxid} has no block after confirmation`);
-  const block = JSON.parse(rpc('getblock', blockHash, '2')) as { height: number; tx: { txid: string; vout: { value: number }[] }[] };
-  const coinbase = block.tx[0];
-  const coinbaseSats = Math.round(coinbase.vout.reduce((sum, o) => sum + o.value, 0) * 1e8);
-  const ordReward = block.height < 210_000 ? 5_000_000_000 : null;
-  if (ordReward === null) throw new Error(`regtest block ${block.height} is past ord's first halving; this cell reads the reward below it`);
-  const expectedOutput = coinbaseSats < ordReward ? NULL_OUTPOINT : `${coinbase.txid}:0`;
-  console.log(`[${opts.label}] block ${block.height} coinbase ${coinbaseSats} sat, ord reward ${ordReward}: fee cat expected on ${expectedOutput}`);
+  const block = JSON.parse(rpc('getblock', blockHash, '2')) as { height: number; tx: { txid: string }[] };
+  const coinbaseOutput = `${block.tx[0].txid}:0`;
+  console.log(`[${opts.label}] block ${block.height}: fee cat expected on its coinbase ${coinbaseOutput}`);
   const placed = await getOrdInscription(catCoin.cat.id);
-  expect(placed.satpoint?.split(':').slice(0, 2).join(':'), `Cat #${n} after the mint`).toBe(expectedOutput);
+  expect(placed.satpoint?.split(':').slice(0, 2).join(':'), `Cat #${n} after the mint`).toBe(coinbaseOutput);
   for (let vout = 0; vout < mintTx.vout.length; vout++) {
     expect(await getCat21OrdOutputCats(`${mintTxid}:${vout}`)).not.toContain(catCoin.cat.id);
   }
