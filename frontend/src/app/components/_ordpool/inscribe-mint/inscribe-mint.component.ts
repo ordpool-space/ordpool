@@ -1800,8 +1800,9 @@ export class InscribeMintComponent implements OnInit {
 
   /**
    * The notice box for the coin the action will spend, from the SDK. The coin
-   * goes in unchanged: it carries `landingCovered`, what its landing sat keeps
-   * as the wallet's own, which the info line names and the notice leaves out.
+   * goes in unchanged: it carries `landingCovered`, everything an info line or
+   * a confirmation box already names, which the notice leaves out; the notice
+   * names only what returns home as change.
    */
   noticeView(wallet: WalletInfo | null | undefined): FundingNoticeView | null {
     return noticeFor(this.snap().resolvedFundingUtxo, wallet, (name) => this.runeTxEtching(name));
