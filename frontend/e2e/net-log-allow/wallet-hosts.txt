@@ -74,9 +74,9 @@ wallet-api.unisat.io
 wallet-api.unisat.space
 cdn.jsdelivr.net
 
-# Wizz extension: its backends, the RGB++ APIs, and mempool.space's
+# Wizz extension: its backends, the RGB++ APIs, and the competitor host's
 # historical price (/api/v1/historical-price), which the extension asks for
-# itself; nothing of ours calls mempool.space.
+# itself; nothing of ours calls that host.
 configs.wizz.cash
 ep.wizz.cash
 mkt.wizz.cash

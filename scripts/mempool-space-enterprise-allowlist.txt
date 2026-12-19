@@ -1,0 +1,5 @@
+# Lines naming Leather's enterprise host, one each: <path>|<the exact line, trimmed>|<reason>.
+# Checked by scripts/check-mempool-space.sh. A reason starts with "shield:"
+# (a test route shield that keeps a wallet extension's own vendor calls away
+# from that host) or "deny list:" (a check that fails anything naming it).
+frontend/e2e/net-log-allow/wallet-hosts.txt|leather.mempool.space|shield: net-log allowlist of hosts the Leather extension tries and the SDK offline routes catch; nothing reaches it
