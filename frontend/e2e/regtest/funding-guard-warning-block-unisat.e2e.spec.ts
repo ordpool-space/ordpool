@@ -49,8 +49,8 @@ const SUB_FLOOR_COIN_BTC = 0.00000546;
  * not `asset-notice`).
  *
  * The setup is funding-guard's: the ONLY funding candidate on the payment
- * address is a real inscription-bearing UTXO (`seedInscribedCoin`, 2M sat so it
- * is a covering candidate the scan actually considers), its inscription half
+ * address is a real inscription-bearing UTXO (`seedInscribedCoin`, 100 000 sat so
+ * it is a covering candidate the scan actually considers), its inscription half
  * way into the coin (`inscriptionAt`), away from the sat the new cat goes
  * onto: the SDK blocks a one-address wallet for anything elsewhere on the
  * coin (ordpool-sdk 56ab0d89). The stock ord
@@ -78,9 +78,12 @@ const SUB_FLOOR_COIN_BTC = 0.00000546;
 const FRONTEND_URL = regtestServiceUrls().app;
 const MINT_PATH = '/cat21-mint';
 
-// Big enough to be a covering candidate for a mint, so the funding-safety scan
-// considers it and the guard is genuinely asked (funding-guard's fixture size).
-const INSCRIBED_POSTAGE_SATS = 2_000_000;
+// A covering candidate for a mint (546 sats of postage plus the fee; the
+// regtest mint measures 153 vB, run 50497837850: fee 1530 at 10 sat/vB), so
+// the funding-safety scan considers it and the guard is genuinely asked. seedInscribedCoin's inscriptionAt moves the inscription
+// behind plain sats with one fixed 1 000 000-sat fee coin, so the coin must
+// stay well below that plus the offset.
+const INSCRIBED_POSTAGE_SATS = 100_000;
 
 const SDK_E2E_DIR = path.resolve(__dirname, '../../node_modules/ordpool-sdk/e2e');
 const EXT_PATH = process.env.UNISAT_EXT_PATH ?? path.join(SDK_E2E_DIR, 'extensions/unisat');
@@ -292,9 +295,9 @@ test('one-address wallet: a dirty-only pool WARNS and BLOCKS the mint (unisat, r
  * output 0, at the wallet's one address, is not blocked. The SDK says so in
  * one info line; no warning, no notice, Mint enabled.
  *
- * Runs after the block cell, on the same address: the 2M coin from that cell
- * (inscription half way in) stays blocked, so the recommendation is this
- * smaller coin, the smallest covering one that needs no decision.
+ * Runs after the block cell, on the same address: the 100 000-sat coin from
+ * that cell (inscription half way in) stays blocked, so the recommendation is
+ * this smaller coin, the smallest covering one that needs no decision.
  */
 test('one-address wallet: an inscription on the landing sat stays put, so the coin is taken: one info line, no warning (unisat, real ord)', async () => {
   const page = await context.newPage();
