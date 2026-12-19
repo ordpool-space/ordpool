@@ -1,14 +1,16 @@
 import { test, expect, Locator, Page } from '@playwright/test';
 import * as path from 'node:path';
-import { shortenIdentifier } from 'ordpool-sdk';
+import { rareSatGroupInSentence, shortenIdentifier } from 'ordpool-sdk';
+import { rareSatOutputFixture } from 'ordpool-sdk/testing';
 import { visit, textFile, INSCRIBED_COIN_INSCRIPTION } from './form-harness';
 
 /**
  * What the spend forms say about the sat the new output lands on, in the SDK's
- * words (ordpool-sdk 2a9bbf1), each state saved as a screenshot at 1280 and 390:
+ * words (ordpool-sdk 11f830e6), each state saved as a screenshot at 1280 and 390:
  *
  * - A reinscription onto a rare sat at the wallet's own ordinals address: both
- *   inscriptions stay the wallet's, so one info line, no checkbox, the button on.
+ *   inscriptions and the rare sat stay the wallet's, so one info line naming
+ *   all of them, no checkbox, the button on.
  * - A coin ord has not indexed, picked to pay: the sat the new inscription or
  *   cat lands on is unchecked, so the SDK's sentence stands above one unticked
  *   checkbox with its statement, beside "Choose another coin", and the button
@@ -20,7 +22,9 @@ import { visit, textFile, INSCRIBED_COIN_INSCRIPTION } from './form-harness';
  *   carries the SDK's refusal as its mark.
  */
 const SHOTS = path.resolve(__dirname, '../../test-results/inscribe-consent');
-const INFO = `The new inscription is inscribed on a sat that already carries Inscription ${shortenIdentifier(INSCRIBED_COIN_INSCRIPTION)}. Both stay yours.`;
+/** The rare-inscribed coin opens on rareSatOutputFixture's sat, the first sat of block 2016 (ord rarity "rare"), which the SDK names beside the inscription. */
+const PICKED_RARE = rareSatGroupInSentence([{ sat: String(rareSatOutputFixture().ord.sat_ranges[0][0]), block: 2016, kind: 'rare' }]);
+const INFO = `The new inscription is inscribed on a sat that already carries Inscription ${shortenIdentifier(INSCRIBED_COIN_INSCRIPTION)}, which is also ${PICKED_RARE}. Both stay yours.`;
 const UNCHECKED_STATEMENT = 'I know that the contents of this coin could not be checked, and whatever is on it goes to the miner as fee, where it is lost.';
 const INSCRIBE_LEAD = 'The coin paying for this inscription could not be checked for what sits on the sat the new inscription goes onto. Confirm it below to use this coin.';
 const MINT_LEAD = 'The coin paying for this mint could not be checked for what sits on the sat the new cat goes onto. Confirm it below to use this coin.';

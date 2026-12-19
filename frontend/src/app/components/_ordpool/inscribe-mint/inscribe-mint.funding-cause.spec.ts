@@ -15,7 +15,7 @@ import { Observable, of, Subject } from 'rxjs';
 import * as btc from '@scure/btc-signer';
 import { hex } from '@scure/base';
 
-import { ContentScanPort, InscribePreview, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate, rareSatInSentence, InscribeSnapshot, parseCatId, toScureNetwork, Cat21SdkConfig, Network } from 'ordpool-sdk';
+import { ContentScanPort, InscribePreview, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate, rareSatInSentence, rareSatGroupInSentence, InscribeSnapshot, parseCatId, toScureNetwork, Cat21SdkConfig, Network } from 'ordpool-sdk';
 /** cat21.space's page for a sat and for a cat, where the SDK's card and notice link them. */
 const cat21SatUrl = (sat: number | string): string => `https://cat21.space/sat/${sat}`;
 const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${catNumber}`;
@@ -42,6 +42,8 @@ const INSCRIPTION_ID = 'c'.repeat(64) + 'i0';
 
 /** The notice box as a reader sees it: the SDK's fundingNoticeView wording (HQ FORM-CONCEPT.md, the notice box). */
 const LEAVE_SENTENCE = 'They leave the coin and go to whoever this transaction pays, back to you as change, or to the miners.';
+/** The notice's sentence for a coin whose every asset the SDK followed through the build: what it still names returns home (ordpool-sdk d7da4f37). */
+const HOME_SENTENCE = 'They leave the coin and come back to you, so they stay yours.';
 const UNKNOWN_SENTENCE = 'Whatever it carries leaves the coin and goes to whoever this transaction pays, back to you as change, or to the miners.';
 const SEPARATE_LINE = 'Your wallet pays from a separate payment address.';
 /** The SDK's userMessage and statement for a funding coin whose landing sat could not be read (ordpool-sdk 2a9bbf1). */
@@ -615,7 +617,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       // ord places the inscription 1000 sats into the coin: the new inscription goes onto sat 0, and the inscription leaves with the coin.
       await boot(wallet, [[clean, cleanOutputFixture()], [inscribed, leavingInscriptionFixture(INSCRIPTION_ID)]], null);
       const notice = await pickCoin('[data-testid="utxo-row"][data-bucket="assets"]');
-      expect(textOf(notice)).toBe(`This payment uses a coin that carries assets ${INSCRIPTION_LINE} ${LEAVE_SENTENCE} ${SEPARATE_LINE} Choose another coin`);
+      expect(textOf(notice)).toBe(`This payment uses a coin that carries assets ${INSCRIPTION_LINE} ${HOME_SENTENCE} ${SEPARATE_LINE} Choose another coin`);
       expect(notice.querySelector('[data-testid="funding-notice-assets"] a')?.getAttribute('title')).toBe(INSCRIPTION_ID);
       expect(component.resolvedFundingCoin()?.txid).toBe(inscribed.txid);
       expect(component.landingInfo()).toEqual([]);
@@ -712,7 +714,17 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
     // with the wallet: the SDK words it as an info line, no checkbox, and the
     // button stays on (ordpool-sdk 2a9bbf1, landingInfo).
     describe('a reinscription onto a sat that already carries an inscription, to the wallet\'s own address', () => {
-      const infoLine = reinscriptionInfo;
+      /**
+       * The rare-sat picker's coins open on the sat rareSatOutputFixture names
+       * (the first sat of block 2016, ord rarity "rare"), the sat the new
+       * inscription goes onto: the SDK names it beside the inscription
+       * (ordpool-sdk 9cf0510a), in its own words (rareSatGroupInSentence).
+       */
+      const PICKED_RARE = rareSatGroupInSentence([{ sat: String(rareSatOutputFixture().ord.sat_ranges[0][0]), block: 2016, kind: 'rare' }]);
+      // `infoLines` reads the page through `textOf`, which folds every run of
+      // whitespace (the SDK's no-break space in "block 2016" included) to one space.
+      const infoLine = (id: string): string =>
+        `The new inscription is inscribed on a sat that already carries Inscription ${shortenIdentifier(id)}, which is also ${PICKED_RARE}. Both stay yours.`.replace(/\s+/g, ' ');
       const infoLines = (): string[] => Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="inscribe-landing-info-line"]')).map((e) => textOf(e));
       let leather: ReturnType<typeof installLeatherSigner>;
       afterEach(() => leather?.uninstall());
@@ -1209,7 +1221,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       const port: ContentScanPort = {
         classify: async () => ({
           verdict: 'has-assets',
-          assets: { inscriptionIds: [], runeNames: [], catIds: [parseCatId('c'.repeat(64))], cats: [{ catId: parseCatId('c'.repeat(64)), number: null }], catSat: 0, rareSat: null, rareSats: [], incomplete: false, runeBalances: null },
+          assets: { inscriptionIds: [], runeNames: [], catIds: [parseCatId('c'.repeat(64))], cats: [{ catId: parseCatId('c'.repeat(64)), number: null, sat: 0 }], catSat: 0, rareSat: null, rareSats: [], incomplete: false, runeBalances: null },
         }),
       };
       await boot(oneAddressWallet(), coin, catOutputFixture(), port);

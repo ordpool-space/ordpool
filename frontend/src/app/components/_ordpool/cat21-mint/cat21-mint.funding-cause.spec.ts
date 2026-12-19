@@ -42,6 +42,8 @@ const INSCRIPTION_ID = 'c'.repeat(64) + 'i0';
 
 /** The notice box as a reader sees it: the SDK's fundingNoticeView wording (HQ FORM-CONCEPT.md, the notice box). */
 const LEAVE_SENTENCE = 'They leave the coin and go to whoever this transaction pays, back to you as change, or to the miners.';
+/** The notice's sentence for a coin whose every asset the SDK followed through the build: what it still names returns home (ordpool-sdk d7da4f37). */
+const HOME_SENTENCE = 'They leave the coin and come back to you, so they stay yours.';
 const UNKNOWN_SENTENCE = 'Whatever it carries leaves the coin and goes to whoever this transaction pays, back to you as change, or to the miners.';
 const SEPARATE_LINE = 'Your wallet pays from a separate payment address.';
 /** The SDK's userMessage and statement for a funding coin whose first sat, where the new cat lands, could not be read (ordpool-sdk 2a9bbf1). */
@@ -548,7 +550,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       await boot(separateAddressWallet(), [[clean, cleanOutputFixture()], [inscribed, leavingInscriptionFixture(INSCRIPTION_ID)]], null);
       expect(component.fundingCta().kind).toBe('ready');
       const notice = await pickCoin('[data-testid="utxo-row"][data-bucket="assets"]');
-      expect(textOf(notice)).toBe(`This payment uses a coin that carries assets ${INSCRIPTION_LINE} ${LEAVE_SENTENCE} ${SEPARATE_LINE} Choose another coin`);
+      expect(textOf(notice)).toBe(`This payment uses a coin that carries assets ${INSCRIPTION_LINE} ${HOME_SENTENCE} ${SEPARATE_LINE} Choose another coin`);
       expect(notice.querySelector('[data-testid="funding-notice-assets"] a')?.getAttribute('title')).toBe(INSCRIPTION_ID);
       expect(component.resolvedFundingCoin()?.txid).toBe(inscribed.txid);
       expect(mintButton().disabled).toBe(false);
@@ -876,7 +878,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       const port: ContentScanPort = {
         classify: async () => ({
           verdict: 'has-assets',
-          assets: { inscriptionIds: [], runeNames: [], catIds: [parseCatId('c'.repeat(64))], cats: [{ catId: parseCatId('c'.repeat(64)), number: null }], catSat: 0, rareSat: null, rareSats: [], incomplete: false, runeBalances: null },
+          assets: { inscriptionIds: [], runeNames: [], catIds: [parseCatId('c'.repeat(64))], cats: [{ catId: parseCatId('c'.repeat(64)), number: null, sat: 0 }], catSat: 0, rareSat: null, rareSats: [], incomplete: false, runeBalances: null },
         }),
       };
       await boot(oneAddressWallet(), coin, catOutputFixture(), port);
