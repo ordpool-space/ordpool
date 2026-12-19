@@ -334,8 +334,11 @@ test('one-address wallet: an inscription on the landing sat stays put, so the co
   await expect(mintButton).toBeEnabled();
   expect(await info.first().evaluate((e) => ({ warning: e.closest('.mint-danger, .mint-attention') !== null, onCta: e.closest('button') !== null }))).toEqual({ warning: false, onCta: false });
 
-  // The coin the page resolved is this one: its card is the recommendation.
-  await openCoinList(page);
-  await expect(coinCard(page, outpoint).getByTestId('utxo-recommended')).toHaveCount(1);
+  // The coin the page will spend is this one: the cost details name it as
+  // the coin paid from.
+  const details = page.locator('[data-testid="mint-cost-details"]');
+  if (!(await details.evaluate((d) => (d as HTMLDetailsElement).open))) await details.locator('summary').click();
+  await expect(page.getByTestId('paid-from-outpoint')).toBeVisible();
+  await expect(page.getByTestId('paid-from-outpoint')).toHaveAttribute('title', outpoint);
   await shot(page, '04-landing-taken', true);
 });
