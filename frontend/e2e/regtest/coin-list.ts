@@ -29,3 +29,22 @@ export async function openCoinList(page: Page): Promise<void> {
 export function coinCard(page: Page, outpoint: string): Locator {
   return page.getByTestId('utxo-row').filter({ has: page.locator(`[data-testid="utxo-row-outpoint"][title="${outpoint}"]`) }).first();
 }
+
+/**
+ * A mint paid by a coin the SDK refuses outright: `sentence`, the SDK's
+ * refusal, stands before the disabled button beside "Choose another coin", and
+ * no other coin is taken in its place. The person then picks another coin by
+ * hand; returns that coin's outpoint, the one the mint spends.
+ */
+export async function expectCatCoinRefusedThenPickAnother(page: Page, catOutpoint: string, sentence: string): Promise<string> {
+  const reason = page.getByTestId('mint-blocked-reason');
+  await expect(reason).toHaveText(`${sentence} Choose another coin`);
+  await expect(page.getByTestId('mint-cat-button')).toBeDisabled();
+  await reason.getByTestId('funding-refusal-choose-coin').click();
+  const other = page.getByTestId('utxo-row').filter({ hasNot: page.locator(`[data-testid="utxo-row-outpoint"][title="${catOutpoint}"]`) }).first();
+  const otherOutpoint = await other.getByTestId('utxo-row-outpoint').getAttribute('title');
+  if (!otherOutpoint) { throw new Error('the other coin card names no outpoint'); }
+  await other.getByTestId('utxo-row-pick').click();
+  await expect(reason).toHaveCount(0);
+  return otherOutpoint;
+}
