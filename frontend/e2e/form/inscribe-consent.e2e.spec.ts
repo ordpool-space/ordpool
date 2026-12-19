@@ -1,30 +1,50 @@
-import { test, expect, Page } from '@playwright/test';
+import { test, expect, Locator, Page } from '@playwright/test';
 import * as path from 'node:path';
 import { visit, textFile, INSCRIBED_COIN_INSCRIPTION } from './form-harness';
 
 /**
- * Inscribing onto a rare sat that already carries an inscription (ordpool-sdk
- * 6002322): the picker names what goes along and keeps "Inscribe here", and
- * after the pick one checkbox, unticked, carries the SDK's reinscription
- * statement word for word before the button, which waits for the tick. The
- * inscription goes to the wallet's own ordinals address, so the statement ends
- * at the inscription id. Every state is saved as a screenshot at 1280 and 390.
+ * What the spend forms say about the sat the new output lands on, in the SDK's
+ * words (ordpool-sdk f0cd363), each state saved as a screenshot at 1280 and 390:
+ *
+ * - A reinscription onto a rare sat at the wallet's own ordinals address: both
+ *   inscriptions stay the wallet's, so one info line, no checkbox, the button on.
+ * - A coin ord has not indexed, picked to pay: the sat the new inscription or
+ *   cat lands on is unchecked, so the SDK's sentence stands above one unticked
+ *   checkbox with its statement, beside "Choose another coin", and the button
+ *   waits for the tick.
+ * - A cat coin the scan cannot place, picked to pay a mint: refused outright, the SDK's sentence
+ *   before the disabled button with "Choose another coin".
  */
 const SHOTS = path.resolve(__dirname, '../../test-results/inscribe-consent');
-const STATEMENT = `I know that this is a reinscription: the new inscription goes onto a sat that already carries Inscription ${INSCRIBED_COIN_INSCRIPTION}.`;
+const INFO = `The new inscription is inscribed on a sat that already carries Inscription ${INSCRIBED_COIN_INSCRIPTION}. Both stay yours.`;
+const UNCHECKED_STATEMENT = 'I know that the contents of this coin could not be checked, and whatever is on it goes to the miner as fee, where it is lost.';
+const INSCRIBE_LEAD = 'The coin paying for this inscription could not be checked for what sits on the sat the new inscription goes onto. Confirm it below to use this coin.';
+const MINT_LEAD = 'The coin paying for this mint could not be checked for what sits on the sat the new cat goes onto. Confirm it below to use this coin.';
+/** The cat's cat21-ord record (the SDK's captured one) places it on another coin, so the scan cannot place it on this one. */
+const CAT_REFUSAL = 'The coin paying for this mint carries Cat #0 without a position on it, so it is not used.';
 
-async function pickTheInscribedRareSat(page: Page): Promise<void> {
-  await visit(page, '/inscribe', { wallet: true, coins: 'rare-inscribed' });
-  await page.getByTestId('inscribe-file-input').setInputFiles(textFile('onto-a-rare-sat.txt'));
-  await page.getByTestId('inscribe-advanced').locator('summary').click();
-  await page.getByTestId('inscribe-raresat-scan').click();
-  await expect(page.getByTestId('inscribe-raresat-warning-0')).toBeVisible();
+/** The element's text stays inside the action column, and the page never scrolls sideways. */
+async function expectInsideColumn(el: Locator): Promise<void> {
+  const box = await el.evaluate((e) => ({ text: e.getBoundingClientRect().right, column: (e.closest('[data-form-section="action"]') as HTMLElement).getBoundingClientRect().right, page: document.documentElement.scrollWidth, viewport: document.documentElement.clientWidth }));
+  expect(box.text, JSON.stringify(box)).toBeLessThanOrEqual(box.column);
+  expect(box.page, JSON.stringify(box)).toBeLessThanOrEqual(box.viewport);
+}
+
+/** Open the coin list from the cost Details ("Change") and pick the coin whose card is in `bucket`. */
+async function pickCoin(page: Page, bucket: string): Promise<void> {
+  await page.locator('details[data-testid$="cost-details"] > summary').click();
+  await page.getByTestId('coin-list-toggle').click();
+  await page.locator(`[data-testid="utxo-row"][data-bucket="${bucket}"] [data-testid="utxo-row-pick"]`).click();
 }
 
 for (const width of [1280, 390]) {
-  test(`a reinscription is confirmed by one checkbox before the button (${width})`, async ({ page }) => {
+  test(`a reinscription to the wallet's own address is an info line, no checkbox (${width})`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
-    await pickTheInscribedRareSat(page);
+    await visit(page, '/inscribe', { wallet: true, coins: 'rare-inscribed' });
+    await page.getByTestId('inscribe-file-input').setInputFiles(textFile('onto-a-rare-sat.txt'));
+    await page.getByTestId('inscribe-advanced').locator('summary').click();
+    await page.getByTestId('inscribe-raresat-scan').click();
+    await expect(page.getByTestId('inscribe-raresat-warning-0')).toBeVisible();
 
     const row = page.getByTestId('inscribe-raresat-row-0');
     await expect(row.getByTestId('inscribe-raresat-pick-0')).toHaveText('Inscribe here');
@@ -34,27 +54,78 @@ for (const width of [1280, 390]) {
     await row.screenshot({ path: `${SHOTS}/${width}-01-picker-row.png` });
 
     await row.getByTestId('inscribe-raresat-pick-0').click();
-    const check = page.getByTestId('inscribe-consent-check-0');
-    await expect(check).toBeVisible();
-    await expect(check).not.toBeChecked();
-    await expect(page.getByTestId('inscribe-consent-statement')).toHaveText([STATEMENT]);
-    const button = page.getByTestId('inscribe-btn');
-    await expect(button).toBeDisabled();
-    // No refusal sentence beside the checkbox: the confirmation is the next step.
+    const info = page.getByTestId('inscribe-landing-info-line');
+    await expect(info).toHaveText([INFO]);
+    await expect(page.locator('[data-testid^="inscribe-consent-check-"]')).toHaveCount(0);
     await expect(page.getByTestId('inscribe-blocked-reason')).toHaveCount(0);
-    // The statement wraps inside its box at every width, the id included.
-    const statement = page.getByTestId('inscribe-consent-statement');
-    const box = await statement.evaluate((e) => ({ text: e.getBoundingClientRect().right, column: (e.closest('[data-form-section="action"]') as HTMLElement).getBoundingClientRect().right, page: document.documentElement.scrollWidth, viewport: document.documentElement.clientWidth }));
-    expect(box.text, JSON.stringify(box)).toBeLessThanOrEqual(box.column);
-    expect(box.page, JSON.stringify(box)).toBeLessThanOrEqual(box.viewport);
+    await expect(page.getByTestId('inscribe-btn')).toBeEnabled();
+    await expectInsideColumn(info);
+    await page.locator('[data-form-section="action"]').screenshot({ path: `${SHOTS}/${width}-02-reinscription-info.png` });
+  });
+
+  test(`an unindexed coin picked to pay an inscription asks first, beside "Choose another coin" (${width})`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await visit(page, '/inscribe', { wallet: true, coins: 'unindexed' });
+    await page.getByTestId('inscribe-file-input').setInputFiles(textFile('paid-by-an-unindexed-coin.txt'));
+    await pickCoin(page, 'failed');
+
+    const button = page.getByTestId('inscribe-btn');
+    await expect(page.getByTestId('inscribe-consent-lead')).toHaveText(INSCRIBE_LEAD);
+    await expect(page.getByTestId('inscribe-consent-statement')).toHaveText([UNCHECKED_STATEMENT]);
+    const check = page.getByTestId('inscribe-consent-check-0');
+    await expect(check).not.toBeChecked();
+    await expect(page.getByTestId('funding-refusal-choose-coin')).toBeVisible();
+    await expect(page.getByTestId('inscribe-blocked-reason')).toHaveCount(0);
+    await expect(button).toBeDisabled();
+    await expectInsideColumn(page.getByTestId('inscribe-consent-statement'));
     const action = page.locator('[data-form-section="action"]');
-    await action.screenshot({ path: `${SHOTS}/${width}-02-unticked.png` });
+    await action.screenshot({ path: `${SHOTS}/${width}-03-inscribe-unchecked-unticked.png` });
 
     await check.check();
+    await expect(page.getByTestId('funding-asset-notice')).toBeVisible();
     await expect(button).toBeEnabled();
-    await action.screenshot({ path: `${SHOTS}/${width}-03-ticked.png` });
+    await action.screenshot({ path: `${SHOTS}/${width}-04-inscribe-unchecked-ticked.png` });
+  });
 
-    await check.uncheck();
+  test(`an unindexed coin picked to pay a mint asks first, beside "Choose another coin" (${width})`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await visit(page, '/cat21-mint', { wallet: true, coins: 'unindexed' });
+    await pickCoin(page, 'failed');
+
+    const button = page.getByTestId('mint-cat-button');
+    await expect(page.getByTestId('mint-consent-lead')).toHaveText(MINT_LEAD);
+    await expect(page.getByTestId('mint-consent-statement')).toHaveText([UNCHECKED_STATEMENT]);
+    const check = page.getByTestId('mint-consent-check-0');
+    await expect(check).not.toBeChecked();
+    await expect(page.getByTestId('funding-refusal-choose-coin')).toBeVisible();
+    await expect(page.getByTestId('mint-blocked-reason')).toHaveCount(0);
+    await expect(page.getByTestId('utxo-error')).toHaveCount(0);
     await expect(button).toBeDisabled();
+    await expectInsideColumn(page.getByTestId('mint-consent-statement'));
+    const action = page.locator('[data-form-section="action"]');
+    await action.screenshot({ path: `${SHOTS}/${width}-05-mint-unchecked-unticked.png` });
+
+    await check.check();
+    await expect(page.getByTestId('funding-asset-notice')).toBeVisible();
+    await expect(button).toBeEnabled();
+    await action.screenshot({ path: `${SHOTS}/${width}-06-mint-unchecked-ticked.png` });
+  });
+
+  test(`a cat coin the scan cannot place, picked to pay a mint, is refused outright, with "Choose another coin" (${width})`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await visit(page, '/cat21-mint', { wallet: true, coins: 'cat' });
+    await pickCoin(page, 'assets');
+
+    const reason = page.getByTestId('mint-blocked-reason');
+    await expect(reason).toHaveText(`${CAT_REFUSAL} Choose another coin`);
+    await expect(page.locator('[data-testid^="mint-consent-check-"]')).toHaveCount(0);
+    await expect(page.getByTestId('mint-cat-button')).toBeDisabled();
+    await expectInsideColumn(reason);
+    await page.locator('[data-form-section="action"]').screenshot({ path: `${SHOTS}/${width}-07-mint-cat-refused.png` });
+
+    await reason.getByTestId('funding-refusal-choose-coin').click();
+    await page.locator('[data-testid="utxo-row"][data-bucket="clean"] [data-testid="utxo-row-pick"]').click();
+    await expect(reason).toHaveCount(0);
+    await expect(page.getByTestId('mint-cat-button')).toBeEnabled();
   });
 }
