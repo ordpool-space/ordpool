@@ -32,7 +32,12 @@ import {
   regtestWallet,
   seedCatCoin,
   getCat21OrdOutputCats,
+  seedInscribedCoin,
+  getStockOrdInscription,
+  waitForOrdStockSync,
 } from 'ordpool-sdk/e2e';
+import { shortenIdentifier } from 'ordpool-sdk';
+import { rareSatAt } from './landing-rare';
 import { connectedWalletButton, readPaymentAddress } from './payment-address';
 import { coinCard, expectCatCoinRefusedThenPickAnother, openCoinList } from './coin-list';
 import { cleanOutputFixture } from 'ordpool-sdk/testing';
@@ -585,6 +590,97 @@ test('asset scanner: a real cat on a funding coin is named on its card and the m
     badOutputCalls,
     `frontend built malformed /output/ URLs: ${JSON.stringify(badOutputCalls)}`,
   ).toHaveLength(0);
+});
+
+/**
+ * An inscription away from the landing sat of the coin paying a mint: the
+ * notice names it, no checkbox asks, and on chain it lands where the coin's
+ * tail goes, the change at the payment address.
+ *
+ * `seedInscribedCoin` with `inscriptionAt: 1000` puts a real inscription at
+ * offset 1000 of a 15_000-sat coin at the page's payment address (stock ord
+ * reports the satpoint). The mint's output 0 takes the coin's first 546 sats,
+ * so the inscription goes into the change, the wallet's own payment address.
+ *
+ * What this proves:
+ *   1. Picking that coin shows the funding notice, and it names the
+ *      inscription; no consent checkbox stands beside it, the Mint button is
+ *      enabled. The landing sat is told as information only when the index
+ *      reports a rare sat there.
+ *   2. On chain the mint spends that coin first, and stock ord shows the
+ *      inscription on the change output at offset 1000 - 546, at the payment
+ *      address.
+ */
+test('an inscription away from the landing sat: the notice names it, no checkbox, and it lands in the change at the payment address', async () => {
+  if (!sharedPaymentAddress) throw new Error(SHARED_ADDR_UNSET);
+  const paymentAddress = sharedPaymentAddress;
+  const OFFSET = 1_000;
+
+  // ─── 1. A real inscription at offset 1000 of a fresh coin ─────
+  const seeded = await seedInscribedCoin({ address: paymentAddress, valueSats: 15_000, inscriptionAt: OFFSET });
+  const coinOutpoint = `${seeded.txid}:${seeded.vout}`;
+  expect(seeded.satpoint).toBe(`${coinOutpoint}:${OFFSET}`);
+  const short = shortenIdentifier(seeded.inscriptionId);
+  const rare = await rareSatAt(coinOutpoint);
+  console.log(`[inscription-at] ${seeded.inscriptionId} on ${seeded.satpoint}, landing sat: ${rare ?? 'plain'}`);
+
+  // ─── 2. A fresh page; this coin is read from the real services ──
+  const page = await context.newPage();
+  await page.route('**/output/*', async (route) => {
+    const m = route.request().url().match(/\/output\/([0-9a-f]{64}):(\d+)(?:\?|#|$)/i);
+    if (m && `${m[1].toLowerCase()}:${m[2]}` === coinOutpoint.toLowerCase()) { await route.continue(); return; }
+    await route.fallback();
+  });
+  await page.goto(`${FRONTEND_URL}${MINT_PATH}`, { waitUntil: 'domcontentloaded' });
+  await reconnectXverse(page, new Set(context.pages()));
+
+  // ─── 3. Pick the coin: the notice names the inscription, no box ──
+  await openCoinList(page);
+  const row = coinCard(page, coinOutpoint);
+  await expect(row).toHaveAttribute('data-bucket', 'assets');
+  await row.getByTestId('utxo-row-pick').click();
+
+  const notice = page.getByTestId('funding-asset-notice');
+  await expect(notice).toBeVisible();
+  const lines = notice.getByTestId('funding-notice-assets').locator('li');
+  console.log(`[inscription-at] notice lines: ${JSON.stringify(await lines.allInnerTexts())}`);
+  await expect(lines.filter({ hasText: new RegExp(`^\\s*Inscription ${short.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`) })).toHaveCount(1);
+  await expect(page.locator('[data-testid^="mint-consent-check-"]')).toHaveCount(0);
+  await expect(page.getByTestId('mint-blocked-reason')).toHaveCount(0);
+  const info = page.getByTestId('mint-landing-info-line');
+  if (rare) {
+    await expect(info).toHaveText([`The new cat is minted on ${rare}. The rare sat is not lost: it stays yours and now carries the new cat.`]);
+  } else {
+    await expect(info).toHaveCount(0);
+  }
+  const mintBtn = page.getByTestId('mint-cat-button');
+  await expect(mintBtn).toBeEnabled();
+  await shot(page, 'ia-01-notice-names-inscription');
+
+  // ─── 4. Mint, then read where the inscription went ──────────────
+  const knownBeforeSign = new Set(context.pages());
+  await mintBtn.click();
+  await approveXverseSignPopup({ context, knownPages: knownBeforeSign, label: 'Xverse inscription-at sign' });
+  const success = page.getByTestId('mint-success');
+  await expect(success).toBeVisible();
+  const href = await success.locator('a').first().getAttribute('href');
+  const txidMatch = href?.match(/\/tx\/([0-9a-f]{64})/);
+  if (!txidMatch) throw new Error(`mint success links no tx: ${href}`);
+  const mintTxid = txidMatch[1];
+
+  const tip = mineBlocks(1);
+  await waitForElectrsSync(tip);
+  const mintTx = await waitForTxConfirmed(mintTxid);
+  await waitForOrdStockSync(tip);
+  expect(`${mintTx.vin[0].txid}:${mintTx.vin[0].vout}`).toBe(coinOutpoint);
+  expect(mintTx.vout[0].value).toBe(546);
+  const changeVout = mintTx.vout.findIndex((o: { scriptpubkey_address?: string }) => o.scriptpubkey_address === paymentAddress);
+  expect(changeVout, `the mint has a change output at ${paymentAddress}`).toBeGreaterThan(0);
+  const placed = await getStockOrdInscription(seeded.inscriptionId);
+  expect({ satpoint: placed.satpoint, address: placed.address, sat: placed.sat }).toEqual({
+    satpoint: `${mintTxid}:${changeVout}:${OFFSET - 546}`, address: paymentAddress, sat: seeded.sat,
+  });
+  await shot(page, 'ia-02-minted');
 });
 
 /**

@@ -36,6 +36,7 @@ import {
 } from 'ordpool-sdk/e2e';
 import { connectedWalletButton, readOrdinalsAddress, readPaymentAddress } from './payment-address';
 import { coinCard, openCoinList } from './coin-list';
+import { rareSatAt } from './landing-rare';
 import { readMultiAssetSat } from './multi-asset-sat';
 
 /**
@@ -466,9 +467,16 @@ test('a real cat coin picked to pay: one info line, no checkbox, and the cat sta
   await catRow.getByTestId('utxo-row-pick').click();
 
   // One info line in the SDK's words; no checkbox, no notice, no refusal.
+  // A seeded coin often opens on a block's first sat, a rare sat: the SDK then
+  // names it in the same line, read here from the index, never assumed.
+  const rare = await rareSatAt(catOutpoint);
+  console.log(`[cat-coin-inscribe] landing sat: ${rare ?? 'plain'}`);
+  const n = catCoin.cat.catNumber;
   const info = page.getByTestId('inscribe-landing-info-line');
   await expect(info).toHaveText([
-    `The new inscription is inscribed on the sat of Cat #${catCoin.cat.catNumber}. Cat #${catCoin.cat.catNumber} is not lost: it stays yours and now also carries the new inscription.`,
+    rare
+      ? `The new inscription is inscribed on the sat of Cat #${n}, which is also ${rare}. Cat #${n} and the rare sat are not lost: they stay yours and the sat now also carries the new inscription.`
+      : `The new inscription is inscribed on the sat of Cat #${n}. Cat #${n} is not lost: it stays yours and now also carries the new inscription.`,
   ]);
   await expect(page.locator('[data-testid^="inscribe-consent-check-"]')).toHaveCount(0);
   await expect(page.getByTestId('funding-asset-notice')).toHaveCount(0);

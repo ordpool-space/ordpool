@@ -2,7 +2,7 @@
  * @test-kind e2e
  * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, Leather 6.102.0 (.crx, onboarded by onboardLeather)
  * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs); Leather's vendor backends (mempool.space reads, leather.io, hiro.so, price feeds, telemetry) -> installLeatherOfflineRoutes (ordpool-sdk, captured)
- * Proves: on a separate-address wallet with a dirty-only pool whose coin carries an inscription on its first sat, the new cat goes onto that sat at the wallet's own ordinals address: the SDK's info line names the inscription, no notice and no checkbox, Mint stays enabled beside it, and the coin card names the inscription too
+ * Proves: on a separate-address wallet with a dirty-only pool whose coin carries an inscription on its first sat, the new cat goes onto that sat at the wallet's own ordinals address: the SDK's info line names the inscription, and the rare sat when that sat is one, no notice and no checkbox, Mint stays enabled beside it, and the coin card names the inscription too
  */
 /* eslint-disable no-console */
 import { shortenIdentifier } from 'ordpool-sdk';
@@ -26,6 +26,7 @@ import {
 } from 'ordpool-sdk/e2e';
 import { connectedWalletButton, readPaymentAddress } from './payment-address';
 import { coinCard, openCoinList } from './coin-list';
+import { rareSatAt } from './landing-rare';
 
 /**
  * E2E (regtest): the SEPARATE-ADDRESS cell, an asset coin as the only funding, CTA ENABLED.
@@ -213,9 +214,16 @@ test('separate-address wallet, dirty-only pool, the inscription on the landing s
   // and that sat goes to the wallet's own ordinals address: nothing is lost.
   // The SDK says so in one info line; no notice says the inscription leaves,
   // no checkbox asks, and the Mint button stays ENABLED.
+  // A seeded coin often opens on a block's first sat, a rare sat: the SDK then
+  // names it in the same line, read here from the index, never assumed.
+  const rare = await rareSatAt(inscribedOutpoint);
+  console.log(`[notice-leather] landing sat: ${rare ?? 'plain'}`);
+  const short = shortenIdentifier(inscribed.inscriptionId);
   const info = page.getByTestId('mint-landing-info-line');
   await expect(info).toHaveText([
-    `The new cat is minted on the sat of Inscription ${shortenIdentifier(inscribed.inscriptionId)}. It is not lost: it stays yours and now also carries the new cat.`,
+    rare
+      ? `The new cat is minted on the sat of Inscription ${short}, which is also ${rare}. Neither is lost: both stay yours, and the sat now also carries the new cat.`
+      : `The new cat is minted on the sat of Inscription ${short}. It is not lost: it stays yours and now also carries the new cat.`,
   ]);
   await expect(page.getByTestId('funding-asset-notice')).toHaveCount(0);
   await expect(page.locator('[data-testid^="mint-consent-check-"]')).toHaveCount(0);
