@@ -10,7 +10,9 @@
 
 # Chrome itself ("not an origin" as initiator): the autofill service in every
 # wallet's log, the Web Store metadata of the installed extension, and the
-# device check-in.
+# device check-in. Playwright's launch switches do not stop them; ordpool-sdk
+# measures which switch does and sets it in launchWalletContext. These three
+# lines leave this list with the pin that carries it.
 content-autofill.googleapis.com
 chromewebstore.googleapis.com
 android.clients.google.com
@@ -24,7 +26,9 @@ ord.ordpool.space
 ord.cat21.space
 
 # cat21-wallet extension: Leather's staging UTXO backend it still carries
-# (/v1/utxos/wpkh(xpub...)); the family rule moves it to our own backend.
+# (/v1/utxos/wpkh(xpub...)). The wallet is replacing that backend with our
+# own (addresses one by one, no xpub sent out); this line leaves the list
+# with the cat21-wallet pin that carries it.
 staging.api.leather.io
 
 # Xverse extension: its own backends per network, Spark and Breez services,
