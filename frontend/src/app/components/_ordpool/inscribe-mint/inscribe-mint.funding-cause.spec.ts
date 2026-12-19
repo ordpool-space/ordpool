@@ -15,7 +15,7 @@ import { Observable, of, Subject } from 'rxjs';
 import * as btc from '@scure/btc-signer';
 import { hex } from '@scure/base';
 
-import { catOutputFixture, cleanOutputFixture, ContentScanPort, InscribePreview, inscribedOutputFixture, notIndexedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, runeOutputFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate, InscribeSnapshot, parseCatId, toScureNetwork, Cat21SdkConfig, Network } from 'ordpool-sdk';
+import { ContentScanPort, InscribePreview, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate, rareSatInSentence, InscribeSnapshot, parseCatId, toScureNetwork, Cat21SdkConfig, Network } from 'ordpool-sdk';
 /** cat21.space's page for a sat and for a cat, where the SDK's card and notice link them. */
 const cat21SatUrl = (sat: number | string): string => `https://cat21.space/sat/${sat}`;
 const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${catNumber}`;
@@ -30,6 +30,7 @@ import {
 } from '../funding-panel.spec-harness';
 import { InscribeMintComponent } from './inscribe-mint.component';
 import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
+import { catOutputFixture, cleanOutputFixture, inscribedOutputFixture, notIndexedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, runeOutputFixture } from 'ordpool-sdk/testing';
 
 /** mempool's router-prefix pipe; identity here, the funding panel only reads the link target. */
 @Pipe({ name: 'relativeUrl' })
@@ -638,17 +639,38 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
   describe('a rare palindrome sat, with the palindrome check on', () => {
     const PALIBLOCK = 55_123_432_155; // the SDK's own paliblock example (sat-palindrome.node.spec.ts)
 
-    it('the notice names the palindrome sat, linked to its sat page, before the button', async () => {
-      sdkConfig = { ...HARNESS_CONFIG, contentScan: { network: Network.Regtest, rarePalindromes: 'on' } };
+    /** A covering coin whose sats start `offset` sats before the paliblock sat, so that sat sits at `offset`. */
+    function palindromeCoin(offset: number): CoinScan {
       const clean = cleanOutputFixture();
-      const ranges: Array<[number, number]> = [[PALIBLOCK, PALIBLOCK + COVERING_SCANNED]];
-      const scan: CoinScan = { ord: { ...clean.ord, sat_ranges: ranges } as typeof clean.ord, cat21Ord: { ...clean.cat21Ord, sat_ranges: ranges } as typeof clean.cat21Ord };
-      await boot(separateAddressWallet(), electrsUtxo('9', COVERING_SCANNED), scan);
+      const ranges: Array<[number, number]> = [[PALIBLOCK - offset, PALIBLOCK - offset + COVERING_SCANNED]];
+      return { ord: { ...clean.ord, sat_ranges: ranges } as typeof clean.ord, cat21Ord: { ...clean.cat21Ord, sat_ranges: ranges } as typeof clean.cat21Ord };
+    }
+
+    // Away from the landing sat the palindrome sat goes where the coin's tail
+    // goes: the notice names it.
+    it('away from the landing sat, the notice names the palindrome sat, linked to its sat page, before the button', async () => {
+      sdkConfig = { ...HARNESS_CONFIG, contentScan: { network: Network.Regtest, rarePalindromes: 'on' } };
+      await boot(separateAddressWallet(), electrsUtxo('9', COVERING_SCANNED), palindromeCoin(1_000));
       const notice = q('[data-testid="funding-asset-notice"]');
       if (!notice) { throw new Error('no notice for a palindrome coin'); }
       expect(textOf(notice.querySelector('[data-testid="funding-notice-assets"]'))).toBe(`Rare sat: Paliblock palindrome ${PALIBLOCK}`);
       expect(notice.querySelector('[data-testid="funding-notice-assets"] a')?.getAttribute('href')).toBe(cat21SatUrl(PALIBLOCK));
       expect(notice.compareDocumentPosition(inscribeButton()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(q('[data-testid="inscribe-landing-info-line"]')).toBeNull();
+    });
+
+    // On the landing sat it goes to the wallet's own ordinals address under the
+    // new inscription: one info line in the SDK's words, no notice, no checkbox.
+    it('on the landing sat, the palindrome sat is one info line, out of the notice, with no checkbox', async () => {
+      sdkConfig = { ...HARNESS_CONFIG, contentScan: { network: Network.Regtest, rarePalindromes: 'on' } };
+      await boot(separateAddressWallet(), electrsUtxo('9', COVERING_SCANNED), palindromeCoin(0));
+      const rare = rareSatInSentence({ sat: String(PALIBLOCK), block: 0, kind: 'paliblock' });
+      expect([...document.querySelectorAll('[data-testid="inscribe-landing-info-line"]')].map(textOf)).toEqual([
+        `The new inscription is inscribed on ${rare}. The rare sat is not lost: it stays yours and now carries the new inscription.`,
+      ]);
+      expect(q('[data-testid="funding-asset-notice"]')).toBeNull();
+      expect(q('[data-testid^="inscribe-consent-check-"]')).toBeNull();
+      expect(inscribeButton().disabled).toBe(false);
     });
   });
 
@@ -1167,24 +1189,34 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
   // their cat21.space sat page, a rare sat by its sat number linked the same way.
   // The expected sat numbers are read off the SDK fixtures, never retyped.
   describe('the picker row links what a flagged coin carries', () => {
-    it('a cat coin whose number is unknown keeps the count and links the cat21.space page of the sat its cats sit on', async () => {
-      const scan = catOutputFixture();
-      await boot(oneAddressWallet(), electrsUtxo('d', COVERING_SCANNED), scan);
-      const link = q('[data-testid="utxo-cat-sat-link"]');
-      expect(link?.getAttribute('href')).toBe(cat21SatUrl(scan.cat21Ord.sat_ranges[0][0]));
-      expect(link?.getAttribute('target')).toBe('_blank');
-      expect(link?.getAttribute('rel')).toBe('noopener');
+    // cat21-ord's record of a cat gives its number and its position alike: a
+    // cat whose record is not found has neither (ordpool-sdk 81413261), so its
+    // count stands as plain text, linked nowhere.
+    it('a cat coin whose number is unknown keeps the count, linked nowhere, since its sat is not known either', async () => {
+      await boot(oneAddressWallet(), electrsUtxo('d', COVERING_SCANNED), catOutputFixture());
+      const row = q('[data-testid="utxo-row-assets"]');
+      expect(textOf(row)).toBe('A cat, number unknown');
+      expect(row?.querySelector('a')).toBeNull();
+      expect(q('[data-testid="utxo-cat-sat-link"]')).toBeNull();
     });
 
-    // The picker row and the warning's list decide the cat fallback the same
-    // way for every input: the sat is compared with null, so sat 0 links too.
-    it('a cat on sat 0 is linked to its sat page in the picker row and in the warning alike', async () => {
-      const cat = catOutputFixture();
-      const onSatZero: ReadonlyArray<readonly [number, number]> = [[0, 546]];
-      const scan = { ...cat, cat21Ord: { ...cat.cat21Ord, sat_ranges: onSatZero } };
-      await boot(oneAddressWallet(), electrsUtxo('d', COVERING_SCANNED), scan);
-      expect(q('[data-testid="utxo-cat-sat-link"]')?.getAttribute('href')).toBe(cat21SatUrl(0));
-      expect(q('[data-testid="funding-warning-assets"] a')?.getAttribute('href')).toBe(cat21SatUrl(0));
+    // A ContentScanPort may answer a cat's sat with no number (ports.ts
+    // UtxoAssetDetail.catSat); the real scanner never does, so the picker row,
+    // which reads the scanner, has no link. The warning, which reads the
+    // port, links that sat, and the sat is compared with null, so sat 0 links too.
+    it('a cat on sat 0 from the content-scan port is linked to its sat page in the warning', async () => {
+      const coin = electrsUtxo('d', COVERING_SCANNED);
+      const port: ContentScanPort = {
+        classify: async () => ({
+          verdict: 'has-assets',
+          assets: { inscriptionIds: [], runeNames: [], catIds: [parseCatId('c'.repeat(64))], cats: [{ catId: parseCatId('c'.repeat(64)), number: null }], catSat: 0, rareSat: null, rareSats: [], incomplete: false, runeBalances: null },
+        }),
+      };
+      await boot(oneAddressWallet(), coin, catOutputFixture(), port);
+      const link = q('[data-testid="funding-warning-assets"] a');
+      expect(link?.getAttribute('href')).toBe(cat21SatUrl(0));
+      expect(link?.getAttribute('target')).toBe('_blank');
+      expect(link?.getAttribute('rel')).toBe('noopener');
     });
 
     it('a cat coin whose number cat21-ord answers names the cat "Cat #N", linked to its cat21.space page, cat #0 included', async () => {

@@ -2,8 +2,8 @@ import { Page } from '@playwright/test';
 import * as btc from '@scure/btc-signer';
 import { hex } from '@scure/base';
 import { secp256k1 } from '@noble/curves/secp256k1';
-import { catInscriptionFixture, catIdOfCat21OrdKey, catOutputFixture, cleanOutputFixture, inscribedAt0CoinAnswers, inscribedOutputFixture, notIndexedOutputFixture, rareSatOutputFixture, runeOutputFixture } from 'ordpool-sdk';
-import { electrsConfirmedUtxoFixture } from 'ordpool-sdk/testing';
+import { catIdOfCat21OrdKey } from 'ordpool-sdk';
+import { electrsConfirmedUtxoFixture, catInscriptionFixture, catOutputFixture, cleanOutputFixture, inscribedAt0CoinAnswers, inscribedOutputFixture, notIndexedOutputFixture, rareSatOutputFixture, runeOutputFixture } from 'ordpool-sdk/testing';
 import type { Recommendedfees } from '../../src/app/interfaces/websocket.interface';
 
 /**

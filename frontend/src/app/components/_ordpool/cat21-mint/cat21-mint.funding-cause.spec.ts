@@ -15,7 +15,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { of } from 'rxjs';
 
-import { catOutputFixture, cleanOutputFixture, ContentScanPort, coinsUnavailableFailure, describeTxFailure, inscribedOutputFixture, notIndexedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, runeOutputFixture, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatFiatAmount, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate } from 'ordpool-sdk';
+import { ContentScanPort, coinsUnavailableFailure, describeTxFailure, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatFiatAmount, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate, parseCatId } from 'ordpool-sdk';
 /** cat21.space's page for a sat and for a cat, where the SDK's card and notice link them. */
 const cat21SatUrl = (sat: number | string): string => `https://cat21.space/sat/${sat}`;
 const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${catNumber}`;
@@ -30,6 +30,7 @@ import {
 } from '../funding-panel.spec-harness';
 import { Cat21MintComponent } from './cat21-mint.component';
 import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
+import { catOutputFixture, cleanOutputFixture, inscribedOutputFixture, notIndexedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, runeOutputFixture } from 'ordpool-sdk/testing';
 
 /** mempool's router-prefix pipe; identity here, the funding panel only reads the link target. */
 @Pipe({ name: 'relativeUrl' })
@@ -855,24 +856,34 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
   // their cat21.space sat page, a rare sat by its sat number linked the same way.
   // The expected sat numbers are read off the SDK fixtures, never retyped.
   describe('the picker row links what a flagged coin carries', () => {
-    it('a cat coin whose number is unknown keeps the count and links the cat21.space page of the sat its cats sit on', async () => {
-      const scan = catOutputFixture();
-      await boot(oneAddressWallet(), electrsUtxo('d', COVERING_SCANNED), scan);
-      const link = q('[data-testid="utxo-cat-sat-link"]');
-      expect(link?.getAttribute('href')).toBe(cat21SatUrl(scan.cat21Ord.sat_ranges[0][0]));
-      expect(link?.getAttribute('target')).toBe('_blank');
-      expect(link?.getAttribute('rel')).toBe('noopener');
+    // cat21-ord's record of a cat gives its number and its position alike: a
+    // cat whose record is not found has neither (ordpool-sdk 81413261), so its
+    // count stands as plain text, linked nowhere.
+    it('a cat coin whose number is unknown keeps the count, linked nowhere, since its sat is not known either', async () => {
+      await boot(oneAddressWallet(), electrsUtxo('d', COVERING_SCANNED), catOutputFixture());
+      const row = q('[data-testid="utxo-row-assets"]');
+      expect(textOf(row)).toBe('A cat, number unknown');
+      expect(row?.querySelector('a')).toBeNull();
+      expect(q('[data-testid="utxo-cat-sat-link"]')).toBeNull();
     });
 
-    // The picker row and the warning's list decide the cat fallback the same
-    // way for every input: the sat is compared with null, so sat 0 links too.
-    it('a cat on sat 0 is linked to its sat page in the picker row and in the warning alike', async () => {
-      const cat = catOutputFixture();
-      const onSatZero: ReadonlyArray<readonly [number, number]> = [[0, 546]];
-      const scan = { ...cat, cat21Ord: { ...cat.cat21Ord, sat_ranges: onSatZero } };
-      await boot(oneAddressWallet(), electrsUtxo('d', COVERING_SCANNED), scan);
-      expect(q('[data-testid="utxo-cat-sat-link"]')?.getAttribute('href')).toBe(cat21SatUrl(0));
-      expect(q('[data-testid="funding-warning-assets"] a')?.getAttribute('href')).toBe(cat21SatUrl(0));
+    // A ContentScanPort may answer a cat's sat with no number (ports.ts
+    // UtxoAssetDetail.catSat); the real scanner never does, so the picker row,
+    // which reads the scanner, has no link. The warning, which reads the
+    // port, links that sat, and the sat is compared with null, so sat 0 links too.
+    it('a cat on sat 0 from the content-scan port is linked to its sat page in the warning', async () => {
+      const coin = electrsUtxo('d', COVERING_SCANNED);
+      const port: ContentScanPort = {
+        classify: async () => ({
+          verdict: 'has-assets',
+          assets: { inscriptionIds: [], runeNames: [], catIds: [parseCatId('c'.repeat(64))], cats: [{ catId: parseCatId('c'.repeat(64)), number: null }], catSat: 0, rareSat: null, rareSats: [], incomplete: false, runeBalances: null },
+        }),
+      };
+      await boot(oneAddressWallet(), coin, catOutputFixture(), port);
+      const link = q('[data-testid="funding-warning-assets"] a');
+      expect(link?.getAttribute('href')).toBe(cat21SatUrl(0));
+      expect(link?.getAttribute('target')).toBe('_blank');
+      expect(link?.getAttribute('rel')).toBe('noopener');
     });
 
     it('a cat coin whose number cat21-ord answers names the cat "Cat #N", linked to its cat21.space page, cat #0 included', async () => {

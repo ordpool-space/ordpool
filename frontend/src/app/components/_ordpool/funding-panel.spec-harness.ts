@@ -24,10 +24,9 @@ import { secp256k1 } from '@noble/curves/secp256k1';
 import * as btc from '@scure/btc-signer';
 import { hex } from '@scure/base';
 import {
-  Cat21ApiService, Cat21SdkConfig, Cat21Service, catIdOfCat21OrdKey, toScureNetwork, catInscriptionFixture, KnownOrdinalWalletType, LAST_CONNECTED_WALLET, Network,
-  inscribedAt0CoinAnswers, inscribedOutputFixture, OutputFixture, shortenIdentifier, TxnOutput, UtxoContentScanner, WalletInfo, WalletService,
+  Cat21ApiService, Cat21SdkConfig, Cat21Service, catIdOfCat21OrdKey, toScureNetwork, KnownOrdinalWalletType, LAST_CONNECTED_WALLET, Network, shortenIdentifier, TxnOutput, UtxoContentScanner, WalletInfo, WalletService,
 } from 'ordpool-sdk';
-import { electrsConfirmedUtxoFixture } from 'ordpool-sdk/testing';
+import { electrsConfirmedUtxoFixture, catInscriptionFixture, inscribedAt0CoinAnswers, inscribedOutputFixture, OutputFixture } from 'ordpool-sdk/testing';
 
 import { bitcoinNetwork, cat21Config, contentScanFor } from '@app/services/ordinals/sdk-tokens';
 import { environment } from '../../../environments/environment';

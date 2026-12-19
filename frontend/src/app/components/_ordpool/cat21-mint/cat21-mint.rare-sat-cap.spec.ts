@@ -18,7 +18,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { of } from 'rxjs';
 
-import { RARE_SAT_MAX_RANGES, cleanOutputFixture, recommendedFeesFixture, WalletInfo } from 'ordpool-sdk';
+import { RARE_SAT_MAX_RANGES, WalletInfo } from 'ordpool-sdk';
 
 import { SeoService } from '../../../services/seo.service';
 import { StateService } from '../../../services/state.service';
@@ -27,6 +27,7 @@ import {
 } from '../funding-panel.spec-harness';
 import { Cat21MintComponent } from './cat21-mint.component';
 import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
+import { cleanOutputFixture, recommendedFeesFixture } from 'ordpool-sdk/testing';
 
 /** mempool's router-prefix pipe; identity here, the funding panel only reads the link target. */
 @Pipe({ name: 'relativeUrl' })

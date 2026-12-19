@@ -10,7 +10,6 @@ import * as path from 'node:path';
 import * as fs from 'node:fs';
 
 import { Cat21ParserService, DigitalArtifactType } from 'ordpool-parser';
-import { cleanOutputFixture } from 'ordpool-sdk';
 
 import {
   waitForUtxoAt,
@@ -35,6 +34,7 @@ import {
 } from 'ordpool-sdk/e2e';
 import { connectedWalletButton, readPaymentAddress } from './payment-address';
 import { coinCard, expectCatCoinRefusedThenPickAnother, openCoinList } from './coin-list';
+import { cleanOutputFixture } from 'ordpool-sdk/testing';
 
 /**
  * E2E (regtest mint) — ordpool /cat21-mint via CAT-21 wallet
