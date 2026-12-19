@@ -86,6 +86,8 @@ test.describe('mempool 3D field', () => {
   }
 
   test('draws the still field refined once the rain is over', async ({ page }) => {
+    // The test browser draws in software and would start on the low tier, which draws no refined frame: the high tier is pinned.
+    await page.addInitScript(() => localStorage.setItem('ordpool.cube-quality', JSON.stringify({ choice: 'high' })));
     await mount(page, mempoolSet(300));
     await settled(page);
     await expect.poll(async () => (await hook(page))?.refinedFrames ?? 0, { message: 'no refined frame after the cubes settled' }).toBeGreaterThan(0);

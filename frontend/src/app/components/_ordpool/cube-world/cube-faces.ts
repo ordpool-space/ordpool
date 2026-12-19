@@ -162,7 +162,7 @@ export class CubeFaces {
   private readonly boxes = new Map<string, CubeBoxNow>();
   private disposed = false;
 
-  constructor(private readonly THREE: Three, private readonly host: FaceHost, private readonly reach: FaceReach) {
+  constructor(private readonly THREE: Three, private readonly host: FaceHost, private reach: FaceReach) {
     this.group = new THREE.Group();
     this.group.name = 'cube-faces';
     this.geometry = new THREE.BoxGeometry(1, 1, 1);
@@ -177,6 +177,11 @@ export class CubeFaces {
       const what = !art ? null : art.kind === 'image' ? `image ${art.width}x${art.height}` : art.kind === 'newspaper' ? `newspaper ${art.date}` : `${art.kind} ${art.title}`;
       return { id, detailed: this.dressed.get(id)?.detailed ?? false, artifact: what, cat: this.cats.has(id) };
     });
+  }
+
+  /** How far the faces reach from here on (the quality ladder); the next choice applies it. */
+  setReach(reach: FaceReach): void {
+    this.reach = reach;
   }
 
   /** How many cats stand on cubes now; for tests. */

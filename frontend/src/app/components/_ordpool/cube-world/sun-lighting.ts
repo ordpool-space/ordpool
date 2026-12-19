@@ -5,6 +5,8 @@ export interface SunLighting {
   ground: InstanceType<Three['Mesh']>;
   /** Re-render the shadow map on the next frame: call whenever a cube moved or changed height. */
   markShadowsDirty(): void;
+  /** The shadow map's edge in px; 0 casts no shadows (a shader compile, so the quality ladder changes it late). */
+  setShadows(mapSize: number): void;
   dispose(): void;
 }
 
@@ -55,6 +57,16 @@ export function createSunLighting(THREE: Three, extent: number, mobileLike: bool
     directional,
     ground,
     markShadowsDirty() {
+      directional.shadow.needsUpdate = true;
+    },
+    setShadows(size: number) {
+      directional.castShadow = size > 0;
+      if (size > 0 && directional.shadow.mapSize.x !== size) {
+        directional.shadow.mapSize.set(size, size);
+        // A new size needs a new map; three makes it on the next shadow pass.
+        directional.shadow.map?.dispose();
+        directional.shadow.map = null;
+      }
       directional.shadow.needsUpdate = true;
     },
     dispose() {

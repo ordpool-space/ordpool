@@ -52,13 +52,19 @@ export class CubeStage {
   contextIsLost = false;
 
   private composer: InstanceType<EffectComposerCtor> | null = null;
+  /** Whether the still picture is refined (the quality ladder's `refined`). */
+  private refineOn: boolean;
+  /** The most device pixels per CSS pixel (the quality ladder's `pixelRatio`, capped by the screen's). */
+  private maxPixelRatio: number;
   private needsRender = true;
   private refined = false;
   private refineTimer: number | null = null;
   private onScreen = true;
   private readonly undo: Array<() => void> = [];
 
-  constructor(THREE: Three, addons: StageAddons, private readonly o: CubeStageOptions) {
+  constructor(THREE: Three, private readonly addons: StageAddons, private readonly o: CubeStageOptions) {
+    this.refineOn = !o.mobileLike;
+    this.maxPixelRatio = o.mobileLike ? 1.5 : 2;
     const rect = o.host.getBoundingClientRect();
     const width = Math.max(64, rect.width);
     const height = Math.max(64, rect.height);
@@ -86,7 +92,7 @@ export class CubeStage {
       renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
       // A 3x phone with SSAA and SAO would do about nine times the pixel work
       // of DPR 1. 1.5 on a phone and 2 on a desktop look sharp enough.
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, o.mobileLike ? 1.5 : 2));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.maxPixelRatio));
       // Only one canvas per host: a stale one from an earlier build goes. The
       // host's own overlay elements are not canvases and stay.
       Array.from(o.host.querySelectorAll(':scope > canvas')).forEach((c) => c.remove());
@@ -113,22 +119,7 @@ export class CubeStage {
         if (renderer.domElement.parentNode === o.host) o.host.removeChild(renderer.domElement);
       });
 
-      if (!o.mobileLike) {
-        const composer = new addons.EffectComposer(renderer);
-        composer.setSize(width, height);
-        composer.addPass(new addons.SSAARenderPass(o.scene, o.camera));
-        const sao = new addons.SAOPass(o.scene, o.camera);
-        sao.params.saoIntensity = 1 / o.extent / 50;
-        sao.params.saoScale = 50;
-        sao.params.saoKernelRadius = 30;
-        sao.params.saoMinResolution = 0.0000005;
-        sao.params.saoBlurRadius = 10;
-        sao.params.saoBlurStdDev = 5;
-        sao.params.saoBlurDepthCutoff = 0.00001;
-        composer.addPass(sao);
-        this.composer = composer;
-        this.undo.push(() => composer.dispose());
-      }
+      if (this.refineOn) this.ensureComposer(width, height);
 
       o.camera.aspect = width / height;
       o.camera.updateProjectionMatrix();
@@ -190,6 +181,50 @@ export class CubeStage {
     });
   }
 
+  /**
+   * The quality ladder's look for the stage: the pixel ratio (capped by the
+   * screen's) and whether the still picture is refined. A change draws again.
+   */
+  setLook(look: { pixelRatio: number; refined: boolean }): void {
+    const r = this.o.host.getBoundingClientRect();
+    this.maxPixelRatio = look.pixelRatio;
+    const ratio = Math.min(window.devicePixelRatio || 1, look.pixelRatio);
+    if (ratio !== this.renderer.getPixelRatio()) {
+      this.renderer.setPixelRatio(ratio);
+      this.renderer.setSize(Math.max(64, r.width), Math.max(64, r.height));
+      this.composer?.setPixelRatio(ratio);
+      this.composer?.setSize(Math.max(64, r.width), Math.max(64, r.height));
+    }
+    this.refineOn = look.refined;
+    if (look.refined) this.ensureComposer(Math.max(64, r.width), Math.max(64, r.height));
+    this.changed();
+  }
+
+  /** The pixel ratio the picture is drawn with now. */
+  get pixelRatio(): number {
+    return this.renderer.getPixelRatio();
+  }
+
+  /** The SSAA and ambient-occlusion composer, made the first time the refined look is wanted. */
+  private ensureComposer(width: number, height: number): void {
+    if (this.composer) return;
+    const { addons, o } = this;
+    const composer = new addons.EffectComposer(this.renderer);
+    composer.setSize(width, height);
+    composer.addPass(new addons.SSAARenderPass(o.scene, o.camera));
+    const sao = new addons.SAOPass(o.scene, o.camera);
+    sao.params.saoIntensity = 1 / o.extent / 50;
+    sao.params.saoScale = 50;
+    sao.params.saoKernelRadius = 30;
+    sao.params.saoMinResolution = 0.0000005;
+    sao.params.saoBlurRadius = 10;
+    sao.params.saoBlurStdDev = 5;
+    sao.params.saoBlurDepthCutoff = 0.00001;
+    composer.addPass(sao);
+    this.composer = composer;
+    this.undo.push(() => composer.dispose());
+  }
+
   /** Off screen or in a background tab: nothing gets drawn. */
   get offScreen(): boolean {
     return !this.onScreen || document.visibilityState === 'hidden';
@@ -222,7 +257,7 @@ export class CubeStage {
       return false;
     }
     this.needsRender = false;
-    if (this.composer && this.refined) {
+    if (this.composer && this.refineOn && this.refined) {
       this.composer.render();
       this.refinedFrames++;
     } else {

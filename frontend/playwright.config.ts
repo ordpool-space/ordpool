@@ -151,9 +151,30 @@ export default defineConfig({
       // (/e2e/mempool-3d); each test sets its own viewport.
       name: 'mempool',
       testDir: './e2e/mempool',
+      testIgnore: '**/mobile/**',
       use: {
         ...devices['Desktop Chrome'],
         launchOptions: { args: launchArgs('mempool') },
+      },
+    },
+    // The cube field's benchmark (e2e/bench): only with BENCH set
+    // (`npm run ordpool-bench`), never with the suite.
+    ...(process.env['BENCH'] ? [{
+      name: 'bench',
+      testDir: './e2e/bench',
+      use: {
+        ...devices['Desktop Chrome'],
+        launchOptions: { args: launchArgs('bench') },
+      },
+    }] : []),
+    {
+      // The block's cube field on a phone: walking with the sticks and the
+      // jump button, as a reader without a keyboard must be able to.
+      name: 'mempool-mobile',
+      testDir: './e2e/mempool/mobile',
+      use: {
+        ...devices['Pixel 7'],
+        launchOptions: { args: launchArgs('mempool-mobile') },
       },
     },
     {

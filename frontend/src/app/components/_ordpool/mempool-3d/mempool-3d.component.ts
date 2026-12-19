@@ -3,6 +3,7 @@ import { formatNumber } from '@angular/common';
 import { firstValueFrom } from 'rxjs';
 import { environment } from '@environments/environment';
 import { TransactionStripped } from '@interfaces/node-api.interface';
+import { Transaction } from '@interfaces/electrs.interface';
 import { bitmapBrandOrange } from '@components/_ordpool/digital-artifact-viewer/bitmap-viewer/bitmap-brand-color';
 import { CameraFly } from '@components/_ordpool/cube-world/camera-fly';
 import { CUBE_GAP, CubeField, Rgb } from '@components/_ordpool/cube-world/cube-field';
@@ -18,6 +19,9 @@ import { WalkOverlayComponent } from '@components/_ordpool/cube-world/walk-overl
 import { spawnZ } from '@components/_ordpool/cube-world/walk-physics';
 import { isCoinbasePlaceholder } from '@components/_ordpool/block-layout/coinbase-placeholder';
 import { CubeFaces, FaceReach } from '@components/_ordpool/cube-world/cube-faces';
+import { CubeImageAtlas, CubeImageKind } from '@components/_ordpool/cube-world/cube-image-atlas';
+import { deviceHints, Governor, LADDER, Look, loadQuality, saveQuality, startRung, TOUCH_DOWN_SECONDS, TOUCH_UP_SECONDS } from '@components/_ordpool/cube-world/cube-quality';
+import { OrdpoolTransactionFlags } from 'ordpool-parser';
 import { CubeFaceDetailLoader } from '@components/_ordpool/cube-world/cube-face-detail';
 import { FaceTx } from '@components/_ordpool/cube-world/cube-face-content';
 import { ElectrsApiService } from '@app/services/electrs-api.service';
@@ -49,6 +53,16 @@ export interface CubeHover {
 const FACE_REACH: FaceReach = { minShare: 0.08, max: 24, detailMax: 6, px: 128 };
 /** Frames between two choices of the cubes that carry faces. */
 const FACE_EVERY = 8;
+/** Below this vsize a cube is too small to show a recognisable image (the 2D drawing's threshold). */
+const IMAGE_MIN_VSIZE = 250;
+
+/** Which image route a transaction's image comes from, by its image flags (the 2D drawing's priority), or null. */
+export function cubeImageKind(flags: bigint): CubeImageKind | null {
+  if (flags & OrdpoolTransactionFlags.ordpool_inscription_image) return 'inscription';
+  if (flags & OrdpoolTransactionFlags.ordpool_stamp_image) return 'stamp';
+  if (flags & OrdpoolTransactionFlags.ordpool_atomical_image) return 'atomical';
+  return null;
+}
 
 /** A pointer that moved less than this between press and release clicked; more, it dragged the view. */
 const CLICK_SLOP_PX = 6;
@@ -96,6 +110,8 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
 
   /** The block's height, null for a block not yet mined: the cubes' faces show only what can exist there. */
   @Input() blockHeight: number | null = null;
+  /** Loads a transaction in full for the faces of the nearest cubes; the backend's by default. */
+  @Input() loadTransaction: (txid: string) => Promise<Transaction> = (txid) => firstValueFrom(this.electrs.getTransaction$(txid));
 
   @ViewChild('host', { static: true }) host!: ElementRef<HTMLDivElement>;
   @ViewChild('overlay', { static: true }) overlay!: WalkOverlayComponent;
@@ -276,7 +292,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
     // ---- the cubes' faces, near the eye only -----------------------------
     const feeRounding = new FeeRoundingPipe(this.locale);
     const loader = new CubeFaceDetailLoader(
-      (txid) => firstValueFrom(this.electrs.getTransaction$(txid)),
+      (txid) => this.loadTransaction(txid),
       async (block, tx) => {
         try {
           const lookup = await firstValueFrom(this.ordApi.getRuneLookup(block, tx));
@@ -341,9 +357,59 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
       return walking && faces.animate(dt);
     };
 
+    // ---- images on the artifact faces of every image-bearing cube ----------
+    const atlas = new CubeImageAtlas(THREE);
+    field.setImageAtlas(atlas.texture);
+    undo.push(() => atlas.dispose());
+    /** The cubes that show an image, largest first: they are seen first, and fill the atlas first. */
+    let imageIds: string[] = [];
+    const placeImages = () => {
+      const rects = new Map();
+      for (const id of imageIds) {
+        const r = atlas.rect(id);
+        if (r) rects.set(id, r);
+      }
+      field.setImages(rects);
+    };
+    atlas.onChange = placeImages;
+    const syncImages = (txs: readonly TransactionStripped[]) => {
+      const wanted = txs
+        .filter((t) => t.vsize >= IMAGE_MIN_VSIZE && t.flags)
+        .map((t) => [t, cubeImageKind(BigInt(t.flags as string))] as const)
+        .filter((e): e is readonly [TransactionStripped, CubeImageKind] => e[1] !== null)
+        .sort((a, b) => b[0].vsize - a[0].vsize);
+      imageIds = wanted.map(([t]) => t.txid);
+      atlas.sync(new Map(wanted.map(([t, k]) => [t.txid, k])));
+      placeImages();
+    };
+
     const sun = createSunLighting(THREE, extent, mobile);
     addSunLighting(THREE, scene, sun);
     undo.push(() => sun.dispose());
+
+    // ---- quality: the ladder's look, and the governor that moves along it --
+    const quality = loadQuality();
+    const hints = deviceHints(stage.renderer.getContext());
+    let rung = startRung(quality, hints);
+    let look: Look = LADDER[rung];
+    const applyLook = (next: Look) => {
+      look = next;
+      stage.setLook(next);
+      sun.setShadows(next.shadows);
+      faces.setReach({ ...FACE_REACH, max: next.faces, detailMax: next.details, px: next.facePx });
+    };
+    applyLook(look);
+    // A pinned tier holds; auto lets the governor move and keeps the rung that held as this device's.
+    const governor = quality.choice === 'auto'
+      ? new Governor(rung, undefined, hints.touch ? { downSeconds: TOUCH_DOWN_SECONDS, upSeconds: TOUCH_UP_SECONDS } : undefined)
+      : null;
+    if (governor) governor.stable = (held) => saveQuality({ choice: 'auto', rung: held });
+    /** Set while the benchmark measures: the governor stands still, the frames are recorded. */
+    let benchSink: { frames: number[]; busy: number[] } | null = null;
+    const setRung = (next: number) => {
+      rung = Math.max(0, Math.min(LADDER.length - 1, next));
+      applyLook(LADDER[rung]);
+    };
 
     const orange = new THREE.Color(bitmapBrandOrange());
     const grid = createTronGrid(THREE, { extent, originX: half, originZ: half, color: orange.clone().multiplyScalar(0.55) });
@@ -491,6 +557,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         field.setTiming(timing);
       }
       updateCollider();
+      syncImages(txs);
       if (firstLayout) reframe();
       moving = true;
       sun.markShadowsDirty();
@@ -566,10 +633,12 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
     // ---- frame loop --------------------------------------------------------
     let firstFrameDrawn = false;
     let lastFrameAt = performance.now();
+    let drewLast = false;
     const loop = () => {
       frameId = requestAnimationFrame(loop);
       const now = performance.now();
-      const frameDt = Math.min((now - lastFrameAt) / 1000, 0.1);
+      const rawDt = (now - lastFrameAt) / 1000;
+      const frameDt = Math.min(rawDt, 0.1);
       lastFrameAt = now;
       let cameraMoving = false;
       switch (state) {
@@ -622,10 +691,25 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
       } else if (state !== 'orbit' && hoveredId !== null) {
         setHover(null, null, false);
       }
+      // Images that arrived go to the GPU, a few times a second at most.
+      if (atlas.flush(now)) stage.requestRender();
       // Cats turn over their cubes: the view and their shadows draw on.
-      const catsTurning = !stage.offScreen && facesFrame(now, frameDt, fieldWasMoving, state === 'walk');
+      const catsTurning = look.cats && !stage.offScreen && facesFrame(now, frameDt, fieldWasMoving, state === 'walk');
+      if (!look.cats) facesFrame(now, frameDt, fieldWasMoving, false);
       if (catsTurning) sun.markShadowsDirty();
-      stage.frame(moving || cameraMoving || catsTurning);
+      const continuous = moving || cameraMoving || catsTurning;
+      const drew = stage.frame(continuous);
+      // The governor sees only frames drawn back to back: a still view drawn
+      // on demand says nothing about the frame rate.
+      if (benchSink && drew && drewLast && continuous) {
+        benchSink.frames.push(rawDt * 1000);
+        benchSink.busy.push(performance.now() - now);
+      }
+      if (governor && !benchSink && drew && drewLast && continuous) {
+        const next = governor.sample(rawDt, (performance.now() - now) / 1000);
+        if (next !== null) setRung(next);
+      }
+      drewLast = drew && continuous;
       if (!firstFrameDrawn && stage.directFrames + stage.refinedFrames > 0) {
         firstFrameDrawn = true;
         this.zone.run(() => this.ready.emit());
@@ -633,6 +717,8 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
     };
 
     if (environment.testHooks) {
+      // The component's walk switch, for the hook's methods (whose `this` is the hook).
+      const walkTo = (on: boolean) => { this.walking = on; this.setWalk?.(on); };
       const hook = {
         get state() { return state; },
         get cubes() { return field.count; },
@@ -648,6 +734,46 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         get hovered() { return hoveredId; },
         /** The cubes that carry faces, nearest first, and whether each loaded its full transaction; and the cats on top. */
         get faces() { return { cubes: faces.state, cats: faces.catCount }; },
+        /** The quality: the rung, its look, the pixel ratio drawn with, and whether the governor runs. */
+        get quality() { return { rung, look, pixelRatio: stage.pixelRatio, auto: governor !== null, renderer: hints.renderer }; },
+        /**
+         * Measures each rung in `rungs` on the walk: the walker circles (W
+         * and a turn held) for `warmupS` seconds, then for `seconds` the
+         * frame intervals and the frame's own work are recorded, with the
+         * draw calls of the last frame. The governor stands still meanwhile.
+         */
+        async bench(rungs: number[], seconds = 3, warmupS = 1) {
+          const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+          if (state !== 'walk') {
+            walkTo(true);
+            while ((state as ViewState) !== 'walk') await wait(100);
+          }
+          walk.setKey('KeyW', true);
+          walk.setKey('ArrowLeft', true);
+          const out: Array<{ rung: number; look: Look; frames: number; medianMs: number; p95Ms: number; busyMs: number; calls: number; triangles: number; dressed: number }> = [];
+          const median = (a: number[]) => { const b = [...a].sort((x, y) => x - y); return b.length ? b[Math.floor(b.length / 2)] : 0; };
+          const p95 = (a: number[]) => { const b = [...a].sort((x, y) => x - y); return b.length ? b[Math.min(b.length - 1, Math.floor(b.length * 0.95))] : 0; };
+          for (const r of rungs) {
+            setRung(r);
+            benchSink = null;
+            await wait(warmupS * 1000);
+            const sink = { frames: [] as number[], busy: [] as number[] };
+            benchSink = sink;
+            await wait(seconds * 1000);
+            benchSink = null;
+            const info = stage.renderer.info.render;
+            out.push({ rung: r, look: LADDER[r], frames: sink.frames.length, medianMs: median(sink.frames), p95Ms: p95(sink.frames), busyMs: median(sink.busy), calls: info.calls, triangles: info.triangles, dressed: faces.state.length });
+          }
+          walk.setKey('KeyW', false);
+          walk.setKey('ArrowLeft', false);
+          return out;
+        },
+        /** How many rungs the ladder has. */
+        get ladderLength() { return LADDER.length; },
+        /** Puts the view on rung `n` of the ladder (the benchmark measures each). */
+        setRung(n: number) { setRung(n); if (governor) { governor.rung = rung; governor.reset(); } },
+        /** The image atlas: images loaded, and the cubes that show one. */
+        get images() { return { loaded: atlas.loadedCount, edge: atlas.edge, shown: imageIds.filter((id) => field.imageOf(id)).length, wanted: imageIds.length }; },
         /**
          * In the overview, puts the camera close to cube `txid`, looking at it
          * from `dir` (default the iso direction) at `k` times its edge, with a
@@ -685,6 +811,12 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         },
         get pos() { return [walk.capsule.end.x, walk.capsule.end.y, walk.capsule.end.z]; },
         get onFloor() { return walk.onFloor; },
+        get vel() { return [walk.velocity.x, walk.velocity.y, walk.velocity.z]; },
+        /** The left stick's and the right stick's deflection, as nipplejs reports them to the walk. */
+        get joy() { return { fwd: walk.joy.fwd, right: walk.joy.right }; },
+        get look() { return { x: walk.look.x, y: walk.look.y }; },
+        /** Camera Euler angles, order YXZ: [pitch, yaw, roll]. */
+        get camRot() { return [camera.rotation.x, camera.rotation.y, camera.rotation.z]; },
         /** Largest |x| and |y| of the field's box in normalised device coordinates: within 1 is in view. */
         get sceneExtentNdc() {
           const b = frameBox();

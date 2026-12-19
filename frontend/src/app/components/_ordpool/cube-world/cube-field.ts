@@ -1,3 +1,4 @@
+import type { AtlasRect } from './cube-image-atlas';
 import { CubePose, CubeTarget, CubeTrack, MotionTiming, planMotion, poseAt, trackDone } from './cube-motion';
 
 type Three = typeof import('three');
@@ -45,6 +46,12 @@ export class CubeField {
   private boundsDirty = true;
   private ids: string[] = [];
   private colors = new Map<string, Rgb>();
+  /** Where each image-bearing cube's image sits in the image atlas. */
+  private images = new Map<string, AtlasRect>();
+  /** Per instance: the atlas rect (u, v, edge) and 1 when the cube shows an image. */
+  private imageAttr: InstanceType<Three['InstancedBufferAttribute']>;
+  /** The atlas the shader samples; set once images are wanted. */
+  private readonly atlasUniform: { value: InstanceType<Three['Texture']> | null } = { value: null };
   private readonly matrix: InstanceType<Three['Matrix4']>;
   private readonly position: InstanceType<Three['Vector3']>;
   private readonly scale: InstanceType<Three['Vector3']>;
@@ -59,12 +66,30 @@ export class CubeField {
     // Matte: Phong's default shininess blows out the tops. Front faces only:
     // double-sided lighting bands along the edges at glancing angles.
     this.material = new THREE.MeshLambertMaterial();
+    this.addImageShader();
     this.matrix = new THREE.Matrix4();
     this.position = new THREE.Vector3();
     this.scale = new THREE.Vector3();
     this.rotation = new THREE.Quaternion();
     this.color = new THREE.Color();
+    this.imageAttr = this.createImageAttr(capacity);
     this.mesh = this.createMesh(capacity);
+  }
+
+  /** The image atlas the cubes' artifact faces sample. */
+  setImageAtlas(texture: InstanceType<Three['Texture']>): void {
+    this.atlasUniform.value = texture;
+  }
+
+  /** Puts images on cubes: each id's rect in the atlas; a cube left out shows its colour. */
+  setImages(rects: ReadonlyMap<string, AtlasRect>): void {
+    this.images = new Map(rects);
+    this.writeImages();
+  }
+
+  /** The atlas rect cube `id` shows, or undefined; for tests. */
+  imageOf(id: string): AtlasRect | undefined {
+    return this.images.get(id);
   }
 
   /** Timing for the next setLayout(): a first set can rain in slower than an update. */
@@ -108,7 +133,9 @@ export class CubeField {
       // Room for the growth of a busy mempool without a rebuild per update.
       this.group.remove(this.mesh);
       this.mesh.dispose();
-      this.mesh = this.createMesh(Math.ceil(this.ids.length * 1.5));
+      const capacity = Math.ceil(this.ids.length * 1.5);
+      this.imageAttr = this.createImageAttr(capacity);
+      this.mesh = this.createMesh(capacity);
     }
     this.mesh.count = this.ids.length;
     this.writeColors();
@@ -129,8 +156,18 @@ export class CubeField {
    */
   setHighlight(id: string | null): void {
     if (id === this.highlighted) return;
+    const before = this.highlighted;
     this.highlighted = id;
-    this.writeColors();
+    // Only the two cubes that changed are written and sent to the GPU.
+    const attr = this.mesh.instanceColor;
+    attr?.clearUpdateRanges();
+    for (const which of [before, id]) {
+      const i = which === null ? -1 : this.ids.indexOf(which);
+      if (i < 0) continue;
+      this.writeColorAt(i);
+      attr?.addUpdateRange(i * 3, 3);
+    }
+    if (attr) attr.needsUpdate = true;
   }
 
   /** The cube a ray from the camera meets first, or null. */
@@ -207,16 +244,61 @@ export class CubeField {
   }
 
   private writeColors(): void {
-    for (let i = 0; i < this.ids.length; i++) {
-      const id = this.ids[i];
-      const c = this.colors.get(id) ?? [1, 1, 1];
-      const k = id === this.highlighted ? HIGHLIGHT_LIFT : 1;
-      this.color.setRGB(Math.min(1, c[0] * k + (k - 1) * 0.15), Math.min(1, c[1] * k + (k - 1) * 0.15), Math.min(1, c[2] * k + (k - 1) * 0.15));
-      this.mesh.setColorAt(i, this.color);
-    }
+    for (let i = 0; i < this.ids.length; i++) this.writeColorAt(i);
     if (this.mesh.instanceColor) {
+      this.mesh.instanceColor.clearUpdateRanges();
       this.mesh.instanceColor.needsUpdate = true;
     }
+    // The instances were renumbered with the colours: the images follow.
+    this.writeImages();
+  }
+
+  private writeColorAt(i: number): void {
+    const id = this.ids[i];
+    const c = this.colors.get(id) ?? [1, 1, 1];
+    const k = id === this.highlighted ? HIGHLIGHT_LIFT : 1;
+    this.color.setRGB(Math.min(1, c[0] * k + (k - 1) * 0.15), Math.min(1, c[1] * k + (k - 1) * 0.15), Math.min(1, c[2] * k + (k - 1) * 0.15));
+    this.mesh.setColorAt(i, this.color);
+  }
+
+  private writeImages(): void {
+    const a = this.imageAttr.array as Float32Array;
+    for (let i = 0; i < this.ids.length; i++) {
+      const r = this.images.get(this.ids[i]);
+      a[i * 4] = r?.u ?? 0;
+      a[i * 4 + 1] = r?.v ?? 0;
+      a[i * 4 + 2] = r?.size ?? 0;
+      a[i * 4 + 3] = r ? 1 : 0;
+    }
+    this.imageAttr.needsUpdate = true;
+  }
+
+  private createImageAttr(capacity: number): InstanceType<Three['InstancedBufferAttribute']> {
+    const attr = new this.THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
+    attr.setUsage(this.THREE.DynamicDrawUsage);
+    this.geometry.setAttribute('aImg', attr);
+    return attr;
+  }
+
+  /**
+   * The cubes' material samples the image atlas on the artifact face (+Z,
+   * the face the walk starts looking at and the left face of the iso view)
+   * of every cube whose `aImg.w` is 1, under the same light as the cube, as
+   * the 2D drawing's shader puts an image on its square.
+   */
+  private addImageShader(): void {
+    const atlas = this.atlasUniform;
+    this.material.onBeforeCompile = (shader) => {
+      shader.uniforms['uAtlas'] = atlas;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute vec4 aImg;\nvarying vec2 vImgUv;\nvarying float vImg;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvImg = aImg.w * step(0.5, normal.z);\nvImgUv = aImg.xy + uv * aImg.z;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform sampler2D uAtlas;\nvarying vec2 vImgUv;\nvarying float vImg;')
+        .replace('#include <color_fragment>', '#include <color_fragment>\nif (vImg > 0.5) { vec4 img = texture2D(uAtlas, vImgUv); diffuseColor.rgb = mix(diffuseColor.rgb, img.rgb, img.a); }');
+    };
+    // One program whether an atlas is set or not: the uniform starts empty and samples black at alpha 0 until it is.
+    this.material.customProgramCacheKey = () => 'cube-field-images';
   }
 
   /**
