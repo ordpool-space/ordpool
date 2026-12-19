@@ -1,0 +1,47 @@
+// Information: what stays the wallet's own. The text colour of the form,
+// never the attention colour of a warning.
+.asset-consent-info {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 1rem;
+  overflow-wrap: anywhere;
+}
+
+// The confirmations: one checkbox per request, its statements one line each
+// in the notice's attention colour, the checkbox at the first line.
+.asset-consent {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+// The SDK's sentence leading to the checkboxes: neutral, in the form's text colour.
+.asset-consent-lead {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.asset-consent-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  color: #ffd34d;
+  cursor: pointer;
+
+  .form-check-input {
+    flex: 0 0 auto;
+    margin-top: 0.2rem;
+  }
+}
+
+// The text column shrinks with the row, and an id with no break point
+// (an inscription id) breaks anywhere rather than run past the edge.
+.asset-consent-statements {
+  min-width: 0;
+}
+
+.asset-consent-statement {
+  display: block;
+  overflow-wrap: anywhere;
+}

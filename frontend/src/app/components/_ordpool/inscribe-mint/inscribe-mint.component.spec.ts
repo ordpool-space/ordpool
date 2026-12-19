@@ -65,6 +65,8 @@ import {
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 
 import { InscribeMintComponent, type ViableInscribeSimulation } from './inscribe-mint.component';
+import { catUtxoContentOf } from '../cat-utxo-content.spec-util';
+import { AssetConsentComponent } from '../asset-consent/asset-consent.component';
 import { RelativeUrlPipe } from '@app/shared/pipes/relative-url/relative-url.pipe';
 import { SafeResourceUrlPipe } from '../safe-url.pipe';
 import { SeoService } from '../../../services/seo.service';
@@ -207,6 +209,8 @@ describe('InscribeMintComponent', () => {
       reset: jest.fn(),
       scan: () => of(null),
       classify: async (outpoint: string): Promise<UtxoClassification> => verdicts.get(outpoint) ?? 'clean',
+      // What sits on a coin the inscription spends (its funding coin's first sat among them), as the real scanner reads it for the same verdict.
+      inspectCatUtxo: async (outpoint: string) => catUtxoContentOf(outpoint, verdicts.get(outpoint) ?? 'clean'),
     };
     const stateService = {
       recommendedFees$: of({ fastestFee: 5, halfHourFee: 4, hourFee: 3, economyFee: 2, minimumFee: 1 }),
@@ -220,7 +224,7 @@ describe('InscribeMintComponent', () => {
     const seo = { setTitle: jest.fn(), setDescription: jest.fn() };
 
     await TestBed.configureTestingModule({
-      declarations: [InscribeMintComponent, RelativeUrlPipe, ShortenStringPipe],
+      declarations: [InscribeMintComponent, AssetConsentComponent, RelativeUrlPipe, ShortenStringPipe],
       imports: [SafeResourceUrlPipe],
       providers: [
         { provide: Cat21Service, useValue: cat21 },

@@ -9,6 +9,7 @@
  * money path, which only a consumer can show. Load-bearing: do not drop it as a
  * duplicate of the SDK test.
  */
+import { AssetConsentComponent } from '../asset-consent/asset-consent.component';
 import { CommonModule } from '@angular/common';
 import { NO_ERRORS_SCHEMA, Pipe, PipeTransform } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -70,7 +71,7 @@ describe('Cat21MintComponent rare-sat cap (real ordpool-sdk)', () => {
     net.scans.set(outpointOf(coin), cleanCoinWithRanges(ranges));
     net.install();
     TestBed.configureTestingModule({
-      declarations: [Cat21MintComponent, ShortenStringPipe],
+      declarations: [Cat21MintComponent, AssetConsentComponent, ShortenStringPipe],
       imports: [CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
       schemas: [NO_ERRORS_SCHEMA],
       providers: [

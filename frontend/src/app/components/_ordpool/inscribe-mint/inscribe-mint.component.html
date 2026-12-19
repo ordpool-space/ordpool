@@ -653,17 +653,13 @@
         <!-- The button and, in the line directly above it, the reason it is
              disabled, a dropped pick, a failed click. -->
         <div class="mint-section" data-form-section="action">
-        <!-- What the inscription moves off the coins it spends for its own sake:
-             one checkbox per request, never ticked in advance, its label the
-             SDK's statements word for word, one line each. The button waits
-             until every one is ticked. -->
-        <div class="mint-consent" *ngIf="x.connectedWallet && consentRequests().length" data-testid="inscribe-consent">
-          <label class="mint-consent-item" *ngFor="let req of consentRequests(); let i = index" [attr.data-testid]="'inscribe-consent-' + i">
-            <input type="checkbox" class="form-check-input" [attr.data-testid]="'inscribe-consent-check-' + i"
-                   [checked]="isConsented(req.token)" (change)="setConsent(req.token, $any($event.target).checked)">
-            <span class="mint-consent-statements"><span class="mint-consent-statement" *ngFor="let line of req.statements" data-testid="inscribe-consent-statement">{{ line }}</span></span>
-          </label>
-        </div>
+        <!-- What the inscription does with the assets on the coins it spends:
+             information where they stay the wallet's own, one checkbox per
+             request where something leaves. The button waits for every tick. -->
+        <app-asset-consent *ngIf="x.connectedWallet && (consentRequests().length || landingInfo().length)" testIdPrefix="inscribe"
+                           [requests]="consentRequests()" [landingInfo]="landingInfo()" [lead]="consentLead()"
+                           (consentsChange)="onAssetConsents($event)"></app-asset-consent>
+          <p class="asset-consent-other" *ngIf="x.connectedWallet && consentRequests().length && fundingRefused()"><button type="button" class="mint-link" data-testid="funding-refusal-choose-coin" (click)="openCoinList()">Choose another coin</button></p>
         <div class="mint-reason">
           <ng-container *ngIf="x.connectedWallet">
             <p class="mint-attention" role="alert" data-testid="funding-dropped-selection" *ngIf="droppedSelection() as dropped" [attr.data-reason]="dropped.reason">
@@ -708,7 +704,7 @@
           <p class="mint-danger" role="alert" *ngIf="weightMessage() as msg" data-testid="inscribe-weight-message">{{ msg }}</p>
           <p class="mint-danger" role="alert" *ngIf="mintGateError" data-testid="inscribe-gate-error">{{ mintGateError }}</p>
           <p class="mint-danger" role="alert" *ngIf="mintError() as err" data-testid="inscribe-error-message">{{ err }}</p>
-          <p class="mint-danger" role="alert" *ngIf="!mintError() && blockedReason() as reason" data-testid="inscribe-blocked-reason">{{ reason }}</p>
+          <p class="mint-danger" role="alert" *ngIf="!mintError() && blockedReason() as reason" data-testid="inscribe-blocked-reason">{{ reason }}<ng-container *ngIf="fundingRefused()">&ngsp;<button type="button" class="mint-link" data-testid="funding-refusal-choose-coin" (click)="openCoinList()">Choose another coin</button></ng-container></p>
           <p class="mint-danger" role="alert" *ngIf="utxoError() as err" data-testid="utxo-error">{{ err }}</p>
         </div>
 

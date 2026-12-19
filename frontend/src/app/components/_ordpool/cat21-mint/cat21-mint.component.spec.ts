@@ -64,11 +64,13 @@ import {
   calculateRecommendedFundingSats, lookupRuneEtching, UtxoContentScanner, WalletService, singleAddressCaveat,
   type MintSnapshot, type RecommendedFees, type SimulateTransactionResult, type TxnOutput, type UtxoAssetDetail,
   type UtxoClassification, type UtxoScanBucket, type UtxoScanState, type WalletInfo,
-  txFailureFields, coinCardView, shortenIdentifier, coinAssetLines, LEDGER_LABELS,
+  txFailureFields, coinCardView, shortenIdentifier, coinAssetLines, LEDGER_LABELS, assetConsentRequest, Network,
 } from 'ordpool-sdk';
 import { bitcoinNetwork, cat21Config } from '@app/services/ordinals/sdk-tokens';
 
 import { Cat21MintComponent, ViableSimulation } from './cat21-mint.component';
+import { catUtxoContentOf } from '../cat-utxo-content.spec-util';
+import { AssetConsentComponent } from '../asset-consent/asset-consent.component';
 import { SeoService } from '../../../services/seo.service';
 import { StateService } from '../../../services/state.service';
 import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
@@ -156,6 +158,8 @@ class ScannerStub {
   reset = jest.fn(() => { this.statesSubject.next(new Map()); this.verdicts.clear(); });
   getState = jest.fn((o: string): UtxoScanState => this.statesSubject.value.get(o) ?? { kind: 'not-scanned' });
   classify = jest.fn(async (o: string): Promise<UtxoClassification> => this.verdicts.get(o) ?? 'clean');
+  // What sits on the funding coin's first sat, where the new cat lands, as the real scanner reads it for the same verdict.
+  inspectCatUtxo = jest.fn(async (o: string) => catUtxoContentOf(o, this.verdicts.get(o) ?? 'clean'));
 
   setStates(states: Iterable<[string, UtxoScanState]>): void {
     this.statesSubject.next(new Map(states));
@@ -252,7 +256,7 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
     cat21 = new Cat21ServiceStub();
     cat21Api = new Cat21ApiServiceStub();
     await TestBed.configureTestingModule({
-      declarations: [Cat21MintComponent, ShortenStringPipe],
+      declarations: [Cat21MintComponent, AssetConsentComponent, ShortenStringPipe],
       providers: [
         { provide: Cat21Service, useValue: cat21 },
         { provide: bitcoinNetwork, useValue: 'mainnet' },
@@ -1214,7 +1218,7 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     stateSvc = new StateServiceStub();
     cat21 = new Cat21ServiceStub();
     await TestBed.configureTestingModule({
-      declarations: [Cat21MintComponent, ShortenStringPipe],
+      declarations: [Cat21MintComponent, AssetConsentComponent, ShortenStringPipe],
       imports: [CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
       schemas: [NO_ERRORS_SCHEMA],
       providers: [
@@ -1290,6 +1294,25 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
       .toBe('Checking your coins…');
     emit({ state: 'ready', resolvedFundingStatus: 'ready' });
     expect(q('[data-testid="funding-scanning-reason"]')).toBeNull();
+  });
+
+  // The button needs every request confirmed (MintSnapshot.assetConsentGiven),
+  // also when a snapshot resolves a coin while a request is still open: the
+  // page never lets a resolved status stand in for the confirmation.
+  it('the mint button stays off while a request is unconfirmed, also beside a resolved coin, and comes on once it is confirmed', async () => {
+    await connectReal(dualAddr());
+    const request = assetConsentRequest({ network: Network.Regtest, action: 'mint', role: 'funding', outpoint: 'a'.repeat(64) + ':0', reason: 'funding-sat-unconfirmed', items: [], unchecked: { destinations: [{ kind: 'fee', vout: null, script: null, address: null }] }, reinscription: null });
+    const button = (): HTMLButtonElement => (fixture.nativeElement as HTMLElement).querySelector('[data-testid="mint-cat-button"]') as HTMLButtonElement;
+    // emit rebases on the orchestrator's own snapshot, so every emit carries the whole resolved state.
+    const resolvedWith = (given: boolean): void => emit({ resolvedFundingStatus: 'ready', resolvedFundingUtxo: annotatedCoin(utxo({ value: 50_000 }), 'clean'), previewUpToDate: true, assetConsentRequests: [request], assetConsentGiven: given });
+    resolvedWith(false);
+    fixture.detectChanges();
+    expect(component.hasFundingSource()).toBe(true);
+    expect(component.form.invalid).toBe(false);
+    expect(button().disabled).toBe(true);
+    resolvedWith(true);
+    fixture.detectChanges();
+    expect(button().disabled).toBe(false);
   });
 
   it('does NOT render the single-address note for a dual-address wallet', () => {

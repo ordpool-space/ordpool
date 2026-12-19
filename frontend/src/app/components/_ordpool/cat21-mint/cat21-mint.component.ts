@@ -4,7 +4,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, Validators } from '@angular/forms';
 import { BehaviorSubject, catchError, combineLatest, filter, firstValueFrom, map, of, shareReplay, take, tap } from 'rxjs';
 
-import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, addressVerificationChunks, bucketOf, calculateRecommendedFundingSats, expertRequiredCause, isFundingSelectionChangedError, outpointKey, singleAddressCaveat, usesSingleAddress, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, droppedPickLine, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE } from 'ordpool-sdk';
+import { AssetConsent, AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, addressVerificationChunks, bucketOf, calculateRecommendedFundingSats, expertRequiredCause, isFundingSelectionChangedError, outpointKey, singleAddressCaveat, usesSingleAddress, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, droppedPickLine, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE } from 'ordpool-sdk';
 import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
 import { FiatRate, fiatRate$ } from '../fiat-available';
 import { shownFeeRate } from '../shown-fee-rate';
@@ -79,6 +79,9 @@ export class Cat21MintComponent implements OnInit {
   private orchestrator = new Cat21MintOrchestrator({
     getUtxos: (addr) => firstValueFrom(this.cat21.getUtxos(addr)),
     scan: this.fundingScan,
+    // What already sits on the funding coin's first sat, where the new cat
+    // lands, from the same scanner the funding scan uses.
+    catUtxoContent: this.scanner,
     broadcast: (hex) => firstValueFrom(this.cat21.postTransaction(hex)),
     network: this.network,
     // Derive the wallet topology from the connected wallet. A coin whose scan
@@ -328,6 +331,7 @@ export class Cat21MintComponent implements OnInit {
     | { kind: 'warning'; cause: ExpertRequiredCause | null; assets: UtxoAssetDetail | undefined }
     | { kind: 'insufficient' }
     | { kind: 'scanning' }
+    | { kind: 'blocked'; message: string }
   >(() => {
     const status = this.snap().resolvedFundingStatus;
     switch (status) {
@@ -342,7 +346,13 @@ export class Cat21MintComponent implements OnInit {
       }
       case 'insufficient': return { kind: 'insufficient' };
       case 'scanning': return { kind: 'scanning' };
-      case null: return { kind: 'scanning' };
+      // Nothing resolves. The funding coin refused for what sits on the sat the
+      // new cat goes onto has the SDK's sentence; otherwise the coins are still
+      // being read.
+      case null: {
+        const refusal = this.snap().actionInputRefusal;
+        return refusal ? { kind: 'blocked', message: refusal.userMessage } : { kind: 'scanning' };
+      }
     }
     const _exhaustive: never = status;
     return _exhaustive;
@@ -383,6 +393,43 @@ export class Cat21MintComponent implements OnInit {
     const txId = this.snap().successTxId;
     return this.state() === 'success' && txId ? { txId } : undefined;
   });
+  /** What the new cat's sat already carries and leaves the wallet: one checkbox per request. */
+  readonly consentRequests = computed(() => this.snap().assetConsentRequests);
+  /** What the new cat's sat already carries that stays the wallet's own: information, never a gate. */
+  readonly landingInfo = computed(() => this.snap().landingInfo);
+  /** False while a request is not confirmed; the button waits for it. */
+  readonly assetConsentGiven = computed(() => this.snap().assetConsentGiven);
+
+  /**
+   * The SDK's sentence above the checkboxes when the funding coin's sat needs a
+   * confirmation (`funding-sat-unconfirmed`, "... Confirm it below to use this
+   * coin."). Every other refusal a checkbox lifts stays unsaid: the
+   * checkboxes speak for it.
+   */
+  readonly consentLead = computed(() => {
+    const refusal = this.snap().actionInputRefusal;
+    return this.consentRequests().length && refusal?.code === 'funding-sat-unconfirmed' ? refusal.userMessage : null;
+  });
+
+  /**
+   * True while the coin that would pay is refused for what sits on the sat
+   * the new output lands on. The rows stay, so the person can confirm it or
+   * choose another coin.
+   */
+  readonly fundingRefused = computed(() => this.snap().actionInputRefusal?.role === 'funding');
+
+  /** The SDK's sentence for a funding coin refused outright (no checkbox lifts it), or null. */
+  readonly blockedReason = computed(() => {
+    const cta = this.fundingCta();
+    if (this.consentRequests().length) { return null; }
+    return cta.kind === 'blocked' ? cta.message : null;
+  });
+
+  /** The ticked confirmations from the asset-consent block, handed to the SDK, which re-decides. */
+  onAssetConsents(consents: AssetConsent[]): void {
+    this.orchestrator.setAssetConsents(consents);
+  }
+
   readonly mintCat21Error = computed(() =>
     this.state() === 'error' && this.isMintingFlow()
       ? this.snap().userMessage ?? ''

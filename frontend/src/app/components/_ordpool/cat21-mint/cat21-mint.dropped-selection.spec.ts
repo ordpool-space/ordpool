@@ -4,6 +4,7 @@
  * Faked:  fetch: electrs /api/address/:a/utxo (electrsConfirmedUtxoFixture, ordpool-sdk/testing, captured) and POST /api/tx (the txid as text, esplora API.md), ord and cat21-ord /output (the SDK's cleanOutputFixture); WalletService storage (a persisted LAST_CONNECTED_WALLET); Leather's window.LeatherProvider signPsbt (the { result: { hex } } shape the SDK's Leather signer reads, signing with the harness key); StateService.recommendedFees$ (the websocket feed) -> recommendedFeesFixture (ordpool-sdk); mempool's SeoService and relativeUrl pipe (upstream, not read by the funding panel)
  * Proves: the picked coin's radio is checked only while the SDK still spends the pick; a pick the SDK drops (gone, or below the requirement at a raised fee rate) is named in a notice beside the coin the mint spends instead; the first Mint click on a dropped pick is refused with nothing signed or broadcast and the refusal shown, the pick is released, and the next click spends the coin the notice names
  */
+import { AssetConsentComponent } from '../asset-consent/asset-consent.component';
 import { CommonModule } from '@angular/common';
 import { NO_ERRORS_SCHEMA, Pipe, PipeTransform } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -68,7 +69,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
     for (const c of coins) { net.scans.set(outpointOf(c), cleanOutputFixture()); }
     net.install();
     TestBed.configureTestingModule({
-      declarations: [Cat21MintComponent, ShortenStringPipe],
+      declarations: [Cat21MintComponent, AssetConsentComponent, ShortenStringPipe],
       imports: [CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
       schemas: [NO_ERRORS_SCHEMA],
       providers: [
@@ -121,6 +122,25 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
     const radio = row(coin).querySelector('[data-testid="utxo-row-pick"]');
     if (!(radio instanceof HTMLInputElement) || radio.disabled) { throw new Error(`no pickable radio on ${outpointOf(coin)}`); }
     radio.click();
+    await settle(() => fixture.detectChanges(), () => resolvedOutpoint() === outpointOf(coin));
+  }
+
+  /**
+   * Pick a coin whose scan failed. The sat the new output lands on is
+   * unchecked, so the SDK asks first: nothing resolves and the button stays
+   * off until the one checkbox is ticked, then the coin is spent.
+   */
+  async function pickUncheckedAndConfirm(coin: TxnOutput): Promise<void> {
+    const radio = row(coin).querySelector('[data-testid="utxo-row-pick"]');
+    if (!(radio instanceof HTMLInputElement) || radio.disabled) { throw new Error(`no pickable radio on ${outpointOf(coin)}`); }
+    radio.click();
+    await settle(() => fixture.detectChanges(), () => component.consentRequests().length === 1);
+    expect(component.consentRequests()[0].outpoint).toBe(outpointOf(coin));
+    expect(resolvedOutpoint()).toBeNull();
+    expect(mintButton().disabled).toBe(true);
+    const box = q('[data-testid="mint-consent-check-0"]');
+    if (!(box instanceof HTMLInputElement)) { throw new Error('no consent checkbox'); }
+    box.click();
     await settle(() => fixture.detectChanges(), () => resolvedOutpoint() === outpointOf(coin));
   }
 
@@ -359,7 +379,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       TestBed.inject(UtxoContentScanner).reset();
       component.retryFundingScan();
       await settle(() => fixture.detectChanges(), () => rowButton(small, 'Check again') !== undefined);
-      await pick(small);
+      await pickUncheckedAndConfirm(small);
       expect(pickedRows()).toEqual([outpointOf(small)]);
 
       net.scans.set(outpointOf(small), inscribedOutputFixture());
@@ -376,6 +396,8 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
     });
 
     it('the next click signs nothing and asks again', async () => {
+      // The pin is dropped and the SDK spends the other coin: the button is on, and the click itself must refuse.
+      await settle(() => fixture.detectChanges(), () => !mintButton().disabled);
       mintButton().click();
       await settle(() => fixture.detectChanges(), () => component.fundingReconfirm() !== null);
       expect(leather.requests).toEqual([]);
@@ -400,7 +422,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       component.retryFundingScan();
       await settle(() => fixture.detectChanges(), () =>
         rows().some((r) => rowOutpoint(r) === outpointOf(small) && textOf(r).includes('Check again')));
-      await pick(small);
+      await pickUncheckedAndConfirm(small);
       expect(pickedRows()).toEqual([outpointOf(small)]);
       net.scans.set(outpointOf(small), inscribedOutputFixture());
     });

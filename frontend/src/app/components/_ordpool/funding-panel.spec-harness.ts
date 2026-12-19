@@ -25,7 +25,7 @@ import * as btc from '@scure/btc-signer';
 import { hex } from '@scure/base';
 import {
   Cat21ApiService, Cat21SdkConfig, Cat21Service, catIdOfCat21OrdKey, toScureNetwork, catInscriptionFixture, KnownOrdinalWalletType, LAST_CONNECTED_WALLET, Network,
-  OutputFixture, parseCatId, shortenIdentifier, TxnOutput, UtxoContentScanner, WalletInfo, WalletService,
+  inscribedAt0CoinAnswers, OutputFixture, shortenIdentifier, TxnOutput, UtxoContentScanner, WalletInfo, WalletService,
 } from 'ordpool-sdk';
 import { electrsConfirmedUtxoFixture } from 'ordpool-sdk/testing';
 
@@ -150,14 +150,16 @@ export function electrsUtxo(byte: string, value: number): TxnOutput {
 export const outpointOf = (u: { txid: string; vout: number }): string => `${u.txid}:${u.vout}`;
 
 /**
- * ord's `GET /inscription/<id>` answer for an inscription sitting on `coin`
- * at `address`. The shape is the captured record behind the SDK's
- * `catInscriptionFixture` (cat21-ord serves ord's inscription JSON unchanged),
- * with `id`, `satpoint`, `address` and `value` set to this inscription.
+ * Stock ord's `GET /inscription/<id>` answer for an inscription sitting on
+ * `coin` at `address`, with `id`, `satpoint`, `address` and `value` set to
+ * this inscription. Every other field is the SDK's verbatim stock-ord capture
+ * of an inscription at offset 0 (`inscribedAt0CoinAnswers`, SDK regtest run
+ * 50396667599).
  */
 export function ordInscriptionAnswer(id: string, coin: TxnOutput, address: string, offset = 0): unknown {
+  const [captured] = Object.values(inscribedAt0CoinAnswers().ordInscriptions);
   return {
-    ...catInscriptionFixture(parseCatId(coin.txid), 0),
+    ...captured,
     id,
     satpoint: `${coin.txid}:${coin.vout}:${offset}`,
     address,
@@ -232,6 +234,22 @@ export class FakeNetwork {
   /** When set, electrs answers the UTXO read of every address with this status (a failed coin read). */
   utxoReadStatus: number | null = null;
 
+  /**
+   * ord's answer for an inscription that a scanned output lists: its satpoint
+   * on that output, at offset 0 where the SDK's captured output fixtures carry
+   * it, its address and value the output's. Built by `ordInscriptionAnswer`
+   * from the SDK's stock-ord capture. Undefined when no scanned output lists `id`.
+   */
+  private inscriptionOnScannedOutput(id: string): unknown {
+    for (const [outpoint, scan] of this.scans) {
+      if (scan === 'ord-unavailable' || !(scan.ord.inscriptions ?? []).includes(id)) { continue; }
+      const [txid, vout] = outpoint.split(':');
+      const value = (scan.ord as { value?: number }).value ?? 0;
+      return ordInscriptionAnswer(id, { txid, vout: Number(vout), value } as TxnOutput, (scan.ord as { address?: string }).address ?? '');
+    }
+    return undefined;
+  }
+
   install(): void {
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
       this.answer(String(input), init)) as typeof fetch;
@@ -270,8 +288,9 @@ export class FakeNetwork {
     // on a coin an inscription spends for its own sake (inspectCatUtxo).
     const inscriptionMatch = url.match(/^(?:https:\/\/ord\.ordpool\.space|http:\/\/ord\.test)\/inscription\/(.+)$/);
     if (inscriptionMatch && (url.startsWith(`${environment.ordBaseUrls[0]}/`) || url.startsWith(`${HARNESS_CONFIG.ordApiUrl}/`))) {
-      const body = this.ordInscriptions.get(inscriptionMatch[1]);
-      return body === undefined ? fail(404, `no inscription ${inscriptionMatch[1]}`) : json(body);
+      const id = inscriptionMatch[1];
+      const body = this.ordInscriptions.get(id) ?? this.inscriptionOnScannedOutput(id);
+      return body === undefined ? fail(404, `no inscription ${id}`) : json(body);
     }
     // The rare-sat picker reads sat ranges from the ord base the page resolves
     // parents with; the same coin answers there as on the scanner's ord.

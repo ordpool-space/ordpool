@@ -6,7 +6,7 @@ import { AbstractControl, FormControl, FormGroup, Validators } from '@angular/fo
 import { BehaviorSubject, combineLatest, debounceTime, filter, firstValueFrom, map, shareReplay, Subject, take, tap } from 'rxjs';
 
 import { detectMimeType } from 'ordpool-parser';
-import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, esploraInscribeTransport, findRareSatsInOutputs, getMinimumUtxoSize, addressVerificationChunks, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, SatPickerRow, singleAddressCaveat, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, droppedPickLine, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE } from 'ordpool-sdk';
+import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, AssetConsent, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, esploraInscribeTransport, findRareSatsInOutputs, getMinimumUtxoSize, addressVerificationChunks, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, SatPickerRow, singleAddressCaveat, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, droppedPickLine, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE } from 'ordpool-sdk';
 import { shownFeeRate } from '../shown-fee-rate';
 import { FeeSeed } from '../fee-seed';
 import { CoinListState, coinCardOf, coinLineTestId, fiatOf, noticeFor, splitCaveat } from '../calm-form';
@@ -194,13 +194,6 @@ export class InscribeMintComponent implements OnInit {
    */
   readonly repricing = computed(() => !this.snap().previewUpToDate);
 
-  // ---- Asset consent (ordpool-sdk 6002322) --------------------------------
-  /**
-   * The tokens of the requests the person ticked. Starts empty and is never
-   * restored from storage: every checkbox starts unticked.
-   */
-  private consentTokens = signal<ReadonlySet<string>>(new Set());
-
   /** What the inscription moves off the coins it spends for its own sake, one request per checkbox. */
   readonly consentRequests = computed(() => this.snap().assetConsentRequests);
 
@@ -214,36 +207,28 @@ export class InscribeMintComponent implements OnInit {
     return row.contentLines.filter((line) => !warned.some((w) => w.text === line.text && w.href === line.href));
   }
 
-  /** Whether the person ticked the request with `token`. */
-  isConsented(token: string): boolean {
-    return this.consentTokens().has(token);
-  }
-
-  /** Tick or untick one request and hand the ticked ones to the SDK, which re-decides. */
-  setConsent(token: string, ticked: boolean): void {
-    const next = new Set(this.consentTokens());
-    if (ticked) { next.add(token); } else { next.delete(token); }
-    this.consentTokens.set(next);
-    this.orchestrator.setAssetConsents([...next].map((t) => ({ token: t })));
-  }
-
   /**
-   * Drop every tick whose request is gone. A request that changed (another
-   * fee rate, recipient or coin) carries a new token, so it starts unticked,
-   * and a tick never comes back for a request that returns to an old state.
+   * The SDK's sentence above the checkboxes when the funding coin's sat needs a
+   * confirmation (`funding-sat-unconfirmed`, "... Confirm it below to use this
+   * coin."). Every other refusal a checkbox lifts stays unsaid: the
+   * checkboxes speak for it.
    */
-  private keepConsentsFor(requests: ReadonlyArray<{ token: string }>): void {
-    const current = new Set(requests.map((r) => r.token));
-    const kept = [...this.consentTokens()].filter((t) => current.has(t));
-    if (kept.length === this.consentTokens().size) { return; }
-    this.consentTokens.set(new Set(kept));
-    this.orchestrator.setAssetConsents(kept.map((t) => ({ token: t })));
+  readonly consentLead = computed(() => {
+    const refusal = this.snap().actionInputRefusal;
+    return this.consentRequests().length && refusal?.code === 'funding-sat-unconfirmed' ? refusal.userMessage : null;
+  });
+
+  /** What the inscription's new sat already carries that stays the wallet's own: information, never a gate. */
+  readonly landingInfo = computed(() => this.snap().landingInfo);
+
+  /** The ticked confirmations from the asset-consent block, handed to the SDK, which re-decides. */
+  onAssetConsents(consents: AssetConsent[]): void {
+    this.orchestrator.setAssetConsents(consents);
   }
 
   constructor() {
     const unsubscribe = this.orchestrator.subscribe((s) => {
       this.snap.set(s);
-      this.keepConsentsFor(s.assetConsentRequests);
       if (s.simulations !== this.simulationsSubject.value) {
         this.simulationsSubject.next(s.simulations);
       }
@@ -493,6 +478,13 @@ export class InscribeMintComponent implements OnInit {
     const kind = this.fundingCta().kind;
     return kind === 'ready' || kind === 'notice';
   });
+
+  /**
+   * True while the coin that would pay is refused for what sits on the sat
+   * the new output lands on. The rows stay, so the person can confirm it or
+   * choose another coin.
+   */
+  readonly fundingRefused = computed(() => this.snap().actionInputRefusal?.role === 'funding');
 
   /** The SDK's sentence while nothing resolves (`blocked`), or null. */
   readonly blockedReason = computed(() => {

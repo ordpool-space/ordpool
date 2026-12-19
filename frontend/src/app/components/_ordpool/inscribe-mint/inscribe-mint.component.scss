@@ -81,36 +81,3 @@
 .mint-no-service-fee {
   font-weight: 600;
 }
-
-// The asset confirmations: one checkbox per request, its statements one line
-// each in the notice's attention colour, the checkbox at the first line.
-.mint-consent {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  margin-bottom: 1rem;
-}
-
-.mint-consent-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.5rem;
-  color: #ffd34d;
-  cursor: pointer;
-
-  .form-check-input {
-    flex: 0 0 auto;
-    margin-top: 0.2rem;
-  }
-}
-
-// The text column shrinks with the row, and an id with no break point
-// (an inscription id) breaks anywhere rather than run past the edge.
-.mint-consent-statements {
-  min-width: 0;
-}
-
-.mint-consent-statement {
-  display: block;
-  overflow-wrap: anywhere;
-}

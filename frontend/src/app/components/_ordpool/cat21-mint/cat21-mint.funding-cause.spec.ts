@@ -4,6 +4,7 @@
  * Faked:  fetch: electrs /api/address/:a/utxo (electrsConfirmedUtxoFixture, ordpool-sdk/testing, captured) and POST /api/tx (the txid as text, esplora API.md), ord and cat21-ord /output (the SDK's inscribedOutputFixture / cleanOutputFixture, or HTTP 503 for a failed scan); WalletService storage (a persisted LAST_CONNECTED_WALLET); Leather's window.LeatherProvider signPsbt (the { result: { hex } } shape the SDK's Leather signer reads, signing with the harness key); StateService.recommendedFees$ (the websocket feed) -> recommendedFeesFixture (ordpool-sdk); the `fundingContentScan` port, in the unnamed-assets cases only, answering the bare 'has-assets' a ContentScanPort may return (ports.ts UtxoClassification) and the real scanner never does; mempool's SeoService and relativeUrl pipe (upstream, not read by the funding panel)
  * Proves: the expert-required warning says which of the SDK's three causes blocks the mint while the CTA stays disabled; the recommended badge and the total line appear only for a recommendation the mint may spend; on asset-notice, Mint spends the recommended asset coin the notice names
  */
+import { AssetConsentComponent } from '../asset-consent/asset-consent.component';
 import { CommonModule } from '@angular/common';
 import { NO_ERRORS_SCHEMA, Pipe, PipeTransform } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -42,6 +43,11 @@ const INSCRIPTION_ID = 'c'.repeat(64) + 'i0';
 const LEAVE_SENTENCE = 'They leave the coin and go to whoever this transaction pays, back to you as change, or to the miners.';
 const UNKNOWN_SENTENCE = 'Whatever it carries leaves the coin and goes to whoever this transaction pays, back to you as change, or to the miners.';
 const SEPARATE_LINE = 'Your wallet pays from a separate payment address.';
+/** The SDK's userMessage and statement for a funding coin whose first sat, where the new cat lands, could not be read (ordpool-sdk f0cd363). */
+const UNCHECKED_LANDING_LEAD = 'The coin paying for this mint could not be checked for what sits on the sat the new cat goes onto. Confirm it below to use this coin.';
+/** The SDK's userMessage for a funding coin with a cat it cannot place (ordpool-sdk f0cd363). */
+const CAT_ON_LANDING_SAT_REFUSAL = 'The coin paying for this mint carries a cat whose number is not known without a position on it, so it is not used.';
+const UNCHECKED_FEE_STATEMENT = 'I know that the contents of this coin could not be checked, and whatever is on it goes to the miner as fee, where it is lost.';
 const ONE_ADDRESS_LINE = 'Your wallet keeps bitcoin and assets at one address.';
 const INSCRIPTION_LINE = `Inscription ${shortenIdentifier(INSCRIPTION_ID)}`;
 /** A rune on a coin, and its line as the notice shows it: the captured balance (runeOutputFixture, 1000.00 `@`) under this name. */
@@ -102,7 +108,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
     catNumbers?.forEach((number, id) => net.catNumbers.set(id, number));
     net.install();
     TestBed.configureTestingModule({
-      declarations: [Cat21MintComponent, ShortenStringPipe],
+      declarations: [Cat21MintComponent, AssetConsentComponent, ShortenStringPipe],
       imports: [CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
       schemas: [NO_ERRORS_SCHEMA],
       providers: [
@@ -317,13 +323,20 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       expect(warning.compareDocumentPosition(mintButton()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 
-    it('picked by hand over a clean coin: the notice names the inscription and says the rest could not be checked, before the button', async () => {
+    it('picked by hand over a clean coin: asked first, then the notice names the inscription and says the rest could not be checked, before the button', async () => {
       const clean = electrsUtxo('e', COVERING_SCANNED);
       const incomplete = electrsUtxo('1', COVERING_SCANNED);
       await boot(separateAddressWallet(), [[clean, cleanOutputFixture()], [incomplete, incompleteScan()]], null);
       const radio = q('[data-testid="utxo-row"][data-bucket="assets"] [data-testid="utxo-row-pick"]');
       if (!(radio instanceof HTMLInputElement) || radio.disabled) { throw new Error('no pickable radio on the incomplete coin'); }
       radio.click();
+      // Runes unread: the sat the new cat lands on is unchecked, so the SDK asks before this coin pays.
+      await settle(() => fixture.detectChanges(), () => component.consentRequests().length === 1);
+      expect(textOf(q('[data-testid="mint-consent-lead"]'))).toBe(UNCHECKED_LANDING_LEAD);
+      expect(textOf(q('[data-testid="mint-consent-0"] [data-testid="mint-consent-statement"]'))).toBe(UNCHECKED_FEE_STATEMENT);
+      expect(q('[data-testid="funding-asset-notice"]')).toBeNull();
+      expect(mintButton().disabled).toBe(true);
+      (q('[data-testid="mint-consent-check-0"]') as HTMLInputElement).click();
       await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'notice');
       const notice = q('[data-testid="funding-asset-notice"]');
       if (!notice) { throw new Error('no notice after the pick'); }
@@ -373,10 +386,14 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       if (!box) { throw new Error('funding box not rendered'); }
       expect(box.compareDocumentPosition(mintButton()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     };
+    /** Pick the only coin; its contents are unchecked, so the request stands before the button first, then the notice after the tick. */
     const pickOnly = async (): Promise<void> => {
       const radio = q('[data-testid="utxo-row"] [data-testid="utxo-row-pick"]');
       if (!(radio instanceof HTMLInputElement) || radio.disabled) { throw new Error('no pickable radio'); }
       radio.click();
+      await settle(() => fixture.detectChanges(), () => component.consentRequests().length === 1);
+      expectBefore(q('[data-testid="mint-consent"]'));
+      (q('[data-testid="mint-consent-check-0"]') as HTMLInputElement).click();
       await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'notice');
     };
 
@@ -434,29 +451,62 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
   // named it says exactly that: never a box that names nothing and claims
   // nothing.
   describe('a hand-picked coin: the notice names what it carries, or says it could not', () => {
-    /** Pick the coin in the row `rowSelector` and wait for the notice. */
-    async function pickCoin(rowSelector: string): Promise<HTMLElement> {
+    /** Pick the coin in the row `rowSelector` and wait until the SDK answered: a notice, or a request to confirm. */
+    async function pick(rowSelector: string): Promise<void> {
       const radio = q(`${rowSelector} [data-testid="utxo-row-pick"]`);
       if (!(radio instanceof HTMLInputElement) || radio.disabled) { throw new Error(`no pickable radio in ${rowSelector}`); }
       radio.click();
-      await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'notice');
+      await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'notice' || component.consentRequests().length > 0);
+    }
+    async function pickCoin(rowSelector: string): Promise<HTMLElement> {
+      await pick(rowSelector);
       const notice = q('[data-testid="funding-asset-notice"]');
       if (!notice) { throw new Error('no notice after the pick'); }
       return notice;
     }
 
-    it('a coin whose scan failed: "contents could not be checked", nothing named, Mint enabled', async () => {
+    /**
+     * A coin whose contents could not be read: the sat the new cat lands on is
+     * unchecked, so the SDK asks before the coin pays. Before the tick: its
+     * sentence above one unticked checkbox, the button off, no notice, no
+     * reload sentence. After the tick: the notice saying what could not be
+     * checked.
+     */
+    async function pickUncheckedAndConfirm(rowSelector: string): Promise<HTMLElement> {
+      await pick(rowSelector);
+      expect(component.consentRequests().map((r) => [r.role, r.reason])).toEqual([['funding', 'funding-sat-unconfirmed']]);
+      expect(textOf(q('[data-testid="mint-consent-lead"]'))).toBe(UNCHECKED_LANDING_LEAD);
+      expect((fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid^="mint-consent-check-"]').length).toBe(1);
+      const box = q('[data-testid="mint-consent-check-0"]');
+      if (!(box instanceof HTMLInputElement)) { throw new Error('no consent checkbox'); }
+      expect(box.checked).toBe(false);
+      expect(Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="mint-consent-0"] [data-testid="mint-consent-statement"]')).map((e) => textOf(e)))
+        .toEqual([UNCHECKED_FEE_STATEMENT]);
+      expect(q('[data-testid="funding-asset-notice"]')).toBeNull();
+      expect(q('[data-testid="mint-blocked-reason"]')).toBeNull();
+      expect(q('[data-testid="utxo-error"]')).toBeNull();
+      expect(q('[data-testid="funding-scanning-reason"]')).toBeNull();
+      expect(q('[data-testid="funding-refusal-choose-coin"]')).not.toBeNull();
+      expect(mintButton().disabled).toBe(true);
+      box.click();
+      await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'notice');
+      const notice = q('[data-testid="funding-asset-notice"]');
+      if (!notice) { throw new Error('no notice after the tick'); }
+      return notice;
+    }
+
+    it('a coin whose scan failed: asked first, then "contents could not be checked", nothing named, Mint enabled', async () => {
       await boot(separateAddressWallet(), electrsUtxo('d', COVERING_SCANNED), 'ord-unavailable');
-      const notice = await pickCoin('[data-testid="utxo-row"][data-bucket="failed"]');
+      const notice = await pickUncheckedAndConfirm('[data-testid="utxo-row"][data-bucket="failed"]');
       expect(textOf(notice)).toBe(`This payment uses a coin whose contents could not be checked ${UNKNOWN_SENTENCE} ${SEPARATE_LINE} Choose another coin`);
       expect(notice.querySelector('[data-testid="funding-notice-assets"]')).toBeNull();
       expect(mintButton().disabled).toBe(false);
     });
 
-    it('a coin with assets the scan could not name: "assets that could not be named", Mint enabled', async () => {
+    it('a coin with assets the scan could not name: asked first, then "assets that could not be named", Mint enabled', async () => {
       const coin = electrsUtxo('b', COVERING_UNSCANNED);
       await boot(oneAddressWallet(), coin, null, bareHasAssetsPort(outpointOf(coin)));
-      const notice = await pickCoin('[data-testid="utxo-row"]');
+      const notice = await pickUncheckedAndConfirm('[data-testid="utxo-row"]');
       expect(textOf(notice)).toBe(`This payment uses a coin with assets that could not be named ${UNKNOWN_SENTENCE} ${ONE_ADDRESS_LINE} Choose another coin`);
       expect(mintButton().disabled).toBe(false);
     });
@@ -478,6 +528,40 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       expect(textOf(notice)).toBe(`This payment uses a coin that carries assets ${INSCRIPTION_LINE} ${LEAVE_SENTENCE} ${SEPARATE_LINE} Choose another coin`);
       expect(notice.querySelector('[data-testid="funding-notice-assets"] a')?.getAttribute('title')).toBe(INSCRIPTION_ID);
       expect(component.resolvedFundingCoin()?.txid).toBe(inscribed.txid);
+      expect(mintButton().disabled).toBe(false);
+    });
+
+    // A cat on the funding coin whose position the scan does not give is
+    // refused outright: no checkbox lifts it. The SDK's sentence says so before
+    // the disabled button, and the coin list stays so another coin can be
+    // chosen.
+    it('a cat coin without a position picked over a clean recommendation: refused outright, the SDK sentence before the disabled button, the clean coin still pickable', async () => {
+      const clean = electrsUtxo('e', COVERING_SCANNED);
+      const cat = electrsUtxo('d', COVERING_SCANNED);
+      await boot(separateAddressWallet(), [[clean, cleanOutputFixture()], [cat, catOutputFixture()]], null);
+      expect(component.fundingCta().kind).toBe('ready');
+      (q('[data-testid="utxo-row"][data-bucket="assets"] [data-testid="utxo-row-pick"]') as HTMLInputElement).click();
+      await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'blocked');
+      expect(component.consentRequests()).toEqual([]);
+      expect(q('[data-testid^="mint-consent-check-"]')).toBeNull();
+      const reason = q('[data-testid="mint-blocked-reason"]');
+      expect(textOf(reason)).toBe(`${CAT_ON_LANDING_SAT_REFUSAL} Choose another coin`);
+      expect(reason && (reason.compareDocumentPosition(mintButton()) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
+      expect(q('[data-testid="funding-scanning-reason"]')).toBeNull();
+      expect(q('[data-testid="utxo-error"]')).toBeNull();
+      expect(component.resolvedFundingCoin()).toBeNull();
+      expect(mintButton().disabled).toBe(true);
+      // The reason line offers another coin; the rows are still there, and the clean coin pays.
+      const other = q('[data-testid="mint-blocked-reason"] [data-testid="funding-refusal-choose-coin"]');
+      if (!(other instanceof HTMLButtonElement)) { throw new Error('no "Choose another coin" beside the refusal'); }
+      other.click();
+      fixture.detectChanges();
+      const cleanRadio = q(`[data-testid="utxo-row"][data-bucket="clean"] [data-testid="utxo-row-pick"]`);
+      if (!(cleanRadio instanceof HTMLInputElement) || cleanRadio.disabled) { throw new Error('the clean coin is not pickable after the refusal'); }
+      cleanRadio.click();
+      await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'ready');
+      expect(component.resolvedFundingCoin()?.txid).toBe(clean.txid);
+      expect(q('[data-testid="mint-blocked-reason"]')).toBeNull();
       expect(mintButton().disabled).toBe(false);
     });
   });
