@@ -15,6 +15,9 @@ import { visit, textFile, INSCRIBED_COIN_INSCRIPTION } from './form-harness';
  *   waits for the tick.
  * - A cat coin the scan cannot place, picked to pay a mint: refused outright, the SDK's sentence
  *   before the disabled button with "Choose another coin".
+ * - That cat coin as the only covering coin: it stays the recommendation for
+ *   want of another, carries no "Recommended" or "Best fit", and its row
+ *   carries the SDK's refusal as its mark.
  */
 const SHOTS = path.resolve(__dirname, '../../test-results/inscribe-consent');
 const INFO = `The new inscription is inscribed on a sat that already carries Inscription ${shortenIdentifier(INSCRIBED_COIN_INSCRIPTION)}. Both stay yours.`;
@@ -24,9 +27,9 @@ const MINT_LEAD = 'The coin paying for this mint could not be checked for what s
 /** The cat's cat21-ord record (the SDK's captured one) places it on another coin, so the scan cannot place it on this one. */
 const CAT_REFUSAL = 'The coin paying for this mint carries Cat #0, which has no position on the coin, so it is not used.';
 
-/** The element's text stays inside the action column, and the page never scrolls sideways. */
+/** The element's text stays inside its form section's column, and the page never scrolls sideways. */
 async function expectInsideColumn(el: Locator): Promise<void> {
-  const box = await el.evaluate((e) => ({ text: e.getBoundingClientRect().right, column: (e.closest('[data-form-section="action"]') as HTMLElement).getBoundingClientRect().right, page: document.documentElement.scrollWidth, viewport: document.documentElement.clientWidth }));
+  const box = await el.evaluate((e) => ({ text: e.getBoundingClientRect().right, column: (e.closest('[data-form-section]') as HTMLElement).getBoundingClientRect().right, page: document.documentElement.scrollWidth, viewport: document.documentElement.clientWidth }));
   expect(box.text, JSON.stringify(box)).toBeLessThanOrEqual(box.column);
   expect(box.page, JSON.stringify(box)).toBeLessThanOrEqual(box.viewport);
 }
@@ -128,5 +131,24 @@ for (const width of [1280, 390]) {
     await page.locator('[data-testid="utxo-row"][data-bucket="clean"] [data-testid="utxo-row-pick"]').click();
     await expect(reason).toHaveCount(0);
     await expect(page.getByTestId('mint-cat-button')).toBeEnabled();
+  });
+
+  test(`a cat coin the scan cannot place, the only covering coin: no label, and its row carries the SDK's refusal (${width})`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await visit(page, '/cat21-mint', { wallet: true, coins: 'cat-only' });
+    const reason = page.getByTestId('mint-blocked-reason');
+    await expect(reason).toHaveText(`${CAT_REFUSAL} Choose another coin`);
+    // Nothing resolves, so there is no cost line to open: the refusal's own offer opens the list.
+    await reason.getByTestId('funding-refusal-choose-coin').click();
+    const list = page.getByTestId('coin-list');
+    await expect(list).toBeVisible();
+    const row = page.locator('[data-testid="utxo-row"][data-bucket="assets"]');
+    const mark = row.getByTestId('utxo-landing-mark');
+    await expect(mark).toHaveText(CAT_REFUSAL);
+    await expect(mark).toHaveAttribute('data-kind', 'hard');
+    await expect(row.locator('[data-testid^="utxo-recommended"], [data-testid^="utxo-best-fit"]')).toHaveCount(0);
+    await expect(page.getByTestId('mint-cat-button')).toBeDisabled();
+    await expectInsideColumn(mark);
+    await list.screenshot({ path: `${SHOTS}/${width}-08-mint-cat-only-row-mark.png` });
   });
 }
