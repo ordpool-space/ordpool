@@ -1,7 +1,7 @@
 /**
  * @test-kind e2e
  * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, cat21-wallet built from source (onboarded by onboardCat21Wallet)
- * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs); ord /output/* (context route) -> cleanOutputFixture (ordpool-sdk) for every outpoint; the asset-scanner test's page route lets the seeded cat coin's /output/* through to the real regtest cat21-ord and stock ord and hands every other outpoint to the context route; the broadcast-failure test's page route POST /api/tx -> a hand-written 400; Cat21 Wallet's vendor backends -> installLeatherOfflineRoutes (ordpool-sdk, captured); its cat21-ord reads (ord.cat21.space) -> the regtest cat21-ord through installCat21WalletOrdRoutes (ordpool-sdk)
+ * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs); ord /output/* (context route) -> cleanOutputFixture (ordpool-sdk) for every outpoint; the asset-scanner test's page route lets the seeded cat coin's /output/* through to the real regtest cat21-ord and stock ord and hands every other outpoint to the context route; the broadcast-failure test's page route POST /api/tx -> a hand-written 400; Cat21 Wallet's vendor backends -> installLeatherOfflineRoutes (ordpool-sdk, captured); its cat21-ord reads (ord.cat21.space) -> the regtest cat21-ord through installCat21WalletOrdRoutes (ordpool-sdk); its coin, history, fee and price reads (api.ordpool.space) -> the regtest electrs and the fees stub through installCat21WalletApiRoutes (ordpool-sdk)
  * Proves: the /cat21-mint page connects cat21-wallet on a bcrt1q payment address and mints a CAT-21 (locktime 21, every input sequence 0xfffffffd, output 0 at 546 sat); a cat-flagged coin names the cat on its card and picking the card spends it; a typed rate is the on-chain rate; a denied sign and a rejected broadcast show an error and no success
  */
 /* eslint-disable no-console */
@@ -27,6 +27,7 @@ import {
   launchWalletContext,
   installLeatherOfflineRoutes,
   installCat21WalletOrdRoutes,
+  installCat21WalletApiRoutes,
   regtestServiceUrls,
   regtestWallet,
   seedCatCoin,
@@ -208,6 +209,9 @@ test.beforeAll(async () => {
   // cat21-ord rather than the app's clean fixture (the last route wins).
   await installLeatherOfflineRoutes(context);
   await installCat21WalletOrdRoutes(context);
+  // Its coins, history, fees and prices (api.ordpool.space) come from the regtest
+  // electrs and the fees stub, address by address.
+  await installCat21WalletApiRoutes(context, { backendUrl: regtestServiceUrls().feesStub });
 
   let [worker] = context.serviceWorkers();
   if (!worker) {

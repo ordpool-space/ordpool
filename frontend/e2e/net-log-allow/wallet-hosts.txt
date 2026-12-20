@@ -19,17 +19,13 @@ android.clients.google.com
 
 # Our own hosts, tried by the cat21-wallet extension (initiator
 # chrome-extension://lkbcmnjdbaddkdidfmfjopbmjaogndlc, or none for its
-# background worker): its mainnet price feed (/api/v1/prices) and its ord
-# reads (/output, /address, /cat, /inscription). None comes from the page.
+# background worker): its coins and history address by address, fees and
+# prices (api.ordpool.space, routed to the regtest electrs and the fees stub
+# by installCat21WalletApiRoutes) and its ord reads (/output, /address, /cat,
+# /inscription). None comes from the page.
 api.ordpool.space
 ord.ordpool.space
 ord.cat21.space
-
-# cat21-wallet extension: Leather's staging UTXO backend it still carries
-# (/v1/utxos/wpkh(xpub...)). The wallet is replacing that backend with our
-# own (addresses one by one, no xpub sent out); this line leaves the list
-# with the cat21-wallet pin that carries it.
-staging.api.leather.io
 
 # Xverse extension: its own backends per network, Spark and Breez services,
 # its analytics, and the Stacks APIs it reads.
