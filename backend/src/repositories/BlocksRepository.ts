@@ -13,7 +13,8 @@ import bitcoinClient from '../api/bitcoin/bitcoin-client';
 import config from '../config';
 import chainTips from '../api/chain-tips';
 import blocks from '../api/blocks';
-import transactionUtils from '../api/transaction-utils';
+// HACK -- Ordpool: its only use is in $summarizeBlockWithPackageRates
+// import transactionUtils from '../api/transaction-utils';
 import { isSv2Coinbase, parseDATUMTemplateCreator, parseDMNDTemplateCreator } from '../utils/bitcoin-script';
 import poolsUpdater from '../tasks/pools-updater';
 import OrdpoolBlocksRepository, { OrdpoolDatabaseBlock, ORDPOOL_ACTIVITY_DB_FIELDS, ORDPOOL_BLOCK_DB_FIELDS } from '../repositories/OrdpoolBlocksRepository';
@@ -1401,9 +1402,12 @@ class BlocksRepository {
         let summary;
         let summaryVersion = 0;
         if (config.MEMPOOL.BACKEND === 'esplora') {
+          // HACK -- Ordpool: package rates
+          /*
           const txs = (await bitcoinApi.$getTxsForBlock(dbBlk.id, dbBlk.stale)).map(tx => transactionUtils.extendTransaction(tx));
-          // HACK -- Ordpool: async
-          summary = await blocks.summarizeBlockTransactions(dbBlk.id, dbBlk.height, txs);
+          summary = blocks.summarizeBlockTransactions(dbBlk.id, dbBlk.height, txs);
+          */
+          summary = await blocks.$summarizeBlockWithPackageRates(dbBlk.id, dbBlk.height, dbBlk.stale);
           summaryVersion = 1;
         } else {
           // Call Core RPC

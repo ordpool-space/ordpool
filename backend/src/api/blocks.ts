@@ -253,6 +253,20 @@ class Blocks {
     };
   }
 
+  /**
+   * HACK -- Ordpool: summary of a block we have no CPFP data for, from its
+   * Esplora transactions. The stored `rate` is the package rate, the same as in
+   * `$classifyBlocks`: a CPFP parent and its child share one rate. The block
+   * graph and the fee statistics read this field.
+   *
+   * @asyncUnsafe
+   */
+  public async $summarizeBlockWithPackageRates(hash: string, height: number, fallbackToCore: boolean): Promise<BlockSummary> {
+    const txs = (await bitcoinApi.$getTxsForBlock(hash, fallbackToCore)).map(tx => transactionUtils.extendMempoolTransaction(tx));
+    const cpfpSummary = saveCpfpDataToCpfpSummary(txs, calculateGoodBlockCpfp(height, txs, []));
+    return this.summarizeBlockTransactions(hash, height, cpfpSummary.transactions);
+  }
+
   private convertLiquidFees(block: IBitcoinApi.VerboseBlock): IBitcoinApi.VerboseBlock {
     block.tx.forEach(tx => {
       if (!isFinite(Number(tx.fee))) {
@@ -1907,9 +1921,12 @@ class Blocks {
       };
       summaryVersion = cpfpSummary.version;
     } else {
+      // HACK -- Ordpool: package rates + v3
+      /*
       const txs = (await bitcoinApi.$getTxsForBlock(hash, true)).map(tx => transactionUtils.extendTransaction(tx));
-      // HACK -- Ordpool: async + v3
-      summary = await this.summarizeBlockTransactions(hash, height, txs);
+      summary = this.summarizeBlockTransactions(hash, height, txs);
+      */
+      summary = await this.$summarizeBlockWithPackageRates(hash, height, true);
       summaryVersion = ORDPOOL_BLOCK_SUMMARY_VERSION;
     }
 
@@ -2035,9 +2052,12 @@ class Blocks {
           let summary;
           let summaryVersion = 0;
           if (config.MEMPOOL.BACKEND === 'esplora') {
+            // HACK -- Ordpool: package rates + v3
+            /*
             const txs = (await bitcoinApi.$getTxsForBlock(cleanBlock.hash, cleanBlock.stale)).map(tx => transactionUtils.extendTransaction(tx));
-            // HACK -- Ordpool: async + v3
-            summary = await this.summarizeBlockTransactions(cleanBlock.hash, cleanBlock.height, txs);
+            summary = this.summarizeBlockTransactions(cleanBlock.hash, cleanBlock.height, txs);
+            */
+            summary = await this.$summarizeBlockWithPackageRates(cleanBlock.hash, cleanBlock.height, block.stale);
             summaryVersion = ORDPOOL_BLOCK_SUMMARY_VERSION;
           } else {
             // Call Core RPC
