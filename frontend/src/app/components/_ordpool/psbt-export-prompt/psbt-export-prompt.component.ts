@@ -1,6 +1,8 @@
 import { Component } from '@angular/core';
 import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap';
 
+export type PsbtExportOperation = 'cat21-mint' | 'inscription';
+
 /**
  * Export/paste dialog for watch-only (xpub) signing. Opened by
  * {@link PsbtExportPromptService} as the SDK's `promptForSignedPsbt` bridge:
@@ -20,8 +22,13 @@ export class PsbtExportPromptComponent {
   /** Set imperatively by the opener before the modal renders. */
   unsigned: { base64: string; hex: string } = { base64: '', hex: '' };
 
-  /** Download filename; the opener sets it per operation (mint / inscribe / ...). */
-  fileName = 'unsigned.psbt';
+  /** What the PSBT is for; the opener sets it. An inscription is two transactions, and the exported one is only the first. */
+  operation: PsbtExportOperation = 'inscription';
+
+  /** Download filename. */
+  get fileName(): string {
+    return `${this.operation}-unsigned.psbt`;
+  }
 
   signedPsbt = '';
 

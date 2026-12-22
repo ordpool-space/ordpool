@@ -2,7 +2,7 @@ import { inject, Injectable } from '@angular/core';
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap';
 import { defer, from, Observable } from 'rxjs';
 
-import { PsbtExportPromptComponent } from './psbt-export-prompt.component';
+import { PsbtExportOperation, PsbtExportPromptComponent } from './psbt-export-prompt.component';
 
 /**
  * The `promptForSignedPsbt` bridge for watch-only (xpub) wallets. A caller
@@ -20,7 +20,7 @@ export class PsbtExportPromptService {
 
   promptForSignedPsbt(
     unsigned: { base64: string; hex: string },
-    fileName = 'unsigned.psbt',
+    operation: PsbtExportOperation,
   ): Observable<string> {
     // Cold: open the dialog on SUBSCRIBE, not on call. An orchestrator that
     // builds the pipeline but errors or is unsubscribed before the sign step
@@ -28,7 +28,7 @@ export class PsbtExportPromptService {
     return defer(() => {
       const ref = this.modal.open(PsbtExportPromptComponent, { centered: true, backdrop: 'static' });
       ref.componentInstance.unsigned = unsigned;
-      ref.componentInstance.fileName = fileName;
+      ref.componentInstance.operation = operation;
       // ref.result resolves with the pasted signed PSBT (close) or rejects on
       // dismiss; the rejection propagates as a mint error.
       return from(ref.result as Promise<string>);

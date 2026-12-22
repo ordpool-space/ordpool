@@ -10,7 +10,7 @@ Each table row is mirrored in a code table and checked by a sync spec: `backend/
 
 | What | Repo | Version |
 |---|---|---|
-| Stamps | stampchain-io/btc_stamps | `b6366fd2198667884d7b5946d6979b1132c79607` (`models.py`), as ordpool-parser `d8caafa548ef7cedc0ac22c814cc932c6e78d90f` decodes it |
+| Stamps | stampchain-io/btc_stamps | `b6366fd2198667884d7b5946d6979b1132c79607` (`models.py`), as ordpool-parser `6c19f713fde2811c45a3429d2a29246153fdfe9f` decodes it |
 | OpenTimestamps calendar | opentimestamps/opentimestamps-server | `1e955ea3b036453bf795505d923f2643f773810c` (`otsserver/rpc.py`, `otsserver/stamper.py`) |
 | Bitmap indexing rules | bestinslot-xyz/OPI | `b1eea5ca18979d7b566f3136020efde791ad2f72` (`crates/opi-bitmap/src/rules.rs`) |
 

@@ -12,7 +12,7 @@ Each table row is mirrored in a code table and checked by a sync spec: `backend/
 |---|---|
 | ord as built for our regtest and our ord instance | cat21-ord `f11b60730ce32461ac40ece116a29b84b618a10f` (0.27.0-27); the files below carry no fork changes |
 | Files | `src/subcommand/server/r.rs` (`content_response`), `src/subcommand/server/accept_encoding.rs`, `src/subcommand/server/error.rs`, `src/inscriptions/inscription.rs`, `src/inscriptions/envelope.rs`, `src/inscriptions/tag.rs` |
-| Parser | `ordpool-parser` `d8caafa548ef7cedc0ac22c814cc932c6e78d90f` (`hasBody`, `getDelegate()`, invalid-UTF-8 encoding as `""`, `rendersDirectly` ahead of decoding) |
+| Parser | `ordpool-parser` `6c19f713fde2811c45a3429d2a29246153fdfe9f` (`hasBody`, `getDelegate()`, invalid-UTF-8 encoding as `""`, `rendersDirectly` ahead of decoding) |
 
 Variants: ordpool v2 is mainnet-only. Behind Cloudflare the backend sees Cloudflare's own `accept-encoding: br, gzip` on every request (Cloudflare compression docs), not the visitor's, so `br` and `gzip` are always acceptable on api.ordpool.space and every other encoding gets 406.
 

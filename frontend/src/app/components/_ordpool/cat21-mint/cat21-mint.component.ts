@@ -647,7 +647,7 @@ export class Cat21MintComponent implements OnInit {
     // snapshot (state + successTxId / errorMessage) via the `subscribe` binding;
     // the markForCheck here is belt-and-suspenders for the OnPush view.
     const prompt = (unsigned: { base64: string; hex: string }) =>
-      firstValueFrom(this.psbtExportPrompt.promptForSignedPsbt(unsigned, 'cat21-mint-unsigned.psbt'));
+      firstValueFrom(this.psbtExportPrompt.promptForSignedPsbt(unsigned, 'cat21-mint'));
     this.orchestrator.mint(prompt)
       .then(() => this.cd.markForCheck())
       .catch((err: unknown) => this.onMintFailed(err));

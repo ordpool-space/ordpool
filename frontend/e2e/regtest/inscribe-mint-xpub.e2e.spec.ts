@@ -240,6 +240,7 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + watch-only
   const unsignedBase64 = (await unsignedField.inputValue()).trim();
   expect(unsignedBase64.length).toBeGreaterThan(0);
   console.log(`[inscribe-xpub] exported unsigned PSBT (${unsignedBase64.length} b64 chars)`);
+  await expect(page.getByTestId('psbt-export-do-not-broadcast')).toContainText('Only sign it in your wallet, do not broadcast it there.');
   await shot(page, '06-export-dialog');
 
   // Sign OUTSIDE the browser with the offline half of the account. Default
