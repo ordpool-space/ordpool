@@ -71,6 +71,14 @@ export function tierOf(rung: number): Tier {
   return rung >= TIER_RUNGS.low ? 'low' : rung >= TIER_RUNGS.medium ? 'medium' : 'high';
 }
 
+/**
+ * Where a software renderer starts: the first rung without shadows. The CPU
+ * draws the shadow map there, and the frame rate about doubles without it
+ * (cube-world-bench.yml, which draws in software too). On a GPU the shadows
+ * are no such cost, so the ladder keeps them until late.
+ */
+export const SOFTWARE_RUNG = LADDER.findIndex((look) => look.shadows === 0);
+
 /** What a browser tells about its device. */
 export interface DeviceHints {
   /** The GPU as WebGL names it. */
@@ -83,6 +91,11 @@ export interface DeviceHints {
   memory: number;
 }
 
+/** The browser draws on the CPU: no GPU, or one it does not use. */
+function isSoftware(hints: DeviceHints): boolean {
+  return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(hints.renderer);
+}
+
 /**
  * The tier a device starts on before the governor has seen it draw: a
  * software renderer and every phone or tablet start low, a small machine or
@@ -90,7 +103,7 @@ export interface DeviceHints {
  */
 export function guessTier(hints: DeviceHints): Tier {
   const gpu = hints.renderer.toLowerCase();
-  if (/swiftshader|llvmpipe|softpipe|software|basic render/.test(gpu)) return 'low';
+  if (isSoftware(hints)) return 'low';
   if (hints.touch) return 'low';
   if ((hints.cores > 0 && hints.cores <= 4) || (hints.memory > 0 && hints.memory <= 4)) return 'medium';
   if (/intel/.test(gpu) && !/arc/.test(gpu)) return 'medium';
@@ -118,10 +131,10 @@ export function holdRung(rung: number | null): void {
   heldRung = rung;
 }
 
-/** The rung to start on: a pinned tier's, else the rung last held in this visit, else the device's guess. */
+/** The rung to start on: a pinned tier's, else the rung last held in this visit, else a software renderer's, else the device's guess. */
 export function startRung(choice: Tier | 'auto', hints: DeviceHints): number {
   if (choice !== 'auto') return TIER_RUNGS[choice];
-  return heldRung ?? TIER_RUNGS[guessTier(hints)];
+  return heldRung ?? (isSoftware(hints) ? SOFTWARE_RUNG : TIER_RUNGS[guessTier(hints)]);
 }
 
 /** The frame rate the governor holds: below it for DOWN_SECONDS, it takes a rung down. */

@@ -1,4 +1,4 @@
-import { BACKOFF_SECONDS, CAP_STEPS, COOLDOWN_SECONDS, DeviceHints, DOWN_SECONDS, Governor, guessTier, LADDER, STABLE_SECONDS, startRung, tierOf, TIER_RUNGS, UP_SECONDS, CUBE_QUALITY_PREFERENCE, holdRung } from './cube-quality';
+import { BACKOFF_SECONDS, CAP_STEPS, COOLDOWN_SECONDS, DeviceHints, DOWN_SECONDS, Governor, guessTier, LADDER, SOFTWARE_RUNG, STABLE_SECONDS, startRung, tierOf, TIER_RUNGS, UP_SECONDS, CUBE_QUALITY_PREFERENCE, holdRung } from './cube-quality';
 
 /** Feeds the governor `seconds` of frames at `fps`, each with `busy` (share of the frame) of own work; returns the rungs it switched to. */
 function run(governor: Governor, seconds: number, fps: number | ((rung: number) => number), busy = 0.2): number[] {
@@ -58,6 +58,19 @@ describe('cube quality: the device guess and the stored choice', () => {
     expect(startRung('medium', desktop)).toBe(TIER_RUNGS.medium);
     holdRung(null);
     expect(startRung('auto', desktop)).toBe(TIER_RUNGS.high);
+  });
+
+  it('starts a software renderer on the first rung without shadows, unless a tier is pinned or a rung was held', () => {
+    const software: DeviceHints = { ...desktop, renderer: 'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)' };
+    const rung = startRung('auto', software);
+    expect(rung).toBe(SOFTWARE_RUNG);
+    expect([LADDER[rung - 1].shadows > 0, LADDER[rung].shadows]).toEqual([true, 0]);
+    expect(startRung('low', software)).toBe(TIER_RUNGS.low);
+    holdRung(9);
+    expect(startRung('auto', software)).toBe(9);
+    holdRung(null);
+    // A phone draws on its GPU: it keeps its shadows.
+    expect(LADDER[startRung('auto', { ...desktop, renderer: 'Mali-G715', touch: true })].shadows).toBeGreaterThan(0);
   });
 
   it('keeps the choice in the browser and ignores what is not one', () => {
