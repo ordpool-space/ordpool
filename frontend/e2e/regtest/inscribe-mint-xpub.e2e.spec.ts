@@ -2,7 +2,7 @@
  * @test-kind e2e
  * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, no extension: a watch-only tpub from makeWatchOnlyTestAccount (ordpool-sdk), its PSBT signed outside the browser with that account's key
  * Faked:  in the two tests with a held-back reveal the two answers that keep the reveal off the network (the package submit and the single sends); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs)
- * Proves: the /inscribe page connects a pasted tpub as Taproot, exports the commit PSBT, accepts it signed and broadcasts commit and reveal: both confirm with locktime 21 and the on-chain body is br/gzip-compressed and decodes byte-identical to the fixture; with only the commit on the network and the page reloaded, the stored reveal goes out by itself and confirms; without a reload a click on "Send the reveal again" sends exactly that reveal once and it confirms
+ * Proves: the /inscribe page connects a pasted tpub as Taproot, exports the commit PSBT, accepts it signed and broadcasts commit and reveal: both confirm with locktime 21 and the on-chain body is br/gzip-compressed and decodes byte-identical to the fixture; with only the commit on the network and the page reloaded, the stored reveal goes out by itself and confirms; without a reload a click on "Send the reveal again" sends exactly that reveal once and it confirms; the rare-sat scan names a coin in the mempool as unchecked and never says the wallet holds no rare sat, and after a block that coin is checked
  */
 /* eslint-disable no-console */
 import { test, expect, BrowserContext, Page } from '@playwright/test';
@@ -26,6 +26,9 @@ import {
   launchOfflineContext,
   regtestServiceUrls,
   waitForUtxoAt,
+  seedUnindexedCoin,
+  waitForOrdStockSync,
+  waitForOrdSync,
 } from 'ordpool-sdk/e2e';
 
 /**
@@ -297,12 +300,8 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + watch-only
   expect(decoded.equals(EXPECTED_BODY)).toBe(true);
 });
 
-interface HeldBack { page: Page; commitTxId: string; revealTxId: string; revealHex: string }
-
-const mempool = () => JSON.parse(rpc('getrawmempool')) as string[];
-
-/** Inscribes on /inscribe up to the box: the node has the commit, never heard of the reveal, and answers again from here on. */
-async function commitOutRevealHeldBack(shotName: string): Promise<HeldBack> {
+/** /inscribe with a fresh watch-only account whose one coin holds common sats and is in a block. */
+async function connectFundedAccount(): Promise<{ page: Page; account: ReturnType<typeof makeWatchOnlyTestAccount> }> {
   const account = makeWatchOnlyTestAccount({ seed: new Uint8Array(randomBytes(32)) });
   await fundCommonSats(account.addressAt(0), FUND_AMOUNT_BTC);
   await waitForUtxoAt(account.addressAt(0), Math.round(FUND_AMOUNT_BTC * 1e8));
@@ -316,6 +315,16 @@ async function commitOutRevealHeldBack(shotName: string): Promise<HeldBack> {
   await page.getByTestId('xpub-script-type').selectOption({ label: 'Taproot (P2TR), recommended for cats' });
   await page.getByTestId('xpub-connect-scan').click();
   await page.getByTestId('xpub-connect-confirm').click();
+  return { page, account };
+}
+
+interface HeldBack { page: Page; commitTxId: string; revealTxId: string; revealHex: string }
+
+const mempool = () => JSON.parse(rpc('getrawmempool')) as string[];
+
+/** Inscribes on /inscribe up to the box: the node has the commit, never heard of the reveal, and answers again from here on. */
+async function commitOutRevealHeldBack(shotName: string): Promise<HeldBack> {
+  const { page, account } = await connectFundedAccount();
   await page.getByTestId('inscribe-file-input').setInputFiles(FIXTURE_PATH);
   await page.getByTestId('inscribe-fee-rate').fill('1');
   await page.getByTestId('inscribe-fee-rate').press('Tab');
@@ -387,4 +396,26 @@ test('the commit is out, the reveal is not: a click on "Send the reveal again" s
   expect(mempool()).toContain(revealTxId);
 
   await expectInscribed(revealTxId);
+});
+
+test('a coin in the mempool is unchecked, never a coin without a rare sat, until it is in a block', async () => {
+  const { page, account } = await connectFundedAccount();
+  await seedUnindexedCoin({ address: account.addressAt(0), valueSats: 20_000 });
+
+  await page.getByTestId('inscribe-advanced').locator('> summary').click();
+  const scan = page.getByTestId('inscribe-raresat-scan');
+  await scan.click();
+  await expect(scan).toHaveText('Scan again');
+  await expect(page.getByTestId('inscribe-raresat-unknown')).toHaveText(
+    'Couldn’t check 1 coin. It may still be waiting for a block, or ord did not answer. It isn’t ruled out; scan again later.');
+  await expect(page.getByTestId('inscribe-raresat-empty')).toHaveCount(0);
+  await shot(page, '12-coin-in-the-mempool');
+
+  const tip = mineBlocks(1);
+  await waitForElectrsSync(tip);
+  await waitForOrdStockSync(tip);
+  await waitForOrdSync(tip);
+  await scan.click();
+  await expect(page.getByTestId('inscribe-raresat-unknown')).toHaveCount(0);
+  await expect(scan).toHaveText('Scan again');
 });

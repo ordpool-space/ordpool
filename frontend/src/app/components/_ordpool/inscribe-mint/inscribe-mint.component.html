@@ -284,8 +284,11 @@
               </p>
               <p class="mint-hint" *ngIf="rareSatUnknownCount > 0"
                  data-testid="inscribe-raresat-unknown">
-                Couldn’t check {{ rareSatUnknownCount | number }} coin{{ rareSatUnknownCount === 1 ? '' : 's' }}
-                (ord didn’t answer). They aren’t ruled out; scan again to retry.
+                @if (rareSatUnknownCount === 1) {
+                  Couldn’t check 1 coin. It may still be waiting for a block, or ord did not answer. It isn’t ruled out; scan again later.
+                } @else {
+                  Couldn’t check {{ rareSatUnknownCount | number }} coins. They may still be waiting for a block, or ord did not answer. They aren’t ruled out; scan again later.
+                }
               </p>
 
               <button type="button" class="mint-link mint-small" *ngIf="selectedRareSat"
