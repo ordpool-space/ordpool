@@ -18,8 +18,10 @@ import { OrdpoolApiService } from '../../../services/ordinals/ordpool-api.servic
 import { SeoService } from '../../../services/seo.service';
 import { SharedModule } from '../../../shared/shared.module';
 import {
+  AXIS_LABEL_COLOR,
   formatChartDescription,
   formatChartHeading,
+  SERIES_COLORS,
   STATS_INTERVAL_OPTIONS,
   getSeriesData,
   getTooltipContent,
@@ -112,6 +114,7 @@ export class OrdpoolStatsComponent {
     }));
 
     return {
+      color: SERIES_COLORS,
       tooltip: {
         trigger: 'axis',
         axisPointer: {
@@ -153,10 +156,14 @@ export class OrdpoolStatsComponent {
         splitNumber: this.isMobile() ? 5 : 10,
         axisLabel: {
           hideOverlap: true,
+          color: AXIS_LABEL_COLOR,
         }
       },
       yAxis: {
-        type: 'value'
+        type: 'value',
+        axisLabel: {
+          color: AXIS_LABEL_COLOR,
+        }
       },
       series: getSeriesData(type, statistics).map(x => ({ 
         ...x, 
