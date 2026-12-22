@@ -3,7 +3,7 @@ import { inject, Injectable } from '@angular/core';
 import { catchError, map, Observable, of, shareReplay, tap, throwError } from 'rxjs';
 
 import { environment } from '../../../environments/environment';
-import { parseOrdJson, WalletService } from 'ordpool-sdk';
+import { RuneBalance, WalletService, parseOrdJson, readRuneBalances } from 'ordpool-sdk';
 
 /** See OrdApiService.getRuneLookup. */
 export interface RuneLookup {
@@ -84,7 +84,7 @@ export class OrdApiService {
    * Pass `{ trusted: true }` for security-critical reads (anything that
    * feeds into a PSBT, a signing decision, or wallet-shown ground-
    * truth values like ownership / scriptPubKey). The fallback walk
-   * is then disabled — the first upstream MUST succeed or the call
+   * is then disabled: the first upstream MUST succeed or the call
    * errors out. This enforces the workspace rule that signing-path
    * data only comes from oracles we operate (ord.ordpool.space /
    * ord.cat21.space), never silent third-party fallback.
@@ -92,9 +92,9 @@ export class OrdApiService {
    * Display calls (block info, rune metadata, inscription content)
    * may omit the option; a later upstream in the list is acceptable
    * there since the worst case is a misrendered widget. The mainnet
-   * list is ord.ordpool.space (primary) plus ordinals.unisat.io as a
-   * display-only fallback, so a display read walks to UniSat only when
-   * our own ord fails; a trusted read stays on ord.ordpool.space.
+   * list holds only ord.ordpool.space (mapping FE-03): a third-party ord
+   * refuses the browser's cross-origin read, so it cannot stand in for
+   * ours.
    *
    * See audit findings M7 + companion rule in workspace CLAUDE.md.
    */
@@ -234,6 +234,32 @@ export class OrdApiService {
       this.txEtchingMap.set(txid, etching$);
     }
     return etching$;
+  }
+
+  /**
+   * The number ord gave an inscription (`/inscription/<id>`, `number`;
+   * negative for a cursed one), or `null` when ord lists no such inscription
+   * (404) or answers about another id. Display read; any other failure
+   * errors.
+   */
+  getInscriptionNumber(inscriptionId: string): Observable<number | null> {
+    return this.getOrdJson<{ id: string; number: number }>(`/inscription/${inscriptionId}`, {}).pipe(
+      map((inscription) => (inscription.id === inscriptionId && Number.isInteger(inscription.number) ? inscription.number : null)),
+      catchError((e: unknown) => e instanceof HttpErrorResponse && e.status === 404 ? of(null) : throwError(() => e)),
+    );
+  }
+
+  /**
+   * The runes an output holds, from ord's `/output/<outpoint>` (`runes`,
+   * read losslessly: amounts exceed 2^53). ord drops an output's balances
+   * once it is spent, so a spent output lists none. `null` when ord knows no
+   * such output (404). Display read; any other failure errors.
+   */
+  getOutputRunes(outpoint: string): Observable<{ indexed: boolean; spent: boolean; runes: Record<string, RuneBalance> } | null> {
+    return this.getOrdJson<{ indexed?: boolean; spent?: boolean; runes?: Record<string, unknown> }>(`/output/${outpoint}`, { lossless: true }).pipe(
+      map((output) => ({ indexed: output.indexed === true, spent: output.spent === true, runes: readRuneBalances(output.runes) ?? {} })),
+      catchError((e: unknown) => e instanceof HttpErrorResponse && e.status === 404 ? of(null) : throwError(() => e)),
+    );
   }
 
   /** The height ord has indexed (`/blockheight`). Display read. */

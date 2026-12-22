@@ -11,7 +11,7 @@ import { calcScriptHash$ } from '@app/bitcoin.utils';
 // A synthetic P2WPKH address: its hash is sha256('ordpool e2e paging: an address without transactions'), first 20 bytes; no key exists for it.
 const ADDRESS = 'bc1qpdld3l8zk35tux47c4td3ucf7l95e0gg4hxzel';
 
-function setup() {
+function setup(env: Record<string, unknown> = {}) {
   const seen: string[] = [];
   const http = {
     get: jest.fn((url: string, options?: { params?: HttpParams }) => {
@@ -20,7 +20,7 @@ function setup() {
       return of([]);
     }),
   };
-  const state = { isBrowser: true, env: {}, networkChanged$: new Subject<string>() };
+  const state = { isBrowser: true, env, networkChanged$: new Subject<string>() };
   return { service: new ElectrsApiService(http as any, state as any), seen };
 }
 
@@ -56,4 +56,31 @@ describe('ElectrsApiService paging calls', () => {
     await firstValueFrom(service.getScriptHashMempoolTransactions$(script));
     expect(seen).toEqual([`/api/scripthash/${scriptHash}/txs/mempool`]);
   });
+});
+
+/**
+ * The history summary (balance chart, balance and transaction widgets) always
+ * asks for 5000 rows, whatever the paging flag says: rbitcoin answers 25 rows
+ * without `limit`, electrs answers its summary length (5000) and ignores
+ * `limit`, so the chart covers the same history on either upstream. 5000 is
+ * the proxy's MAX_SUMMARY_LIMIT, which the proxy passes on to rbitcoin and
+ * drops for electrs (electrs-proxy-middleware.ts, electrsQuery).
+ */
+describe('ElectrsApiService history summary', () => {
+  const script = '21' + '02' + '11'.repeat(32) + 'ac';
+
+  for (const env of [{ ORDPOOL_ADDRESS_PAGING: true }, { ORDPOOL_ADDRESS_PAGING: false }, {}]) {
+    it(`limit=5000 by address and by scripthash, also after a cursor (env ${JSON.stringify(env)})`, async () => {
+      const { service, seen } = setup(env);
+      const scriptHash = await calcScriptHash$(script);
+      await firstValueFrom(service.getAddressSummary$(ADDRESS));
+      await firstValueFrom(service.getScriptHashSummary$(script));
+      await firstValueFrom(service.getAddressSummary$(ADDRESS, 'ab'.repeat(32)));
+      expect(seen).toEqual([
+        `/api/address/${ADDRESS}/txs/summary?limit=5000`,
+        `/api/scripthash/${scriptHash}/txs/summary?limit=5000`,
+        `/api/address/${ADDRESS}/txs/summary?after_txid=${'ab'.repeat(32)}&limit=5000`,
+      ]);
+    });
+  }
 });

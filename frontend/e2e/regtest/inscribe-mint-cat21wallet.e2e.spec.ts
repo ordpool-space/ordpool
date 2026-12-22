@@ -1,7 +1,7 @@
 /**
  * @test-kind e2e
  * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, cat21-wallet built from source (onboarded by onboardCat21Wallet)
- * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs); Cat21 Wallet's vendor backends -> installLeatherOfflineRoutes (ordpool-sdk, captured); its cat21-ord reads (ord.cat21.space) -> the regtest cat21-ord through installCat21WalletOrdRoutes (ordpool-sdk)
+ * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs); Cat21 Wallet's vendor backends -> installLeatherOfflineRoutes (ordpool-sdk, captured); its cat21-ord reads (ord.cat21.space) -> the regtest cat21-ord through installCat21WalletOrdRoutes (ordpool-sdk); its coin, history, fee and price reads (api.ordpool.space) -> the regtest electrs and the fees stub through installCat21WalletApiRoutes (ordpool-sdk)
  * Proves: the /inscribe page inscribes an SVG through cat21-wallet: commit and reveal confirm with locktime 21 and the on-chain body is br/gzip-compressed and decodes byte-identical to the fixture
  */
 /* eslint-disable no-console */
@@ -27,6 +27,7 @@ import {
   launchWalletContext,
   installLeatherOfflineRoutes,
   installCat21WalletOrdRoutes,
+  installCat21WalletApiRoutes,
   closeCat21WalletPage,
   regtestServiceUrls,
 } from 'ordpool-sdk/e2e';
@@ -141,6 +142,9 @@ test.beforeAll(async () => {
   // cat21-ord reads go to the regtest cat21-ord.
   await installLeatherOfflineRoutes(context);
   await installCat21WalletOrdRoutes(context);
+  // Its coins, history, fees and prices (api.ordpool.space) come from the regtest
+  // electrs and the fees stub, address by address.
+  await installCat21WalletApiRoutes(context, { backendUrl: regtestServiceUrls().feesStub });
   errorGuard = installContextErrorGuard(context);
   let [worker] = context.serviceWorkers();
   if (!worker) worker = await context.waitForEvent('serviceworker');

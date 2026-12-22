@@ -70,6 +70,8 @@ export type MintEffect =
    * shown exactly
    */
   | { kind: 'credited'; amountText: string | null }
+  /** in the mempool, and the mint is decided by the height alone: it mints once it confirms before `end` */
+  | { kind: 'will-credit'; amountText: string; end: number }
   | { kind: 'no-such-rune' }
   | { kind: 'not-mintable' }
   | { kind: 'not-open-yet'; start: number }
@@ -108,6 +110,31 @@ export function mintEffect(entry: RuneEntryFacts | null | undefined, tx: TxPosit
     : { kind: 'unknown', reason: 'cap-reached-since' };
 }
 
+/**
+ * UNCOMMON•GOODS, rune 1:0, the one rune ord hardcodes instead of indexing an
+ * etching (cat21-ord `src/index.rs`, the mainnet genesis rune): amount 1, cap
+ * `u128::MAX`, open from `SUBSIDY_HALVING_INTERVAL * 4` (840000) to before
+ * `SUBSIDY_HALVING_INTERVAL * 5` (1050000). The cap is never reached, so
+ * whether its mint counts follows from the height alone.
+ */
+export const UNCOMMON_GOODS_MINT = { amountText: '1', start: 840_000, end: 1_050_000 } as const;
+
+/**
+ * The effect of a mint of UNCOMMON•GOODS, decided without ord. In the mempool
+ * it will mint once it confirms, unless the next block (ord's height + 1) is
+ * already past the window.
+ */
+export function uncommonGoodsMintEffect(tx: TxPosition): MintEffect {
+  const { amountText, start, end } = UNCOMMON_GOODS_MINT;
+  if (tx.height === null) return { kind: 'unknown', reason: 'no-tx-answer' };
+  if (tx.height === 'unconfirmed') {
+    return tx.ordHeight !== null && tx.ordHeight + 1 >= end ? { kind: 'closed', end } : { kind: 'will-credit', amountText, end };
+  }
+  if (tx.height < start) return { kind: 'not-open-yet', start };
+  if (tx.height >= end) return { kind: 'closed', end };
+  return { kind: 'credited', amountText };
+}
+
 export type EtchingOutcome =
   | { kind: 'created'; spacedRune: string }
   | { kind: 'rejected' }
@@ -131,6 +158,111 @@ export function etchingOutcome(ordEtching: string | null | undefined, tx: TxPosi
 /** The rune an etching created, or undefined when it did not or that is not known yet. */
 export function createdRuneName(outcome: EtchingOutcome | undefined): string | undefined {
   return outcome?.kind === 'created' ? outcome.spacedRune : undefined;
+}
+
+/**
+ * Whether an effect the protocol applies on confirmation alone (a cenotaph
+ * burning its runes, runes moving past an empty runestone) has happened:
+ * `done` once the transaction is in a block, `pending` while it is in the
+ * mempool, `unknown` when our backend did not answer.
+ */
+export function effectTense(tx: TxPosition): 'done' | 'pending' | 'unknown' {
+  if (tx.height === 'unconfirmed') return 'pending';
+  return tx.height === null ? 'unknown' : 'done';
+}
+
+/**
+ * The verb of an attempt ord has not decided yet: "attempted" once the
+ * transaction is in a block, "attempts" in the mempool or while unknown.
+ */
+export function attemptVerb(tx: TxPosition | undefined): 'attempted' | 'attempts' {
+  return tx && effectTense(tx) === 'done' ? 'attempted' : 'attempts';
+}
+
+/** A cenotaph burns whatever its mint mints, in the tense of the transaction. */
+export function cenotaphMintBurnClause(tx: TxPosition): string {
+  switch (effectTense(tx)) {
+    case 'done': return 'anything it minted was burned';
+    case 'pending': return 'anything it mints will be burned';
+    case 'unknown': return 'anything it mints is burned';
+  }
+}
+
+/** What ord decides about a runestone or cenotaph while indexing it. */
+export type PendingDecision = 'etching' | 'mint' | 'cenotaph-etching' | 'cenotaph-mint';
+
+const DECISION_CLAUSE: Record<PendingDecision, string> = {
+  'etching': 'the etching is valid',
+  'mint': 'the mint is valid',
+  'cenotaph-etching': 'the cenotaph still etches this rune',
+  'cenotaph-mint': 'the mint counts against the cap',
+};
+
+/**
+ * The sentence for an etching or mint whose effect is not known here. ord
+ * decides it while indexing (`rune_updater.rs`: an etching's name must be
+ * unlocked at that height, not reserved, not taken, with a commitment old
+ * enough; a mint must fall in its window and under its cap). Until then the
+ * runestone is an attempt, and the sentence names what it waits for. A
+ * missing answer from our backend or from ord is said as such: that is a
+ * lookup that failed, not a decision still to come.
+ */
+export function pendingDecisionText(reason: UnknownReason | 'cap-reached-since', decision: PendingDecision): string {
+  const clause = DECISION_CLAUSE[decision];
+  switch (reason) {
+    case 'unconfirmed': return `ord decides whether ${clause} once the transaction confirms.`;
+    case 'not-indexed': return `ord decides whether ${clause} once it has indexed this transaction.`;
+    case 'no-tx-answer':
+    case 'no-ord-answer': return `Whether ${clause} could not be looked up.`;
+    case 'cap-reached-since': return 'The rune has reached its cap since, so whether this mint was within it is unknown.';
+  }
+}
+
+/** What one output received from the transaction, as ord indexed it. */
+export type OutputReceived =
+  | { vout: number; kind: 'received'; piles: string[] }
+  | { vout: number; kind: 'none' }
+  | { vout: number; kind: 'spent' }
+  | { vout: number; kind: 'unknown' };
+
+/**
+ * One output's line from ord's `/output` answer: the balances it holds
+ * (all from this transaction, which created it), rendered as ord renders a
+ * pile followed by the rune name. ord drops a spent output's balances, so a
+ * spent output says so instead of "no runes". `null` (ord knows no such
+ * output) or `undefined` (no answer): unknown.
+ */
+export function outputReceived(
+  vout: number,
+  answer: { spent: boolean; runes: Record<string, { amount: string | number | bigint; divisibility: number; symbol: string | null }> } | null | undefined,
+): OutputReceived {
+  if (!answer) return { vout, kind: 'unknown' };
+  if (answer.spent) return { vout, kind: 'spent' };
+  const piles = Object.entries(answer.runes).map(([name, balance]) => `${formatRunePile(balance)} ${name}`);
+  return piles.length ? { vout, kind: 'received', piles } : { vout, kind: 'none' };
+}
+
+/** The most outputs whose received runes the viewer reads for one runestone. */
+export const EDICT_RESULT_MAX_OUTPUTS = 10;
+
+/**
+ * The outputs the edicts send runes to, once each and in order: an edict's
+ * own output, or every output for `output == number of outputs`
+ * (rune_updater.rs), never an OP_RETURN (ord allocates nothing there) and
+ * nothing past the last output. At most `EDICT_RESULT_MAX_OUTPUTS`; `more`
+ * counts the rest.
+ */
+export function edictResultOutputs(edicts: { output: number }[], outputCount: number, opReturnVouts: ReadonlySet<number>): { vouts: number[]; more: number } {
+  const wanted = new Set<number>();
+  for (const edict of edicts) {
+    if (edict.output === outputCount) {
+      for (let vout = 0; vout < outputCount; vout++) { wanted.add(vout); }
+    } else if (edict.output < outputCount) {
+      wanted.add(edict.output);
+    }
+  }
+  const vouts = [...wanted].filter((vout) => !opReturnVouts.has(vout)).sort((a, b) => a - b);
+  return { vouts: vouts.slice(0, EDICT_RESULT_MAX_OUTPUTS), more: Math.max(0, vouts.length - EDICT_RESULT_MAX_OUTPUTS) };
 }
 
 /**

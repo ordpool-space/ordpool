@@ -1,5 +1,5 @@
 import { computed, Signal, signal } from '@angular/core';
-import { CandidateFeeRow, formatFiatAmount, CoinCardContentLine, CoinCardView, coinCardView, FundingNoticePick, FundingNoticeView, fundingNoticeView, FundingRecommendationStatus, outpointKey, toAssetDetail, TxnOutput, usesSingleAddress, UtxoScanBucket, UtxoScanState, WalletInfo } from 'ordpool-sdk';
+import { CandidateFeeRow, formatFiatAmount, CoinCardContentLine, CoinCardView, coinCardView, FundingNoticePick, FundingNoticeView, fundingNoticeView, FundingRecommendationStatus, LandingRefusal, outpointKey, toAssetDetail, TxnOutput, usesSingleAddress, UtxoScanBucket, UtxoScanState, WalletInfo } from 'ordpool-sdk';
 import type { FiatRate } from './fiat-available';
 
 /**
@@ -42,7 +42,13 @@ export interface CoinRow {
 /** The snapshot fields a coin card reads; both orchestrators' snapshots have them. */
 export interface CoinCardSnapshot {
   feeRate: number | null;
-  fundingRecommendation: { status: FundingRecommendationStatus; recommended: { txid: string; vout: number } | null };
+  fundingRecommendation: {
+    status: FundingRecommendationStatus;
+    recommended: { txid: string; vout: number } | null;
+    candidates: ReadonlyArray<{ txid: string; vout: number; landingRefusal?: LandingRefusal | null }>;
+  };
+  /** False when the recommended coin is refused outright by the landing check: it then carries no "Recommended" or "Best fit". */
+  recommendedUsable: boolean;
   resolvedFundingUtxo: { txid: string; vout: number } | null;
 }
 
@@ -64,7 +70,9 @@ export function coinCardOf(row: CoinRow, snap: CoinCardSnapshot, fee: CandidateF
     },
     {
       feeRate: snap.feeRate,
-      recommendation: snap.fundingRecommendation,
+      // A recommended coin the landing check refuses outright stays the
+      // recommendation for want of another, but is never labelled as one.
+      recommendation: snap.recommendedUsable ? snap.fundingRecommendation : null,
       pickedOutpoint: snap.resolvedFundingUtxo ? outpointKey(snap.resolvedFundingUtxo) : null,
       // A coin the simulation cannot fund at this rate is the one card that
       // cannot be picked; its fee row says so even before the flow prices it.
@@ -77,14 +85,27 @@ export function coinCardOf(row: CoinRow, snap: CoinCardSnapshot, fee: CandidateF
 }
 
 /**
- * A stable test id for one content line of a card, by what it links to: a cat
- * by number, a cat by its sat, a rare sat, an inscription or a rune. The text
- * itself is the SDK's and is never read here.
+ * What the SDK's landing check found on this coin's landing sat (the sat the
+ * new inscription or cat would go onto), as the row's mark: its sentence, and
+ * whether a checkbox lifts it (`confirm`) or the coin is refused (`hard`).
+ * Null for a coin the check passed or did not read: no claim either way.
+ */
+export function landingMarkOf(row: CoinRow, snap: CoinCardSnapshot): LandingRefusal | null {
+  const key = outpointKey(row.paymentOutput);
+  return snap.fundingRecommendation.candidates.find((c) => outpointKey(c) === key)?.landingRefusal ?? null;
+}
+
+/**
+ * A stable test id for one content line of a card, by what it names (the SDK's
+ * `parts.kind`) and what it links to: a cat by number, a cat by its sat, a
+ * rare sat, an inscription or a rune. The text is the SDK's and is never read.
  */
 export function coinLineTestId(line: CoinCardContentLine): string {
   const href = line.href ?? '';
-  if (href.includes('/cat/')) return 'utxo-cat-link';
-  if (href.includes('/sat/')) return line.text.startsWith('Cat') ? 'utxo-cat-sat-link' : 'utxo-rare-sat-link';
+  const kind = line.parts?.kind;
+  if (kind === 'cat' && href.includes('/cat/')) return 'utxo-cat-link';
+  if (kind === 'cat' && href.includes('/sat/')) return 'utxo-cat-sat-link';
+  if (kind === 'rare-sat' && href.includes('/sat/')) return 'utxo-rare-sat-link';
   return 'utxo-content-line';
 }
 

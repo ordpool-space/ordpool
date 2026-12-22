@@ -1,0 +1,12 @@
+<p data-testid="artifact-outcome-note">
+  @let tense = tense$ | async;
+  @if (tense === 'pending') {
+    This transaction carries {{ carries }}. Once it confirms, {{ question(false) }} is decided by {{ decidedBy }}, which ordpool does not run.
+  } @else if (tense === 'done') {
+    This transaction carried {{ carries }}. {{ questionStart(true) }} is decided by {{ decidedBy }}, which ordpool does not run.
+  } @else if (tense === 'unknown') {
+    This transaction carries {{ carries }}. {{ questionStart(false) }} is decided by {{ decidedBy }}, which ordpool does not run.
+  } @else {
+    <span class="skeleton-loader"></span>
+  }
+</p>

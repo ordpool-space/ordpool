@@ -1,5 +1,9 @@
-import { ChangeDetectionStrategy, Component, Input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, Input } from '@angular/core';
 import { CatTraits, ParsedCat21 } from 'ordpool-parser';
+import { defaultCoinLink, lookupCatNumber, parseCatId } from 'ordpool-sdk';
+import { from, Observable, of, startWith } from 'rxjs';
+
+import { cat21Config } from '../../../../services/ordinals/sdk-tokens';
 import { environment } from 'src/environments/environment';
 
 /**
@@ -36,7 +40,9 @@ import { environment } from 'src/environments/environment';
 export class Cat21ViewerComponent {
 
 
+  private readonly config = inject(cat21Config);
   private _parsedCat21: ParsedCat21 | undefined;
+  private catNumberFor: { txid: string; number$: Observable<{ number: number | null } | undefined> } | undefined;
   svg: string | undefined = undefined;
   traits: CatTraits | undefined | null = undefined;
 
@@ -61,5 +67,30 @@ export class Cat21ViewerComponent {
 
     this.svg = undefined;
     this.traits = undefined;
+  }
+
+  /** Whether the mint is in a block: the parser has a block hash for it. */
+  get confirmed(): boolean {
+    return !!this._parsedCat21?.blockId;
+  }
+
+  /**
+   * The cat's number from cat21-ord, asked by the mint txid (the cat id),
+   * once per transaction. `undefined` while loading, `{ number: null }` when
+   * cat21-ord has none for it or did not answer.
+   */
+  catNumber$(): Observable<{ number: number | null } | undefined> {
+    const txid = this._parsedCat21?.transactionId;
+    if (!txid) { return of({ number: null }); }
+    if (this.catNumberFor?.txid !== txid) {
+      const lookup = lookupCatNumber(this.config.cat21OrdApiUrl, parseCatId(txid)).then((number) => ({ number }));
+      this.catNumberFor = { txid, number$: from(lookup).pipe(startWith(undefined)) };
+    }
+    return this.catNumberFor.number$;
+  }
+
+  /** The cat's page on cat21.space. */
+  catLink(catNumber: number): string | null {
+    return defaultCoinLink('cat', String(catNumber));
   }
 }

@@ -1,7 +1,7 @@
 import config from '../../config';
 import axios, { isAxiosError } from 'axios';
 import { isAddressRoute, isShCreatesCapRefusal, logShCreatesFallback } from '../_ordpool/sh-creates-fallback';
-import { assertEsploraReady } from '../_ordpool/rbitcoin-readiness';
+import { assertEsploraReady, closeEsploraGateOnSocketGone, EsploraNotReadyError } from '../_ordpool/rbitcoin-readiness';
 import http from 'http';
 import https from 'https';
 import { AbstractBitcoinApi, HealthCheckHost } from './bitcoin-api-abstract-factory';
@@ -11,6 +11,12 @@ import { Common } from '../common';
 import { SubmitPackageResult, TestMempoolAcceptResult } from './bitcoin-api.interface';
 import os from 'os';
 import { bitcoinCoreApi } from './bitcoin-api-factory';
+
+// HACK -- Ordpool: largest `limit` of /address/:a/txs/summary, rbitcoin's
+// HISTORY_SUMMARY_MAX_LIMIT (crates/rbitcoin-esplora/src/handlers.rs, 400 above
+// it), which is mempool/electrs' summary length (--rest-default-max-address-summary-txs 5000).
+export const ADDRESS_SUMMARY_MAX_LIMIT = 5000;
+
 interface FailoverHost {
   host: string,
   rtts: number[],
@@ -433,6 +439,12 @@ class FailoverRouter {
         : this.requestConnection.get<T>(url, axiosConfig)
     ).then((response) => { host.failures = Math.max(0, host.failures - 1); return response.data; })
       .catch((e) => {
+        // HACK -- Ordpool: no server on rbitcoin's socket (a restart) closes the
+        // readiness gate at once; the caller gets EsploraNotReadyError as for a
+        // closed gate, and it counts as no host failure.
+        if (host.socket && closeEsploraGateOnSocketGone(e)) {
+          throw new EsploraNotReadyError();
+        }
         // HACK -- Ordpool: rbitcoin's `--max-sh-creates` refusal is not a host
         // failure. With `ESPLORA.SH_CREATES_FALLBACK_URL` set, that one request
         // goes there over TCP (see `sh-creates-fallback.ts`); without it the
@@ -641,8 +653,12 @@ class ElectrsApi implements AbstractBitcoinApi {
     return this.failoverRouter.$get<IEsploraApi.Transaction>('/tx/' + txid);
   }
 
-  async $getAddressTransactionSummary(address: string): Promise<IEsploraApi.AddressTxSummary[]> {
-    return this.failoverRouter.$get<IEsploraApi.AddressTxSummary[]>('/address/' + address + '/txs/summary');
+  // HACK -- Ordpool: the caller states the rows it needs; rbitcoin answers 25 without `limit`
+  async $getAddressTransactionSummary(address: string, limit: number): Promise<IEsploraApi.AddressTxSummary[]> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > ADDRESS_SUMMARY_MAX_LIMIT) {
+      throw new RangeError(`summary limit must be an integer from 1 to ${ADDRESS_SUMMARY_MAX_LIMIT}, got ${limit}`);
+    }
+    return this.failoverRouter.$get<IEsploraApi.AddressTxSummary[]>('/address/' + address + '/txs/summary?limit=' + limit);
   }
 
   public startHealthChecks(): void {

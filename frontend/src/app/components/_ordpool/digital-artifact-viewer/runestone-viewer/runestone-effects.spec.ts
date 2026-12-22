@@ -6,7 +6,7 @@ jest.mock('ordpool-sdk', () => ({
 }));
 
 import {
-  edictAmountText, edictDestination, etchingOutcome, isEtchedRuneRef, mintEffect, mintEnd, mintStart, runeAmountText, RuneEntryFacts, TxPosition,
+  edictAmountText, edictDestination, etchingOutcome, isEtchedRuneRef, mintEffect, mintEnd, mintStart, attemptVerb, edictResultOutputs, EDICT_RESULT_MAX_OUTPUTS, cenotaphMintBurnClause, effectTense, pendingDecisionText, uncommonGoodsMintEffect, runeAmountText, RuneEntryFacts, TxPosition,
 } from './runestone-effects';
 
 const NBSP = ' ';
@@ -94,6 +94,90 @@ describe('etchingOutcome reads ord /tx etching', () => {
     expect(etchingOutcome(null, { height: 'unconfirmed', ordHeight: 979000 })).toEqual({ kind: 'unknown', reason: 'unconfirmed' });
     expect(etchingOutcome(undefined, at(840000))).toEqual({ kind: 'unknown', reason: 'no-ord-answer' });
     expect(etchingOutcome(null, { height: 979001, ordHeight: 979000 })).toEqual({ kind: 'unknown', reason: 'not-indexed' });
+  });
+});
+
+describe('uncommonGoodsMintEffect: ord\'s hardcoded rune 1:0, height 840000 to before 1050000', () => {
+  it('in the mempool it will mint 1, unless the next block is already past the window', () => {
+    expect(uncommonGoodsMintEffect({ height: 'unconfirmed', ordHeight: 979000 })).toEqual({ kind: 'will-credit', amountText: '1', end: 1050000 });
+    expect(uncommonGoodsMintEffect({ height: 'unconfirmed', ordHeight: null })).toEqual({ kind: 'will-credit', amountText: '1', end: 1050000 });
+    expect(uncommonGoodsMintEffect({ height: 'unconfirmed', ordHeight: 1049999 })).toEqual({ kind: 'closed', end: 1050000 });
+  });
+
+  it('in a block it minted 1 inside the window and nothing from 1050000 on, without asking ord', () => {
+    expect(uncommonGoodsMintEffect({ height: 840000, ordHeight: null })).toEqual({ kind: 'credited', amountText: '1' });
+    expect(uncommonGoodsMintEffect({ height: 1049999, ordHeight: 900000 })).toEqual({ kind: 'credited', amountText: '1' });
+    expect(uncommonGoodsMintEffect({ height: 1050000, ordHeight: 1050000 })).toEqual({ kind: 'closed', end: 1050000 });
+  });
+
+  it('unknown only when our backend did not answer where the transaction is', () => {
+    expect(uncommonGoodsMintEffect({ height: null, ordHeight: 979000 })).toEqual({ kind: 'unknown', reason: 'no-tx-answer' });
+  });
+});
+
+describe('effectTense: whether a protocol effect has happened', () => {
+  it('done once the transaction is in a block, pending in the mempool, unknown without an answer', () => {
+    expect(effectTense({ height: 840000, ordHeight: null })).toBe('done');
+    expect(effectTense({ height: 'unconfirmed', ordHeight: 979000 })).toBe('pending');
+    expect(effectTense({ height: null, ordHeight: 979000 })).toBe('unknown');
+  });
+});
+
+describe('attemptVerb and cenotaphMintBurnClause: the tense of an undecided attempt', () => {
+  it('attempted in a block, attempts in the mempool or while unknown', () => {
+    expect(attemptVerb({ height: 840000, ordHeight: null })).toBe('attempted');
+    expect(attemptVerb({ height: 'unconfirmed', ordHeight: 979000 })).toBe('attempts');
+    expect(attemptVerb({ height: null, ordHeight: 979000 })).toBe('attempts');
+    expect(attemptVerb(undefined)).toBe('attempts');
+  });
+
+  it('a cenotaph burned what it minted, will burn it, or burns it when the tense is unknown', () => {
+    expect(cenotaphMintBurnClause({ height: 840000, ordHeight: null })).toBe('anything it minted was burned');
+    expect(cenotaphMintBurnClause({ height: 'unconfirmed', ordHeight: null })).toBe('anything it mints will be burned');
+    expect(cenotaphMintBurnClause({ height: null, ordHeight: null })).toBe('anything it mints is burned');
+  });
+});
+
+describe('pendingDecisionText: an attempt that ord has not decided yet', () => {
+  it('names the event that lets ord decide: the confirmation, or ord indexing the transaction', () => {
+    expect(pendingDecisionText('unconfirmed', 'etching')).toBe('ord decides whether the etching is valid once the transaction confirms.');
+    expect(pendingDecisionText('not-indexed', 'etching')).toBe('ord decides whether the etching is valid once it has indexed this transaction.');
+    expect(pendingDecisionText('unconfirmed', 'mint')).toBe('ord decides whether the mint is valid once the transaction confirms.');
+    expect(pendingDecisionText('not-indexed', 'mint')).toBe('ord decides whether the mint is valid once it has indexed this transaction.');
+  });
+
+  it('a cenotaph asks ord other questions: whether it still etches, whether its mint counts', () => {
+    expect(pendingDecisionText('unconfirmed', 'cenotaph-etching'))
+      .toBe('ord decides whether the cenotaph still etches this rune once the transaction confirms.');
+    expect(pendingDecisionText('not-indexed', 'cenotaph-mint'))
+      .toBe('ord decides whether the mint counts against the cap once it has indexed this transaction.');
+    expect(pendingDecisionText('no-ord-answer', 'cenotaph-mint')).toBe('Whether the mint counts against the cap could not be looked up.');
+  });
+
+  it('says the answer is missing, not pending, when our backend or ord did not answer', () => {
+    expect(pendingDecisionText('no-ord-answer', 'etching')).toBe('Whether the etching is valid could not be looked up.');
+    expect(pendingDecisionText('no-tx-answer', 'mint')).toBe('Whether the mint is valid could not be looked up.');
+  });
+
+  it('a cap reached since: ord counted the mint or not, and today\'s count cannot tell which', () => {
+    expect(pendingDecisionText('cap-reached-since', 'mint'))
+      .toBe('The rune has reached its cap since, so whether this mint was within it is unknown.');
+  });
+});
+
+describe('edictResultOutputs: the outputs whose received runes the viewer reads', () => {
+  it('the edicts\' destinations, once each, in order, no OP_RETURN, nothing past the last output', () => {
+    expect(edictResultOutputs([{ output: 2 }, { output: 0 }, { output: 2 }, { output: 1 }, { output: 9 }], 4, new Set([1])))
+      .toEqual({ vouts: [0, 2], more: 0 });
+  });
+
+  it('output == number of outputs means every output except OP_RETURN', () => {
+    expect(edictResultOutputs([{ output: 3 }], 3, new Set([2]))).toEqual({ vouts: [0, 1], more: 0 });
+  });
+
+  it('at most EDICT_RESULT_MAX_OUTPUTS, and how many more there are', () => {
+    expect(EDICT_RESULT_MAX_OUTPUTS).toBe(10);
+    expect(edictResultOutputs([{ output: 25 }], 25, new Set())).toEqual({ vouts: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], more: 15 });
   });
 });
 

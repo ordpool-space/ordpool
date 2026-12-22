@@ -2,7 +2,7 @@
  * @test-kind e2e
  * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, Leather 6.102.0 (.crx, onboarded by onboardLeather)
  * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs); Leather's vendor backends (mempool.space reads, leather.io, hiro.so, price feeds, telemetry) -> installLeatherOfflineRoutes (ordpool-sdk, captured)
- * Proves: on a separate-address wallet with a dirty-only pool the notice names the inscription id while Mint stays enabled, and the coin card names it too
+ * Proves: on a separate-address wallet with a dirty-only pool whose coin carries an inscription on its first sat, the new cat goes onto that sat at the wallet's own ordinals address: the SDK's info line names the inscription, and the rare sat when that sat is one, no notice and no checkbox, Mint stays enabled beside it, and the coin card names the inscription too
  */
 /* eslint-disable no-console */
 import { shortenIdentifier } from 'ordpool-sdk';
@@ -26,9 +26,10 @@ import {
 } from 'ordpool-sdk/e2e';
 import { connectedWalletButton, readPaymentAddress } from './payment-address';
 import { coinCard, openCoinList } from './coin-list';
+import { rareSatAt } from './landing-rare';
 
 /**
- * E2E (regtest) — the SEPARATE-ADDRESS NOTICE cell: asset-notice, CTA ENABLED.
+ * E2E (regtest): the SEPARATE-ADDRESS cell, an asset coin as the only funding, CTA ENABLED.
  *
  * The third funding-panel state, and the one that needs a wallet the other two
  * specs can't provide: a SEPARATE-address wallet (payment != ordinals) with a
@@ -56,15 +57,14 @@ import { coinCard, openCoinList } from './coin-list';
  *
  * The dirty coin is a real inscription-bearing UTXO at 10,000 sat: covering (the
  * mint needs far less) and <= AUTO_SCAN_MAX_VALUE_SAT, so it is auto-scanned to
- * bucket 'assets' with the inscription id in the detail, which is what lets the
- * notice NAME the coin. On a separate-address wallet a dirty-only covering pool
- * is asset-notice, so this asserts BOTH halves of that state:
- *   - the notice alert is shown, NAMES the inscription by id, and the Mint button
- *     stays ENABLED (notice-and-proceed: the user is informed, not blocked), and
+ * bucket 'assets' with the inscription id in the detail. seedInscribedCoin puts
+ * the inscription on the coin's first sat, the sat the new cat goes onto, and
+ * that sat goes to the wallet's own ordinals address: the inscription is not
+ * lost. So this asserts:
+ *   - the SDK's info line names the inscription, no funding notice and no
+ *     checkbox stand beside it, and the Mint button stays ENABLED beside it, and
  *   - the picker flags the coin (asset-found badge, inscription named).
- * It deliberately does NOT click Mint: proceeding here would spend the asset with
- * the user's informed consent, and the point of this spec is the notice, not the
- * spend. The one-address BLOCK is the mirror in
+ * It deliberately does NOT click Mint. The one-address BLOCK is the mirror in
  * funding-guard-warning-block-unisat.e2e.spec.ts.
  *
  * CI-only (unverified .crx). See `playwright.regtest.config.ts`.
@@ -74,7 +74,7 @@ const FRONTEND_URL = regtestServiceUrls().app;
 const MINT_PATH = '/cat21-mint';
 
 // Covering (mint needs ~700-1300 at 1 sat/vB) and <= AUTO_SCAN_MAX_VALUE_SAT
-// (50k), so the coin is auto-scanned to 'assets' and the notice can name it.
+// (50k), so the coin is auto-scanned to 'assets' and the page can name it.
 const INSCRIBED_POSTAGE_SATS = 10_000;
 
 const SDK_E2E_DIR = path.resolve(__dirname, '../../node_modules/ordpool-sdk/e2e');
@@ -162,7 +162,7 @@ test.afterAll(async () => {
   await context?.close();
 });
 
-test('separate-address wallet, dirty-only pool: asset-notice names the coin and proceeds (leather, real ord)', async () => {
+test('separate-address wallet, dirty-only pool, the inscription on the landing sat: one info line, no notice, Mint enabled (leather, real ord)', async () => {
   // ─── 1. Open /cat21-mint, connect Leather (separate-address, fresh) ──
   const page = await context.newPage();
   await page.goto(`${FRONTEND_URL}${MINT_PATH}`, { waitUntil: 'domcontentloaded' });
@@ -209,26 +209,39 @@ test('separate-address wallet, dirty-only pool: asset-notice names the coin and 
   await feeRateInput.fill('1');
   await feeRateInput.press('Tab');
 
-  // ─── 5. THE NOTICE: asset-notice on a separate-address wallet ─────────
-  // Dirty-only pool + separate payment address = asset-notice: the notice NAMES
-  // what the coin carries and the Mint button stays ENABLED (informed, not
-  // blocked). The notice naming the inscription is the load-bearing proof.
-  const noticeAlert = page.getByTestId('funding-asset-notice');
-  await expect(noticeAlert).toContainText('This payment uses a coin that carries assets');
-  await expect(noticeAlert).toBeVisible();
-  const noticeAlertId = noticeAlert.locator(`a[title="${inscribed.inscriptionId}"]`);
-  // The notice's asset line is the SDK's fundingNoticeView text, as on the card.
-  await expect(noticeAlertId).toHaveText(`Inscription ${shortenIdentifier(inscribed.inscriptionId)}`);
+  // ─── 5. THE INFO LINE: the inscription stays on its sat, under the new cat
+  // The new cat goes onto the coin's first sat, which carries the inscription,
+  // and that sat goes to the wallet's own ordinals address: nothing is lost.
+  // The SDK says so in one info line; no notice says the inscription leaves,
+  // no checkbox asks, and the Mint button stays ENABLED.
+  // A seeded coin often opens on a block's first sat, a rare sat: the SDK then
+  // names it in the same line, read here from the index, never assumed.
+  const rare = await rareSatAt(inscribedOutpoint);
+  console.log(`[notice-leather] landing sat: ${rare ?? 'plain'}`);
+  const short = shortenIdentifier(inscribed.inscriptionId);
+  const info = page.getByTestId('mint-landing-info-line');
+  await expect(info).toHaveText([
+    rare
+      ? `The new cat is minted on the sat of Inscription ${short}, which is also ${rare}. Neither is lost: both stay yours, and the sat now also carries the new cat.`
+      : `The new cat is minted on the sat of Inscription ${short}. It is not lost: it stays yours and now also carries the new cat.`,
+  ]);
+  await expect(page.getByTestId('funding-asset-notice')).toHaveCount(0);
+  await expect(page.locator('[data-testid^="mint-consent-check-"]')).toHaveCount(0);
+  const infoPlace = await info.first().evaluate((e) => ({
+    warning: e.closest('.mint-danger, .mint-attention') !== null,
+    onCta: e.closest('button') !== null,
+  }));
+  expect(infoPlace).toEqual({ warning: false, onCta: false });
 
   const mintButton = page.getByTestId('mint-cat-button');
   await expect(mintButton).toBeVisible();
   await expect(mintButton).toBeEnabled();
-  // The notice and the enabled CTA must be readable together (FAMILY_UX rule).
+  // The info line and the enabled CTA are readable together (FAMILY_UX rule).
   await mintButton.scrollIntoViewIfNeeded();
-  await expect(noticeAlert).toBeInViewport();
+  await expect(info.first()).toBeInViewport();
   await expect(mintButton).toBeInViewport();
-  await shot(page, '01-notice-enabled-viewport');
-  await shot(page, '02-notice-enabled-fullpage');
+  await shot(page, '01-info-enabled-viewport');
+  await shot(page, '02-info-enabled-fullpage');
 
   // ─── 6. Prove the coin is genuinely the dirty one (picker) ────────────
   await openCoinList(page);
@@ -242,7 +255,7 @@ test('separate-address wallet, dirty-only pool: asset-notice names the coin and 
   await expect(detailId).toHaveText(`Inscription ${shortenIdentifier(inscribed.inscriptionId)}`);
   await shot(page, '03-picker-open-dirty-proof');
 
-  // Deliberately NOT minting: asset-notice proceeds only with the user's
-  // informed consent, and clicking Mint here would spend the inscription. The
-  // proof is the notice + enabled CTA, not the spend.
+  // Deliberately NOT minting: the proof here is the page's words and the
+  // enabled CTA; the spend of a coin like this is proven on chain in
+  // inscribe-mint.e2e.spec.ts (a real cat coin under the new inscription).
 });

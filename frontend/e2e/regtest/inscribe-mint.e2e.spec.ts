@@ -2,7 +2,7 @@
  * @test-kind e2e
  * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, Xverse 2.3.2 (.crx, vault seeded by the SDK global-setup)
  * Faked:  Xverse's vendor backend -> installXverseOfflineRoutes (ordpool-sdk, captured); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs)
- * Proves: the /inscribe page inscribes an SVG through Xverse: commit and reveal confirm with locktime 21 and the on-chain body is br/gzip-compressed and decodes byte-identical to the fixture; the inscription (stock ord) and both cats (cat21-ord) sit on the same sat of the reveal's first output
+ * Proves: the /inscribe page inscribes an SVG through Xverse: commit and reveal confirm with locktime 21 and the on-chain body is br/gzip-compressed and decodes byte-identical to the fixture; the inscription (stock ord) and both cats (cat21-ord) sit on the same sat of the reveal's first output; a real cat coin (seedCatCoin) picked to pay goes in with its cat on the sat the new inscription lands on: one info line in the SDK's words, no checkbox, no notice, the cat and the new inscription on that same sat at the ordinals address afterwards (cat21-ord and stock ord)
  */
 /* eslint-disable no-console */
 import { test, expect, BrowserContext, Page } from '@playwright/test';
@@ -29,8 +29,14 @@ import {
   PASSWORD_BY_WALLET,
   launchWalletContext,
   regtestServiceUrls,
+  seedCatCoin,
+  getCat21OrdOutputCats,
+  getOrdInscription,
+  getStockOrdInscription,
 } from 'ordpool-sdk/e2e';
-import { connectedWalletButton, readPaymentAddress } from './payment-address';
+import { connectedWalletButton, readOrdinalsAddress, readPaymentAddress } from './payment-address';
+import { coinCard, openCoinList } from './coin-list';
+import { rareSatAt } from './landing-rare';
 import { readMultiAssetSat } from './multi-asset-sat';
 
 /**
@@ -109,6 +115,9 @@ const RESULTS_DIR = path.resolve(__dirname, '../../test-results');
 
 let context: BrowserContext;
 let extensionId: string;
+/** The connected wallet's two addresses, read in the round-trip test; the cat-coin test reuses the connect. */
+let sharedPaymentAddress: string | undefined;
+let sharedOrdinalsAddress: string | undefined;
 
 // File-scope serial mode: the single round-trip below owns its connected
 // wallet + funded UTXO on regtest. Serial mode keeps behaviour identical
@@ -290,6 +299,8 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + Xverse', a
   // ─── 3. Read the payment address from the wallet popover ───────
   const paymentAddress = await readPaymentAddress(page);
   console.log(`[inscribe-page] payment=${paymentAddress}`);
+  sharedPaymentAddress = paymentAddress;
+  sharedOrdinalsAddress = await readOrdinalsAddress(page);
   expect(paymentAddress).toMatch(/^bcrt1q/);
 
   // ─── 4. Fund the payment address, mine, wait for electrs ──────
@@ -416,4 +427,95 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + Xverse', a
     path.resolve(RESULTS_DIR, 'inscribe-multi-asset-reveal.json'),
     JSON.stringify({ capturedAt: new Date().toISOString(), source: 'regtest electrs /api/tx/<reveal>', sat: multi.sat, cats: multi.catNumbers, tx: revealFull }, null, 2),
   );
+});
+
+/**
+ * A real cat coin pays an inscription. `seedCatCoin` mints a real cat onto a
+ * fresh coin at the payment address, its cat on the coin's first sat, which
+ * is the sat the new inscription goes onto. That sat goes to the wallet's own
+ * ordinals address, so nothing is lost: the SDK says so in one info line,
+ * asks for no confirmation (a cat is no inscription, so no reinscription
+ * checkbox) and shows no notice. On chain the cat coin is spent, and
+ * cat21-ord and stock ord show the cat and the new inscription on that same
+ * sat at the ordinals address.
+ */
+test('a real cat coin picked to pay: one info line, no checkbox, and the cat stays on its sat under the new inscription', async () => {
+  if (!sharedPaymentAddress || !sharedOrdinalsAddress) throw new Error('the round-trip test did not read the wallet addresses');
+  const ordinalsAddress = sharedOrdinalsAddress;
+
+  // 30_000 sat pays the inscription at 1 sat/vB and stays under the
+  // auto-scan ceiling, so the scan reads it.
+  const catCoin = await seedCatCoin({ ordinalsAddress: sharedPaymentAddress, valueSats: 30_000 });
+  const catOutpoint = `${catCoin.txid}:${catCoin.vout}`;
+  expect(catCoin.cat.satpoint).toBe(`${catOutpoint}:0`);
+  console.log(`[inscribe-page] Cat #${catCoin.cat.catNumber} on ${catCoin.cat.satpoint}, sat ${catCoin.cat.sat}`);
+
+  const page = await context.newPage();
+  await page.goto(`${FRONTEND_URL}${MINT_PATH}`, { waitUntil: 'domcontentloaded' });
+  await reconnectXverse(page, new Set(context.pages()));
+  await page.setInputFiles('[data-testid="inscribe-file-input"]', FIXTURE_PATH);
+  await expect(page.locator('[data-testid="inscribe-detected-type"]')).toHaveText(EXPECTED_CONTENT_TYPE);
+  const feeRateInput = page.locator('[data-testid="inscribe-fee-rate"]');
+  await feeRateInput.fill('1');
+  await feeRateInput.press('Tab');
+
+  // The card names the real cat; picking it is the deliberate choice.
+  await openCoinList(page);
+  const catRow = coinCard(page, catOutpoint);
+  await expect(catRow).toHaveAttribute('data-bucket', 'assets');
+  await expect(catRow.getByTestId('utxo-cat-link')).toHaveText(`Cat #${catCoin.cat.catNumber}`);
+  await catRow.getByTestId('utxo-row-pick').click();
+
+  // One info line in the SDK's words; no checkbox, no notice, no refusal.
+  // A seeded coin often opens on a block's first sat, a rare sat: the SDK then
+  // names it in the same line, read here from the index, never assumed.
+  const rare = await rareSatAt(catOutpoint);
+  console.log(`[cat-coin-inscribe] landing sat: ${rare ?? 'plain'}`);
+  const n = catCoin.cat.catNumber;
+  const info = page.getByTestId('inscribe-landing-info-line');
+  await expect(info).toHaveText([
+    rare
+      ? `The new inscription is inscribed on the sat of Cat #${n}, which is also ${rare}. Cat #${n} and the rare sat are not lost: they stay yours and the sat now also carries the new inscription.`
+      : `The new inscription is inscribed on the sat of Cat #${n}. Cat #${n} is not lost: it stays yours and now also carries the new inscription.`,
+  ]);
+  await expect(page.locator('[data-testid^="inscribe-consent-check-"]')).toHaveCount(0);
+  await expect(page.getByTestId('funding-asset-notice')).toHaveCount(0);
+  await expect(page.getByTestId('inscribe-blocked-reason')).toHaveCount(0);
+  // The info line is information: not in a warning style, not on the button.
+  const infoPlace = await info.first().evaluate((e) => ({
+    warning: e.closest('.mint-danger, .mint-attention') !== null,
+    onCta: e.closest('button, [data-testid="inscribe-btn"]') !== null,
+  }));
+  expect(infoPlace).toEqual({ warning: false, onCta: false });
+  const inscribeButton = page.locator('[data-testid="inscribe-btn"]');
+  await expect(inscribeButton).toBeEnabled();
+  await shot(page, '10-cat-coin-info');
+
+  const knownPagesBeforeSign = new Set(context.pages());
+  await inscribeButton.click();
+  await approveXverseSignPopup({ context, knownPages: knownPagesBeforeSign, label: 'Xverse cat-coin sign' });
+  await expect(page.locator('[data-testid="inscribe-success"]')).toBeVisible();
+  const commitTxId = await page.locator('[data-testid="inscribe-commit-txid"]').getAttribute('title');
+  const revealTxId = await page.locator('[data-testid="inscribe-reveal-txid"]').getAttribute('title');
+  if (!commitTxId || !revealTxId) throw new Error('the success panel names no commit or reveal');
+
+  const tip = mineBlocks(1);
+  await waitForElectrsSync(tip);
+  const commitTx = await waitForTxConfirmed(commitTxId);
+  await waitForTxConfirmed(revealTxId);
+  // The cat coin paid the commit, as its first input.
+  expect(`${commitTx.vin[0].txid}:${commitTx.vin[0].vout}`).toBe(catOutpoint);
+
+  // The cat and the new inscription share the cat's sat at the ordinals address.
+  const revealOut = `${revealTxId}:0`;
+  await expect.poll(() => getCat21OrdOutputCats(revealOut), { message: `cat21-ord indexes ${revealOut}` }).toContain(catCoin.cat.id);
+  const cat = await getOrdInscription(catCoin.cat.id);
+  expect(cat.satpoint).toBe(`${revealOut}:0`);
+  expect(cat.sat).toBe(catCoin.cat.sat);
+  expect(cat.address).toBe(ordinalsAddress);
+  const inscriptionId = `${revealTxId}i0`;
+  await expect.poll(async () => (await getStockOrdInscription(inscriptionId).catch(() => null))?.satpoint ?? null, { message: `stock ord indexes ${inscriptionId}` }).toBe(`${revealOut}:0`);
+  const inscription = await getStockOrdInscription(inscriptionId);
+  expect(inscription.sat).toBe(catCoin.cat.sat);
+  expect(inscription.address).toBe(ordinalsAddress);
 });

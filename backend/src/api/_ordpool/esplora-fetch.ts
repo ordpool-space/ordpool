@@ -1,6 +1,6 @@
 import * as http from 'http';
 import config from '../../config';
-import { esploraIsReady, EsploraNotReadyError } from './rbitcoin-readiness';
+import { closeEsploraGateOnSocketGone, esploraIsReady, EsploraNotReadyError } from './rbitcoin-readiness';
 
 /**
  * Where the backend reaches the Esplora server: a unix socket when
@@ -38,9 +38,15 @@ function toHeaderRecord(headers: RequestInit['headers']): Record<string, string>
  * Over the socket the request path is the part of the URL after the base URL,
  * as electrs and rbitcoin route it. The abort signal is honoured. While the
  * socket server is not ready (`rbitcoin-readiness.ts`) such a request rejects
- * with `EsploraNotReadyError` and is not sent.
+ * with `EsploraNotReadyError` and is not sent. A request that finds no server
+ * on the socket closes the gate (`closeOnSocketGone`) and rejects the same way.
  */
-export function makeEsploraFetch(target: EsploraTarget, globalFetch: typeof fetch = fetch, isReady: () => boolean = esploraIsReady): typeof fetch {
+export function makeEsploraFetch(
+  target: EsploraTarget,
+  globalFetch: typeof fetch = fetch,
+  isReady: () => boolean = esploraIsReady,
+  closeOnSocketGone: (e: unknown) => boolean = closeEsploraGateOnSocketGone,
+): typeof fetch {
   const { baseUrl, socketPath } = target;
   return (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -80,7 +86,7 @@ export function makeEsploraFetch(target: EsploraTarget, globalFetch: typeof fetc
       const onAbort = () => req.destroy(signal?.reason instanceof Error ? signal.reason : new Error('aborted'));
       signal?.addEventListener('abort', onAbort, { once: true });
       req.on('close', () => signal?.removeEventListener('abort', onAbort));
-      req.on('error', reject);
+      req.on('error', (e) => reject(closeOnSocketGone(e) ? new EsploraNotReadyError() : e));
       if (init?.body !== undefined && init.body !== null) {
         req.write(typeof init.body === 'string' ? init.body : Buffer.from(init.body as ArrayBuffer));
       }

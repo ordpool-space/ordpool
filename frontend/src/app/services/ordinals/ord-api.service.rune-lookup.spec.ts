@@ -38,6 +38,28 @@ describe('OrdApiService.getRuneLookup', () => {
     expect(requested.every((u) => u.endsWith('/rune/8400000:1'))).toBe(true);
   });
 
+  // Our ord's 404 is the answer, asked once: with a display fallback that the
+  // browser blocks (status 0), "no such rune" once read "could not be looked
+  // up" (mapping FE-03 lists only our ord instance).
+  it('takes our ord\'s 404 as the answer, with one request', async () => {
+    const requested: string[] = [];
+    const http = {
+      get: (url: string) => {
+        requested.push(url);
+        return throwError(() => new HttpErrorResponse({ status: url.includes('ord.ordpool.space') ? 404 : 0, url }));
+      },
+    };
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: HttpClient, useValue: http },
+        { provide: WalletService, useValue: { isMainnet: true } },
+      ],
+    });
+    const service = TestBed.inject(OrdApiService);
+    await expect(firstValueFrom(service.getRuneLookup(8400000, 1))).resolves.toEqual({ rune: null });
+    expect(requested).toEqual(['https://ord.ordpool.space/rune/8400000:1']);
+  });
+
   it('passes the rune through when ord knows it', async () => {
     const rune = { entry: { spaced_rune: 'Z•Z•Z•Z•Z•FEHU•Z•Z•Z•Z•Z', symbol: 'ᚠ', etching: '2bb85f4b004be6da54f766c17c1e855187327112c231ef2ff35ebad0ea67c69e' } };
     const { service } = serviceAnswering(200, rune);

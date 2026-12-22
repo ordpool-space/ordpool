@@ -20,6 +20,11 @@ import { ParsedSrc20 } from 'ordpool-parser';
 export class Src20ViewerComponent {
 
   private _src20: ParsedSrc20 | undefined;
+
+  /** The transaction carrying the operation. */
+  get transactionId(): string | undefined {
+    return this._src20?.transactionId;
+  }
   public json: string | undefined = undefined;
 
   @Input() showDetails = false;

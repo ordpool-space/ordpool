@@ -51,18 +51,29 @@ jobs:
     # inaccessible to ordpool, so jobs would queue forever. Same reason as
     # backend-integration.yml.
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Per shard. Shard 1 carries the desktop bitmap-3d file and
+    # form-alignment: between 17 and 23 min of tests in the runs measured
+    # (run 49983157437: 23.7 min for the step with the dev server start,
+    # 26.4 min for the whole job). 60 leaves more than twice the slowest
+    # measured job as headroom.
+    timeout-minutes: 60
     strategy:
       matrix:
         node: ["26.12.1"]
+        # Playwright shards by test group. With `fullyParallel: false` a
+        # group is a whole spec file, assigned by test count in project
+        # order, so the bitmap-3d desktop file and form-alignment always
+        # land in shard 1. A third shard would receive no file at all.
+        shard: [1, 2]
+        shardTotal: [2]
       fail-fast: false
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ matrix.node }}
           registry-url: "https://registry.npmjs.org"
@@ -84,7 +95,7 @@ jobs:
         working-directory: frontend
 
       - name: Cache Playwright browsers
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ steps.pw-version.outputs.version }}
@@ -110,7 +121,7 @@ jobs:
         # CI=true keeps reuseExistingServer false (always spin up our own)
         # and switches to the GitHub reporter. The browser reaches loopback
         # only and writes its net log to ORDPOOL_E2E_NET_LOG_DIR.
-        run: npm run ordpool-e2e
+        run: npm run ordpool-e2e -- --shard=${{ matrix.shard }}/${{ matrix.shardTotal }}
         working-directory: frontend
         env:
           CI: 'true'
@@ -126,16 +137,16 @@ jobs:
         working-directory: frontend
         run: ./e2e/bitmap/check-count-floor.sh "${{ github.workspace }}/e2e-results.json"
 
-      - name: Check the net logs for requests that left the machine
+      - name: Check the net logs (nothing left the machine, every host tried is on the list)
         if: always()
         working-directory: frontend
-        run: node node_modules/ordpool-sdk/scripts/check-net-log.mjs "${{ github.workspace }}/net-log"
+        run: node node_modules/ordpool-sdk/scripts/check-net-log.mjs "${{ github.workspace }}/net-log" --allow e2e/net-log-allow/app-hosts.txt
 
       - name: Upload Playwright report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: playwright-report
+          name: playwright-report-shard-${{ matrix.shard }}
           path: |
             frontend/playwright-report/
             net-log
@@ -143,8 +154,8 @@ jobs:
 
       - name: Upload test results (videos / traces on failure)
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: playwright-test-results
+          name: playwright-test-results-shard-${{ matrix.shard }}
           path: frontend/test-results/
           retention-days: 14

@@ -2,6 +2,7 @@ import config from '../../config';
 import logger from '../../logger';
 import { IEsploraApi } from '../bitcoin/esplora-api.interface';
 import bitcoinApi from '../bitcoin/bitcoin-api-factory';
+import { ADDRESS_SUMMARY_MAX_LIMIT } from '../bitcoin/esplora-api'; // HACK -- Ordpool
 import axios from 'axios';
 import { TransactionExtended } from '../../mempool.interfaces';
 import { promises as fsPromises } from 'fs';
@@ -251,7 +252,8 @@ class WalletApi {
     const refreshTransactions = !wallet.addresses[address.address] || (Date.now() - wallet.addresses[address.address].lastSync) > 60 * 60 * 1000;
     if (refreshTransactions) {
       try {
-        const summary = await bitcoinApi.$getAddressTransactionSummary(address.address);
+        // HACK -- Ordpool: the full summary, as electrs answers it without `limit`
+        const summary = await bitcoinApi.$getAddressTransactionSummary(address.address, ADDRESS_SUMMARY_MAX_LIMIT);
         const addressInfo = await bitcoinApi.$getAddress(address.address);
         const walletAddress: WalletAddress = {
           address: address.address,

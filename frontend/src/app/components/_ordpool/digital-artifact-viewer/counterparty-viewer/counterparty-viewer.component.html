@@ -4,6 +4,7 @@
   <span class="smaller-text text-muted">(id&nbsp;{{ _parsed.messageTypeId }})</span>
   <br>
   <span class="smaller-text">{{ description }}</span>
+  <app-artifact-outcome-note *ngIf="showDetails" [kind]="'counterparty'" [txid]="_parsed.transactionId" />
 
   @if (showDetails) {
     <table class="mt-2 table table-borderless table-striped w-50">

@@ -159,6 +159,7 @@ import { GithubLogin } from '@components/github-login.component/github-login.com
 import { DigitalArtifactViewerComponent } from '@components/_ordpool/digital-artifact-viewer/digital-artifact-viewer.component';
 import { InscriptionViewerComponent } from '@components/_ordpool/digital-artifact-viewer/inscription-viewer/inscription-viewer.component';
 import { Src20ViewerComponent } from '@components/_ordpool/digital-artifact-viewer/src20-viewer/src20-viewer.component';
+import { ArtifactOutcomeNoteComponent } from '@components/_ordpool/digital-artifact-viewer/artifact-outcome-note/artifact-outcome-note.component';
 import { Cat21ViewerComponent } from '@components/_ordpool/digital-artifact-viewer/cat21-viewer/cat21-viewer.component';
 import { OtsViewerComponent } from '@components/_ordpool/digital-artifact-viewer/ots-viewer/ots-viewer.component';
 import { BlockOtsSummaryComponent } from '@components/_ordpool/block-ots-summary/block-ots-summary.component';
@@ -184,6 +185,7 @@ import { WalletConnectComponent } from '@components/_ordpool/wallet-connect/wall
 import { Cat21MintComponent } from '@components/_ordpool/cat21-mint/cat21-mint.component';
 import { PsbtExportPromptComponent } from '@components/_ordpool/psbt-export-prompt/psbt-export-prompt.component';
 import { InscribeMintComponent } from '@components/_ordpool/inscribe-mint/inscribe-mint.component';
+import { AssetConsentComponent } from '@components/_ordpool/asset-consent/asset-consent.component';
 import { FamilyFooterComponent } from '@components/_ordpool/family-footer/family-footer.component';
 import { PreviewViewerComponent } from '@components/_ordpool/digital-artifact-viewer/preview-viewer/preview-viewer.component';
 import { SafeResourceUrlPipe } from '@components/_ordpool/safe-url.pipe';
@@ -354,6 +356,7 @@ import { HighlightModule } from 'ngx-highlightjs';
     Cat21MintComponent,
     PsbtExportPromptComponent,
     InscribeMintComponent,
+    AssetConsentComponent,
     FamilyFooterComponent,
     CounterpartyViewerComponent,
     StampViewerComponent,
@@ -381,6 +384,7 @@ import { HighlightModule } from 'ngx-highlightjs';
     HighlightModule,
     PreviewViewerComponent,
     AtomicalViewerComponent,
+    ArtifactOutcomeNoteComponent,
     MiniInscriptionViewerComponent,
     IsoCubeComponent,
     Mempool3dComponent,

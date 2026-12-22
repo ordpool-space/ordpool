@@ -13,12 +13,10 @@ export const environment = {
   // online.
   ordBaseUrls: [
     'https://ord.ordpool.space',
-    // Fallback only: reached when ord.ordpool.space fails, and only by display
-    // calls through OrdApiService (rune metadata). Signing-path reads use
-    // ordBaseUrls[0] directly and never fall back. UniSat runs stock ord, with
-    // no address index; not documented as public, so it may change.
-    'https://ordinals.unisat.io',
-    // Kept OFF on purpose:
+    // Only our own instance. A third-party ord cannot serve as a fallback from
+    // the browser: ordinals.unisat.io refuses the cross-origin read, so a
+    // failure of ours would only turn into CORS errors. Kept OFF on purpose:
+    // 'https://ordinals.unisat.io', // refuses cross-origin reads
     // 'https://node.ord.net',       // ord.net, modified ord: hides BRC-20 inscriptions (404), so a poor fallback for us
     // TODO: when another compatible ord with the JSON API turns up, add it here.
   ],

@@ -16,7 +16,9 @@ import logger from '../../logger';
  * `EsploraNotReadyError` and retry on their own schedule.
  *
  * Fail closed: the gate starts not ready, turns ready on the first "ok", and
- * not ready on the first other answer or on two failed polls in a row.
+ * not ready on the first other answer, on two failed polls in a row, or at
+ * once when a request on the socket finds no server listening (a restart of
+ * rbitcoin, `closeOnSocketGone`).
  *
  * electrs has no `/readyz`, so the gate exists only when
  * `ESPLORA.UNIX_SOCKET_PATH` is set (the socket is how the backend reaches
@@ -42,6 +44,19 @@ export class EsploraNotReadyError extends Error {
     super(UPSTREAM_NOT_READY);
     this.name = 'EsploraNotReadyError';
   }
+}
+
+/**
+ * Socket errors that mean no server listens on the socket: `ENOENT` (the
+ * socket file is gone, as while rbitcoin restarts) and `ECONNREFUSED` (the
+ * file is there and nobody accepts).
+ */
+const SOCKET_GONE_CODES: ReadonlySet<string> = new Set(['ENOENT', 'ECONNREFUSED']);
+
+/** Whether `e` (a Node or axios error) is one of `SOCKET_GONE_CODES`. */
+export function isSocketGone(e: unknown): boolean {
+  const code = (e as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && SOCKET_GONE_CODES.has(code);
 }
 
 export class RbitcoinReadiness {
@@ -88,6 +103,18 @@ export class RbitcoinReadiness {
     } else {
       this.set(false, body || `readyz answered ${status}`);
     }
+  }
+
+  /**
+   * A request on the socket failed with `e`. When no server listens there
+   * (`isSocketGone`) the gate closes now, not at the next poll, and opens
+   * again on the next "ok" from `/readyz`. Returns whether it was such a
+   * failure, so the caller answers as for a closed gate.
+   */
+  closeOnSocketGone(e: unknown): boolean {
+    if (!isSocketGone(e)) { return false; }
+    this.set(false, `no server on the socket (${(e as { code: string }).code})`);
+    return true;
   }
 
   /** Poll now and then every `READYZ_POLL_MS` after each answer. The timer does not keep the process alive. */
@@ -144,6 +171,11 @@ export function setEsploraReadiness(g: RbitcoinReadiness | null | undefined): vo
 export function esploraIsReady(): boolean {
   const g = esploraReadiness();
   return g === null || g.isReady();
+}
+
+/** `closeOnSocketGone` on the production gate; false when there is no gate. */
+export function closeEsploraGateOnSocketGone(e: unknown): boolean {
+  return esploraReadiness()?.closeOnSocketGone(e) ?? false;
 }
 
 /** Throw `EsploraNotReadyError` while the gate is closed. */

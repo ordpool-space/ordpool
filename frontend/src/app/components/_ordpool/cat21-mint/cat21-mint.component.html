@@ -113,6 +113,8 @@
               <span class="mint-coin-tag mint-muted">
                 <span *ngIf="card.badge === 'Recommended'" data-testid="utxo-recommended">{{ card.badge }}</span>
                 <span *ngIf="card.badge === 'Best fit, not picked'" data-testid="utxo-best-fit">{{ card.badge }}</span>
+                <!-- A coin with assets the flow would spend is never "Recommended". -->
+                <span *ngIf="card.badge === 'Best fit'" data-testid="utxo-best-fit-spent">{{ card.badge }}</span>
               </span>
               <span class="mint-coin-line mint-muted" *ngIf="card.feeLine" data-testid="utxo-row-fee">{{ card.feeLine }}</span>
               <span class="mint-coin-line mint-muted" data-testid="utxo-row-outpoint" [title]="card.outpointTitle">{{ card.outpointLine }}</span>
@@ -121,6 +123,8 @@
                 <ng-container *ngFor="let line of card.contentLines; let last = last"><a *ngIf="line.href; else plainLine" [href]="line.href" target="_blank" rel="noopener" [title]="line.title ?? ''" [attr.data-testid]="coinLineTestId(line)"><ng-container *ngTemplateOutlet="assetLineText; context: { $implicit: line }"></ng-container></a><ng-template #plainLine><span [title]="line.title ?? ''"><ng-container *ngTemplateOutlet="assetLineText; context: { $implicit: line }"></ng-container></span></ng-template><br *ngIf="!last"></ng-container>
               </span>
               <span class="mint-coin-line mint-muted" *ngIf="card.disabledReason" data-testid="utxo-cant-fund">{{ card.disabledReason }}</span>
+              <!-- What sits on this coin's landing sat, in the SDK's words: a checkbox would be asked (confirm) or the coin is not used (hard). -->
+              <span class="mint-coin-line mint-attention" *ngIf="landingMark(row) as mark" data-testid="utxo-landing-mark" [attr.data-kind]="mark.kind">{{ mark.userMessage }}</span>
               <span class="mint-coin-line mint-muted" *ngFor="let note of card.statusNotes" data-testid="utxo-status-note">{{ note }}</span>
               <!-- The scan action for a coin not checked yet or whose check failed, from the SDK. -->
               <span class="mint-coin-line" *ngIf="card.scanAction as scan"><button type="button" class="mint-link" data-testid="utxo-row-scan" (click)="scanRow(row)">{{ scan.label }}</button></span>
@@ -137,9 +141,10 @@
           <!-- At most one box, directly above the button. -->
           <ng-container *ngIf="!utxoLoading()">
 
-            <!-- asset-notice: a coin with named assets will be spent; the button
-                 stays enabled and the box names the assets before the click. -->
-            <div class="mint-notice" role="alert" *ngIf="fundingCta().kind === 'notice' && !droppedSelection() && noticeView(x.connectedWallet) as v" data-testid="funding-asset-notice">
+            <!-- asset-notice: a coin with assets will be spent; the button stays
+                 enabled and the box says what the coin carries before the click,
+                 also beside a dropped pick, where it names the coin spent instead. -->
+            <div class="mint-notice" role="alert" *ngIf="fundingCta().kind === 'notice' && noticeView(x.connectedWallet) as v" data-testid="funding-asset-notice">
               <strong class="mint-notice-title" data-testid="funding-notice-heading">{{ v.heading }}</strong>&ngsp;
               <ul class="mint-notice-assets" *ngIf="v.assetLines.length" data-testid="funding-notice-assets"><li *ngFor="let line of v.assetLines"><a *ngIf="line.href; else noticePlainLine" [href]="line.href" target="_blank" rel="noopener" [title]="line.title ?? ''"><ng-container *ngTemplateOutlet="assetLineText; context: { $implicit: line }"></ng-container></a><ng-template #noticePlainLine><span [title]="line.title ?? ''"><ng-container *ngTemplateOutlet="assetLineText; context: { $implicit: line }"></ng-container></span></ng-template>&ngsp;</li></ul>&ngsp;
               <p data-testid="funding-notice-sentence">{{ v.sentence }}</p>&ngsp;
@@ -148,9 +153,10 @@
             </div>
 
             <!-- expert-required: blocked until the person picks a coin; the coin
-                 list is open below the cost line. -->
+                 list is open below the cost line. Also beside a dropped pick,
+                 where it says what the coins that could pay carry. -->
             <div class="mint-notice" role="alert" data-testid="funding-warning" [attr.data-cause]="warningCause()"
-              *ngIf="fundingCta().kind === 'warning' && !selectedPaymentOutput && !droppedSelection() && warningView(x.connectedWallet) as v">
+              *ngIf="fundingCta().kind === 'warning' && !selectedPaymentOutput && warningView(x.connectedWallet) as v">
               <strong class="mint-notice-title" data-testid="funding-notice-heading">{{ v.heading }}</strong>&ngsp;
               <ul class="mint-notice-assets" *ngIf="v.assetLines.length" data-testid="funding-warning-assets"><li *ngFor="let line of v.assetLines"><a *ngIf="line.href; else warningPlainLine" [href]="line.href" target="_blank" rel="noopener" [title]="line.title ?? ''"><ng-container *ngTemplateOutlet="assetLineText; context: { $implicit: line }"></ng-container></a><ng-template #warningPlainLine><span [title]="line.title ?? ''"><ng-container *ngTemplateOutlet="assetLineText; context: { $implicit: line }"></ng-container></span></ng-template>&ngsp;</li></ul>&ngsp;
               <p data-testid="funding-notice-sentence">{{ v.sentence }}</p>&ngsp;
@@ -164,6 +170,13 @@
           <!-- The button and, in the line directly above it, the reason it is
                disabled, a dropped pick, a failed click. -->
           <div class="mint-section" data-form-section="action">
+          <!-- What the mint does with the assets on the new cat's sat:
+               information where they stay the wallet's own, one checkbox per
+               request where something leaves. The button waits for every tick. -->
+          <app-asset-consent *ngIf="x.connectedWallet && (consentRequests().length || landingInfo().length)" testIdPrefix="mint"
+                             [requests]="consentRequests()" [landingInfo]="landingInfo()" [lead]="consentLead()"
+                             (consentsChange)="onAssetConsents($event)"></app-asset-consent>
+          <p class="asset-consent-other" *ngIf="x.connectedWallet && consentRequests().length && fundingRefused()"><button type="button" class="mint-link" data-testid="funding-refusal-choose-coin" (click)="openCoinList()">Choose another coin</button></p>
           <div class="mint-reason">
           <ng-container *ngIf="x.connectedWallet">
 
@@ -172,12 +185,13 @@
                 <ng-container *ngSwitchCase="'gone'">The coin you picked, <span class="mint-nw" data-testid="funding-dropped-outpoint" [title]="dropped.txid + ':' + dropped.vout">{{ dropped.txid | shortenString:16 }}:{{ dropped.vout }}</span>, is no longer available.</ng-container>
                 <ng-container *ngSwitchCase="'below-requirement'">The coin you picked, <span class="mint-nw" data-testid="funding-dropped-outpoint" [title]="dropped.txid + ':' + dropped.vout">{{ dropped.txid | shortenString:16 }}:{{ dropped.vout }}</span>, no longer covers this mint at {{ cfeeRate.value }} sat/vB.</ng-container>
                 <ng-container *ngSwitchCase="'contents-changed'">The coin you picked, <span class="mint-nw" data-testid="funding-dropped-outpoint" [title]="dropped.txid + ':' + dropped.vout">{{ dropped.txid | shortenString:16 }}:{{ dropped.vout }}</span>, now carries something that was not shown when you picked it.</ng-container>
-                <ng-container *ngSwitchDefault>The coin you picked, <span class="mint-nw" data-testid="funding-dropped-outpoint" [title]="dropped.txid + ':' + dropped.vout">{{ dropped.txid | shortenString:16 }}:{{ dropped.vout }}</span>, can no longer be spent as picked.</ng-container>
+                <!-- Every other reason ('not-scanned' and any the SDK adds) in the SDK's own words. -->
+                <ng-container *ngSwitchDefault>{{ droppedLine(dropped) }}</ng-container>
               </ng-container>
               <ng-container *ngIf="resolvedFundingCoin() as coin; else noFundingCoin">
                 The mint now spends <span class="mint-nw" data-testid="funding-resolved-outpoint" [title]="coin.txid + ':' + coin.vout">{{ coin.txid | shortenString:16 }}:{{ coin.vout }}</span> (<span class="mint-nw">{{ sat(coin.value) }}</span>).
               </ng-container>
-              <ng-template #noFundingCoin>No other coin funds the mint right now.</ng-template>
+              <ng-template #noFundingCoin>&ngsp;<ng-container *ngIf="fundingCta().kind === 'warning'; else noCoinCovers">No plain coin covers the mint right now. The warning above says why.</ng-container><ng-template #noCoinCovers>No other coin funds the mint right now.</ng-template>&ngsp;</ng-template>
               <button type="button" class="mint-link" (click)="openCoinList()">Choose another coin</button>
             </p>
 
@@ -196,7 +210,7 @@
               <button type="button" class="mint-link" data-testid="coin-list-toggle" (click)="toggleCoinList()">See your coins</button>
             </p>
 
-            <div *ngIf="isSingleAddressWallet(x.connectedWallet) && fundingCta().kind !== 'notice' && !(fundingCta().kind === 'warning' && !selectedPaymentOutput && !droppedSelection())">
+            <div *ngIf="isSingleAddressWallet(x.connectedWallet) && fundingCta().kind !== 'notice' && !(fundingCta().kind === 'warning' && !selectedPaymentOutput)">
               <div class="mint-muted" data-testid="single-address-note"><ng-container *ngIf="custodyCaveatParts(x.connectedWallet) as c"><span data-testid="caveat-first">{{ c.first }}</span>&ngsp;<details class="mint-why" *ngIf="c.rest"><summary>Why?</summary>&ngsp;<span data-testid="caveat-rest">{{ c.rest }}</span></details></ng-container></div>
             </div>
 
@@ -205,6 +219,7 @@
             </p>
 
             <p class="mint-danger" role="alert" *ngIf="mintCat21Error() as err" data-testid="mint-error">{{ err }}</p>
+            <p class="mint-danger" role="alert" *ngIf="blockedReason() as reason" data-testid="mint-blocked-reason">{{ reason }}<ng-container *ngIf="fundingRefused()">&ngsp;<button type="button" class="mint-link" data-testid="funding-refusal-choose-coin" (click)="openCoinList()">Choose another coin</button></ng-container></p>
             <p class="mint-danger" role="alert" *ngIf="utxoError() as err" data-testid="utxo-error">{{ err }}</p>
           </ng-container>
             <p class="mint-danger" role="alert" *ngIf="checkerError">{{ checkerError }}</p>
@@ -214,7 +229,7 @@
           <ng-container *ngIf="x.connectedWallet">
 
           <button type="submit" data-testid="mint-cat-button" class="btn btn-primary text-white mint-button"
-            *ngIf="!utxoLoading()" [disabled]="form.invalid || !hasFundingSource() || mintCat21Loading()" aria-live="polite">
+            *ngIf="!utxoLoading()" [disabled]="form.invalid || !hasFundingSource() || !assetConsentGiven() || mintCat21Loading()" aria-live="polite">
             <ng-container *ngIf="!mintCat21Loading()">
               Mint<ng-container *ngIf="hasFundingSource() && totalMintSpendSats() as total"> for <span class="mint-nw">{{ sat(total) }}</span></ng-container>
             </ng-container>

@@ -37,6 +37,7 @@ on:
       - 'frontend/package-lock.json'
       # The regtest Playwright config (retries, timeouts) is load-bearing.
       - 'frontend/playwright.regtest.config.ts'
+      - 'frontend/e2e/tsconfig.json'
       # The page-driven components this spec boots. A template change here
       # breaks the spec WITHOUT touching its file, and frontend/src/** is too
       # broad for this heavy lane, so scope to just the inscribe / wallet-
@@ -49,6 +50,7 @@ on:
       - 'frontend/e2e/regtest/cat21-inscribe-dirty-matrix.e2e.spec.ts'
       - 'frontend/e2e/regtest/funding-guard-notice-leather.e2e.spec.ts'
       - 'frontend/e2e/regtest/funding-guard-rune-leather.e2e.spec.ts'
+      - 'frontend/e2e/regtest/funding-guard-palindrome-leather.e2e.spec.ts'
       - 'frontend/e2e/regtest/fixtures/**'
       - 'frontend/e2e/regtest/payment-address.ts'
 
@@ -85,7 +87,7 @@ jobs:
       ORDPOOL_E2E_NET_LOG_DIR: ${{ github.workspace }}/net-log
     steps:
       - name: Checkout ordpool
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup Node
         # Match the working build-frontend.yml exactly — setup-node@v6
@@ -93,7 +95,7 @@ jobs:
         # `--legacy-peer-deps` which drops the optional peer deps
         # (@popperjs/core, sats-connect) that the build needs; v6 +
         # plain ci sidesteps that.
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 26
           cache: 'npm'
@@ -101,6 +103,12 @@ jobs:
 
       - name: Install frontend npm deps (brings ordpool-sdk into node_modules)
         run: npm ci
+        working-directory: frontend
+
+      # Playwright runs the e2e specs without a type check, so a field the SDK
+      # made required fails here in seconds, before the stack comes up.
+      - name: Type-check the e2e specs
+        run: npm run typecheck:e2e
         working-directory: frontend
 
       # The stack runs in a machine-wide slot (ordpool-sdk e2e/README.md,
@@ -131,7 +139,7 @@ jobs:
       # this checkout. Absolute path because compose runs with cwd inside
       # node_modules/ordpool-sdk/e2e/.
       - name: Checkout ordpool-electrs (for the electrs container)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ordpool-space/ordpool-electrs
           ref: ${{ env.ORDPOOL_ELECTRS_SHA }}
@@ -143,7 +151,7 @@ jobs:
       # inscriptions/runes/sat_ranges). The consumer-environment builds
       # both from this one checkout (ORD_SRC falls back to CAT21_ORD_SRC).
       - name: Checkout cat21-ord (for the cat21-ord + ord-stock containers)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ordpool-space/cat21-ord
           ref: ${{ env.CAT21_ORD_SHA }}
@@ -155,10 +163,10 @@ jobs:
       # .dockerignore excludes each checkout's volatile .git/ so the COPY
       # layer (and the compile beneath it) is stable and cache-hits.
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Export GitHub Actions runtime for the gha cache backend
-        uses: crazy-max/ghaction-github-runtime@v3
+        uses: crazy-max/ghaction-github-runtime@3cb05d89e1f492524af3d41a1c98c83bc3025124 # v3.1.0
 
       - name: Stabilise the electrs build context for layer caching
         run: printf '.git\ntarget\n' > ordpool-electrs/.dockerignore
@@ -240,14 +248,14 @@ jobs:
         run: echo "sha=$(node -p "require('./package-lock.json').packages['node_modules/ordpool-sdk'].resolved.split('#')[1]")" >> "$GITHUB_OUTPUT"
 
       - name: Checkout ordpool-sdk (for Xverse extension + seeded vault)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ordpool-space/ordpool-sdk
           path: sdk
           ref: ${{ steps.sdk-pin.outputs.sha }}
 
       - name: Setup Node (sdk)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '26.12.1'
           cache: 'npm'
@@ -268,7 +276,7 @@ jobs:
       # from the SDK repo's release mirror; subsequent runs are a hit.
       - name: Cache unpacked Xverse extension
         id: xverse-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: sdk/e2e/extensions/xverse
           key: xverse-extension-v2.3.2
@@ -285,7 +293,7 @@ jobs:
       # connector's mainnet→bcrt address shim works page-driven.
       - name: Cache unpacked Unisat extension
         id: unisat-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: sdk/e2e/extensions/unisat
           key: unisat-extension-v1.7.15
@@ -300,7 +308,7 @@ jobs:
       # inline; the connector shim rewrites its mainnet address to bcrt1.
       - name: Cache unpacked Wizz extension
         id: wizz-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: sdk/e2e/extensions/wizz
           key: wizz-extension-v2.13.4
@@ -315,7 +323,7 @@ jobs:
       # connector shim rewrites its mainnet address to bcrt1.
       - name: Cache unpacked Leather extension
         id: leather-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: sdk/e2e/extensions/leather
           key: leather-extension-v6.102.0
@@ -331,7 +339,7 @@ jobs:
       # address to bcrt1.
       - name: Cache unpacked OKX extension
         id: okx-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: sdk/e2e/extensions/okx
           key: okx-extension-v4.1.0
@@ -347,7 +355,7 @@ jobs:
       # directly by the spec (its popup confirm never resolves headless).
       - name: Cache unpacked Alby extension
         id: alby-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: sdk/e2e/extensions/alby
           key: alby-extension-v3.14.2
@@ -581,16 +589,57 @@ jobs:
             --config=playwright.regtest.config.ts \
             --output=test-results/funding-guard-rune-leather
 
-      # Nothing a spec's browser did may leave the runner: every launch was
-      # offline (launchWalletContext), and the net logs prove it.
-      - name: Check the net logs for requests that left the machine
+      # The rare palindrome cell needs the content scan's palindrome check on
+      # (ordpool-sdk 5857c66). A regtest build runs it off so the cells above
+      # keep their seeded coins clean, so this lane rebuilds the app with it on
+      # after them and serves that build for this cell only. It stays the last
+      # spec step of the lane: a cell added after it would run with
+      # palindromes on.
+      - name: Rebuild with the rare palindrome check on
         if: always()
         working-directory: frontend
-        run: node node_modules/ordpool-sdk/scripts/check-net-log.mjs "$ORDPOOL_E2E_NET_LOG_DIR"
+        run: |
+          set -o pipefail
+          ROOT="$GITHUB_WORKSPACE"
+          sed -i "s|rarePalindromes: 'off'|rarePalindromes: 'on'|" src/app/services/ordinals/sdk-tokens.ts
+          test "$(grep -c "rarePalindromes: 'on'" src/app/services/ordinals/sdk-tokens.ts)" = "1"
+          kill "$(cat "$ROOT/serve.pid")" || true
+          rm -rf "$ROOT/dist-regtest"
+          npm run ng -- build --output-path "$ROOT/dist-regtest" 2>&1 | tee "$ROOT/build-palindromes-on.log"
+          test -f "$ROOT/$BROWSER_DIR/index.html"
+          nohup node "$ROOT/spa-server.cjs" "$ROOT/$BROWSER_DIR" "$E2E_APP_PORT" > "$ROOT/serve-palindromes-on.log" 2>&1 &
+          echo $! > "$ROOT/serve.pid"
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:$E2E_APP_PORT/" 2>/dev/null || echo 000)
+            if [ "$code" = "200" ]; then echo "static server up (palindromes on)"; exit 0; fi
+            sleep 1
+          done
+          echo "static server never came up after the rebuild"; tail -100 "$ROOT/serve-palindromes-on.log" || true; exit 1
+
+      # A coin holding a real palindrome sat (seedPalindromeCoin) on the same
+      # Leather payment address the rune cell leaves, picked by hand: the notice
+      # and the card name the sat with the SDK's line, linked to its page.
+      - name: Run the rare palindrome cell (Leather, palindromes on)
+        if: always()
+        working-directory: frontend
+        env:
+          LEATHER_EXT_PATH: ${{ github.workspace }}/sdk/e2e/extensions/leather
+        run: |
+          xvfb-run --auto-servernum --server-args='-screen 0 1280x900x24' \
+            npx playwright test e2e/regtest/funding-guard-palindrome-leather.e2e.spec.ts \
+            --config=playwright.regtest.config.ts \
+            --output=test-results/funding-guard-palindrome-leather
+
+      # Nothing a spec's browser did may leave the runner: every launch was
+      # offline (launchWalletContext), and the net logs prove it.
+      - name: Check the net logs (nothing left the machine, every host tried is on the list)
+        if: always()
+        working-directory: frontend
+        run: node node_modules/ordpool-sdk/scripts/check-net-log.mjs "$ORDPOOL_E2E_NET_LOG_DIR" --allow e2e/net-log-allow/wallet-hosts.txt
 
       - name: Upload Playwright artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: regtest-inscribe-dirty-matrix-playwright-${{ github.run_id }}
           path: |

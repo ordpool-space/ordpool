@@ -1,9 +1,10 @@
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, inject, Input } from '@angular/core';
 import { bytesToHex, DecodeFailureReason, InscriptionParserService, InscriptionPreviewService, InscriptionProperties, ParsedInscription } from 'ordpool-parser';
 import { bitmapClaimFitsHeight, bitmapClaimNumber } from './bitmap-claim';
-import { catchError, map, Observable, of, shareReplay } from 'rxjs';
+import { catchError, map, Observable, of, shareReplay, startWith, switchMap } from 'rxjs';
 
 import { ElectrsApiService } from '../../../../services/electrs-api.service';
+import { OrdApiService } from '../../../../services/ordinals/ord-api.service';
 
 /*
 More test cases:
@@ -28,6 +29,19 @@ More test cases:
 /** A delegate's transaction, parsed, or the note that it could not be read. */
 export interface DelegateLoad { inscriptions: ParsedInscription[]; failed: boolean }
 
+/**
+ * What the transaction did with this inscription, in its tense. In the
+ * mempool it will create one; in a block ord numbers every envelope, so it
+ * created one, and ord's number says which. A 404 from ord before ord has
+ * indexed the block is "not indexed yet", after it "ord lists none".
+ */
+export type InscriptionCreation =
+  | { kind: 'pending' }
+  | { kind: 'created'; number: number }
+  | { kind: 'not-indexed' }
+  | { kind: 'not-listed' }
+  | { kind: 'unknown' };
+
 @Component({
   selector: 'app-inscription-viewer',
   templateUrl: './inscription-viewer.component.html',
@@ -38,7 +52,13 @@ export interface DelegateLoad { inscriptions: ParsedInscription[]; failed: boole
 export class InscriptionViewerComponent {
 
   electrsApiService = inject(ElectrsApiService);
+  ordApiService = inject(OrdApiService);
   cd = inject(ChangeDetectorRef);
+
+  /** The creation sentence; `undefined` while loading. */
+  creation$: Observable<InscriptionCreation | undefined> = of(undefined);
+  /** False for the delegate's own viewer: that inscription was not created by this transaction. */
+  @Input() describeCreation = true;
 
   _parsedInscription: ParsedInscription | undefined;
   delegates: string[] = [];
@@ -85,6 +105,25 @@ export class InscriptionViewerComponent {
 
   @Input() showDetails = false;
 
+  private loadCreation(inscription: ParsedInscription): Observable<InscriptionCreation | undefined> {
+    return this.electrsApiService.getTransaction$(inscription.transactionId).pipe(
+      map((tx) => (tx.status?.confirmed ? tx.status.block_height : 'unconfirmed' as const)),
+      catchError(() => of(null)),
+      switchMap((height): Observable<InscriptionCreation> => {
+        if (height === null) { return of({ kind: 'unknown' }); }
+        if (height === 'unconfirmed') { return of({ kind: 'pending' }); }
+        return this.ordApiService.getInscriptionNumber(inscription.inscriptionId).pipe(
+          switchMap((number): Observable<InscriptionCreation> => number !== null
+            ? of({ kind: 'created', number })
+            : this.ordApiService.getIndexedHeight().pipe(map((ordHeight): InscriptionCreation => ({ kind: ordHeight < height ? 'not-indexed' : 'not-listed' })))),
+          catchError(() => of<InscriptionCreation>({ kind: 'unknown' })),
+        );
+      }),
+      startWith(undefined),
+      shareReplay({ bufferSize: 1, refCount: false }),
+    );
+  }
+
   @Input()
   set parsedInscription(inscription: ParsedInscription | undefined) {
 
@@ -113,6 +152,8 @@ export class InscriptionViewerComponent {
         map(height => (bitmapClaimFitsHeight(claim, height) ? claim : null)),
         shareReplay({ bufferSize: 1, refCount: false }),
       );
+
+    this.creation$ = this.loadCreation(inscription);
 
     this.note = inscription.getNote();
 

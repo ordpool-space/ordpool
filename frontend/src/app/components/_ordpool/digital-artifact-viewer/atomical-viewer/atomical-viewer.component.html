@@ -5,6 +5,7 @@
     <span class="smaller-text text-muted">(opcode <code>{{ operation }}</code>)</span>
   }
   <br>
+  <app-artifact-outcome-note *ngIf="showDetails" [kind]="'atomical'" [txid]="_atomical.transactionId" />
 
   @for (preview of filePreviews; track preview.file.name) {
     @if (preview.isImage && preview.dataUri) {

@@ -33,6 +33,7 @@ on:
       # The regtest Playwright config (retries, timeouts) is load-bearing for
       # every spec below, so a change to it must re-run the lane.
       - 'frontend/playwright.regtest.config.ts'
+      - 'frontend/e2e/tsconfig.json'
       # The page-driven components these specs actually boot. A template or
       # formatting change here (e.g. grouping the Fund address into chunks)
       # breaks the specs WITHOUT touching their files, and frontend/src/**
@@ -54,12 +55,15 @@ on:
       # too.
       - 'frontend/src/app/components/master-page/**'
       - 'frontend/e2e/regtest/cat21-mint.e2e.spec.ts'
+      - 'frontend/e2e/regtest/separate-address-never-funding-xverse.e2e.spec.ts'
+      - 'frontend/e2e/regtest/inscribe-parent-child-xverse.e2e.spec.ts'
+      - 'frontend/e2e/regtest/xverse-page.ts'
       - 'frontend/e2e/regtest/cat21-mint-unisat.e2e.spec.ts'
       - 'frontend/e2e/regtest/cat21-mint-leather.e2e.spec.ts'
       - 'frontend/e2e/regtest/cat21-mint-okx.e2e.spec.ts'
       - 'frontend/e2e/regtest/cat21-mint-alby.e2e.spec.ts'
       - 'frontend/e2e/regtest/cat21-mint-xpub.e2e.spec.ts'
-      - 'frontend/e2e/regtest/funding-guard-inscription-refusal.e2e.spec.ts'
+      - 'frontend/e2e/regtest/funding-guard-inscription-named.e2e.spec.ts'
       - 'frontend/e2e/regtest/funding-guard-warning-block-unisat.e2e.spec.ts'
       - 'frontend/e2e/regtest/cat21-mint-dirty-matrix.e2e.spec.ts'
       - 'frontend/e2e/regtest/inscribe-mint.e2e.spec.ts'
@@ -117,7 +121,7 @@ jobs:
       ORDPOOL_E2E_NET_LOG_DIR: ${{ github.workspace }}/net-log
     steps:
       - name: Checkout ordpool
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup Node
         # Match the working build-frontend.yml exactly — setup-node@v6
@@ -125,7 +129,7 @@ jobs:
         # `--legacy-peer-deps` which drops the optional peer deps
         # (@popperjs/core, sats-connect) that the build needs; v6 +
         # plain ci sidesteps that.
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 26
           cache: 'npm'
@@ -133,6 +137,12 @@ jobs:
 
       - name: Install frontend npm deps (brings ordpool-sdk into node_modules)
         run: npm ci
+        working-directory: frontend
+
+      # Playwright runs the e2e specs without a type check, so a field the SDK
+      # made required fails here in seconds, before the stack comes up.
+      - name: Type-check the e2e specs
+        run: npm run typecheck:e2e
         working-directory: frontend
 
       # The stack runs in a machine-wide slot (ordpool-sdk e2e/README.md,
@@ -163,7 +173,7 @@ jobs:
       # this checkout. Absolute path because compose runs with cwd inside
       # node_modules/ordpool-sdk/e2e/.
       - name: Checkout ordpool-electrs (for the electrs container)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ordpool-space/ordpool-electrs
           ref: ${{ env.ORDPOOL_ELECTRS_SHA }}
@@ -175,7 +185,7 @@ jobs:
       # inscriptions/runes/sat_ranges). The consumer-environment builds
       # both from this one checkout (ORD_SRC falls back to CAT21_ORD_SRC).
       - name: Checkout cat21-ord (for the cat21-ord + ord-stock containers)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ordpool-space/cat21-ord
           ref: ${{ env.CAT21_ORD_SHA }}
@@ -187,10 +197,10 @@ jobs:
       # .dockerignore excludes each checkout's volatile .git/ so the COPY
       # layer (and the compile beneath it) is stable and cache-hits.
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Export GitHub Actions runtime for the gha cache backend
-        uses: crazy-max/ghaction-github-runtime@v3
+        uses: crazy-max/ghaction-github-runtime@3cb05d89e1f492524af3d41a1c98c83bc3025124 # v3.1.0
 
       - name: Stabilise the electrs build context for layer caching
         run: printf '.git\ntarget\n' > ordpool-electrs/.dockerignore
@@ -272,14 +282,14 @@ jobs:
         run: echo "sha=$(node -p "require('./package-lock.json').packages['node_modules/ordpool-sdk'].resolved.split('#')[1]")" >> "$GITHUB_OUTPUT"
 
       - name: Checkout ordpool-sdk (for Xverse extension + seeded vault)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ordpool-space/ordpool-sdk
           path: sdk
           ref: ${{ steps.sdk-pin.outputs.sha }}
 
       - name: Setup Node (sdk)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '26.12.1'
           cache: 'npm'
@@ -300,7 +310,7 @@ jobs:
       # from the SDK repo's release mirror; subsequent runs are a hit.
       - name: Cache unpacked Xverse extension
         id: xverse-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: sdk/e2e/extensions/xverse
           key: xverse-extension-v2.3.2
@@ -317,7 +327,7 @@ jobs:
       # connector's mainnet→bcrt address shim works page-driven.
       - name: Cache unpacked Unisat extension
         id: unisat-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: sdk/e2e/extensions/unisat
           key: unisat-extension-v1.7.15
@@ -332,7 +342,7 @@ jobs:
       # inline; the connector shim rewrites its mainnet address to bcrt1.
       - name: Cache unpacked Wizz extension
         id: wizz-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: sdk/e2e/extensions/wizz
           key: wizz-extension-v2.13.4
@@ -347,7 +357,7 @@ jobs:
       # connector shim rewrites its mainnet address to bcrt1.
       - name: Cache unpacked Leather extension
         id: leather-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: sdk/e2e/extensions/leather
           key: leather-extension-v6.102.0
@@ -363,7 +373,7 @@ jobs:
       # address to bcrt1.
       - name: Cache unpacked OKX extension
         id: okx-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: sdk/e2e/extensions/okx
           key: okx-extension-v4.1.0
@@ -379,7 +389,7 @@ jobs:
       # directly by the spec (its popup confirm never resolves headless).
       - name: Cache unpacked Alby extension
         id: alby-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: sdk/e2e/extensions/alby
           key: alby-extension-v3.14.2
@@ -589,14 +599,16 @@ jobs:
             --config=playwright.regtest.config.ts \
             --output=test-results/start-page-redirect
 
-      # THE funding-safety guard proof. The only funding candidate is a REAL
-      # inscribed coin (seedInscribedCoin, 2M sat so it's a covering candidate).
-      # A working guard, reading the stock ord (real inscriptions field),
-      # refuses it: the "asset found" warning shows and the Mint button never
-      # auto-enables. seedInscribedCoin docker-execs the ord wallet, whose
-      # container name the slot's environment carries. Mutation-checked out of
-      # band: at ordBaseUrls=cat21-ord (no inscriptions field) this spec goes RED.
-      - name: Run the funding-guard inscription-refusal spec
+      # The coin picker names a REAL inscribed coin. seedInscribedCoin puts it
+      # among the shared Xverse vault's coins (2M sat, so it covers), and the
+      # scan, reading the stock ord (real inscriptions field), flags its card
+      # and names the inscription by id. The Mint button is not asserted: the
+      # vault's clean leftovers make the funding status vary from run to run;
+      # the notice and the block are proven in the Leather and UniSat specs.
+      # seedInscribedCoin docker-execs the ord wallet, whose container name the
+      # slot's environment carries. Mutation-checked out of band: at
+      # ordBaseUrls=cat21-ord (no inscriptions field) this spec goes RED.
+      - name: Run the funding-guard inscription-named spec
         if: always()
         working-directory: frontend
         env:
@@ -604,11 +616,11 @@ jobs:
           XVERSE_SEED_USER_DATA_DIR: ${{ github.workspace }}/sdk/.e2e-wallet-seed/user-data-dir
         run: |
           xvfb-run --auto-servernum --server-args='-screen 0 1280x900x24' \
-            npx playwright test e2e/regtest/funding-guard-inscription-refusal.e2e.spec.ts \
+            npx playwright test e2e/regtest/funding-guard-inscription-named.e2e.spec.ts \
             --config=playwright.regtest.config.ts \
-            --output=test-results/funding-guard-inscription-refusal
+            --output=test-results/funding-guard-inscription-named
 
-      # The one-address counterpart of the guard-refusal spec above: on a wallet
+      # The one-address counterpart of the inscription-named spec above: on a wallet
       # that keeps ONE address for everything (unisat), a dirty-only funding pool
       # is a blocking WARNING, not a notice. Proves the CTA is DISABLED, the
       # warning shows, the picker is offered and nothing is broadcast, and
@@ -663,6 +675,35 @@ jobs:
             npx playwright test e2e/regtest/inscribe-mint.e2e.spec.ts \
             --config=playwright.regtest.config.ts \
             --output=test-results/inscribe-mint
+
+      # Matrix row 12: on a wallet with a separate payment address the cat and
+      # inscription coins of the ordinals address are never funding, on
+      # /inscribe and /cat21-mint; both survive a real inscribe and a mint.
+      - name: Run the separate-address never-funding spec (Xverse)
+        if: always()
+        working-directory: frontend
+        env:
+          XVERSE_EXT_PATH: ${{ github.workspace }}/sdk/e2e/extensions/xverse
+          XVERSE_SEED_USER_DATA_DIR: ${{ github.workspace }}/sdk/.e2e-wallet-seed/user-data-dir
+        run: |
+          xvfb-run --auto-servernum --server-args='-screen 0 1280x900x24' \
+            npx playwright test e2e/regtest/separate-address-never-funding-xverse.e2e.spec.ts \
+            --config=playwright.regtest.config.ts \
+            --output=test-results/separate-address-never-funding
+
+      # Matrix row 15, batch variant: a batch with a parent id becomes the
+      # parent's child at stock ord, and the parent returns with its value.
+      - name: Run the parent-child inscribe spec (Xverse)
+        if: always()
+        working-directory: frontend
+        env:
+          XVERSE_EXT_PATH: ${{ github.workspace }}/sdk/e2e/extensions/xverse
+          XVERSE_SEED_USER_DATA_DIR: ${{ github.workspace }}/sdk/.e2e-wallet-seed/user-data-dir
+        run: |
+          xvfb-run --auto-servernum --server-args='-screen 0 1280x900x24' \
+            npx playwright test e2e/regtest/inscribe-parent-child-xverse.e2e.spec.ts \
+            --config=playwright.regtest.config.ts \
+            --output=test-results/inscribe-parent-child
 
       # Same stack, non-native wallet: /inscribe via Unisat. Proves the
       # connector's mainnet→bcrt address shim carries the page-driven flow.
@@ -839,14 +880,14 @@ jobs:
 
       # Nothing a spec's browser did may leave the runner: every launch was
       # offline (launchWalletContext), and the net logs prove it.
-      - name: Check the net logs for requests that left the machine
+      - name: Check the net logs (nothing left the machine, every host tried is on the list)
         if: always()
         working-directory: frontend
-        run: node node_modules/ordpool-sdk/scripts/check-net-log.mjs "$ORDPOOL_E2E_NET_LOG_DIR"
+        run: node node_modules/ordpool-sdk/scripts/check-net-log.mjs "$ORDPOOL_E2E_NET_LOG_DIR" --allow e2e/net-log-allow/wallet-hosts.txt
 
       - name: Upload Playwright artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: regtest-mint-playwright-${{ github.run_id }}
           path: |

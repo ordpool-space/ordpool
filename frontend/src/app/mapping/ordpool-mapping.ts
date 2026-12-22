@@ -42,7 +42,7 @@ export const FRONTEND_MAPPING: readonly MappingArea[] = [
       { id: 'IDX-11b', value: 'offset shown relative', status: 'deliberate', ref: 'D-06', test: RUNESTONE_VIEWER },
       { id: 'IDX-18', value: 'missing symbol = None', status: 'deliberate', ref: 'D-06', test: RUNESTONE_VIEWER },
       { id: 'FE-01', value: 'break after first spacer', status: 'deliberate', ref: 'D-06', test: `${VIEWERS}/runestone-viewer/runestone-id-to-text.component.spec.ts` },
-      { id: 'FE-03', value: 'unisat display fallback', status: 'deliberate', ref: 'D-06', test: ORD_NETWORK },
+      { id: 'FE-03', value: 'our ord only', status: 'deliberate', ref: 'D-06', test: ORD_NETWORK },
       { id: 'PIL-07', value: 'pile then name', status: 'deliberate', ref: 'D-06', test: 'frontend/src/app/components/_ordpool/rune-label.helper.spec.ts' },
     ],
   },

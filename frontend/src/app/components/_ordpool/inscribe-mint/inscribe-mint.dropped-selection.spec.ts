@@ -4,6 +4,7 @@
  * Faked:  fetch: electrs /api/address/:a/utxo (electrsConfirmedUtxoFixture, ordpool-sdk/testing, captured), ord and cat21-ord /output (the SDK's cleanOutputFixture); WalletService storage (a persisted LAST_CONNECTED_WALLET); Leather's window.LeatherProvider signPsbt (the { result: { hex } } shape the SDK's Leather signer reads, signing with the harness key); StateService.recommendedFees$ (the websocket feed) -> recommendedFeesFixture (ordpool-sdk); mempool's SeoService and relativeUrl pipe (upstream, not read by the funding panel)
  * Proves: the picked coin's radio is checked only while the SDK still spends the pick; a pick the SDK drops (gone, or below the requirement at a raised fee rate) is named in a notice beside the coin the inscription spends instead; the first Inscribe click on a dropped pick is refused with nothing signed and the refusal shown, the pick is released, and the next click has the wallet sign a commit funded by the coin the panel names
  */
+import { AssetConsentComponent } from '../asset-consent/asset-consent.component';
 import { CommonModule } from '@angular/common';
 import { NO_ERRORS_SCHEMA, Pipe, PipeTransform } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -12,16 +13,17 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { of } from 'rxjs';
 
-import { cleanOutputFixture, inscribedOutputFixture, recommendedFeesFixture, TxnOutput, UtxoContentScanner, WalletInfo } from 'ordpool-sdk';
+import { shortenIdentifier, TxnOutput, UtxoContentScanner, WalletInfo } from 'ordpool-sdk';
 
 import { SeoService } from '../../../services/seo.service';
 import { StateService } from '../../../services/state.service';
 import {
-  electrsUtxo, FakeNetwork, inputOutpoint, installLeatherSigner, cardOutpoint, namedOutpoint, outpointOf, sdkProviders,
-  separateAddressLeatherWallet, settle, shortOutpointOf, textOf,
+  electrsUtxo, FakeNetwork, inputOutpoint, installLeatherSigner, cardOutpoint, leavingInscriptionFixture, namedOutpoint, outpointOf, sdkProviders,
+  oneAddressWallet, separateAddressLeatherWallet, settle, shortOutpointOf, textOf,
 } from '../funding-panel.spec-harness';
 import { InscribeMintComponent } from './inscribe-mint.component';
 import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
+import { cleanOutputFixture, inscribedOutputFixture, recommendedFeesFixture } from 'ordpool-sdk/testing';
 
 /** mempool's router-prefix pipe; identity here, the funding panel only reads the link target. */
 @Pipe({ name: 'relativeUrl' })
@@ -35,6 +37,11 @@ const SMALL = 3_000;
 const LARGE = 40_000;
 /** A fee rate at which {@link SMALL} no longer covers the inscription and {@link LARGE} still does; both asserted, never assumed. */
 const RAISED_RATE = '100';
+
+// These specs run the real ordpool-sdk through many event-loop turns per
+// test; on a loaded machine one hook can need more than Jest's default 5 s,
+// and a hook that times out keeps running into the next test.
+jest.setTimeout(30_000);
 
 describe('InscribeMintComponent dropped selection (real ordpool-sdk)', () => {
   let net: FakeNetwork;
@@ -53,15 +60,15 @@ describe('InscribeMintComponent dropped selection (real ordpool-sdk)', () => {
   });
 
   /** Boot the page for a separate-address Leather wallet holding `coins`, all clean, and settle past scanning. */
-  async function boot(coins: TxnOutput[]): Promise<void> {
-    wallet = separateAddressLeatherWallet();
+  async function boot(coins: TxnOutput[], connected: WalletInfo = separateAddressLeatherWallet()): Promise<void> {
+    wallet = connected;
     leather = installLeatherSigner();
     net = new FakeNetwork();
     net.utxosByAddress.set(wallet.paymentAddress, coins);
     for (const c of coins) { net.scans.set(outpointOf(c), cleanOutputFixture()); }
     net.install();
     TestBed.configureTestingModule({
-      declarations: [InscribeMintComponent, ShortenStringPipe],
+      declarations: [InscribeMintComponent, AssetConsentComponent, ShortenStringPipe],
       imports: [CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
       schemas: [NO_ERRORS_SCHEMA],
       providers: [
@@ -135,6 +142,25 @@ describe('InscribeMintComponent dropped selection (real ordpool-sdk)', () => {
     await settle(() => fixture.detectChanges(), () => resolvedOutpoint() === outpointOf(coin));
   }
 
+  /**
+   * Pick a coin whose scan failed. The sat the new output lands on is
+   * unchecked, so the SDK asks first: nothing resolves and the button stays
+   * off until the one checkbox is ticked, then the coin is spent.
+   */
+  async function pickUncheckedAndConfirm(coin: TxnOutput): Promise<void> {
+    const radio = row(coin).querySelector('[data-testid="utxo-row-pick"]');
+    if (!(radio instanceof HTMLInputElement) || radio.disabled) { throw new Error(`no pickable radio on ${outpointOf(coin)}`); }
+    radio.click();
+    await settle(() => fixture.detectChanges(), () => component.consentRequests().length === 1);
+    expect(component.consentRequests()[0].outpoint).toBe(outpointOf(coin));
+    expect(resolvedOutpoint()).toBeNull();
+    expect(inscribeButton().disabled).toBe(true);
+    const box = q('[data-testid="inscribe-consent-check-0"]');
+    if (!(box instanceof HTMLInputElement)) { throw new Error('no consent checkbox'); }
+    box.click();
+    await settle(() => fixture.detectChanges(), () => resolvedOutpoint() === outpointOf(coin));
+  }
+
   /** Type `rate` into the fee input, as a person does. */
   function typeFeeRate(rate: string): void {
     const input = q('[data-testid="inscribe-fee-rate"]');
@@ -168,6 +194,83 @@ describe('InscribeMintComponent dropped selection (real ordpool-sdk)', () => {
 
     it('shows no dropped-selection notice', () => {
       expect(q('[data-testid="funding-dropped-selection"]')).toBeNull();
+    });
+  });
+
+  // The coin the inscription spends instead may carry assets. While the drop is
+  // shown the button stays enabled, so the notice naming those assets is
+  // shown too, before any click: never an enabled button beside a notice
+  // the page holds back.
+  describe('gone, and the coin spent instead carries an inscription', () => {
+    const REPLACEMENT_INSCRIPTION = 'd'.repeat(64) + 'i0';
+
+    beforeEach(async () => {
+      await boot([small, large]);
+      await pick(small);
+      net.utxosByAddress.set(wallet.paymentAddress, [large]);
+      net.scans.set(outpointOf(large), leavingInscriptionFixture(REPLACEMENT_INSCRIPTION));
+      TestBed.inject(UtxoContentScanner).reset();
+      component.retryFundingScan();
+      await settle(() => fixture.detectChanges(), () => component.droppedSelection() !== null && component.fundingCta().kind === 'notice');
+    });
+
+    it('names the replacement coin\'s inscription beside the drop, with the button enabled', () => {
+      expect(q('[data-testid="funding-dropped-selection"]')?.getAttribute('data-reason')).toBe('gone');
+      expect(inscribeButton().disabled).toBe(false);
+      const notice = q('[data-testid="funding-asset-notice"]');
+      expect(textOf(notice?.querySelector('[data-testid="funding-notice-heading"]') ?? null)).toBe('This payment uses a coin that carries assets');
+      expect(textOf(notice?.querySelector('[data-testid="funding-notice-assets"]') ?? null)).toBe(`Inscription ${shortenIdentifier(REPLACEMENT_INSCRIPTION)}`);
+      expect(notice?.querySelector('[data-testid="funding-notice-assets"] a')?.getAttribute('title')).toBe(REPLACEMENT_INSCRIPTION);
+    });
+
+    it('Inscribe refuses the first click unsigned, and the next click signs only the coin the notice named before it', async () => {
+      inscribeButton().click();
+      await settle(() => fixture.detectChanges(), () => component.fundingReconfirm() !== null && component.droppedSelection() === null);
+      expect(leather.requests).toEqual([]);
+      expect(resolvedOutpoint()).toBe(outpointOf(large));
+      expect(q('[data-testid="funding-asset-notice"] [data-testid="funding-notice-assets"] a')?.getAttribute('title')).toBe(REPLACEMENT_INSCRIPTION);
+
+      await settle(() => fixture.detectChanges(), () => !component.repricing());
+      inscribeButton().click();
+      await settle(() => fixture.detectChanges(), () => net.requested.includes('http://electrs.test/api/txs/test'));
+      expect(leather.requests.map((r) => inputOutpoint(r.psbt, r.signAtIndex))).toEqual([outpointOf(large)]);
+    });
+  });
+
+  // On a wallet with one address, the coin spent instead of a dropped pick is
+  // only what recommendFunding allows there: a coin with assets is
+  // expert-required, so the button is disabled until the person picks again,
+  // and the warning naming what that coin carries stands before the button.
+  describe('gone on a one-address wallet, and the only coin left carries an inscription', () => {
+    const ONLY_COIN_INSCRIPTION = 'd'.repeat(64) + 'i0';
+
+    beforeEach(async () => {
+      await boot([small, large], oneAddressWallet());
+      await pick(small);
+      net.utxosByAddress.set(wallet.paymentAddress, [large]);
+      net.scans.set(outpointOf(large), inscribedOutputFixture(ONLY_COIN_INSCRIPTION));
+      TestBed.inject(UtxoContentScanner).reset();
+      component.retryFundingScan();
+      await settle(() => fixture.detectChanges(), () => component.droppedSelection() !== null && component.fundingCta().kind === 'warning');
+    });
+
+    it('the inscription spends no coin and the button is disabled', () => {
+      expect(q('[data-testid="funding-dropped-selection"]')?.getAttribute('data-reason')).toBe('gone');
+      expect(component.resolvedFundingCoin()).toBeNull();
+      expect(inscribeButton().disabled).toBe(true);
+      expect(q('[data-testid="funding-asset-notice"]')).toBeNull();
+    });
+
+    it('the warning names the inscription before the disabled button, and the drop line points to it', () => {
+      const warning = q('[data-testid="funding-warning"]');
+      if (!warning) { throw new Error('no warning beside the dropped pick'); }
+      expect(warning.getAttribute('data-cause')).toBe('named-assets');
+      expect(textOf(warning.querySelector('[data-testid="funding-warning-assets"]'))).toBe(`Inscription ${shortenIdentifier(ONLY_COIN_INSCRIPTION)}`);
+      expect(warning.querySelector('[data-testid="funding-warning-assets"] a')?.getAttribute('title')).toBe(ONLY_COIN_INSCRIPTION);
+      expect(warning.compareDocumentPosition(inscribeButton()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(textOf(q('[data-testid="funding-dropped-selection"]'))).toBe(
+        `The coin you picked, ${shortOutpointOf(small)}, is no longer available. No plain coin covers the inscription right now. The warning above says why. Choose another coin`,
+      );
     });
   });
 
@@ -311,7 +414,7 @@ describe('InscribeMintComponent dropped selection (real ordpool-sdk)', () => {
       TestBed.inject(UtxoContentScanner).reset();
       component.retryFundingScan();
       await settle(() => fixture.detectChanges(), () => rowButton(small, 'Check again') !== undefined);
-      await pick(small);
+      await pickUncheckedAndConfirm(small);
       expect(pickedRows()).toEqual([outpointOf(small)]);
 
       net.scans.set(outpointOf(small), inscribedOutputFixture());
@@ -353,7 +456,7 @@ describe('InscribeMintComponent dropped selection (real ordpool-sdk)', () => {
       component.retryFundingScan();
       await settle(() => fixture.detectChanges(), () =>
         rows().some((r) => rowOutpoint(r) === outpointOf(small) && textOf(r).includes('Check again')));
-      await pick(small);
+      await pickUncheckedAndConfirm(small);
       expect(pickedRows()).toEqual([outpointOf(small)]);
       net.scans.set(outpointOf(small), inscribedOutputFixture());
     });

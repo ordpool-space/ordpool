@@ -1,7 +1,7 @@
 /**
  * @test-kind e2e
  * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, cat21-wallet built from source (onboarded by onboardCat21Wallet)
- * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs); ord /output/* (context route) -> cleanOutputFixture (ordpool-sdk) for every outpoint; the asset-scanner test's page routes: /output/* -> catOutputFixture (ordpool-sdk, captured) for the one seeded outpoint and cleanOutputFixture for the rest, cat21-ord /inscription/<that cat's id> -> its catInscription (the captured cat21-ord record under that id); the broadcast-failure test's page route POST /api/tx -> a hand-written 400; Cat21 Wallet's vendor backends -> installLeatherOfflineRoutes (ordpool-sdk, captured); its cat21-ord reads (ord.cat21.space) -> the regtest cat21-ord through installCat21WalletOrdRoutes (ordpool-sdk)
+ * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs); ord /output/* (context route) -> cleanOutputFixture (ordpool-sdk) for every outpoint; the asset-scanner test's page route lets the seeded cat coin's /output/* through to the real regtest cat21-ord and stock ord and hands every other outpoint to the context route; the broadcast-failure test's page route POST /api/tx -> a hand-written 400; Cat21 Wallet's vendor backends -> installLeatherOfflineRoutes (ordpool-sdk, captured); its cat21-ord reads (ord.cat21.space) -> the regtest cat21-ord through installCat21WalletOrdRoutes (ordpool-sdk); its coin, history, fee and price reads (api.ordpool.space) -> the regtest electrs and the fees stub through installCat21WalletApiRoutes (ordpool-sdk)
  * Proves: the /cat21-mint page connects cat21-wallet on a bcrt1q payment address and mints a CAT-21 (locktime 21, every input sequence 0xfffffffd, output 0 at 546 sat); a cat-flagged coin names the cat on its card and picking the card spends it; a typed rate is the on-chain rate; a denied sign and a rejected broadcast show an error and no success
  */
 /* eslint-disable no-console */
@@ -10,10 +10,8 @@ import * as path from 'node:path';
 import * as fs from 'node:fs';
 
 import { Cat21ParserService, DigitalArtifactType } from 'ordpool-parser';
-import { catOutputFixture, cleanOutputFixture } from 'ordpool-sdk';
 
 import {
-  waitForUtxoMatching,
   waitForUtxoAt,
   waitForElectrsSync,
   rpc,
@@ -29,11 +27,15 @@ import {
   launchWalletContext,
   installLeatherOfflineRoutes,
   installCat21WalletOrdRoutes,
+  installCat21WalletApiRoutes,
   regtestServiceUrls,
   regtestWallet,
+  seedCatCoin,
+  getCat21OrdOutputCats,
 } from 'ordpool-sdk/e2e';
 import { connectedWalletButton, readPaymentAddress } from './payment-address';
-import { coinCard, openCoinList } from './coin-list';
+import { coinCard, expectCatCoinRefusedThenPickAnother, openCoinList } from './coin-list';
+import { cleanOutputFixture } from 'ordpool-sdk/testing';
 
 /**
  * E2E (regtest mint) — ordpool /cat21-mint via CAT-21 wallet
@@ -207,6 +209,9 @@ test.beforeAll(async () => {
   // cat21-ord rather than the app's clean fixture (the last route wins).
   await installLeatherOfflineRoutes(context);
   await installCat21WalletOrdRoutes(context);
+  // Its coins, history, fees and prices (api.ordpool.space) come from the regtest
+  // electrs and the fees stub, address by address.
+  await installCat21WalletApiRoutes(context, { backendUrl: regtestServiceUrls().feesStub });
 
   let [worker] = context.serviceWorkers();
   if (!worker) {
@@ -516,103 +521,57 @@ async function cat21walletMintAtRate(opts: {
 }
 
 /**
- * Asset-scanner → burn-confirm via CAT-21 wallet.
- *
- * Same mechanic as the Xverse burn-confirm: fund a small UTXO,
- * mock `/output/<outpoint>` with the SDK's captured catOutputFixture (and
- * answer that cat's number lookup from the captured cat21-ord inscription)
- * so the auto-scanner marks the row as `assets`, pick that card,
- * complete the mint.
- * Verify the cat-mocked outpoint is spent as input on-chain.
+ * A real cat on a funding coin via CAT-21 wallet, the same proof as the
+ * Xverse spec: `seedCatCoin` mints a real cat onto a fresh 15_000-sat coin at
+ * the payment address, the scan reads that coin from the real regtest
+ * cat21-ord and stock ord, and the card names the cat. The cat sits on the
+ * sat a new cat goes onto, so the SDK refuses a mint paid by that coin
+ * outright; the coin picked next pays. On chain that coin is spent, the cat
+ * coin is not, and cat21-ord still shows the cat at the same satpoint.
  */
-test('asset scanner: a warned cat-bearing UTXO is spent when its card is picked', async () => {
+test('asset scanner: a real cat on a funding coin is named on its card and the mint refuses that coin', async () => {
   if (!sharedPaymentAddress) throw new Error(SHARED_ADDR_UNSET);
 
-  const SMALL_FUND_SATS = 15_000;
-  const fundTxid = rpc(RPC_WALLET_ARG, 'sendtoaddress', sharedPaymentAddress, '0.00015').trim();
-  await waitForElectrsSync(mineBlocks(1));
-  const small = await waitForUtxoMatching(
-    sharedPaymentAddress,
-    (u) => u.value === SMALL_FUND_SATS && u.txid === fundTxid,
-    `txid=${fundTxid} value=${SMALL_FUND_SATS}`,
-  );
-  const catOutpoint = `${small.txid}:${small.vout}`;
-  console.log(`[as] cat-bearing outpoint = ${catOutpoint}`);
+  const catCoin = await seedCatCoin({ ordinalsAddress: sharedPaymentAddress, valueSats: 15_000 });
+  const catOutpoint = `${catCoin.txid}:${catCoin.vout}`;
+  expect(catCoin.cat.satpoint).toBe(`${catOutpoint}:0`);
+  console.log(`[as] Cat #${catCoin.cat.catNumber} on ${catCoin.cat.satpoint}`);
 
   const page = await context.newPage();
-  // Anti-cheating pattern (2026-07-21 orderbook post-mortem): the loose
-  // `url.includes(catOutpoint)` fallback would silently return "no cat"
-  // if the frontend built a malformed ord `/output/` URL (missing colon,
-  // NaN vout, wrong txid length). Regex-parse strictly; push any URL
-  // that doesn't match the shape into `badOutputCalls` and assert
-  // it's empty at the end of the test.
+  // Anti-cheating pattern (2026-07-21 orderbook post-mortem): every
+  // `/output/` URL is regex-parsed strictly; one that does not match the
+  // shape is recorded in `badOutputCalls`, asserted empty at the end. The
+  // cat coin reaches the real services, every other outpoint the context
+  // route's clean answer.
   const badOutputCalls: string[] = [];
-  const catFx = catOutputFixture();
-  const catId = catFx.cat21Ord.cats?.[0];
-  if (!catId) { throw new Error('catOutputFixture carries no cat'); }
-  // The scan asks cat21-ord for each cat's number (GET /inscription/<id>). The
-  // mocked cat exists on no chain, so that cat is answered with the SDK's
-  // catFx.catInscription, the captured cat21-ord record under this cat's id and
-  // the fixture's cat number, which the assertions below read back.
-  await page.route(`${CAT21_ORD_URL}/inscription/*`, async (route) => {
-    const requestedId = route.request().url().split('/inscription/')[1]?.split(/[?#]/)[0];
-    if (requestedId !== catId) { await route.continue(); return; }
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      headers: { 'access-control-allow-origin': '*' },
-      body: JSON.stringify(catFx.catInscription),
-    });
-  });
   await page.route('**/output/*', async (route) => {
     const url = route.request().url();
     const m = url.match(/\/output\/([0-9a-f]{64}):(\d+)(?:\?|#|$)/i);
-    if (!m) {
-      badOutputCalls.push(url);
-    }
+    if (!m) { badOutputCalls.push(url); }
     const requestedOutpoint = m ? `${m[1].toLowerCase()}:${m[2]}` : '';
-    const isCatTarget = requestedOutpoint === catOutpoint.toLowerCase();
-    // The cat target answers each host with its own half of the SDK's captured
-    // catOutputFixture: the stock ord no inscriptions or runes, cat21-ord the
-    // cat as an inscription id, the shape cat21-ord returns (never a number).
-    // Every other outpoint answers the SDK's captured cleanOutputFixture, as
-    // the context route does.
-    const fx = isCatTarget ? catFx : cleanOutputFixture();
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      headers: { 'access-control-allow-origin': '*' },
-      body: JSON.stringify(url.startsWith(CAT21_ORD_URL) ? fx.cat21Ord : fx.ord),
-    });
+    if (requestedOutpoint === catOutpoint.toLowerCase()) { await route.continue(); return; }
+    await route.fallback();
   });
   await page.goto(`${FRONTEND_URL}${MINT_PATH}`, { waitUntil: 'domcontentloaded' });
   await reconnectCat21Wallet(page, new Set(context.pages()));
 
-  // Open the coin list.
   await openCoinList(page);
 
-  // Nudge the orchestrator to re-emit so the post-scan bucket renders.
-  // (The Xverse spec confirmed this is needed because the cat21-mint
-  // component reads scanStates via combineLatest now — but it's a
-  // cheap belt-and-braces.)
-  const feeRateInput = page.locator(
-    '[data-testid="cat21-fee-rate"]',
-  ).first();
-  await feeRateInput.fill('1');
-  await feeRateInput.press('Tab');
-
-  // The cat-bearing coin's card names what it carries.
+  // The cat coin's card names the real cat, by the number cat21-ord gives.
   const assetRow = coinCard(page, catOutpoint);
   await expect(assetRow).toHaveAttribute('data-bucket', 'assets');
   await expect(assetRow.getByTestId('utxo-row-assets')).toBeVisible();
+  const catLink = assetRow.getByTestId('utxo-cat-link');
+  await expect(catLink).toHaveText(`Cat #${catCoin.cat.catNumber}`);
+  await expect(catLink).toHaveAttribute('href', `https://cat21.space/cat/${catCoin.cat.catNumber}`);
   await shot(page, 'as-asset-badge');
 
-  // The cat is named by the number cat21-ord answered, linked to its page.
-  const catLink = assetRow.getByTestId('utxo-cat-link');
-  await expect(catLink).toHaveText(`Cat #${catFx.catInscription.number}`);
-  await expect(catLink).toHaveAttribute('href', `https://cat21.space/cat/${catFx.catInscription.number}`);
-  // Picking the card is the deliberate choice of the cat-bearing coin.
+  // Picking the card: refused outright, then another coin pays.
   await assetRow.getByTestId('utxo-row-pick').click();
+  const payingOutpoint = await expectCatCoinRefusedThenPickAnother(
+    page, catOutpoint, `The coin paying for this mint carries Cat #${catCoin.cat.catNumber} on the sat the new cat goes onto, so it is not used.`,
+  );
+  await shot(page, 'as-other-coin-picked');
   const mintBtn = page.getByTestId('mint-cat-button');
   await expect(mintBtn).toBeEnabled();
 
@@ -634,21 +593,21 @@ test('asset scanner: a warned cat-bearing UTXO is spent when its card is picked'
   const successAlert = page.getByTestId('mint-success');
   await expect(successAlert).toBeVisible();
   const successHref = await successAlert.locator('a').first().getAttribute('href');
-  const broadcastTxid = successHref!.match(/\/tx\/([0-9a-f]{64})/)![1];
+  const txidMatch = successHref?.match(/\/tx\/([0-9a-f]{64})/);
+  if (!txidMatch) throw new Error(`mint success links no tx: ${successHref}`);
   await waitForElectrsSync(mineBlocks(1));
-  const tx = await waitForTxConfirmed(broadcastTxid);
+  const tx = await waitForTxConfirmed(txidMatch[1]);
   expect(tx.locktime).toBe(21);
   expect(tx.vout[0].value).toBe(546);
   for (const vin of tx.vin) {
     expect(vin.sequence).toBe(0xfffffffd);
   }
-  const spentCat = tx.vin.some(
-    (v: { txid: string; vout: number }) => `${v.txid}:${v.vout}` === catOutpoint,
-  );
-  expect(spentCat).toBe(true);
+  // On chain: the picked coin paid, the cat coin and its cat stay.
+  const spent = tx.vin.map((v: { txid: string; vout: number }) => `${v.txid}:${v.vout}`);
+  expect(spent).toContain(payingOutpoint);
+  expect(spent).not.toContain(catOutpoint);
+  expect(await getCat21OrdOutputCats(catOutpoint)).toEqual([catCoin.cat.id]);
 
-  // No malformed /output/ URLs made it to the mock. See the
-  // anti-cheating comment on the route setup.
   expect(
     badOutputCalls,
     `frontend built malformed /output/ URLs: ${JSON.stringify(badOutputCalls)}`,

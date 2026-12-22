@@ -2,7 +2,7 @@
  * @test-kind e2e
  * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, Unisat 1.7.15 (.crx, onboarded by onboardUnisat)
  * Faked:  Unisat's wallet API -> installUnisatOfflineRoutes (ordpool-sdk, captured); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs)
- * Proves: on a one-address wallet with a dirty-only pool the warning shows, Mint stays disabled, nothing is broadcast, and the open coin list names the inscription on the best-fit card; a sub-floor coin renders as "Can’t be picked: too small at N sat/vB."
+ * Proves: on a one-address wallet with a dirty-only pool whose coin carries an inscription away from the landing sat the warning shows, Mint stays disabled, nothing is broadcast, and the open coin list names the inscription on the best-fit card; a sub-floor coin renders as "Can’t be picked: too small at N sat/vB.". A coin whose only inscription sits on the landing sat, where it stays at the wallet's one address under the new cat, is taken without a block: one info line, no warning, no notice, Mint enabled
  */
 /* eslint-disable no-console */
 import { shortenIdentifier } from 'ordpool-sdk';
@@ -26,6 +26,7 @@ import {
 } from 'ordpool-sdk/e2e';
 import { connectedWalletButton, readPaymentAddress } from './payment-address';
 import { coinCard, openCoinList } from './coin-list';
+import { rareSatAt } from './landing-rare';
 
 // A CLEAN coin sized at exactly the CAT-21 postage: it can cover the 546-sat cat
 // output but leaves ZERO for the miner fee, so the mint requirement (postage +
@@ -48,8 +49,11 @@ const SUB_FLOOR_COIN_BTC = 0.00000546;
  * not `asset-notice`).
  *
  * The setup is funding-guard's: the ONLY funding candidate on the payment
- * address is a real inscription-bearing UTXO (`seedInscribedCoin`, 2M sat so it
- * is a covering candidate the scan actually considers). The stock ord
+ * address is a real inscription-bearing UTXO (`seedInscribedCoin`, 100 000 sat so
+ * it is a covering candidate the scan actually considers), its inscription half
+ * way into the coin (`inscriptionAt`), away from the sat the new cat goes
+ * onto: the SDK blocks a one-address wallet for anything elsewhere on the
+ * coin (ordpool-sdk 56ab0d89). The stock ord
  * reports its inscription; cat21-ord its cats; the funding-safety scan
  * reads both and classifies the coin unsafe. On a one-address wallet that
  * produces `expert-required`, so:
@@ -74,9 +78,12 @@ const SUB_FLOOR_COIN_BTC = 0.00000546;
 const FRONTEND_URL = regtestServiceUrls().app;
 const MINT_PATH = '/cat21-mint';
 
-// Big enough to be a covering candidate for a mint, so the funding-safety scan
-// considers it and the guard is genuinely asked (funding-guard's fixture size).
-const INSCRIBED_POSTAGE_SATS = 2_000_000;
+// A covering candidate for a mint (546 sats of postage plus the fee; the
+// regtest mint measures 153 vB, run 50497837850: fee 1530 at 10 sat/vB), so
+// the funding-safety scan considers it and the guard is genuinely asked. seedInscribedCoin's inscriptionAt moves the inscription
+// behind plain sats with one fixed 1 000 000-sat fee coin, so the coin must
+// stay well below that plus the offset.
+const INSCRIBED_POSTAGE_SATS = 100_000;
 
 const SDK_E2E_DIR = path.resolve(__dirname, '../../node_modules/ordpool-sdk/e2e');
 const EXT_PATH = process.env.UNISAT_EXT_PATH ?? path.join(SDK_E2E_DIR, 'extensions/unisat');
@@ -186,11 +193,13 @@ test('one-address wallet: a dirty-only pool WARNS and BLOCKS the mint (unisat, r
   // the only covering candidate.
   const inscribed = await seedInscribedCoin({
     address: paymentAddress,
-    postageSats: INSCRIBED_POSTAGE_SATS,
+    valueSats: INSCRIBED_POSTAGE_SATS,
+    inscriptionAt: INSCRIBED_POSTAGE_SATS / 2,
   });
   const inscribedOutpoint = `${inscribed.txid}:${inscribed.vout}`;
-  console.log(`[warning-block-unisat] inscribed coin ${inscribedOutpoint} value=${inscribed.value} id=${inscribed.inscriptionId}`);
+  console.log(`[warning-block-unisat] inscribed coin ${inscribedOutpoint} value=${inscribed.value} id=${inscribed.inscriptionId} on ${inscribed.satpoint}`);
   expect(inscribed.value).toBe(INSCRIBED_POSTAGE_SATS);
+  expect(inscribed.satpoint).toBe(`${inscribedOutpoint}:${INSCRIBED_POSTAGE_SATS / 2}`);
 
   // ─── 2b. Seed a CLEAN sub-floor coin so the show-the-row unavailable state
   // is exercised + captured. It doesn't cover (below the feasibility floor), so
@@ -278,4 +287,58 @@ test('one-address wallet: a dirty-only pool WARNS and BLOCKS the mint (unisat, r
   // merely viewing the coin, only by deliberately picking its card (not
   // exercised here; the point of this spec is the block).
   await expect(mintButton).toBeDisabled();
+});
+
+/**
+ * The other side of the one-address rule (ordpool-sdk 56ab0d89): a coin whose
+ * only asset sits on the sat the new cat goes onto, and stays there, in
+ * output 0, at the wallet's one address, is not blocked. The SDK says so in
+ * one info line; no warning, no notice, Mint enabled.
+ *
+ * Runs after the block cell, on the same address: the 100 000-sat coin from
+ * that cell (inscription half way in) stays blocked, so the recommendation is
+ * this smaller coin, the smallest covering one that needs no decision.
+ */
+test('one-address wallet: an inscription on the landing sat stays put, so the coin is taken: one info line, no warning (unisat, real ord)', async () => {
+  const page = await context.newPage();
+  await page.goto(`${FRONTEND_URL}${MINT_PATH}`, { waitUntil: 'domcontentloaded' });
+  await approveUnisatConnect(new Set(context.pages()), { reloadedPage: page });
+  await page.bringToFront();
+  const paymentAddress = await readPaymentAddress(page);
+
+  const seeded = await seedInscribedCoin({ address: paymentAddress, valueSats: 30_000 });
+  const outpoint = `${seeded.txid}:${seeded.vout}`;
+  expect(seeded.satpoint).toBe(`${outpoint}:0`);
+  const rare = await rareSatAt(outpoint);
+  console.log(`[landing-unisat] inscription ${seeded.inscriptionId} on ${seeded.satpoint}, landing sat: ${rare ?? 'plain'}`);
+
+  const knownPagesBeforeReload = new Set(context.pages());
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await approveUnisatConnect(knownPagesBeforeReload, { reloadedPage: page });
+  await page.bringToFront();
+  const feeRateInput = page.locator('[data-testid="cat21-fee-rate"]');
+  await feeRateInput.fill('1');
+  await feeRateInput.press('Tab');
+
+  const short = shortenIdentifier(seeded.inscriptionId);
+  const info = page.getByTestId('mint-landing-info-line');
+  await expect(info).toHaveText([
+    rare
+      ? `The new cat is minted on the sat of Inscription ${short}, which is also ${rare}. Neither is lost: both stay yours, and the sat now also carries the new cat.`
+      : `The new cat is minted on the sat of Inscription ${short}. It is not lost: it stays yours and now also carries the new cat.`,
+  ]);
+  await expect(page.getByTestId('funding-warning')).toHaveCount(0);
+  await expect(page.getByTestId('funding-asset-notice')).toHaveCount(0);
+  await expect(page.locator('[data-testid^="mint-consent-check-"]')).toHaveCount(0);
+  const mintButton = page.getByTestId('mint-cat-button');
+  await expect(mintButton).toBeEnabled();
+  expect(await info.first().evaluate((e) => ({ warning: e.closest('.mint-danger, .mint-attention') !== null, onCta: e.closest('button') !== null }))).toEqual({ warning: false, onCta: false });
+
+  // The coin the page will spend is this one: the cost details name it as
+  // the coin paid from.
+  const details = page.locator('[data-testid="mint-cost-details"]');
+  if (!(await details.evaluate((d) => (d as HTMLDetailsElement).open))) await details.locator('summary').click();
+  await expect(page.getByTestId('paid-from-outpoint')).toBeVisible();
+  await expect(page.getByTestId('paid-from-outpoint')).toHaveAttribute('title', outpoint);
+  await shot(page, '04-landing-taken', true);
 });

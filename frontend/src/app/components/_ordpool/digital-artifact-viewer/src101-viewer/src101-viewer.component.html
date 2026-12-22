@@ -1,5 +1,6 @@
 <strong>SRC-101:</strong>
 <span class="smaller-text">Bitname registry on Bitcoin Stamps</span>
+<app-artifact-outcome-note *ngIf="showDetails" [kind]="'src101'" [txid]="_parsed?.transactionId" />
 @if (json) {
   <app-json-viewer [text]="json" />
 }

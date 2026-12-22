@@ -12,7 +12,7 @@ Each table row is mirrored in the code table `frontend/src/app/mapping/` and che
 |---|---|
 | ord as built for our regtest and our ord instance | cat21-ord `f11b60730ce32461ac40ece116a29b84b618a10f` (0.27.0-27) |
 | Files | `docs/src/guides/api.md`, `src/subcommand/server.rs`, `src/index/entry.rs`, `crates/ordinals/src/terms.rs`, `crates/ordinals/src/pile.rs` |
-| Upstreams | `environment.prod.ts`: `https://ord.ordpool.space` (our ord instance), then `https://ordinals.unisat.io` as a display-only fallback; trusted reads never fall back |
+| Upstreams | `environment.prod.ts`: `https://ord.ordpool.space` (our ord instance) only; a third-party ord refuses the browser's cross-origin read (mapping FE-03 in `runes-mapping.md`) |
 
 ## Rows
 

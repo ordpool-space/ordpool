@@ -1,0 +1,14 @@
+# Hosts the app-only e2e lanes may TRY (form alignment, address paging,
+# tooltip bench, nightly). Read by ordpool-sdk's check-net-log.mjs --allow.
+# Listed means tried and caught by a Playwright route or blocked in the
+# browser, never reached: the same check still fails on any request that
+# left the machine. A host joins this list only through a range Security
+# signed off, with a comment saying who tries it and why.
+
+# The page reads ord's /output and /rune answers from our ord instance; the
+# form harness routes each request to a captured answer (e2e/form/form-harness.ts).
+ord.ordpool.space
+
+# The page reads a cat's cat21-ord record (/output, /inscription) from the
+# CAT-21 ord instance; the form harness routes it the same way.
+ord.cat21.space

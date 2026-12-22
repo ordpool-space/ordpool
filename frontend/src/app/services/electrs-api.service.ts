@@ -25,6 +25,9 @@ function chainPageParams(page: ChainPage): HttpParams {
   return page.offset > 0 ? params.set('offset', String(page.offset)) : params;
 }
 
+// HACK -- Ordpool: rows the history summary asks for, on either upstream
+export const ORDPOOL_SUMMARY_LIMIT = 5000;
+
 @Injectable({
   providedIn: 'root'
 })
@@ -47,6 +50,16 @@ export class ElectrsApiService {
     this.stateService.networkChanged$.subscribe((network) => {
       this.apiBasePath = network && network !== this.stateService.env.ROOT_NETWORK ? '/' + network : '';
     });
+  }
+
+  // HACK -- Ordpool: rows of the history summary (balance chart, balance and
+  // transaction widgets), always asked for explicitly, never left to an
+  // upstream's default: rbitcoin answers 25 rows without `limit`. 5000 is the
+  // proxy's MAX_SUMMARY_LIMIT (backend esplora-proxy-limits.ts) and electrs'
+  // summary length; the proxy passes it to rbitcoin and drops it for electrs
+  // (electrsQuery), so the chart covers the same history on either upstream.
+  private summaryLimit(params: HttpParams): HttpParams {
+    return params.append('limit', String(ORDPOOL_SUMMARY_LIMIT));
   }
 
   private generateCacheKey(functionName: string, params: any[]): string {
@@ -183,6 +196,7 @@ export class ElectrsApiService {
     if (txid) {
       params = params.append('after_txid', txid);
     }
+    params = this.summaryLimit(params); // HACK -- Ordpool
     return this.httpClient.get<AddressTxSummary[]>(this.apiBaseUrl + this.apiBasePath + '/api/address/' + address + '/txs/summary', { params });
   }
 
@@ -251,6 +265,7 @@ export class ElectrsApiService {
     if (txid) {
       params = params.append('after_txid', txid);
     }
+    params = this.summaryLimit(params); // HACK -- Ordpool
     return from(calcScriptHash$(script)).pipe(
       switchMap(scriptHash => this.httpClient.get<AddressTxSummary[]>(this.apiBaseUrl + this.apiBasePath + '/api/scripthash/' + scriptHash + '/txs/summary', { params })),
     );

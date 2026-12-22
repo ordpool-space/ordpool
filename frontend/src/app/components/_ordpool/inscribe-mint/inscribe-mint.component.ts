@@ -6,10 +6,10 @@ import { AbstractControl, FormControl, FormGroup, Validators } from '@angular/fo
 import { BehaviorSubject, combineLatest, debounceTime, filter, firstValueFrom, map, shareReplay, Subject, take, tap } from 'rxjs';
 
 import { detectMimeType } from 'ordpool-parser';
-import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, esploraInscribeTransport, findRareSatsInOutputs, getMinimumUtxoSize, addressVerificationChunks, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, SatPickerRow, singleAddressCaveat, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE } from 'ordpool-sdk';
+import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, AssetConsent, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, esploraInscribeTransport, findRareSatsInOutputs, getMinimumUtxoSize, addressVerificationChunks, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, SatPickerRow, singleAddressCaveat, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, droppedPickLine, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE, isConsentRefusalCode, LandingRefusal } from 'ordpool-sdk';
 import { shownFeeRate } from '../shown-fee-rate';
 import { FeeSeed } from '../fee-seed';
-import { CoinListState, coinCardOf, coinLineTestId, fiatOf, noticeFor, splitCaveat } from '../calm-form';
+import { CoinListState, coinCardOf, coinLineTestId, fiatOf, landingMarkOf, noticeFor, splitCaveat } from '../calm-form';
 import { FiatRate, fiatRate$ } from '../fiat-available';
 import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
@@ -160,6 +160,9 @@ export class InscribeMintComponent implements OnInit {
   private orchestrator = new InscribeMintOrchestrator({
     getUtxos: (addr) => firstValueFrom(this.cat21.getUtxos(addr)),
     scan: this.fundingScan,
+    // What sits on the coins an inscription spends for its own sake (sat
+    // source, satpoint, padding), from the same scanner the funding scan uses.
+    catUtxoContent: inject(UtxoContentScanner),
     transport: this.transport,
     network: this.network,
     // Derive the wallet topology from the connected wallet. A coin whose scan
@@ -190,6 +193,39 @@ export class InscribeMintComponent implements OnInit {
    * waits, and mint() refuses on its own in that window.
    */
   readonly repricing = computed(() => !this.snap().previewUpToDate);
+
+  /** What the inscription moves off the coins it spends for its own sake, one request per checkbox. */
+  readonly consentRequests = computed(() => this.snap().assetConsentRequests);
+
+  /**
+   * A picker row's content lines, the chosen sat's own line among them,
+   * without the lines its warning repeats (same text and link): the row names
+   * the sat first, then what goes along with it, each once.
+   */
+  rareSatOwnLines(row: SatPickerRow<unknown>): SatPickerRow<unknown>['contentLines'] {
+    const warned = row.warning?.lines ?? [];
+    return row.contentLines.filter((line) => !warned.some((w) => w.text === line.text && w.href === line.href));
+  }
+
+  /**
+   * The SDK's sentence above the checkboxes when the funding coin's sat needs a
+   * confirmation (`funding-sat-unconfirmed`, `funding-sat-position-unknown`,
+   * "... Confirm it below to use this coin."), or when a confirmation given
+   * no longer matches what goes along (`asset-consent-stale`). Every other
+   * refusal a checkbox lifts stays unsaid: the checkboxes speak for it.
+   */
+  readonly consentLead = computed(() => {
+    const refusal = this.snap().actionInputRefusal;
+    return this.consentRequests().length && refusal && isConsentRefusalCode(refusal.code) ? refusal.userMessage : null;
+  });
+
+  /** What the inscription's new sat already carries that stays the wallet's own: information, never a gate. */
+  readonly landingInfo = computed(() => this.snap().landingInfo);
+
+  /** The ticked confirmations from the asset-consent block, handed to the SDK, which re-decides. */
+  onAssetConsents(consents: AssetConsent[]): void {
+    this.orchestrator.setAssetConsents(consents);
+  }
 
   constructor() {
     const unsubscribe = this.orchestrator.subscribe((s) => {
@@ -409,6 +445,7 @@ export class InscribeMintComponent implements OnInit {
     | { kind: 'warning'; cause: ExpertRequiredCause | null; assets: UtxoAssetDetail | undefined }
     | { kind: 'insufficient' }
     | { kind: 'scanning' }
+    | { kind: 'blocked'; message: string | null }
   >(() => {
     const status = this.snap().resolvedFundingStatus;
     switch (status) {
@@ -423,7 +460,10 @@ export class InscribeMintComponent implements OnInit {
       }
       case 'insufficient': return { kind: 'insufficient' };
       case 'scanning': return { kind: 'scanning' };
-      case null: return { kind: 'scanning' };
+      // Nothing resolves: an input the inscription spends for its own sake was
+      // refused (a sat source or parent coin that carries more), or the last
+      // recompute failed. The SDK's sentence says which; the button stays off.
+      case null: return { kind: 'blocked', message: this.snap().actionInputRefusal?.userMessage ?? this.snap().userMessage };
     }
     const _exhaustive: never = status;
     return _exhaustive;
@@ -440,18 +480,27 @@ export class InscribeMintComponent implements OnInit {
     return kind === 'ready' || kind === 'notice';
   });
 
+  /**
+   * True while the coin that would pay is refused for what sits on the sat
+   * the new output lands on. The rows stay, so the person can confirm it or
+   * choose another coin.
+   */
+  readonly fundingRefused = computed(() => this.snap().actionInputRefusal?.role === 'funding');
+
+  /** The SDK's sentence while nothing resolves (`blocked`), or null. */
+  readonly blockedReason = computed(() => {
+    const cta = this.fundingCta();
+    // A refusal the person can lift has its own voice: the checkboxes with
+    // the SDK's statements stand before the button, which waits for them.
+    if (this.consentRequests().length) { return null; }
+    return cta.kind === 'blocked' ? cta.message : null;
+  });
+
   /** Why the `warning` state blocks, for the copy branch: `named-assets`,
    *  `unnamed-assets` or `unknown-content`. Null outside the `warning` state. */
   readonly warningCause = computed(() => {
     const cta = this.fundingCta();
     return cta.kind === 'warning' ? cta.cause : null;
-  });
-
-  /** The assets the recommended coin carries in the `named-assets` warning, so
-   *  the warning names them the way the notice does. Null otherwise. */
-  readonly warningAssets = computed(() => {
-    const cta = this.fundingCta();
-    return cta.kind === 'warning' && cta.cause === 'named-assets' ? cta.assets ?? null : null;
   });
 
   // ---- State-machine projections ------------------------------------------
@@ -1201,6 +1250,7 @@ export class InscribeMintComponent implements OnInit {
     return this.form.invalid
       || this.repricing()
       || !this.hasFundingSource()
+      || !this.snap().assetConsentGiven
       || !this.hasContent
       || this.metadataInvalid
       || this.delegateInvalid
@@ -1454,7 +1504,9 @@ export class InscribeMintComponent implements OnInit {
       // Cat21Service.getUtxos dedupes electrs's transient double-listing at
       // the source, so both this scan and the funding pick get a clean list.
       const utxos = await firstValueFrom(this.cat21.getUtxos(ordinalsAddress));
-      this.rareSatRows = await findRareSatsInOutputs(utxos, { ordBaseUrl: environment.ordBaseUrls[0] });
+      // `scan` reads the whole coin, so each row names what else it carries
+      // and carries the SDK's refusal when that rules the sat out.
+      this.rareSatRows = await findRareSatsInOutputs(utxos, { ordBaseUrl: environment.ordBaseUrls[0], scan: this.fundingScan });
     } catch {
       this.rareSatError = 'Could not scan for rare sats. Please try again.';
       this.rareSatRows = null;
@@ -1746,24 +1798,30 @@ export class InscribeMintComponent implements OnInit {
     return expertRequiredListLine(this.snap().fundingRecommendation);
   }
 
-  /** The notice box for the coin the action will spend, from the SDK. */
+  /**
+   * The notice box for the coin the action will spend, from the SDK. The coin
+   * goes in unchanged: it carries `landingCovered`, everything an info line or
+   * a confirmation box already names, which the notice leaves out; the notice
+   * names only what returns home as change.
+   */
   noticeView(wallet: WalletInfo | null | undefined): FundingNoticeView | null {
-    const coin = this.snap().resolvedFundingUtxo;
-    return noticeFor(coin ? { bucket: coin.bucket, assets: coin.assets } : null, wallet, (name) => this.runeTxEtching(name));
+    return noticeFor(this.snap().resolvedFundingUtxo, wallet, (name) => this.runeTxEtching(name));
   }
 
   /**
    * The notice box while the funding is blocked (expert-required), from the
-   * SDK: the named assets on the best-fit coin, assets the scan could not
-   * name, or a scan that got no answer.
+   * SDK: the best-fit coin as its scan left it (bucket and assets), so the
+   * SDK's words cover named assets, assets the scan could not name, a scan
+   * that got no answer, and found assets beside content ord could not check.
    */
   warningView(wallet: WalletInfo | null | undefined): FundingNoticeView | null {
-    const cause = this.warningCause();
-    const pick: FundingNoticePick = cause === 'named-assets'
-      ? { bucket: 'assets', assets: this.warningAssets() ?? undefined }
-      : cause === 'unnamed-assets' ? { bucket: 'assets' } : { bucket: 'failed' };
+    const coin = this.snap().fundingRecommendation.recommended;
+    const pick: FundingNoticePick = coin ? { bucket: coin.bucket, assets: coin.assets } : { bucket: 'failed' };
     return noticeFor(pick, wallet, (name) => this.runeTxEtching(name));
   }
+
+  /** The line for a replaced pick whose reason has no sentence of the page's own, from the SDK. */
+  readonly droppedLine = droppedPickLine;
 
   /** A sat amount in the visitor's currency at the live rate, from the SDK; null without a rate. */
   readonly fiat = fiatOf;
@@ -1784,6 +1842,11 @@ export class InscribeMintComponent implements OnInit {
   readonly coinListAriaLabel = COIN_LIST_ARIA_LABEL;
   /** A test id for one content line of a card. */
   readonly coinLineTestId = coinLineTestId;
+
+  /** What the landing check found on `row`'s landing sat, from the SDK (`landingRefusal`), or null. */
+  landingMark(row: ViableInscribeSimulation): LandingRefusal | null {
+    return landingMarkOf(row, this.snap());
+  }
 
   /** Every string of `row`'s card, from the SDK's `coinCardView`. */
   coinCard(row: ViableInscribeSimulation, fiat: FiatRate | null): CoinCardView {

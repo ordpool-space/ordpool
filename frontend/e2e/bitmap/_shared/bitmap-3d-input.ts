@@ -26,8 +26,8 @@ export const enterPfp = async (page: Page): Promise<void> => {
  * the walk's requests are counted and never granted. A test that needs the
  * lock held stands in for it with `standInPointerLock`.
  */
-export const countPointerLockRequests = (page: Page): Promise<void> =>
-  page.addInitScript(() => {
+export const countPointerLockRequests = async (page: Page): Promise<void> => {
+  await page.addInitScript(() => {
     const w = window as unknown as { __lockRequests: number };
     w.__lockRequests = 0;
     HTMLCanvasElement.prototype.requestPointerLock = function () {
@@ -35,6 +35,7 @@ export const countPointerLockRequests = (page: Page): Promise<void> =>
       return Promise.resolve();
     } as typeof HTMLCanvasElement.prototype.requestPointerLock;
   });
+};
 
 export const lockRequests = (page: Page): Promise<number> =>
   page.evaluate(() => (window as unknown as Win).__lockRequests ?? -1);

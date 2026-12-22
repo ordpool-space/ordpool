@@ -27,6 +27,7 @@ import {
 } from 'ordpool-sdk';
 
 import { environment } from '../../../../environments/environment';
+import { cat21Config } from '@app/services/ordinals/sdk-tokens';
 
 @Component({
   selector: 'app-wallet-connect',
@@ -55,6 +56,8 @@ export class WalletConnectComponent implements OnDestroy {
   modalService = inject(NgbModal);
   walletService = inject(WalletService);
   cat21Service = inject(Cat21Service);
+  /** The SDK config, for the content-scan setting the watch-only probe classifies coins with. */
+  private readonly sdkConfig = inject(cat21Config);
   private cd = inject(ChangeDetectorRef);
   private router = inject(Router);
 
@@ -258,6 +261,7 @@ export class WalletConnectComponent implements OnDestroy {
       esploraApiUrl: `${environment.apiBaseUrl}/api`,
       ordApiUrl: environment.ordBaseUrls[0],
       cat21OrdApiUrl: environment.cat21OrdBaseUrl,
+      contentScan: this.sdkConfig.contentScan,
       signal: this.scanAbort.signal,
     });
 

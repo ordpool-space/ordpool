@@ -82,11 +82,11 @@ export const readDebug = (page: Page) =>
  * probe and unlike expect.poll catches transient values reliably. Bounded by
  * the runner config's per-wait bound (`actionTimeout`).
  */
-export const waitForState = (page: Page, target: Bitmap3dDebug['state']) =>
+export const waitForState = (page: Page, target: Bitmap3dDebug['state'], timeout?: number) =>
   page.waitForFunction(
     s => (window as unknown as Win).__bitmap3d?.state === s,
     target,
-    { polling: 100 },
+    { polling: 100, timeout },
   );
 
 /**

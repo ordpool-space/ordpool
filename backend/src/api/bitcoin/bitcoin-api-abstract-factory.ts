@@ -33,7 +33,7 @@ export interface AbstractBitcoinApi {
   $getBatchedOutspendsInternal(txId: string[]): Promise<IEsploraApi.Outspend[][]>;
   $getOutSpendsByOutpoint(outpoints: { txid: string, vout: number }[]): Promise<IEsploraApi.Outspend[]>;
   $getCoinbaseTx(blockhash: string): Promise<IEsploraApi.Transaction>;
-  $getAddressTransactionSummary(address: string): Promise<IEsploraApi.AddressTxSummary[]>;
+  $getAddressTransactionSummary(address: string, limit: number): Promise<IEsploraApi.AddressTxSummary[]>; // HACK -- Ordpool: rows the caller needs
 
   startHealthChecks(): void;
   getHealthStatus(): HealthCheckHost[];

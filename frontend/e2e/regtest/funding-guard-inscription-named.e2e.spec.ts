@@ -86,7 +86,7 @@ test.describe.configure({ mode: 'serial' });
 async function shot(p: Page, name: string): Promise<void> {
   if (p.isClosed()) return;
   await p.screenshot({
-    path: path.resolve(RESULTS_DIR, `funding-guard-refusal-${name}.png`),
+    path: path.resolve(RESULTS_DIR, `funding-guard-inscription-named-${name}.png`),
     fullPage: true,
   });
 }
@@ -142,7 +142,7 @@ test.beforeAll(async () => {
     throw new Error(`regtest tip is ${tip} (<101). regtest-bootstrap.sh should have mined past maturity.`);
   }
 
-  const workingDir = `${SEED_USER_DATA_DIR}.guard-refusal-${process.pid}-${Date.now()}`;
+  const workingDir = `${SEED_USER_DATA_DIR}.guard-inscription-named-${process.pid}-${Date.now()}`;
   fs.cpSync(SEED_USER_DATA_DIR, workingDir, { recursive: true });
   for (const stale of ['SingletonLock', 'SingletonCookie', 'SingletonSocket']) {
     fs.rmSync(path.join(workingDir, stale), { force: true });
@@ -221,7 +221,7 @@ test('the funding picker flags and names an inscribed coin (real ord, no mock)',
   await approvalConnect.close();
 
   const paymentAddress = await readPaymentAddress(page);
-  console.log(`[guard-refusal] payment=${paymentAddress}`);
+  console.log(`[guard-inscription-named] payment=${paymentAddress}`);
   expect(paymentAddress).toMatch(/^bcrt1q/);
 
   // ─── 3. Seed a REAL inscribed coin among the vault's coins ────────
@@ -240,7 +240,7 @@ test('the funding picker flags and names an inscribed coin (real ord, no mock)',
     postageSats: INSCRIBED_POSTAGE_SATS,
   });
   const inscribedOutpoint = `${inscribed.txid}:${inscribed.vout}`;
-  console.log(`[guard-refusal] inscribed coin ${inscribedOutpoint} value=${inscribed.value} id=${inscribed.inscriptionId}`);
+  console.log(`[guard-inscription-named] inscribed coin ${inscribedOutpoint} value=${inscribed.value} id=${inscribed.inscriptionId}`);
   expect(inscribed.value).toBe(INSCRIBED_POSTAGE_SATS);
 
   // ─── 4. Reload so the orchestrator re-fetches UTXOs and scans ─────

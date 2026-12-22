@@ -934,3 +934,4 @@ scripts/get_block_tip_height.sh|BASE_HEIGHT=$(curl -sk https://node202.tk7.mempo
 scripts/get_block_tip_height.sh|NODE_HEIGHT=$(curl -sk https://node$NODE.$LOCATION.mempool.space/api/v1/blocks/tip/height)|upstream mempool ops script, not used by ordpool
 scripts/get_block_tip_height.sh|echo $(echo node$NODE.$LOCATION.mempool.space) - $NODE_HEIGHT|upstream mempool ops script, not used by ordpool
 scripts/get_block_tip_height.sh|echo $(echo node$NODE.$LOCATION.mempool.space) is not in sync. delta: $COUNT|upstream mempool ops script, not used by ordpool
+frontend/e2e/net-log-allow/wallet-hosts.txt|mempool.space|net-log allowlist: the Wizz extension tries the host itself and the SDK offline routes catch it; nothing reaches it

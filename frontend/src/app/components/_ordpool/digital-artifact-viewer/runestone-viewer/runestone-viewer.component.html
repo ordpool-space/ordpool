@@ -10,9 +10,9 @@
     <span *ngIf="showDetails" data-testid="rune-etching-outcome">
       @if (outcome) {
         @switch (outcome.kind) {
-          @case ('created') { This runestone creates the Rune {{ outcome.spacedRune }} with the following properties: }
-          @case ('rejected') { This runestone tries to etch a Rune, but the protocol rejected the etching: it creates no rune. Its properties: }
-          @case ('unknown') { Whether this etching creates a Rune is unknown{{ outcome.reason === 'unconfirmed' ? ' until the transaction confirms' : '' }}. Its properties: }
+          @case ('created') { This runestone etched the Rune {{ outcome.spacedRune }} with the following properties: }
+          @case ('rejected') { This runestone tried to etch a Rune, but the protocol rejected the etching: it created no rune. Its properties: }
+          @case ('unknown') { This runestone {{ effects.attemptVerb(etchingFacts?.position) }} to etch {{ etching.runeName !== undefined ? 'the Rune ' + etching.runeName : 'a Rune' }}.<br data-testid="rune-pending-break"> {{ effects.pendingDecisionText(outcome.reason, 'etching') }} Its properties: }
         }
       } @else {
         <span class="skeleton-loader"></span>
@@ -187,35 +187,28 @@
     <strong>▣ Rune Mint</strong><br>
     <br *ngIf="showDetails">
 
-    <ng-container *ngIf="showDetails">
-      @if (isUncommonGoods) {
-        This runestone mints the hardcoded Rune #0, UNCOMMON•GOODS.<br>
-      } @else {
-        This runestone mints Rune
-        <fa-icon [icon]="['fas', 'info-circle']" [fixedWidth]="true"
-          ngbTooltip="Runes are identified by IDs, which consist of the block in which a rune was etched and the index of the etching transaction within that block, represented in text as BLOCK:TX . 
-          This rune was etched in the {{ mint.tx | numberSuffix }} transaction of the {{ mint.block | numberSuffix }} block, so the ID is {{ mint.block }}:{{ mint.tx }}"></fa-icon>
-        {{ mint.block }}:{{ mint.tx }}.<br>
-      }
-    </ng-container>
 
     <span data-testid="rune-mint-effect">
-      @let mintEntry = runeEntry(mint.block, mint.tx) | async;
+      @let mintEntry = isGoods(mint) ? null : (runeEntry(mint.block, mint.tx) | async);
       @let mintFacts = facts$ | async;
-      @if (mintEntry && mintFacts) {
-        @let effect = effects.mintEffect(mintEntry.answer, mintFacts.position);
+      @if (mintFacts && (isGoods(mint) || mintEntry)) {
+        @let effect = isGoods(mint) ? effects.uncommonGoodsMintEffect(mintFacts.position) : effects.mintEffect(mintEntry?.answer, mintFacts.position);
         @switch (effect.kind) {
           @case ('credited') {
-            {{ effect.amountText ?? 'An amount too large to show exactly of' }}
-            <strong><app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/></strong>
+            This runestone minted {{ effect.amountText ?? 'an amount too large to show exactly of' }}
+            <strong><app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/></strong>.
           }
-          @case ('no-such-rune') { No effect: no rune has the id {{ mint.block }}:{{ mint.tx }}. }
-          @case ('not-mintable') { No effect: <strong><app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/></strong> has no open mint. }
-          @case ('not-open-yet') { No effect: the mint of <strong><app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/></strong> opens at block {{ effect.start }}. }
-          @case ('closed') { No effect: the mint of <strong><app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/></strong> closed at block {{ effect.end }}. }
-          @case ('cap-zero') { No effect: <strong><app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/></strong> allows no mints. }
+          @case ('will-credit') {
+            This runestone will mint {{ effect.amountText }}
+            <strong><app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/></strong> once the transaction confirms in a block before {{ effect.end | number }}.
+          }
+          @case ('no-such-rune') { No effect: there was no rune with the id {{ mint.block }}:{{ mint.tx }}. }
+          @case ('not-mintable') { No effect: <strong><app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/></strong> had no open mint. }
+          @case ('not-open-yet') { No effect: the mint of <strong><app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/></strong> was not open yet at this block (its mint starts at block {{ effect.start }}). }
+          @case ('closed') { No effect: the mint of <strong><app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/></strong> had already closed at block {{ effect.end }}. }
+          @case ('cap-zero') { No effect: <strong><app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/></strong> allowed no mints. }
           @case ('unknown') {
-            Mint of <strong><app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/></strong>, effect unknown{{ effect.reason === 'unconfirmed' ? ' until the transaction confirms' : '' }}.
+            This runestone {{ effects.attemptVerb(mintFacts.position) }} to mint <strong><app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/></strong>.<br data-testid="rune-pending-break"> {{ effects.pendingDecisionText(effect.reason, 'mint') }}
           }
         }
       } @else {
@@ -311,6 +304,46 @@
           <div class="smaller-text" data-testid="rune-edicts-more">+ {{ edicts.length - compactEdictRows }} more edicts</div>
         }
 
+        @if (showDetails) {
+          <div class="mt-3" data-testid="rune-edicts-result">
+            @let edictResult = edictResult$ | async;
+            @if (!edictResult) {
+              <span class="skeleton-loader"></span>
+            } @else if (edictResult.kind === 'pending') {
+              Once the transaction confirms, each edict will move up to its amount, as far as the inputs hold that rune.
+            } @else if (edictResult.kind === 'not-indexed') {
+              ord has not indexed this transaction yet, so what each output received is not known yet.
+            } @else if (edictResult.kind === 'unknown') {
+              What each output received could not be looked up.
+            } @else {
+              What the outputs received, as ord indexed them:
+              <ul class="mt-2 mb-0">
+                @for (output of edictResult.outputs; track output.vout) {
+                  <li data-testid="rune-edict-received">
+                    @if (output.kind === 'received') {
+                      Output <a [routerLink]="['/tx/' | relativeUrl, transactionId]" fragment="flow=&vout={{ output.vout }}">{{ output.vout }}</a> received:
+                      <ul class="mb-1">
+                        @for (pile of output.piles; track $index) {
+                          <li data-testid="rune-edict-received-pile">{{ pile }}</li>
+                        }
+                      </ul>
+                    } @else if (output.kind === 'none') {
+                      Output {{ output.vout }} received no runes.
+                    } @else if (output.kind === 'spent') {
+                      Output {{ output.vout }} was spent since; ord no longer lists what it received.
+                    } @else {
+                      What output {{ output.vout }} received could not be looked up.
+                    }
+                  </li>
+                }
+              </ul>
+              @if (edictResult.more) {
+                <div data-testid="rune-edicts-more-outputs">And {{ edictResult.more }} more outputs.</div>
+              }
+            }
+          </div>
+        }
+
       </div>
     </div>
 
@@ -322,7 +355,18 @@
       <ng-container *ngIf="showDetails">
         <br>
         This runestone is valid but carries no etching, mint, edict or pointer.
-        Runes in the inputs move to the first output that is not an OP_RETURN, as if there were no runestone.<br>
+        @let emptyFacts = facts$ | async;
+        <span data-testid="rune-empty-effect">
+          @if (emptyFacts) {
+            @switch (effects.effectTense(emptyFacts.position)) {
+              @case ('done') { Runes in the inputs moved to the first output that is not an OP_RETURN, as if there were no runestone. }
+              @case ('pending') { Runes in the inputs will move to the first output that is not an OP_RETURN once the transaction confirms, as if there were no runestone. }
+              @case ('unknown') { Runes in the inputs go to the first output that is not an OP_RETURN, as if there were no runestone. }
+            }
+          } @else {
+            <span class="skeleton-loader"></span>
+          }
+        </span><br>
       </ng-container>
     </div>
   }
@@ -353,7 +397,18 @@
 
   <ng-container *ngIf="showDetails">
     This is a runestone message that is malformed.<br>
-    All Runes in this transaction are burned!<br>
+    @let burnFacts = facts$ | async;
+    <span data-testid="rune-cenotaph-burn">
+      @if (burnFacts) {
+        @switch (effects.effectTense(burnFacts.position)) {
+          @case ('done') { All Runes in this transaction were burned! }
+          @case ('pending') { All Runes in this transaction will be burned once it confirms! }
+          @case ('unknown') { A cenotaph burns all Runes in its transaction! }
+        }
+      } @else {
+        <span class="skeleton-loader"></span>
+      }
+    </span><br>
     <br>
   </ng-container>
 
@@ -363,9 +418,9 @@
     <div class="mb-2" data-testid="rune-cenotaph-etching">
       @if (cenotaphEtching) {
         @switch (cenotaphEtching.kind) {
-          @case ('created') { It still etches the Rune {{ cenotaphEtching.spacedRune }}, with no supply. }
-          @case ('rejected') { Its etching of {{ cenotaph.etching }} creates no rune. }
-          @case ('unknown') { It names the Rune {{ cenotaph.etching }}; whether that rune is created is unknown{{ cenotaphEtching.reason === 'unconfirmed' ? ' until the transaction confirms' : '' }}. }
+          @case ('created') { It still etched the Rune {{ cenotaphEtching.spacedRune }}, with no supply. }
+          @case ('rejected') { Its etching of {{ cenotaph.etching }} created no rune. }
+          @case ('unknown') { It {{ effects.attemptVerb(cenotaphFacts?.position) }} to etch the Rune {{ cenotaph.etching }}.<br data-testid="rune-pending-break"> {{ effects.pendingDecisionText(cenotaphEtching.reason, 'cenotaph-etching') }} }
         }
       } @else {
         <span class="skeleton-loader"></span>
@@ -373,14 +428,15 @@
     </div>
   }
   @if (cenotaph.mint; as mint) {
-    @let cenotaphMintEntry = runeEntry(mint.block, mint.tx) | async;
+    @let cenotaphMintEntry = isGoods(mint) ? null : (runeEntry(mint.block, mint.tx) | async);
     <div class="mb-2" data-testid="rune-cenotaph-mint">
-      @if (cenotaphMintEntry && cenotaphFacts) {
-        @let cenotaphMint = effects.mintEffect(cenotaphMintEntry.answer, cenotaphFacts.position);
+      @if (cenotaphFacts && (isGoods(mint) || cenotaphMintEntry)) {
+        @let cenotaphMint = isGoods(mint) ? effects.uncommonGoodsMintEffect(cenotaphFacts.position) : effects.mintEffect(cenotaphMintEntry?.answer, cenotaphFacts.position);
         @switch (cenotaphMint.kind) {
-          @case ('credited') { Its mint of <app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/> counts against the cap, and the {{ cenotaphMint.amountText ?? 'units' }} it mints are burned. }
-          @case ('unknown') { It mints {{ mint.block }}:{{ mint.tx }}; whether that counts against the cap is unknown{{ cenotaphMint.reason === 'unconfirmed' ? ' until the transaction confirms' : '' }}. Anything minted is burned. }
-          @default { Its mint of {{ mint.block }}:{{ mint.tx }} has no effect. }
+          @case ('credited') { Its mint of <app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/> counted against the cap, and the {{ cenotaphMint.amountText ?? 'units' }} it minted {{ cenotaphMint.amountText === '1' ? 'was' : 'were' }} burned. }
+          @case ('will-credit') { Its mint of <app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/> will count against the cap once the transaction confirms, and the {{ cenotaphMint.amountText }} it mints will be burned. }
+          @case ('unknown') { It {{ effects.attemptVerb(cenotaphFacts.position) }} to mint <app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/>, and {{ effects.cenotaphMintBurnClause(cenotaphFacts.position) }}.<br data-testid="rune-pending-break"> {{ effects.pendingDecisionText(cenotaphMint.reason, 'cenotaph-mint') }} }
+          @default { Its mint of <app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/> had no effect. }
         }
       } @else {
         <span class="skeleton-loader"></span>

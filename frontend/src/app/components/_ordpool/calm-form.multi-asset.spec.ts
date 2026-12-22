@@ -1,5 +1,7 @@
 import { firstValueFrom } from 'rxjs';
-import { Cat21SdkConfig, TxnOutput, UtxoContentScanner, bucketOf } from 'ordpool-sdk';
+import { Cat21SdkConfig, Network, TxnOutput, UtxoContentScanner, bucketOf } from 'ordpool-sdk';
+
+import { contentScanFor } from '@app/services/ordinals/sdk-tokens';
 
 import { CoinRow, coinCardOf, coinLineTestId } from './calm-form';
 
@@ -46,8 +48,9 @@ describe('coin card for a coin carrying an inscription and two cats (captured re
   });
   afterEach(() => { globalThis.fetch = realFetch; });
 
-  it('names the inscription and both cats, each linked', async () => {
-    const scanner = new UtxoContentScanner({ ordApiUrl: ORD, cat21OrdApiUrl: CAT21_ORD } as Cat21SdkConfig);
+  it('names the inscription and both cats, each linked, the cats by number and never by a key', async () => {
+    // Captured regtest answers, so the scan runs for regtest (it refuses an ord address from another network).
+    const scanner = new UtxoContentScanner({ ordApiUrl: ORD, cat21OrdApiUrl: CAT21_ORD, contentScan: contentScanFor(Network.Regtest) } as Cat21SdkConfig);
     const scan = await firstValueFrom(scanner.scan(outpoint));
     expect(scan.kind).toBe('scanned-with-assets');
 
@@ -57,7 +60,7 @@ describe('coin card for a coin carrying an inscription and two cats (captured re
       bucket: bucketOf(scan),
       available: true,
     };
-    const card = coinCardOf(row, { feeRate: 2, fundingRecommendation: { status: 'auto', recommended: null }, resolvedFundingUtxo: null }, null, () => null, null);
+    const card = coinCardOf(row, { feeRate: 2, fundingRecommendation: { status: 'auto', recommended: null, candidates: [] }, recommendedUsable: true, resolvedFundingUtxo: null }, null, () => null, null);
 
     expect(row.bucket).toBe('assets');
     expect(inscriptionIds).toEqual([`${txid}i0`]);
@@ -69,7 +72,10 @@ describe('coin card for a coin carrying an inscription and two cats (captured re
     // The SDK joins label and number with a non-breaking space.
     expect(catLines.map((l) => l.text)).toEqual(cats.map((c) => `Cat\u00a0#${c.number}`));
     expect(catLines.map((l) => l.href?.endsWith(`/cat/${cats[catLines.indexOf(l)].number}`))).toEqual([true, true]);
-    expect(catLines.map((l) => l.title)).toEqual(cats.map((c) => c.id));
+    // A cat has no inscription id (FAMILY_UX): no cat line carries cat21-ord's
+    // `<txid>i0` key, neither as title nor in text or link.
+    expect(catLines.map((l) => l.title)).toEqual([null, null]);
+    for (const c of cats) { expect(JSON.stringify(catLines)).not.toContain(c.id); }
     expect(cats.map((c) => c.number)).toEqual([11, 12]);
   });
 });

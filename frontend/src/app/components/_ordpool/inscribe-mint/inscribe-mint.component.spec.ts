@@ -17,9 +17,12 @@ let checkInscriptionsExistImpl = async (ids: ReadonlyArray<string>): Promise<Map
   new Map(ids.map((id) => [id, 'exists' as Existence]));
 
 // Rare-sat scan (ord /output + /sat). Default: every coin scanned, none rare.
-type PickerRow = { utxo: { txid: string; vout: number; value: number }; address: string | null; rareSat: { sat: number; offset: number; rarity: string } | null; status: 'scanned' | 'unknown' };
+type PickerContentLine = { text: string; title: string | null; href: string | null };
+type PickerRow = { utxo: { txid: string; vout: number; value: number }; address: string | null; rareSat: { sat: number; offset: number; rarity: string } | null; status: 'scanned' | 'unknown'; contentLines: PickerContentLine[]; refusal: { code: string; userMessage: string } | null };
+/** The options the page last passed to `findRareSatsInOutputs`. */
+let lastRareSatOptions: unknown = null;
 let findRareSatsInOutputsImpl = async (outputs: ReadonlyArray<{ txid: string; vout: number; value: number }>): Promise<PickerRow[]> =>
-  outputs.map((u) => ({ utxo: u, address: ORDINALS_ADDRESS, rareSat: null, status: 'scanned' as const }));
+  outputs.map((u) => ({ utxo: u, address: ORDINALS_ADDRESS, rareSat: null, status: 'scanned' as const, contentLines: [], refusal: null, warning: null }));
 
 jest.mock('ordpool-sdk', () => {
   const core = jest.requireActual('ordpool-sdk/core');
@@ -37,7 +40,7 @@ jest.mock('ordpool-sdk', () => {
     UtxoContentScanner: class UtxoContentScanner {},
     WalletService: class WalletService {},
     checkInscriptionsExist: (ids: ReadonlyArray<string>) => checkInscriptionsExistImpl(ids),
-    findRareSatsInOutputs: (outputs: ReadonlyArray<{ txid: string; vout: number; value: number }>) => findRareSatsInOutputsImpl(outputs),
+    findRareSatsInOutputs: (outputs: ReadonlyArray<{ txid: string; vout: number; value: number }>, options: unknown) => { lastRareSatOptions = options; return findRareSatsInOutputsImpl(outputs); },
     // No etching link, so panel renders stay deterministic.
     lookupRuneEtching: jest.fn(async () => ({ kind: 'unavailable' as const })),
     // Observed, not replaced: the real functions run and the tests read their arguments.
@@ -56,12 +59,14 @@ import { secp256k1 } from '@noble/curves/secp256k1';
 import { hex } from '@scure/base';
 import * as btc from '@scure/btc-signer';
 import {
-  Cat21Service, InscribeRevealPendingError, UtxoContentScanner, WalletService, assessCompression, revealWeightVerdict, encodeCborDeterministic, simulateInscribeFees, singleAddressCaveat, validateInscribeOperation, formatSats, getDummyKeypair, prepareInscribeFundingInput, toScureNetwork, InscribeInputError, inscribeUserMessage,
-  type CompressionAssessment, type InscribeBroadcastTransport, type InscribeMintOrchestrator, type InscribeSnapshot, type SimulateInscribeFeesResult, type TxnOutput, type UtxoClassification, type WalletInfo,
+  Cat21Service, InscribeRevealPendingError, UtxoContentScanner, WalletService, assessCompression, revealWeightVerdict, encodeCborDeterministic, simulateInscribeFees, singleAddressCaveat, validateInscribeOperation, formatSats, getDummyKeypair, prepareInscribeFundingInput, toScureNetwork, InscribeInputError, inscribeUserMessage, assetConsentRequest, consentGiven, Network,
+  type AssetConsent, type AssetConsentRequest, type CompressionAssessment, type InscribeBroadcastTransport, type InscribeMintOrchestrator, type InscribeSnapshot, type SimulateInscribeFeesResult, type TxnOutput, type UtxoClassification, type WalletInfo,
 } from 'ordpool-sdk';
-import { bitcoinNetwork, cat21Config } from '@app/services/ordinals/sdk-tokens';
+import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 
 import { InscribeMintComponent, type ViableInscribeSimulation } from './inscribe-mint.component';
+import { catUtxoContentOf } from '../cat-utxo-content.spec-util';
+import { AssetConsentComponent } from '../asset-consent/asset-consent.component';
 import { RelativeUrlPipe } from '@app/shared/pipes/relative-url/relative-url.pipe';
 import { SafeResourceUrlPipe } from '../safe-url.pipe';
 import { SeoService } from '../../../services/seo.service';
@@ -180,7 +185,7 @@ describe('InscribeMintComponent', () => {
     checkInscriptionsExistImpl = async (ids: ReadonlyArray<string>) =>
       new Map(ids.map((id) => [id, 'exists' as Existence]));
     findRareSatsInOutputsImpl = async (outputs) =>
-      outputs.map((u) => ({ utxo: u, address: ORDINALS_ADDRESS, rareSat: null, status: 'scanned' as const }));
+      outputs.map((u) => ({ utxo: u, address: ORDINALS_ADDRESS, rareSat: null, status: 'scanned' as const, contentLines: [], refusal: null, warning: null }));
     validateSpy.mockClear();
     simulateSpy.mockClear();
     utxos = [];
@@ -204,6 +209,8 @@ describe('InscribeMintComponent', () => {
       reset: jest.fn(),
       scan: () => of(null),
       classify: async (outpoint: string): Promise<UtxoClassification> => verdicts.get(outpoint) ?? 'clean',
+      // What sits on a coin the inscription spends (its funding coin's first sat among them), as the real scanner reads it for the same verdict.
+      inspectCatUtxo: async (outpoint: string) => catUtxoContentOf(outpoint, verdicts.get(outpoint) ?? 'clean'),
     };
     const stateService = {
       recommendedFees$: of({ fastestFee: 5, halfHourFee: 4, hourFee: 3, economyFee: 2, minimumFee: 1 }),
@@ -217,7 +224,7 @@ describe('InscribeMintComponent', () => {
     const seo = { setTitle: jest.fn(), setDescription: jest.fn() };
 
     await TestBed.configureTestingModule({
-      declarations: [InscribeMintComponent, RelativeUrlPipe, ShortenStringPipe],
+      declarations: [InscribeMintComponent, AssetConsentComponent, RelativeUrlPipe, ShortenStringPipe],
       imports: [SafeResourceUrlPipe],
       providers: [
         { provide: Cat21Service, useValue: cat21 },
@@ -363,6 +370,118 @@ describe('InscribeMintComponent', () => {
 
   // A reveal too heavy to relay says so before the click: the SDK's verdict
   // (revealWeight.tooHeavy) with its userMessage, as one line above the button.
+  // ordpool-sdk 5857c66: a coin the inscription spends for its own sake (the
+  // sat source, a parent) that carries more is refused before anything is
+  // built: resolvedFundingStatus null, actionInputRefusal set. The button is
+  // off and the SDK's sentence stands above it; never "Checking your coins".
+  // ordpool-sdk 6002322: what an inscription moves off the coins it spends for
+  // its own sake is confirmed, one checkbox per request. On /inscribe the real
+  // SDK reaches one request (a reinscription, funding-cause spec); two
+  // requests (sat source and padding) are built here with the SDK's own
+  // assetConsentRequest, and "all confirmed" is the SDK's consentGiven over
+  // exactly the tokens the page hands to setAssetConsents.
+  describe('asset consent: one checkbox per request', () => {
+    const fee = { kind: 'fee' as const, vout: null, script: null, address: null };
+    const elsewhere = { kind: 'other' as const, vout: 1, script: '0014' + '11'.repeat(20), address: 'bcrt1qzyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3hje8rl' };
+    const twoRequests = (): AssetConsentRequest[] => [
+      assetConsentRequest({ network: Network.Regtest, action: 'inscribe', role: 'sat-source', outpoint: 'a'.repeat(64) + ':0', reason: 'action-input-carries-assets', items: [{ text: 'Inscription ' + 'c'.repeat(64) + 'i0', destination: elsewhere }], unchecked: null, reinscription: null }),
+      assetConsentRequest({ network: Network.Regtest, action: 'inscribe', role: 'padding', outpoint: 'b'.repeat(64) + ':1', reason: 'action-input-carries-assets', items: [{ text: 'Cat #12', destination: fee }], unchecked: null, reinscription: null }),
+    ];
+    let requests: AssetConsentRequest[];
+    let handed: AssetConsent[][];
+
+    /** Show `requests`, each confirmed exactly when the SDK's consentGiven says so for `consents`. */
+    function show(consents: ReadonlyArray<AssetConsent>): void {
+      emit({ assetConsentRequests: requests, assetConsentGiven: requests.every((r) => consentGiven(r, consents)) });
+      fixture.detectChanges();
+    }
+
+    beforeEach(async () => {
+      utxos = [coin('a', 100_000)];
+      walletSubject.next(wallet());
+      fixture.detectChanges();
+      await settle();
+      await (component as any).handleFile(pngFile());
+      await settle();
+      await priced();
+      expect(component.fundingCta().kind).toBe('ready');
+      requests = twoRequests();
+      handed = [];
+      jest.spyOn(orchestrator, 'setAssetConsents').mockImplementation((consents) => { handed.push([...consents]); show(consents); });
+      show([]);
+    });
+
+    const el = (): HTMLElement => fixture.nativeElement as HTMLElement;
+    const box = (i: number): HTMLInputElement => el().querySelector(`[data-testid="inscribe-consent-check-${i}"]`) as HTMLInputElement;
+    const button = (): HTMLButtonElement => el().querySelector('[data-testid="inscribe-btn"]') as HTMLButtonElement;
+
+    it('two requests are two checkboxes, both unticked, each labelled with its statements word for word, one line each', () => {
+      expect(el().querySelectorAll('[data-testid^="inscribe-consent-check-"]').length).toBe(2);
+      expect([box(0).checked, box(1).checked]).toEqual([false, false]);
+      for (const [i, r] of requests.entries()) {
+        const lines = Array.from(el().querySelectorAll(`[data-testid="inscribe-consent-${i}"] [data-testid="inscribe-consent-statement"]`)).map((e) => (e.textContent ?? '').trim());
+        expect(lines).toEqual(r.statements);
+      }
+      expect(button().disabled).toBe(true);
+    });
+
+    it('one tick is not enough; the button enables only with both, and unticking locks it again', () => {
+      box(0).click();
+      fixture.detectChanges();
+      expect(handed[handed.length - 1]).toEqual([{ token: requests[0].token }]);
+      expect(button().disabled).toBe(true);
+      box(1).click();
+      fixture.detectChanges();
+      expect(handed[handed.length - 1]).toEqual([{ token: requests[0].token }, { token: requests[1].token }]);
+      expect(button().disabled).toBe(false);
+      box(0).click();
+      fixture.detectChanges();
+      expect(handed[handed.length - 1]).toEqual([{ token: requests[1].token }]);
+      expect(button().disabled).toBe(true);
+    });
+
+    it('the checkboxes stand before the button', () => {
+      const consent = el().querySelector('[data-testid="inscribe-consent"]');
+      expect(consent && (consent.compareDocumentPosition(button()) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
+    });
+  });
+
+  it('a refused action input turns Inscribe off and shows the SDK sentence above it, without minting', async () => {
+    walletSubject.next(wallet());
+    await (component as any).handleFile(pngFile());
+    await settle();
+    const userMessage = 'The coin holding the sat you picked also carries other assets, so it cannot be inscribed onto.';
+    emit({
+      resolvedFundingStatus: null,
+      actionInputRefusal: { role: 'sat-source', outpoint: 'a'.repeat(64) + ':0', code: 'action-input-carries-assets', userMessage, assets: null },
+      userMessage,
+    });
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(component.fundingCta().kind).toBe('blocked');
+    expect((el.querySelector('[data-testid="inscribe-blocked-reason"]')?.textContent ?? '').trim()).toBe(userMessage);
+    expect(el.querySelector('[data-testid="funding-scanning-reason"]')).toBeNull();
+    const button = el.querySelector('[data-testid="inscribe-btn"]') as HTMLButtonElement | null;
+    expect(button?.disabled).toBe(true);
+    button?.click();
+    expect(mintSpy).not.toHaveBeenCalled();
+  });
+
+  // A pick the SDK replaced because its coin has no scan answer yet
+  // (DroppedSelection.reason 'not-scanned', ordpool-sdk ad62e0c) is worded by
+  // the SDK's droppedPickLine, never by a sentence of the page's own.
+  it('a pick replaced because its coin has not been checked yet shows the SDK sentence', async () => {
+    walletSubject.next(wallet());
+    await (component as any).handleFile(pngFile());
+    await settle();
+    emit({ droppedSelection: { txid: 'a'.repeat(64), vout: 0, reason: 'not-scanned' } });
+    fixture.detectChanges();
+    const line = (fixture.nativeElement as HTMLElement).querySelector('[data-testid="funding-dropped-selection"]');
+    expect(line?.getAttribute('data-reason')).toBe('not-scanned');
+    expect((line?.textContent ?? '').replace(/\s+/g, ' ')).toContain('What the coin you picked holds has not been checked yet, so it was replaced.');
+    expect(line?.textContent ?? '').not.toContain('can no longer be spent as picked');
+  });
+
   it('a too-heavy reveal shows the SDK sentence above the button, before any click', async () => {
     walletSubject.next(wallet());
     await (component as any).handleFile(pngFile());
@@ -673,7 +792,7 @@ describe('InscribeMintComponent', () => {
     const INSCRIPTION_ON_COIN = 'e'.repeat(64) + 'i0';
     const carriesInscription: UtxoClassification = {
       verdict: 'has-assets',
-      assets: { inscriptionIds: [INSCRIPTION_ON_COIN], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null },
+      assets: { inscriptionIds: [INSCRIPTION_ON_COIN], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], incomplete: false },
     };
     const outpoint = (u: TxnOutput) => `${u.txid}:${u.vout}`;
 
@@ -729,9 +848,10 @@ describe('InscribeMintComponent', () => {
       await fund(wallet(), [pending]);
       expect(component.fundingCta().kind).toBe('scanning');
       expect(component.hasFundingSource()).toBe(false);
-      // The snapshot type also allows no resolved verdict at all; that holds too.
+      // No resolved verdict at all means nothing resolves (a refused input or
+      // a failed recompute, ordpool-sdk 5857c66): blocked, the CTA still off.
       emit({ resolvedFundingStatus: null });
-      expect(component.fundingCta().kind).toBe('scanning');
+      expect(component.fundingCta().kind).toBe('blocked');
       expect(component.hasFundingSource()).toBe(false);
     });
 
@@ -782,8 +902,8 @@ describe('InscribeMintComponent', () => {
       const onPicked = 'b'.repeat(64) + 'i0';
       const small = coin('a', 60_000);
       const large = coin('b', 100_000);
-      verdicts.set(outpoint(small), { verdict: 'has-assets', assets: { inscriptionIds: [onRecommended], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null } });
-      verdicts.set(outpoint(large), { verdict: 'has-assets', assets: { inscriptionIds: [onPicked], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null } });
+      verdicts.set(outpoint(small), { verdict: 'has-assets', assets: { inscriptionIds: [onRecommended], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], incomplete: false } });
+      verdicts.set(outpoint(large), { verdict: 'has-assets', assets: { inscriptionIds: [onPicked], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], incomplete: false } });
       await fund(wallet(), [small, large]);
 
       const recommended = orchestrator.getSnapshot().fundingRecommendation.recommended;
@@ -1040,7 +1160,7 @@ describe('InscribeMintComponent', () => {
   describe('Rare-sat picker (ord --sat targeting)', () => {
     const coin = (txid: string, vout = 0) => ({ txid, vout, value: 10_000, status: { confirmed: true } });
     const row = (over: Partial<PickerRow>): PickerRow => ({
-      utxo: coin('a'.repeat(64)), address: ORDINALS_ADDRESS, rareSat: null, status: 'scanned', ...over,
+      utxo: coin('a'.repeat(64)), address: ORDINALS_ADDRESS, rareSat: null, status: 'scanned', contentLines: [], refusal: null, ...over,
     });
 
     it('scan splits rows into rare candidates, common, and unknown', async () => {
@@ -1069,6 +1189,44 @@ describe('InscribeMintComponent', () => {
       await component.scanForRareSats(ORDINALS_ADDRESS);
       expect(component.rareSatCandidates.length).toBe(0);
       expect(component.rareSatUnknownCount).toBe(1);
+    });
+
+    // ordpool-sdk 5857c66: a row names everything on its coin (contentLines)
+    // and, when the SDK refuses the sat (the coin carries more than that
+    // sat), its refusal: the sentence replaces "Inscribe here", no button.
+    it('a refused row shows what the coin carries and the SDK refusal, and no Inscribe here button', async () => {
+      walletSubject.next(wallet());
+      fixture.detectChanges();
+      const refusal = { code: 'action-input-carries-assets', userMessage: 'This sat sits on a coin that also carries other assets, so it cannot be inscribed onto here.' };
+      findRareSatsInOutputsImpl = async () => [row({
+        rareSat: { sat: 1, offset: 0, rarity: 'rare' },
+        contentLines: [{ text: 'Inscription 11111111…111111i0', title: '1'.repeat(64) + 'i0', href: null }, { text: 'Rare sat from block 0', title: null, href: null }],
+        refusal,
+      })];
+      await component.scanForRareSats(ORDINALS_ADDRESS);
+      fixture.detectChanges();
+      const el = fixture.nativeElement as HTMLElement;
+      const rowEl = el.querySelector('[data-testid="inscribe-raresat-row-0"]');
+      expect(rowEl).not.toBeNull();
+      expect(rowEl?.querySelector('[data-testid="inscribe-raresat-pick-0"]')).toBeNull();
+      expect((rowEl?.querySelector('[data-testid="inscribe-raresat-refusal-0"]')?.textContent ?? '').trim()).toBe(refusal.userMessage);
+      expect((rowEl?.querySelector('[data-testid="inscribe-raresat-content-0"]')?.textContent ?? '').replace(/\s+/g, ' ').trim()).toBe('Inscription 11111111…111111i0 Rare sat from block 0');
+    });
+
+    it('the scan reads each whole coin through the funding content scan, so the SDK can name and refuse', async () => {
+      await component.scanForRareSats(ORDINALS_ADDRESS);
+      expect((lastRareSatOptions as { scan?: unknown }).scan).toBe(TestBed.inject(fundingContentScan));
+    });
+
+    it('an allowed row keeps its Inscribe here button and shows no refusal', async () => {
+      walletSubject.next(wallet());
+      fixture.detectChanges();
+      findRareSatsInOutputsImpl = async () => [row({ rareSat: { sat: 1, offset: 0, rarity: 'rare' }, contentLines: [{ text: 'Rare sat from block 0', title: null, href: null }] })];
+      await component.scanForRareSats(ORDINALS_ADDRESS);
+      fixture.detectChanges();
+      const el = fixture.nativeElement as HTMLElement;
+      expect((el.querySelector('[data-testid="inscribe-raresat-pick-0"]')?.textContent ?? '').trim()).toBe('Inscribe here');
+      expect(el.querySelector('[data-testid="inscribe-raresat-refusal-0"]')).toBeNull();
     });
 
     it('pickRareSat selects, re-pick and clearRareSat both clear', async () => {

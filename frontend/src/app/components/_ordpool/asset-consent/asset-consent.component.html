@@ -1,0 +1,11 @@
+<ul class="asset-consent-info" *ngIf="landingInfo.length" [attr.data-testid]="testIdPrefix + '-landing-info'">
+  <li *ngFor="let line of landingInfo" [attr.data-testid]="testIdPrefix + '-landing-info-line'">{{ line }}</li>
+</ul>
+<div class="asset-consent" *ngIf="requests.length" [attr.data-testid]="testIdPrefix + '-consent'">
+  <p class="asset-consent-lead" *ngIf="lead" [attr.data-testid]="testIdPrefix + '-consent-lead'">{{ lead }}</p>
+  <label class="asset-consent-item" *ngFor="let req of requests; let i = index" [attr.data-testid]="testIdPrefix + '-consent-' + i">
+    <input type="checkbox" class="form-check-input" [attr.data-testid]="testIdPrefix + '-consent-check-' + i"
+           [checked]="isTicked(req.token)" (change)="setTicked(req.token, $any($event.target).checked)">
+    <span class="asset-consent-statements"><span class="asset-consent-statement" *ngFor="let line of req.statements" [attr.data-testid]="testIdPrefix + '-consent-statement'">{{ line }}</span></span>
+  </label>
+</div>

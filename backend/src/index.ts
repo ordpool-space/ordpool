@@ -19,6 +19,7 @@ import elementsParser from './api/liquid/elements-parser';
 import databaseMigration from './api/database-migration';
 import { createElectrsProxyMiddleware } from './electrs-proxy-middleware';
 import { esploraReadiness } from './api/_ordpool/rbitcoin-readiness';
+import { mainLoopRetry } from './api/_ordpool/main-loop-retry'; // HACK -- Ordpool
 import { ordpoolCachePolicy } from './ordpool-cache-policy-middleware';
 import { ordpoolCors } from './ordpool-cors-middleware';
 import { createRecursionProxyMiddleware } from './recursion-proxy-middleware';
@@ -368,6 +369,7 @@ class Server {
       this.backendRetryCount = 0;
     } catch (e: any) {
       this.backendRetryCount++;
+      /* HACK -- Ordpool: the retry is decided in mainLoopRetry (main-loop-retry.ts), which keeps this behaviour for real errors and logs nothing while the rbitcoin readiness gate is closed
       let loggerMsg = `Exception in runMainUpdateLoop() (count: ${this.backendRetryCount}). Retrying in ${this.currentBackendRetryInterval} sec.`;
       loggerMsg += ` Reason: ${(e instanceof Error ? e.message : e)}.`;
       if (e?.stack) {
@@ -381,10 +383,23 @@ class Server {
       } else {
         logger.debug(loggerMsg);
       }
+      */
+      const retry = mainLoopRetry(e, this.backendRetryCount, this.currentBackendRetryInterval);
+      if (retry.level === 'warn' && retry.message) {
+        logger.warn(retry.message);
+      } else if (retry.level === 'debug' && retry.message) {
+        logger.debug(retry.message);
+      }
+      if (retry.outOfSync) {
+        mempool.setOutOfSync();
+      }
       if (e instanceof AxiosError) {
         logger.debug(`AxiosError: ${e?.message}`);
       }
+      /* HACK -- Ordpool: the delay comes from mainLoopRetry
       setTimeout(this.runMainUpdateLoop.bind(this), 1000 * this.currentBackendRetryInterval);
+      */
+      setTimeout(this.runMainUpdateLoop.bind(this), retry.delayMs);
     } finally {
       diskCache.unlock();
     }

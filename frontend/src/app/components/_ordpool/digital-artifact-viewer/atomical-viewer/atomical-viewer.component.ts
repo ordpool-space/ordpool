@@ -1,6 +1,8 @@
-import { DecimalPipe } from '@angular/common';
+import { DecimalPipe, NgIf } from '@angular/common';
 import { ChangeDetectionStrategy, Component, Input } from '@angular/core';
 import { ATOMICAL_OPERATION_LABELS, AtomicalFile, AtomicalOperation, ParsedAtomical } from 'ordpool-parser';
+
+import { ArtifactOutcomeNoteComponent } from '../artifact-outcome-note/artifact-outcome-note.component';
 
 /**
  * Test cases:
@@ -18,7 +20,7 @@ import { ATOMICAL_OPERATION_LABELS, AtomicalFile, AtomicalOperation, ParsedAtomi
   styleUrls: ['./atomical-viewer.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
   standalone: true,
-  imports: [DecimalPipe],
+  imports: [DecimalPipe, NgIf, ArtifactOutcomeNoteComponent],
 })
 export class AtomicalViewerComponent {
 

@@ -9,6 +9,7 @@
  * money path, which only a consumer can show. Load-bearing: do not drop it as a
  * duplicate of the SDK test.
  */
+import { AssetConsentComponent } from '../asset-consent/asset-consent.component';
 import { CommonModule } from '@angular/common';
 import { NO_ERRORS_SCHEMA, Pipe, PipeTransform } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -17,7 +18,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { of } from 'rxjs';
 
-import { RARE_SAT_MAX_RANGES, cleanOutputFixture, recommendedFeesFixture, WalletInfo } from 'ordpool-sdk';
+import { RARE_SAT_MAX_RANGES, WalletInfo } from 'ordpool-sdk';
 
 import { SeoService } from '../../../services/seo.service';
 import { StateService } from '../../../services/state.service';
@@ -26,6 +27,7 @@ import {
 } from '../funding-panel.spec-harness';
 import { Cat21MintComponent } from './cat21-mint.component';
 import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
+import { cleanOutputFixture, recommendedFeesFixture } from 'ordpool-sdk/testing';
 
 /** mempool's router-prefix pipe; identity here, the funding panel only reads the link target. */
 @Pipe({ name: 'relativeUrl' })
@@ -70,7 +72,7 @@ describe('Cat21MintComponent rare-sat cap (real ordpool-sdk)', () => {
     net.scans.set(outpointOf(coin), cleanCoinWithRanges(ranges));
     net.install();
     TestBed.configureTestingModule({
-      declarations: [Cat21MintComponent, ShortenStringPipe],
+      declarations: [Cat21MintComponent, AssetConsentComponent, ShortenStringPipe],
       imports: [CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
       schemas: [NO_ERRORS_SCHEMA],
       providers: [
