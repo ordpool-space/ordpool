@@ -1,8 +1,8 @@
 /**
  * @test-kind e2e
  * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, no extension: a watch-only tpub from makeWatchOnlyTestAccount (ordpool-sdk), its PSBT signed outside the browser with that account's key
- * Faked:  in the reload test the two answers that keep the reveal off the network (the package submit and the single sends); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs)
- * Proves: the /inscribe page connects a pasted tpub as Taproot, exports the commit PSBT, accepts it signed and broadcasts commit and reveal: both confirm with locktime 21 and the on-chain body is br/gzip-compressed and decodes byte-identical to the fixture; with only the commit on the network and the page reloaded, the stored reveal goes out by itself and confirms
+ * Faked:  in the two tests with a held-back reveal the two answers that keep the reveal off the network (the package submit and the single sends); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs)
+ * Proves: the /inscribe page connects a pasted tpub as Taproot, exports the commit PSBT, accepts it signed and broadcasts commit and reveal: both confirm with locktime 21 and the on-chain body is br/gzip-compressed and decodes byte-identical to the fixture; with only the commit on the network and the page reloaded, the stored reveal goes out by itself and confirms; without a reload a click on "Send the reveal again" sends exactly that reveal once and it confirms
  */
 /* eslint-disable no-console */
 import { test, expect, BrowserContext, Page } from '@playwright/test';
@@ -297,7 +297,12 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + watch-only
   expect(decoded.equals(EXPECTED_BODY)).toBe(true);
 });
 
-test('the commit is out, the reveal is not, the page is reloaded: the stored reveal goes out and confirms', async () => {
+interface HeldBack { page: Page; commitTxId: string; revealTxId: string; revealHex: string }
+
+const mempool = () => JSON.parse(rpc('getrawmempool')) as string[];
+
+/** Inscribes on /inscribe up to the box: the node has the commit, never heard of the reveal, and answers again from here on. */
+async function commitOutRevealHeldBack(shotName: string): Promise<HeldBack> {
   const account = makeWatchOnlyTestAccount({ seed: new Uint8Array(randomBytes(32)) });
   await fundCommonSats(account.addressAt(0), FUND_AMOUNT_BTC);
   await waitForUtxoAt(account.addressAt(0), Math.round(FUND_AMOUNT_BTC * 1e8));
@@ -334,24 +339,52 @@ test('the commit is out, the reveal is not, the page is reloaded: the stored rev
   await page.getByTestId('psbt-export-signed').fill(account.signExportedPsbt((await unsigned.inputValue()).trim()));
   await page.getByTestId('psbt-export-submit').click();
   await expect(page.getByTestId('inscribe-reveal-pending')).toBeVisible();
-  await shot(page, '09-reveal-held-back');
+  await shot(page, shotName);
   const [commitTxId, revealTxId] = pair.map((raw) => (JSON.parse(rpc('decoderawtransaction', raw)) as { txid: string }).txid);
-  const mempool = () => JSON.parse(rpc('getrawmempool')) as string[];
   expect(mempool()).toContain(commitTxId);
   expect(mempool()).not.toContain(revealTxId);
   // `/tx/<txid>` is 404 until electrs has the commit; `/status` would answer 200 at once.
   await expect.poll(async () => getTx(commitTxId).then((t) => t.txid, () => null), { message: 'electrs has the commit' }).toBe(commitTxId);
 
-  // The page goes, and with it everything it held in memory.
   await page.unrouteAll();
-  errorGuard.expectBrowserError(/Failed to load resource: the server responded with a status of 404/, 'the lookup of the reveal the network does not have');
-  await page.reload();
-  await expect.poll(mempool).toContain(revealTxId);
-  await expect(page.getByTestId('inscribe-reveal-pending')).toHaveCount(0);
+  return { page, commitTxId, revealTxId, revealHex: pair[1] };
+}
 
+/** One block later the reveal is confirmed and carries the fixture, byte for byte. */
+async function expectInscribed(revealTxId: string): Promise<void> {
   await waitForElectrsSync(mineBlocks(1));
   await waitForTxConfirmed(revealTxId);
   const reveal = await getTx(revealTxId) as unknown as { vin: { witness: string[] }[] };
   const [inscription] = InscriptionParserService.parse({ txid: revealTxId, vin: reveal.vin });
   expect(Buffer.from(await inscription.getData(), 'base64').equals(EXPECTED_BODY)).toBe(true);
+}
+
+test('the commit is out, the reveal is not, the page is reloaded: the stored reveal goes out and confirms', async () => {
+  const { page, revealTxId } = await commitOutRevealHeldBack('09-reveal-held-back');
+
+  // The page goes, and with it everything it held in memory.
+  if (!errorGuard) throw new Error('browser-error guard was never installed');
+  errorGuard.expectBrowserError(/Failed to load resource: the server responded with a status of 404/, 'the lookup of the reveal the network does not have');
+  await page.reload();
+  await expect.poll(mempool).toContain(revealTxId);
+  await expect(page.getByTestId('inscribe-reveal-pending')).toHaveCount(0);
+
+  await expectInscribed(revealTxId);
+});
+
+test('the commit is out, the reveal is not: a click on "Send the reveal again" sends it once and it confirms', async () => {
+  const { page, commitTxId, revealTxId, revealHex } = await commitOutRevealHeldBack('10-before-send-again');
+  await expect(page.getByTestId('inscribe-reveal-pending-commit')).toHaveAttribute('title', commitTxId);
+  await expect(page.getByTestId('inscribe-reveal-pending-reveal')).toHaveAttribute('title', revealTxId);
+
+  const sent: (string | null)[] = [];
+  page.on('request', (q) => { if (q.method() === 'POST' && new URL(q.url()).pathname === '/api/tx') { sent.push(q.postData()); } });
+  expect(mempool()).not.toContain(revealTxId);
+  await page.getByTestId('inscribe-reveal-resend').click();
+  await expect(page.getByTestId('inscribe-reveal-resend-sent')).toBeVisible();
+  await shot(page, '11-sent-again');
+  expect(sent).toEqual([revealHex]);
+  expect(mempool()).toContain(revealTxId);
+
+  await expectInscribed(revealTxId);
 });
