@@ -1970,7 +1970,7 @@ export class InscribeMintComponent implements OnInit {
       // Watch-only (xpub) wallets sign via the export/paste bridge; injected
       // wallets ignore the callback, so it is passed unconditionally.
       const prompt = (unsigned: { base64: string; hex: string }) =>
-        firstValueFrom(this.psbtExportPrompt.promptForSignedPsbt(unsigned, 'inscription-unsigned.psbt'));
+        firstValueFrom(this.psbtExportPrompt.promptForSignedPsbt(unsigned, 'inscription'));
       this.orchestrator.mint(prompt)
         .then(() => this.cd.markForCheck())
         .catch((err: unknown) => this.onMintFailed(err));
@@ -2028,7 +2028,7 @@ export class InscribeMintComponent implements OnInit {
       return;
     }
     const prompt = (unsigned: { base64: string; hex: string }) =>
-      firstValueFrom(this.psbtExportPrompt.promptForSignedPsbt(unsigned, 'inscription-unsigned.psbt'));
+      firstValueFrom(this.psbtExportPrompt.promptForSignedPsbt(unsigned, 'inscription'));
     this.orchestrator.mint(prompt)
       .then(() => this.cd.markForCheck())
       .catch((err: unknown) => this.onMintFailed(err));
