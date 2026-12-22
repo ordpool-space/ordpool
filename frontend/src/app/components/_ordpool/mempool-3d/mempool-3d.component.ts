@@ -187,13 +187,14 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
   }
 
   private async build(): Promise<void> {
-    const [THREE, { OrbitControls }, { Capsule }, { EffectComposer }, { SAOPass }, { SSAARenderPass }] = await Promise.all([
+    const [THREE, { OrbitControls }, { Capsule }, { EffectComposer }, { SAOPass }, { SSAARenderPass }, css3d] = await Promise.all([
       import('three'),
       import('three/examples/jsm/controls/OrbitControls.js'),
       import('three/examples/jsm/math/Capsule.js'),
       import('three/examples/jsm/postprocessing/EffectComposer.js'),
       import('three/examples/jsm/postprocessing/SAOPass.js'),
       import('three/examples/jsm/postprocessing/SSAARenderPass.js'),
+      import('three/examples/jsm/renderers/CSS3DRenderer.js'),
     ]);
     if (this.destroyed) return;
     // Colours as written: three's colour management turns the brand and fee
@@ -268,8 +269,9 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
     undo.push(() => field.dispose());
 
     // ---- what the cubes show: images everywhere, faces and cats up close ----
-    const dresser = new CubeDresser(THREE, {
+    const dresser = new CubeDresser(THREE, css3d, {
       group: field.group,
+      canvas: stage.renderer.domElement,
       camera,
       boxes: (now) => field.boxesAt(now),
       boxOf: (id, now) => field.boxOf(id, now),
@@ -593,7 +595,10 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
       if (redraw) stage.requestRender();
       if (catsTurned) sun.markShadowsDirty();
       const continuous = moving || cameraMoving;
-      quality.frame(rawDt, now, stage.frame(continuous), continuous);
+      stage.plain = dresser.frames.open.size > 0;
+      const drew = stage.frame(continuous);
+      if (drew) dresser.frames.render(camera, stage.width, stage.height);
+      quality.frame(rawDt, now, drew, continuous);
       if (!firstFrameDrawn && stage.directFrames + stage.refinedFrames > 0) {
         firstFrameDrawn = true;
         this.zone.run(() => this.ready.emit());
@@ -617,7 +622,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         get camPos() { return [camera.position.x, camera.position.y, camera.position.z]; },
         get hovered() { return hoveredId; },
         /** The cubes that carry faces, nearest first, and whether each loaded its full transaction; and the cats on top. */
-        get faces() { return { cubes: dresser.faces.state, cats: dresser.faces.catCount }; },
+        get faces() { return { cubes: dresser.faces.state, cats: dresser.faces.catCount, pages: dresser.frames.state }; },
         /** The quality: the rung, its look, the pixel ratio drawn with, and whether the governor runs. */
         get quality() { return quality.state; },
         /**

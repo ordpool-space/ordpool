@@ -30,8 +30,8 @@ describe('cube quality ladder', () => {
   });
 
   it('starts at the full picture and ends without shadows at three quarters of a pixel per CSS pixel', () => {
-    expect(LADDER[0]).toEqual({ pixelRatio: 2, refined: true, shadows: 2048, faces: 24, details: 6, facePx: 128, cats: true });
-    expect(LADDER[LADDER.length - 1]).toEqual({ pixelRatio: 0.75, refined: false, shadows: 0, faces: 6, details: 2, facePx: 96, cats: false });
+    expect(LADDER[0]).toEqual({ pixelRatio: 2, refined: true, shadows: 2048, faces: 24, details: 6, facePx: 128, pages: 2, cats: true });
+    expect(LADDER[LADDER.length - 1]).toEqual({ pixelRatio: 0.75, refined: false, shadows: 0, faces: 6, details: 2, facePx: 96, pages: 0, cats: false });
   });
 
   it('has the tiers as presets on it', () => {

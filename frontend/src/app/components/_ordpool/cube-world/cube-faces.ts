@@ -47,6 +47,8 @@ export interface FaceDetail {
   flow: { inputs: number[]; outputs: number[] };
   /** The artifact to show, or null when there is none to draw. */
   artifact: ArtifactArt | null;
+  /** The address of the artifact's live page, for a cube right in front of the reader; null when it has none. */
+  page: string | null;
   /** The cat the transaction mints, which stands on the cube's top; null when it mints none. */
   cat: CatPixels | null;
 }
@@ -147,7 +149,8 @@ interface Dressing {
  * transparent and lets the cube's colour show. A transaction without an
  * artifact shows its flow on that side as well.
  *
- * Nothing renders an iframe or the DOM, only a bounded number of cubes is
+ * Nothing here renders an iframe or the DOM (CubeFrames does, for the nearest
+ * one or two), only a bounded number of cubes is
  * dressed at once, and a cube keeps its faces and resolution until it is
  * clearly out of reach, so moving the camera does not repaint at the edges.
  */
@@ -161,6 +164,7 @@ export class CubeFaces {
   private readonly details = new Map<string, FaceDetail | null>();
   private readonly cats = new Map<string, CubeCat>();
   private readonly boxes = new Map<string, CubeBoxNow>();
+  private ranked: Candidate[] = [];
   private disposed = false;
 
   constructor(private readonly THREE: Three, private readonly host: FaceHost, private reach: FaceReach) {
@@ -188,6 +192,16 @@ export class CubeFaces {
     this.reach = reach;
   }
 
+  /** The dressed cubes as last chosen, the most prominent first. */
+  get prominent(): readonly Candidate[] {
+    return this.ranked;
+  }
+
+  /** The address of cube `id`'s live page, once its transaction is loaded; null without one. */
+  pageOf(id: string): string | null {
+    return this.details.get(id)?.page ?? null;
+  }
+
   /** How many cats stand on cubes now; for tests. */
   get catCount(): number {
     return this.cats.size;
@@ -202,6 +216,7 @@ export class CubeFaces {
     const ranked = prominentCubes(boxes, view, this.reach.minShare, new Set(this.dressed.keys()))
       .filter((c) => this.host.tx(c.id) !== null)
       .slice(0, this.reach.max);
+    this.ranked = ranked;
     const keep = new Set(ranked.map((c) => c.id));
     let changed = false;
     for (const id of [...this.dressed.keys()]) {

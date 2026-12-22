@@ -224,7 +224,7 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
   private async renderCubes(sizes: number[], token: number): Promise<void> {
     // Dynamic imports: three.js + addons land in a separate webpack chunk.
     // Visitors who never open a .bitmap inscription pay zero bytes for this.
-    const [THREE, { OrbitControls }, { Octree }, { Capsule }, { EffectComposer }, { SAOPass }, { SSAARenderPass },
+    const [THREE, { OrbitControls }, { Octree }, { Capsule }, { EffectComposer }, { SAOPass }, { SSAARenderPass }, css3d,
            parser, { CubeDresser }, { CubeFaceHosts }] = await Promise.all([
       import('three'),
       import('three/examples/jsm/controls/OrbitControls.js'),
@@ -234,6 +234,7 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
       import('three/examples/jsm/postprocessing/EffectComposer.js'),
       import('three/examples/jsm/postprocessing/SAOPass.js'),
       import('three/examples/jsm/postprocessing/SSAARenderPass.js'),
+      import('three/examples/jsm/renderers/CSS3DRenderer.js'),
       import('ordpool-parser'),
       // The faces and what they load, only for a reader who opens the 3D view.
       import('@components/_ordpool/cube-world/cube-dresser'),
@@ -361,8 +362,9 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
     let cubeIds: string[] = [];
     const boxes = new Map<string, CubeBoxNow>();
     const orangeRgb = [orange.r, orange.g, orange.b] as const;
-    const dresser = new CubeDresser(THREE, {
+    const dresser = new CubeDresser(THREE, css3d, {
       group: container,
+      canvas: stage.renderer.domElement,
       camera,
       boxes: () => boxes,
       boxOf: (id) => boxes.get(id) ?? null,
@@ -801,7 +803,12 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
 
       // 'orbit' is a still scene drawn on demand; every other state is
       // mid-animation and draws every frame, straight to the screen.
-      if (!heldByTest) quality.frame(rawDt, frameStart, stage.frame(state !== 'orbit'), state !== 'orbit');
+      if (!heldByTest) {
+        stage.plain = dresser.frames.open.size > 0;
+        const drew = stage.frame(state !== 'orbit');
+        if (drew) dresser.frames.render(camera, stage.width, stage.height);
+        quality.frame(rawDt, frameStart, drew, state !== 'orbit');
+      }
       // The chunk carrying three.js is large enough that the gap between
       // the click and this frame is worth covering; the viewer holds a
       // placeholder until it hears this.
@@ -884,7 +891,7 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
         get quality() { return quality.state; },
         setRung(n: number) { quality.setRung(n); },
         /** The cubes that carry faces, whether each loaded its full transaction, and the cats on top. */
-        get faces() { return { cubes: dresser.faces.state, cats: dresser.faces.catCount }; },
+        get faces() { return { cubes: dresser.faces.state, cats: dresser.faces.catCount, pages: dresser.frames.state }; },
         /** The images loaded and wanted, and the cubes whose instance is told to show one. */
         get images() {
           const a = imageAttr.array;

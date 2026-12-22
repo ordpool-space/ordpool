@@ -1,4 +1,5 @@
-import { createCatHash, DigitalArtifactsParserService, DigitalArtifactType, MooncatParser } from 'ordpool-parser';
+import { createCatHash, DigitalArtifact, DigitalArtifactsParserService, DigitalArtifactType, MooncatParser, ParsedInscription } from 'ordpool-parser';
+import { renderInscriptionViaBackend } from '@components/_ordpool/digital-artifact-viewer/render-inscription-via-backend';
 import { Transaction } from '@interfaces/electrs.interface';
 import { artifactArt } from './cube-face-artifact';
 import { artifactsShownAt, coinbaseMessage, newspaperCitation, pickArtifact } from './cube-face-content';
@@ -31,13 +32,13 @@ export class CubeFaceDetailLoader {
         outputs: tx.vout.map((v) => v.value),
       };
       const paper = genesisNewspaper(tx);
-      if (paper) return { flow, artifact: paper, cat: null };
-      if (!artifacts) return { flow, artifact: null, cat: null };
+      if (paper) return { flow, artifact: paper, page: null, cat: null };
+      if (!artifacts) return { flow, artifact: null, page: null, cat: null };
       const list = DigitalArtifactsParserService.parse(tx);
       const chosen = pickArtifact(list, height);
       const art = chosen ? await artifactArt(chosen, this.runeName) : null;
       const minted = artifactsShownAt(list, height).some((a) => a.type === DigitalArtifactType.Cat21);
-      return { flow, artifact: art, cat: minted ? catPixels(tx) : null };
+      return { flow, artifact: art, page: chosen ? livePage(chosen) : null, cat: minted ? catPixels(tx) : null };
     });
   }
 
@@ -54,6 +55,13 @@ export class CubeFaceDetailLoader {
       else this.queue.push(run);
     });
   }
+}
+
+/** The preview page of an inscription a browser has to render (the rule of the inscription viewer), or null. */
+export function livePage(artifact: DigitalArtifact): string | null {
+  if (artifact.type !== DigitalArtifactType.Inscription) return null;
+  const { contentType, inscriptionId } = artifact as ParsedInscription;
+  return renderInscriptionViaBackend(contentType) ? `/preview/${inscriptionId}` : null;
 }
 
 /**

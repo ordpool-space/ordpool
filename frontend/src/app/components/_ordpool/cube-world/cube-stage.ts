@@ -56,6 +56,8 @@ export class CubeStage {
   private refineOn: boolean;
   /** The most device pixels per CSS pixel (the quality ladder's `pixelRatio`, capped by the screen's). */
   private maxPixelRatio: number;
+  /** Set while live pages show through the canvas: the refined frame's passes would fill the holes. */
+  plain = false;
   private needsRender = true;
   private refined = false;
   private refineTimer: number | null = null;
@@ -200,6 +202,14 @@ export class CubeStage {
     this.changed();
   }
 
+  /** The canvas's size in CSS pixels. */
+  get width(): number {
+    return this.renderer.domElement.width / this.renderer.getPixelRatio();
+  }
+  get height(): number {
+    return this.renderer.domElement.height / this.renderer.getPixelRatio();
+  }
+
   /** The pixel ratio the picture is drawn with now. */
   get pixelRatio(): number {
     return this.renderer.getPixelRatio();
@@ -257,7 +267,7 @@ export class CubeStage {
       return false;
     }
     this.needsRender = false;
-    if (this.composer && this.refineOn && this.refined) {
+    if (this.composer && this.refineOn && this.refined && !this.plain) {
       this.composer.render();
       this.refinedFrames++;
     } else {

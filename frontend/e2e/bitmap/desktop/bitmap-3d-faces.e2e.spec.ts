@@ -20,7 +20,7 @@ const GENESIS = { txid: '4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7
 
 type Tx = typeof CAT;
 interface Hook {
-  faces: { cubes: Array<{ id: string; detailed: boolean; artifact: string | null; front: 'artifact' | 'flow' | null; cat: boolean }>; cats: number };
+  faces: { cubes: Array<{ id: string; detailed: boolean; artifact: string | null; front: 'artifact' | 'flow' | null; cat: boolean }>; cats: number; pages: Array<{ id: string; loaded: boolean }> };
   images: { loaded: number; shown: number; wanted: number };
   viewCube(txid: string, dir?: [number, number, number], k?: number, fov?: number): boolean;
 }
@@ -98,6 +98,73 @@ test.describe('bitmap 3D cube faces', () => {
     await mount(page, 980_455, [...sizesOf(txs), 1], txs);
 
     expect(await lookAt(page, CAT.txid)).toBe(false);
-    expect(await page.evaluate(() => (window as unknown as Win).__bitmap3d?.faces)).toEqual({ cubes: [], cats: 0 });
+    expect(await page.evaluate(() => (window as unknown as Win).__bitmap3d?.faces)).toEqual({ cubes: [], cats: 0, pages: [] });
+  });
+
+  test.describe('right in front of an inscription', () => {
+    const PREVIEW = `/preview/${INSCRIPTION.txid}i0`;
+    const pages = (page: Page) => page.evaluate(() => (window as unknown as Win).__bitmap3d?.faces.pages);
+    /** Straight at the inscription's side, filling much of the view, or from 'behind' it. */
+    const front = (page: Page, side: 'front' | 'behind' = 'front', k = 1.2) => page.evaluate(
+      ([i, z, far]) => (window as unknown as Win).__bitmap3d?.viewCube(i as string, [0, 0.05, z as number], far as number, 40), [INSCRIPTION.txid, side === 'front' ? 1 : -1, k] as const);
+
+    const GREEN = [0, 0xf0, 0];
+    /** The colour in the middle of the view, as the browser shows it. */
+    const middle = async (page: Page) => {
+      const png = (await page.getByTestId('bitmap3d-host').screenshot()).toString('base64');
+      return page.evaluate(async (b64) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${b64}`;
+        await img.decode();
+        const c = document.createElement('canvas');
+        c.width = img.width;
+        c.height = img.height;
+        const g = c.getContext('2d') as CanvasRenderingContext2D;
+        g.drawImage(img, 0, 0);
+        return [...g.getImageData(img.width / 2, img.height / 2, 1, 1).data].slice(0, 3);
+      }, png);
+    };
+
+    test.beforeEach(async ({ page }) => {
+      await page.route('**/preview/**', (route) => route.fulfill({
+        contentType: 'text/html', body: '<!doctype html><body style="margin:0;background:#00f000"></body>',
+      }));
+      // The first cube of the row, so nothing stands between it and the camera.
+      const txs = [INSCRIPTION];
+      await mount(page, 980_455, [6], txs);
+    });
+
+    test('its live page stands on the cube, sandboxed, and shows through the canvas', async ({ page }) => {
+      expect(await front(page)).toBe(true);
+      await expect.poll(() => pages(page), { timeout: 15_000 }).toEqual([{ id: INSCRIPTION.txid, loaded: true }]);
+
+      const frame = page.locator('.cube-pages iframe');
+      await expect(frame).toHaveAttribute('src', PREVIEW);
+      await expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
+      // What a reader sees in the middle of the view is the page's own green.
+      await expect.poll(() => middle(page)).toEqual(GREEN);
+      // And the page lies under the canvas: what the canvas draws there covers it.
+      await page.addStyleTag({ content: '[data-testid="bitmap3d-host"] > canvas { background: #00f; }' });
+      expect(await middle(page)).toEqual([0, 0, 255]);
+    });
+
+    test('from behind, or from afar, no page is loaded, and stepping away closes it', async ({ page }) => {
+      const asked: string[] = [];
+      page.on('request', (r) => { if (r.url().includes('/preview/')) asked.push(r.url()); });
+
+      expect(await front(page, 'behind')).toBe(true);
+      await shows(page, INSCRIPTION.txid).toMatchObject({ detailed: true });
+      expect(await front(page, 'front', 8)).toBe(true);
+      await page.waitForFunction((n) => (window as unknown as { __bitmap3d: { directFrames: number } }).__bitmap3d.directFrames > n,
+        await page.evaluate(() => (window as unknown as { __bitmap3d: { directFrames: number } }).__bitmap3d.directFrames));
+      expect(await pages(page)).toEqual([]);
+      expect(asked).toEqual([]);
+
+      await front(page);
+      await expect.poll(() => pages(page), { timeout: 15_000 }).toEqual([{ id: INSCRIPTION.txid, loaded: true }]);
+      await front(page, 'front', 8);
+      await expect.poll(() => pages(page)).toEqual([]);
+      await expect(page.locator('.cube-pages iframe')).toHaveCount(0);
+    });
   });
 });

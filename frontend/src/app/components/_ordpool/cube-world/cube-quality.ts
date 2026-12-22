@@ -25,6 +25,8 @@ export interface Look {
   details: number;
   /** Texture edge (px) of a face drawn from the block summary; detailed faces are drawn at twice it. */
   facePx: number;
+  /** At most this many cubes right in front of the reader show their inscription's live page (an iframe each). */
+  pages: number;
   /** Minted cats turn and bob over their cubes on the walk. */
   cats: boolean;
 }
@@ -32,7 +34,7 @@ export interface Look {
 /** Knobs whose change compiles shaders anew: changed late on the ladder. */
 export const COMPILING: readonly (keyof Look)[] = ['shadows'];
 
-const FULL: Look = { pixelRatio: 2, refined: true, shadows: 2048, faces: 24, details: 6, facePx: 128, cats: true };
+const FULL: Look = { pixelRatio: 2, refined: true, shadows: 2048, faces: 24, details: 6, facePx: 128, pages: 2, cats: true };
 
 /**
  * The ladder, each rung a change to the one above it, the largest saving for
@@ -47,11 +49,11 @@ const STEPS: Partial<Look>[] = [
   { refined: false },
   { pixelRatio: 1.5 },
   { shadows: 1024 },
-  { pixelRatio: 1.25, faces: 16, details: 4 },
+  { pixelRatio: 1.25, faces: 16, details: 4, pages: 1 },
   { pixelRatio: 1 },
   { faces: 10, details: 3, cats: false },
   { shadows: 0 },
-  { pixelRatio: 0.75, faces: 6, details: 2, facePx: 96 },
+  { pixelRatio: 0.75, faces: 6, details: 2, facePx: 96, pages: 0 },
 ];
 
 /** The looks of the ladder's rungs, from the full picture (0) to the cheapest. */
