@@ -21,6 +21,11 @@ export const extraOrdpoolRoutes = [
     path: 'open-timestamps',
     component: OpenTimestampsComponent,
   },
+  // Loaded only when opened: the article behind the "?" beside every block drawing.
+  {
+    path: 'block-layout',
+    loadComponent: () => import('./components/_ordpool/block-layout-article/block-layout-article.component').then((m) => m.BlockLayoutArticleComponent),
+  },
   // Test bench for the block graph's hover tooltip: not linked, noindex,
   // loaded only when opened (e2e/tooltip measures it).
   {

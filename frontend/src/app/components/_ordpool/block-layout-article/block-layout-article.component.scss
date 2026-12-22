@@ -1,0 +1,16 @@
+.article {
+  padding-top: 1rem;
+  padding-bottom: 2rem;
+
+  > p, > ul { max-width: 46rem; }
+  h2 { margin-top: 2.5rem; }
+  li { margin-bottom: 0.4rem; }
+  .table-responsive { max-width: 46rem; margin-bottom: 1rem; }
+  .sizes { max-width: 24rem; }
+  .table th, .table td { white-space: normal; }
+  .after-demo { margin-top: 1rem; }
+}
+
+@media (max-width: 575px) {
+  .article .table th, .article .table td { padding: 0.5rem; }
+}

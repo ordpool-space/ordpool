@@ -1,0 +1,46 @@
+<div class="controls">
+  <app-segmented-switch ariaLabel="Layout of the example block" [options]="options" [value]="layout()" (valueChange)="choose($event)"></app-segmented-switch>
+  <span class="buttons">
+    @if (playing()) {
+      <button type="button" class="btn btn-sm btn-primary text-white" data-testid="demo-pause" (click)="pause()">Pause</button>
+    } @else {
+      <button type="button" class="btn btn-sm btn-primary text-white" data-testid="demo-play" (click)="play()">Play</button>
+    }
+    <button type="button" class="btn btn-sm btn-outline-light" data-testid="demo-step" (click)="step()">Next square</button>
+  </span>
+</div>
+
+<div class="demo">
+  <div class="picture">
+    <svg [attr.viewBox]="'0 0 ' + drawing().side + ' ' + drawing().side" role="img" data-testid="demo-drawing"
+      [attr.aria-label]="'The example block, ' + placed() + ' of ' + total() + ' squares placed'">
+      @for (s of drawing().squares; track s.tx.txid) {
+        @if (s.number <= placed()) {
+          <g class="square" [class.current]="s === current()" [attr.data-number]="s.number">
+            <rect [attr.x]="s.x + 0.04" [attr.y]="s.y + 0.04" [attr.width]="s.size - 0.08" [attr.height]="s.size - 0.08"></rect>
+            <text [attr.x]="s.x + s.size / 2" [attr.y]="s.y + s.size / 2" dy="0.36em">{{ s.number }}</text>
+          </g>
+        }
+      }
+    </svg>
+  </div>
+
+  <div class="table-responsive list">
+    <table class="table table-borderless table-dark">
+      <thead>
+        <tr><th class="text-end">No.</th><th>Transaction</th><th class="text-end">Size</th><th class="text-end">Fee rate</th><th class="text-end">Moves</th></tr>
+      </thead>
+      <tbody>
+        @for (s of drawing().squares; track s.tx.txid) {
+          <tr [class.waiting]="s.number > placed()" [class.current]="s === current()" [attr.data-testid]="'demo-row-' + s.number">
+            <td class="text-end">{{ s.number }}</td>
+            <td>{{ s.tx.name }}</td>
+            <td class="text-end">{{ s.tx.vsize | number }} <span class="unit">vB</span></td>
+            <td class="text-end">@if (s.number > 1) {{{ s.tx.fee / s.tx.vsize | number : '1.0-0' }} <span class="unit">sat/vB</span>} @else {-}</td>
+            <td class="text-end">@if (s.tx.value < 1000) {{{ s.tx.value }} <span class="unit">sats</span>} @else {{{ btc(s.tx.value) | number : '1.0-8' }} <span class="unit">BTC</span>}</td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+</div>

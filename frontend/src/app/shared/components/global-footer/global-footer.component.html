@@ -27,6 +27,7 @@
           <p><a [routerLink]="['/inscribe']"><fa-icon [icon]="['fas', 'paperclip']" [fixedWidth]="true" class="tool-icon"></fa-icon>Inscribe a file</a></p>
           <p><a [routerLink]="['/open-timestamps']"><fa-icon [icon]="['fas', 'calendar-check']" [fixedWidth]="true" class="tool-icon"></fa-icon>Timestamp a file</a></p>
           <p><a [routerLink]="['/ordpool-stats', 'mints', '24h', 'hour']"><fa-icon [icon]="['fas', 'chart-area']" [fixedWidth]="true" class="tool-icon"></fa-icon>Stats</a></p>
+          <p><a [routerLink]="['/block-layout']" data-testid="footer-block-layout"><fa-icon [icon]="['fas', 'cubes']" [fixedWidth]="true" class="tool-icon"></fa-icon>How a block is laid out</a></p>
           <p><a [routerLink]="['/tools/calculator']"><fa-icon [icon]="['fas', 'calculator']" [fixedWidth]="true" class="tool-icon"></fa-icon>BTC/Fiat Converter</a></p>
 
           <p *ngIf="env.TESTNET_ENABLED">

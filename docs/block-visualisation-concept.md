@@ -70,7 +70,9 @@ Measurement on 2026-12-16, last 10 blocks (980368 to 980377) from `api.ordpool.s
 | 980369 | 2849 | 245 | 337 |
 | 980368 | 6960 | 12 | 599 |
 
-Only block 980372 had transactions (2) placed before a transaction paying more than twice their effective rate. Open: why 980372 and 980371 show more rises by effective rate than by own rate. To be explained before the article cites these blocks. Ten blocks are an example, not a statistic; the article measures a longer range.
+Only block 980372 had transactions (2) placed before a transaction paying more than twice their effective rate. The effective rates of a summary are not one measure across blocks: in some blocks they equal every transaction's own rate (981138, 981143, 981162 and 981171 of the range below), and blocks like 980372 and 980371 show more rises by effective rate than by own rate; the cause is unknown. The article therefore compares own rates only.
+
+The article's range, blocks 981063 to 981206 (144 blocks, 623,994 transactions without the coinbases, 2026-12-21 and 22): 27,013 transactions paid an own rate (fee per vsize rounded up to whole vbytes) more than 1.1 times that of the one directly before; per block from 0.8 % to 16.4 %.
 
 ### 3.2 Where the block order comes from in the projection
 
@@ -185,7 +187,7 @@ A dedicated article, linked in the footer, presented as an Ordpool feature. It e
 - **Setting:** one service, backed by `StorageService`, exposing the arrangement as an observable to every view.
 - **2D:** `block-scene` takes the arrangement; every arrangement is recomputed on every update and scaled into the block's square (sections 4.3 and 4.4).
 - **3D:** the cube field takes its layout from the same core.
-- **Controls:** a "Layout" list in the row above every block drawing (beside the 3D/Classic switch on the mempool page). A "?" beside it links to the article once that exists. Layout row, filter chips and drawing share one left edge.
+- **Controls:** a "Layout" list in the row above every block drawing (beside the 3D/Classic switch on the mempool page). A "?" beside it links to the article (section 8). Layout row, filter chips and drawing share one left edge.
 - **Backend:** the template order in the projected-block delta.
 - **Contract test:** 2D and 3D receive identical positions for identical input.
 
@@ -198,4 +200,5 @@ A dedicated article, linked in the footer, presented as an Ordpool feature. It e
 ## 11. State
 
 - **Built:** the core, the setting, the 2D drawing on every page, 3D on the core, the template order in the delta.
-- **Planned:** the article (section 8) at `/block-layout` with its links; inscription and cat numbers (section 7), mined blocks first, then the prediction.
+- **Built:** the article (section 8) at `/block-layout`, linked from the "?" and the footer (`frontend/src/app/components/_ordpool/block-layout-article/`).
+- **Planned:** inscription and cat numbers (section 7), mined blocks first, then the prediction.
