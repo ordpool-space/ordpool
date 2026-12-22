@@ -6,6 +6,7 @@
  */
 import { test, expect } from '@playwright/test';
 import {
+  distanceHolding,
   loadBitmapFixture,
   mountFixture,
   readDebug,
@@ -145,25 +146,13 @@ test.describe('bitmap-3d renderer', () => {
     await tick(page, 1);
 
     // Baseline: walk for 60 frames (1 simulated second).
-    const walkStart = (await readDebug(page)).pos;
-    await setKey(page, 'KeyW', true);
-    await tick(page, 60);
-    await setKey(page, 'KeyW', false);
-    const walkEnd = (await readDebug(page)).pos;
-    const walkDist = Math.hypot(walkEnd[0] - walkStart[0], walkEnd[2] - walkStart[2]);
+    const walkDist = await distanceHolding(page, ['KeyW'], 60);
 
     // Settle to rest before the bhop run.
     await tick(page, 30);
 
     // Bhop: hold W AND Space for the same 60 frames.
-    const hopStart = (await readDebug(page)).pos;
-    await setKey(page, 'KeyW', true);
-    await setKey(page, 'Space', true);
-    await tick(page, 60);
-    await setKey(page, 'Space', false);
-    await setKey(page, 'KeyW', false);
-    const hopEnd = (await readDebug(page)).pos;
-    const hopDist = Math.hypot(hopEnd[0] - hopStart[0], hopEnd[2] - hopStart[2]);
+    const hopDist = await distanceHolding(page, ['KeyW', 'Space'], 60);
 
     expect(hopDist).toBeGreaterThan(walkDist * 1.2);
   });
@@ -174,18 +163,10 @@ test.describe('bitmap-3d renderer', () => {
     await waitForState(page, 'pfp');
     await tick(page, 1);
 
-    const startPos = (await readDebug(page)).pos;
-
-    await setKey(page, 'KeyW', true);
-    await tick(page, 30);  // 0.5s of walking
-    await setKey(page, 'KeyW', false);
-
-    const endPos = (await readDebug(page)).pos;
-    const dx = endPos[0] - startPos[0];
-    const dz = endPos[2] - startPos[2];
+    const distance = await distanceHolding(page, ['KeyW'], 30);  // 0.5s of walking
     // SPEED_ON_FLOOR=25 units/s but damping eats most of it. Empirically
     // 0.5s of walking moves the capsule a small but non-trivial distance.
-    expect(Math.hypot(dx, dz)).toBeGreaterThan(0.5);
+    expect(distance).toBeGreaterThan(0.5);
   });
 
   test('PFP exit: pfp -> fly-to-iso -> exit-done', async ({ page }) => {
