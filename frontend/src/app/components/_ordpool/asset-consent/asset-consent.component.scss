@@ -23,13 +23,15 @@
 }
 
 .asset-consent-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.5rem;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  column-gap: 0.5rem;
   color: #ffd34d;
 
+  // Drawn left of the statements, behind them in the document.
   .form-check-input {
-    flex: 0 0 auto;
+    grid-area: 1 / 1;
     margin-top: 0.2rem;
   }
 }
@@ -37,6 +39,7 @@
 // The text column shrinks with the row, and an id with no break point
 // (an inscription id) breaks anywhere rather than run past the edge.
 .asset-consent-statements {
+  grid-area: 1 / 2;
   min-width: 0;
 }
 

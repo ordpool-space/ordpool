@@ -226,7 +226,7 @@ test('one-address wallet: a dirty-only pool WARNS and BLOCKS the mint (unisat, r
   const warningAlert = page.getByTestId('funding-warning');
   await expect(warningAlert).toBeVisible();
   await expect(warningAlert).toHaveAttribute('data-cause', 'named-assets');
-  await expect(warningAlert).toContainText('This payment uses a coin that carries assets');
+  await expect(warningAlert).toContainText('Choose a coin for this payment');
 
   const mintButton = page.getByTestId('mint-cat-button');
   await expect(mintButton).toBeVisible();

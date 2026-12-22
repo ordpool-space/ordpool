@@ -130,7 +130,8 @@ test('an unconfirmed funding coin blocks with the unknown-content warning, and T
   // ─── 3. Unknown content: warning says why, CTA disabled, not recommended ─
   const warning = page.getByTestId('funding-warning');
   await expect(warning).toHaveAttribute('data-cause', 'unknown-content');
-  await expect(warning).toContainText('This payment uses a coin whose contents could not be checked');
+  await expect(warning).toContainText('Choose a coin for this payment');
+  await expect(warning).toContainText('What it carries could not be checked.');
   await expect(page.getByTestId('mint-cat-button')).toBeDisabled();
   // The coin list is open by itself on this verdict.
   await openCoinList(page);

@@ -614,7 +614,7 @@
                needs a deliberate pick (expert-required). -->
           <div class="mint-coins" data-form-section="coins" *ngIf="showCoinList() && !utxoLoading() && !utxoError() && (paymentOutputs$ | async)?.length" data-testid="coin-list" role="radiogroup" [attr.aria-label]="coinListAriaLabel">
             <p class="mint-label" data-testid="coin-list-title">{{ costLine.payFromHeading }}</p>
-            <p class="mint-hint" *ngIf="expertListLine() as line" data-testid="coin-list-expert-line">{{ line }}</p>
+            <ng-container *ngIf="expertListLine() as line"><p class="mint-hint" data-testid="coin-list-expert-line">{{ line.text }}</p>&ngsp;<app-asset-counts [counts]="line.counts"></app-asset-counts></ng-container>
             <ng-container *ngFor="let row of paymentOutputs$ | async; trackBy: trackCoin">
             <label class="mint-coin" *ngIf="coinCard(row, x.fiat) as card"
               data-testid="utxo-row" [attr.data-bucket]="row.bucket"

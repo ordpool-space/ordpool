@@ -18,7 +18,7 @@ import { RuneEtchingResolverService } from '../rune-etching-resolver.service';
 export class AssetListComponent {
   @Input({ required: true }) label!: string;
   @Input({ required: true }) lines!: ReadonlyArray<CoinCardContentLine>;
-  /** False when the coin carries more of the kind than the list holds; the list then says so. */
+  /** False when the coin carries more of the kind than the list holds; said beside the list, so it reads the same closed and open. */
   @Input() complete = true;
   readonly trackAssetLine = trackAssetLine;
 }

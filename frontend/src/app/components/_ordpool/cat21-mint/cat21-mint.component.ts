@@ -4,7 +4,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, Validators } from '@angular/forms';
 import { BehaviorSubject, catchError, combineLatest, filter, firstValueFrom, map, of, shareReplay, take, tap } from 'rxjs';
 
-import { AssetConsent, AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, bucketOf, calculateRecommendedFundingSats, expertRequiredCause, isFundingSelectionChangedError, outpointKey, singleAddressCaveat, usesSingleAddress, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, droppedPickLine, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE, isConsentRefusalCode, LandingRefusal, ToldSentence } from 'ordpool-sdk';
+import { AssetConsent, AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, bucketOf, calculateRecommendedFundingSats, expertRequiredCause, isFundingSelectionChangedError, outpointKey, singleAddressCaveat, usesSingleAddress, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListDetails, droppedPickLine, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE, isConsentRefusalCode, LandingRefusal, ToldSentence } from 'ordpool-sdk';
 import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
 import { FiatRate, fiatRate$ } from '../fiat-available';
 import { shownFeeRate } from '../shown-fee-rate';
@@ -678,12 +678,14 @@ export class Cat21MintComponent implements OnInit {
    * signal read re-renders the row when the lookup lands.
    */
   /**
-   * The muted line above the open coin list when the funding is blocked and no
-   * notice can name what the covering coins carry, from the SDK.
+   * The muted line above the open coin list while the page waits for a pick:
+   * how to go on, from the SDK, with the lists behind any count in it. What
+   * the coin carries is said by the notice box and the coin cards. Bound to
+   * the resolved status: the recommendation describes the coins, so it stays
+   * expert-required after one has been picked.
    */
-  expertListLine(): string | null {
-    return expertRequiredListLine(this.snap().fundingRecommendation);
-  }
+  readonly expertListLine = computed(() =>
+    this.snap().resolvedFundingStatus === 'expert-required' ? expertRequiredListDetails(this.snap().fundingRecommendation) : null);
 
   /**
    * The notice box for the coin the action will spend, from the SDK. The coin
@@ -692,7 +694,7 @@ export class Cat21MintComponent implements OnInit {
    * names only what returns home as change.
    */
   noticeView(wallet: WalletInfo | null | undefined): FundingNoticeView | null {
-    return noticeFor(this.snap().resolvedFundingUtxo, wallet, (name) => this.runeTxEtching(name));
+    return noticeFor(this.snap().resolvedFundingUtxo, this.snap().resolvedFundingStatus, wallet, (name) => this.runeTxEtching(name));
   }
 
   /**
@@ -704,7 +706,7 @@ export class Cat21MintComponent implements OnInit {
   warningView(wallet: WalletInfo | null | undefined): FundingNoticeView | null {
     const coin = this.snap().fundingRecommendation.recommended;
     const pick: FundingNoticePick = coin ? { bucket: coin.bucket, assets: coin.assets } : { bucket: 'failed' };
-    return noticeFor(pick, wallet, (name) => this.runeTxEtching(name));
+    return noticeFor(pick, this.snap().resolvedFundingStatus, wallet, (name) => this.runeTxEtching(name));
   }
 
   /** The line for a replaced pick whose reason has no sentence of the page's own, from the SDK. */

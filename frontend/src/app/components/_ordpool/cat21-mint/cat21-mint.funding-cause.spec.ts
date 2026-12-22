@@ -61,11 +61,11 @@ const INSCRIPTION_LINE = `Inscription ${shortenIdentifier(INSCRIPTION_ID)}`;
 const RUNE_NAME = 'ORDPOOL•NOTICE';
 const RUNE_LINE = `Rune ${RUNE_NAME} 1000 @`;
 const NAMED_ASSETS_TEXT = (layout: string): string =>
-  `This payment uses a coin that carries assets ${INSCRIPTION_LINE} ${LEAVE_SENTENCE} ${layout} Choose a coin`;
+  `Choose a coin for this payment ${INSCRIPTION_LINE} ${LEAVE_SENTENCE} ${layout} Choose a coin`;
 const UNNAMED_ASSETS_TEXT = (layout: string): string =>
-  `This payment uses a coin with assets that could not be named ${UNKNOWN_SENTENCE} ${layout} Choose a coin`;
+  `Choose a coin for this payment It carries assets that could not be named. ${UNKNOWN_SENTENCE} ${layout} Choose a coin`;
 const UNKNOWN_CONTENT_TEXT = (layout: string): string =>
-  `This payment uses a coin whose contents could not be checked ${UNKNOWN_SENTENCE} ${layout} Try again Choose a coin`;
+  `Choose a coin for this payment What it carries could not be checked. ${UNKNOWN_SENTENCE} ${layout} Try again Choose a coin`;
 
 /**
  * The cost line for a priced coin: the SDK's simulation in sats and vB. The
@@ -192,10 +192,10 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
   });
 
   describe('unnamed-assets: the port says has-assets and names nothing', () => {
-    it('the open coin list says, above the cards, that no plain coin covers and how to go on', async () => {
+    it('the open coin list says, above the cards, how to go on', async () => {
       const coin = electrsUtxo('b', COVERING_UNSCANNED);
       await boot(separateAddressWallet(), coin, null, bareHasAssetsPort(outpointOf(coin)));
-      expect(textOf(q('[data-testid="coin-list-expert-line"]'))).toBe('No plain coin covers this. Pick one of the coins below to pay with it anyway, or send plain bitcoin to your payment address.');
+      expect(textOf(q('[data-testid="coin-list-expert-line"]'))).toBe('Pick one of the coins below to pay with it, or send plain bitcoin to your payment address.');
     });
 
     it('renders the unnamed-assets warning with the CTA disabled, on a separate-address wallet', async () => {
@@ -324,7 +324,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       const warning = q('[data-testid="funding-warning"]');
       if (!warning) { throw new Error('no warning for an incomplete coin'); }
       expect(warning.getAttribute('data-cause')).toBe('unknown-content');
-      expect(textOf(warning.querySelector('[data-testid="funding-notice-heading"]'))).toBe('This payment uses a coin whose contents could not be checked');
+      expect(textOf(warning.querySelector('[data-testid="funding-notice-heading"]'))).toBe('Choose a coin for this payment');
       expect(textOf(warning.querySelector('[data-testid="funding-warning-assets"]'))).toBe(INCOMPLETE_TEXT);
       expect(mintButton().disabled).toBe(true);
       expect(warning.compareDocumentPosition(mintButton()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
