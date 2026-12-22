@@ -219,8 +219,8 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
     const [THREE, { OrbitControls }, { Octree }, { Capsule }, { EffectComposer }, { SAOPass }, { SSAARenderPass }, css3d,
            parser, {
              addImageShader, addSunLighting, centredBox, createImageAttribute, createSunLighting, createTronGrid, CubeDresser, CubeFaceHosts, CubeStage,
-             EYE_Y, fitDistance, FOV_WALK, ISO_DIR, isMobileLike, lookAtCube, OctreeCollider, PLAYER_HEIGHT, prefersReducedMotion, QualityDriver, spawnZ,
-             TOP_DIR, TOP_UP, WALK_FOLLOW, WalkController, WalkFigureSlot, WORLD_UP, writeImageRects,
+             extentNdc, fitDistance, FOV_WALK, ISO_DIR, isMobileLike, lookAtCube, OctreeCollider, prefersReducedMotion, QualityDriver, skylineSpawnZ, startWalk,
+             TOP_DIR, TOP_UP, WORLD_UP, writeImageRects,
            }] = await Promise.all([
       import('three'),
       import('three/examples/jsm/controls/OrbitControls.js'),
@@ -511,28 +511,17 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
     });
 
     camera.rotation.order = 'YXZ'; // yaw + pitch, no roll
-    // Back far enough that no cube top rises above two thirds of the upper
-    // half of the walk's field of view, so the walk opens on the skyline
-    // instead of on the side of whatever cube stands at the front.
-    const spawnMaxElevation = THREE.MathUtils.degToRad(FOV_WALK / 2) * (2 / 3);
-    const walk = new WalkController(THREE, Capsule, {
-      classHost: this.overlay.root.nativeElement,
-      canvas: stage.renderer.domElement,
-      joyZoneLeft: this.overlay.joyZoneL.nativeElement,
-      joyZoneRight: this.overlay.joyZoneR.nativeElement,
-      jumpButton: this.overlay.jumpBtn.nativeElement,
-    }, {
-      camera,
-      collider,
-      spawn: { x: 0, z: spawnZ(mondrian.slots, layoutSize.height, EYE_Y, spawnMaxElevation, 2) },
-      // Just inside where the grid has finished fading.
-      worldRadius: grid.fadeEndRadius,
-      follow: WALK_FOLLOW,
-    });
-    undo.push(() => walk.dispose());
-    // The walker, seen from behind: a figure of grid lines in the brand orange.
-    const figure = new WalkFigureSlot(THREE, scene, walk, PLAYER_HEIGHT, '#FF9900', undefined, () => sun.markShadowsDirty());
-    undo.push(() => figure.dispose());
+    const { walk, figure } = startWalk(
+      THREE, Capsule,
+      { scene, canvas: stage.renderer.domElement, overlay: this.overlay, figureMoved: () => sun.markShadowsDirty(), undo },
+      {
+        camera,
+        collider,
+        spawn: { x: 0, z: skylineSpawnZ(mondrian.slots, layoutSize.height) },
+        // Just inside where the grid has finished fading.
+        worldRadius: grid.fadeEndRadius,
+      },
+    );
     const physicsClock = new THREE.Clock();
 
     // ---- STATE MACHINE ----------------------------------------------------
@@ -832,19 +821,10 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
         // camera, as the largest |x| and |y| of its eight corners in
         // normalised device coordinates: within 1 means fully in view.
         get sceneExtentNdc() {
-          const c = new THREE.Vector3();
-          let x = 0;
-          let y = 0;
-          for (const cx of [-layoutSize.width / 2, layoutSize.width / 2]) {
-            for (const cy of [0, maxHeight * container.scale.y]) {
-              for (const cz of [-layoutSize.height / 2, layoutSize.height / 2]) {
-                c.set(cx, cy, cz).project(camera);
-                x = Math.max(x, Math.abs(c.x));
-                y = Math.max(y, Math.abs(c.y));
-              }
-            }
-          }
-          return { x, y };
+          return extentNdc(
+            centredBox(layoutSize.width, layoutSize.height, maxHeight * container.scale.y),
+            (corner) => new THREE.Vector3(...corner).project(camera),
+          );
         },
         // Total length of the opening cinematic. Collapses to ~3 ms under
         // prefers-reduced-motion, which is what the motion spec asserts.

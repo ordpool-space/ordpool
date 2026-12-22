@@ -61,6 +61,26 @@ export function centredBox(width: number, depth: number, height: number): FrameB
   return { minX: -width / 2, maxX: width / 2, minY: 0, maxY: height, minZ: -depth / 2, maxZ: depth / 2 };
 }
 
+/**
+ * How far `box` reaches on screen: the largest |x| and |y| of its eight
+ * corners in normalised device coordinates, as `project` maps them for the
+ * current camera. Within 1 means fully in view.
+ */
+export function extentNdc(box: FrameBox, project: (corner: Vec3) => { x: number; y: number }): { x: number; y: number } {
+  let x = 0;
+  let y = 0;
+  for (const cx of [box.minX, box.maxX]) {
+    for (const cy of [box.minY, box.maxY]) {
+      for (const cz of [box.minZ, box.maxZ]) {
+        const n = project([cx, cy, cz]);
+        x = Math.max(x, Math.abs(n.x));
+        y = Math.max(y, Math.abs(n.y));
+      }
+    }
+  }
+  return { x, y };
+}
+
 export function dot(a: Vec3, b: Vec3): number {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }

@@ -178,8 +178,8 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
   private async build(): Promise<void> {
     const [THREE, { OrbitControls }, { Capsule }, { EffectComposer }, { SAOPass }, { SSAARenderPass }, css3d, {
       addSunLighting, BoxGridCollider, CameraFly, centredBox, createSunLighting, createTronGrid, CUBE_GAP, CubeDresser, CubeFaceHosts, CubeField, CubeStage,
-      EYE_Y, fitDistance, FOV_WALK, ISO_DIR, isMobileLike, LADDER, lookAtCube, PLAYER_HEIGHT, prefersReducedMotion, QualityDriver, spawnZ, WALK_FOLLOW,
-      WalkController, WalkFigureSlot, WORLD_UP,
+      extentNdc, fitDistance, FOV_WALK, ISO_DIR, isMobileLike, LADDER, lookAtCube, prefersReducedMotion, QualityDriver, skylineSpawnZ,
+      startWalk, WORLD_UP,
     }] = await Promise.all([
       import('three'),
       import('three/examples/jsm/controls/OrbitControls.js'),
@@ -337,28 +337,19 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
 
     // ---- the walk ----------------------------------------------------------
     const collider = new BoxGridCollider(THREE);
-    // Back far enough that no cube top rises above two thirds of the upper
-    // half of the walk's field of view: the walk opens on the skyline.
-    const spawnMaxElevation = THREE.MathUtils.degToRad(FOV_WALK / 2) * (2 / 3);
     const walkSpawn = () => {
       const w = layout?.width ?? extent;
       const d = layout?.depth ?? extent;
       const slots = layout ? [...layout.slots.values()].map((s) => ({ position: { x: s.x, y: s.z }, size: s.size })) : [];
-      // spawnZ counts from a field centred on the origin; this one's corner
+      // skylineSpawnZ counts from a field centred on the origin; this one's corner
       // is at (-half, -half).
-      return { x: w / 2 - half, z: spawnZ(slots, d, EYE_Y, spawnMaxElevation, 2) + d / 2 - half };
+      return { x: w / 2 - half, z: skylineSpawnZ(slots, d) + d / 2 - half };
     };
-    const walk = new WalkController(THREE, Capsule, {
-      classHost: this.overlay.root.nativeElement,
-      canvas: stage.renderer.domElement,
-      joyZoneLeft: this.overlay.joyZoneL.nativeElement,
-      joyZoneRight: this.overlay.joyZoneR.nativeElement,
-      jumpButton: this.overlay.jumpBtn.nativeElement,
-    }, { camera, collider, spawn: walkSpawn(), worldRadius: grid.fadeEndRadius, follow: WALK_FOLLOW });
-    undo.push(() => walk.dispose());
-    // The walker, seen from behind: a figure of grid lines in the brand orange.
-    const figure = new WalkFigureSlot(THREE, scene, walk, PLAYER_HEIGHT, '#FF9900', undefined, () => sun.markShadowsDirty());
-    undo.push(() => figure.dispose());
+    const { walk, figure } = startWalk(
+      THREE, Capsule,
+      { scene, canvas: stage.renderer.domElement, overlay: this.overlay, figureMoved: () => sun.markShadowsDirty(), undo },
+      { camera, collider, spawn: walkSpawn(), worldRadius: grid.fadeEndRadius },
+    );
     /** The cubes as the walk collides with them: where they are heading, a street narrower. */
     const updateCollider = () => {
       const boxes: CubeBox[] = [];
@@ -679,16 +670,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         get camRot() { return [camera.rotation.x, camera.rotation.y, camera.rotation.z]; },
         /** Largest |x| and |y| of the field's box in normalised device coordinates: within 1 is in view. */
         get sceneExtentNdc() {
-          const b = frameBox();
-          const c = new THREE.Vector3();
-          let x = 0;
-          let y = 0;
-          for (const cx of [b.minX, b.maxX]) for (const cy of [b.minY, b.maxY]) for (const cz of [b.minZ, b.maxZ]) {
-            c.set(cx, cy, cz).project(camera);
-            x = Math.max(x, Math.abs(c.x));
-            y = Math.max(y, Math.abs(c.y));
-          }
-          return { x, y };
+          return extentNdc(frameBox(), (corner) => new THREE.Vector3(...corner).project(camera));
         },
         /** Runs the walk frame N times at a fixed dt: headless rAF is throttled. */
         tick(frames: number = 1, dt: number = 1 / 60) {

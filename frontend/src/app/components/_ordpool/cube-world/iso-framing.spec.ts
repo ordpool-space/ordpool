@@ -1,4 +1,4 @@
-import { centredBox, cross, dot, fitDistance, FrameBox, ISO_DIR, normalize, TOP_DIR, TOP_UP, Vec3, WORLD_UP } from './iso-framing';
+import { centredBox, cross, dot, extentNdc, fitDistance, FrameBox, ISO_DIR, normalize, TOP_DIR, TOP_UP, Vec3, WORLD_UP } from './iso-framing';
 
 /** Projects `p` for a camera at `eye` looking at `target`: the largest of |x| and |y| in normalised device coordinates. */
 function ndc(p: Vec3, eye: Vec3, target: Vec3, up: Vec3, fovDeg: number, aspect: number): { x: number; y: number } {
@@ -49,5 +49,15 @@ describe('fitDistance', () => {
   it('needs more distance corner-on than from above, since the diamond is wider than the square', () => {
     const flat = centredBox(80, 80, 0);
     expect(fitDistance(flat, [0, 0, 0], ISO_DIR, WORLD_UP, 15, 1)).toBeGreaterThan(fitDistance(flat, [0, 0, 0], TOP_DIR, TOP_UP, 15, 1));
+  });
+});
+
+describe('extentNdc', () => {
+  // x sees width and height, y sees depth: each side of the box decides one of the results.
+  const project = ([x, y, z]: Vec3) => ({ x: x * 100 + y, y: z });
+
+  it('takes the farthest corner on either side', () => {
+    expect(extentNdc({ minX: -1, maxX: 4, minY: 0, maxY: 20, minZ: -7, maxZ: 3 }, project)).toEqual({ x: 420, y: 7 });
+    expect(extentNdc({ minX: -9, maxX: 4, minY: 0, maxY: 20, minZ: -7, maxZ: 8 }, project)).toEqual({ x: 900, y: 8 });
   });
 });
