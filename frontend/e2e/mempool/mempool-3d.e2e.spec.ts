@@ -8,6 +8,7 @@
  *         window.__mempool3dPush, the way a projected-block update arrives.
  */
 import { expect, Page, test } from '@playwright/test';
+import { countPointerLockRequests, lockRequests } from '../bitmap/_shared/bitmap-3d-input';
 
 interface Tx { txid: string; fee: number; vsize: number; value: number; rate?: number; flags?: string }
 interface Hook {
@@ -179,12 +180,16 @@ test.describe('mempool 3D walk', () => {
   });
 
   test('leaves the walk back to the view', async ({ page }) => {
+    // A held pointer lock sends every click to the canvas: a reader frees the
+    // mouse with Esc before pressing the button, and no script can press that Esc.
+    await countPointerLockRequests(page);
     await mount(page, blocks);
     await settled(page);
     const toggle = page.getByTestId('mempool3d-walk-toggle');
     await toggle.click();
     await page.waitForFunction(() => (window as unknown as Win).__mempool3d?.state === 'walk', undefined, { polling: 100 });
     await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(await lockRequests(page), 'the walk did not ask for mouse look').toBe(1);
     await toggle.click();
     await page.waitForFunction(() => (window as unknown as Win).__mempool3d?.state === 'orbit', undefined, { polling: 100 });
     await expect(toggle).toHaveAttribute('aria-pressed', 'false');
