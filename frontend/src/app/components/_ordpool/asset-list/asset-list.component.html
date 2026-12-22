@@ -1,0 +1,6 @@
+<details class="asset-list" data-testid="asset-list">
+  <summary>{{ label }}</summary>
+  <p class="asset-list-more" *ngIf="!complete" data-testid="asset-list-more">This coin carries more rare sats than listed here.</p>
+  <ul><li *ngFor="let line of lines; trackBy: trackAssetLine"><a *ngIf="line.href; else plain" [href]="line.href" target="_blank" rel="noopener" [title]="line.title ?? ''"><ng-container *ngTemplateOutlet="text; context: { $implicit: line }"></ng-container></a><ng-template #plain><span [title]="line.title ?? ''"><ng-container *ngTemplateOutlet="text; context: { $implicit: line }"></ng-container></span></ng-template></li></ul>
+</details>
+<ng-template #text let-line><ng-container *ngIf="line.parts?.id; else whole">{{ line.parts.label }}&ngsp;<span class="asset-list-id">{{ line.parts.short }}</span></ng-container><ng-template #whole>{{ line.text }}</ng-template></ng-template>

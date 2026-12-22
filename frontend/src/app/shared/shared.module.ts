@@ -181,6 +181,7 @@ import { Cat21MintComponent } from '@components/_ordpool/cat21-mint/cat21-mint.c
 import { PsbtExportPromptComponent } from '@components/_ordpool/psbt-export-prompt/psbt-export-prompt.component';
 import { InscribeMintComponent } from '@components/_ordpool/inscribe-mint/inscribe-mint.component';
 import { AssetConsentComponent } from '@components/_ordpool/asset-consent/asset-consent.component';
+import { AssetCountsComponent, AssetListComponent } from '@components/_ordpool/asset-list/asset-list.component';
 import { FamilyFooterComponent } from '@components/_ordpool/family-footer/family-footer.component';
 import { PreviewViewerComponent } from '@components/_ordpool/digital-artifact-viewer/preview-viewer/preview-viewer.component';
 import { SafeResourceUrlPipe } from '@components/_ordpool/safe-url.pipe';
@@ -350,6 +351,8 @@ import { HighlightModule } from 'ngx-highlightjs';
     PsbtExportPromptComponent,
     InscribeMintComponent,
     AssetConsentComponent,
+    AssetCountsComponent,
+    AssetListComponent,
     FamilyFooterComponent,
     CounterpartyViewerComponent,
     StampViewerComponent,

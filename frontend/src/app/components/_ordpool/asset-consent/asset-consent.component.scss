@@ -27,7 +27,6 @@
   align-items: flex-start;
   gap: 0.5rem;
   color: #ffd34d;
-  cursor: pointer;
 
   .form-check-input {
     flex: 0 0 auto;
@@ -43,5 +42,7 @@
 
 .asset-consent-statement {
   display: block;
+  margin: 0;
   overflow-wrap: anywhere;
+  cursor: pointer;
 }

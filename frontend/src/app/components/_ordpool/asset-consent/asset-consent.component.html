@@ -1,11 +1,12 @@
 <ul class="asset-consent-info" *ngIf="landingInfo.length" [attr.data-testid]="testIdPrefix + '-landing-info'">
-  <li *ngFor="let line of landingInfo" [attr.data-testid]="testIdPrefix + '-landing-info-line'">{{ line }}</li>
+  <li *ngFor="let line of landingInfo; trackBy: trackSentence"><span [attr.data-testid]="testIdPrefix + '-landing-info-line'">{{ line.text }}</span><app-asset-counts [counts]="line.counts"></app-asset-counts></li>
 </ul>
 <div class="asset-consent" *ngIf="requests.length" [attr.data-testid]="testIdPrefix + '-consent'">
-  <p class="asset-consent-lead" *ngIf="lead" [attr.data-testid]="testIdPrefix + '-consent-lead'">{{ lead }}</p>
-  <label class="asset-consent-item" *ngFor="let req of requests; let i = index" [attr.data-testid]="testIdPrefix + '-consent-' + i">
-    <input type="checkbox" class="form-check-input" [attr.data-testid]="testIdPrefix + '-consent-check-' + i"
+  <div class="asset-consent-lead" *ngIf="lead"><span [attr.data-testid]="testIdPrefix + '-consent-lead'">{{ lead.text }}</span><app-asset-counts [counts]="lead.counts"></app-asset-counts></div>
+  <!-- Each statement labels the box, and its lists stand beside the label, not in it: opening a list never ticks the box. -->
+  <div class="asset-consent-item" *ngFor="let req of requests; let i = index; trackBy: trackRequest" [attr.data-testid]="testIdPrefix + '-consent-' + i">
+    <input type="checkbox" class="form-check-input" [id]="testIdPrefix + '-consent-check-' + i" [attr.data-testid]="testIdPrefix + '-consent-check-' + i"
            [checked]="isTicked(req.token)" (change)="setTicked(req.token, $any($event.target).checked)">
-    <span class="asset-consent-statements"><span class="asset-consent-statement" *ngFor="let line of req.statements" [attr.data-testid]="testIdPrefix + '-consent-statement'">{{ line }}</span></span>
-  </label>
+    <div class="asset-consent-statements"><ng-container *ngFor="let told of req.statementDetails; trackBy: trackSentence"><label class="asset-consent-statement" [for]="testIdPrefix + '-consent-check-' + i" [attr.data-testid]="testIdPrefix + '-consent-statement'">{{ told.text }}</label><app-asset-counts [counts]="told.counts"></app-asset-counts></ng-container></div>
+  </div>
 </div>

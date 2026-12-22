@@ -164,7 +164,7 @@ test('a coin carrying a real rune: the notice and the card name the rune with it
 
   // The line the SDK words for exactly this balance.
   const [expectedLine] = coinAssetLines({
-    inscriptionIds: [], runeNames: [rune.runeName], catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], incomplete: false,
+    inscriptionIds: [], runeNames: [rune.runeName], catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], moreRareSats: false, incomplete: false,
     runeBalances: { [rune.runeName]: { amount: String(rune.amount), divisibility: rune.divisibility, symbol: rune.symbol } },
   });
   console.log(`[rune-leather] expected line: ${expectedLine.text}`);

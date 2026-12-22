@@ -1,0 +1,34 @@
+// The count opens the full list, which scrolls in its own box so a thousand
+// entries never push the button off the page. The space below keeps the next
+// statement apart from an open list.
+.asset-list {
+  margin-bottom: 0.5rem;
+
+  > summary {
+    text-decoration: underline;
+    cursor: pointer;
+  }
+
+  > ul {
+    max-height: 12rem;
+    margin: 0.25rem 0 0;
+    padding-left: 1.25rem;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: underline;
+  }
+}
+
+.asset-list-more {
+  margin: 0.25rem 0 0;
+}
+
+.asset-list-id {
+  font-family: SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.9em;
+  white-space: nowrap;
+}

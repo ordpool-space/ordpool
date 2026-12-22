@@ -5,8 +5,9 @@
  * Proves: the expert-required warning says which of the SDK's three causes blocks the mint while the CTA stays disabled; the recommended badge and the total line appear only for a recommendation the mint may spend; on asset-notice, Mint spends the recommended asset coin the notice names
  */
 import { AssetConsentComponent } from '../asset-consent/asset-consent.component';
+import { AssetCountsComponent, AssetListComponent } from '../asset-list/asset-list.component';
 import { CommonModule } from '@angular/common';
-import { NO_ERRORS_SCHEMA, Pipe, PipeTransform } from '@angular/core';
+import { NO_ERRORS_SCHEMA, Pipe, PipeTransform, WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
 import * as btc from '@scure/btc-signer';
@@ -15,7 +16,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { of } from 'rxjs';
 
-import { ContentScanPort, coinsUnavailableFailure, describeTxFailure, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatFiatAmount, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate, parseCatId } from 'ordpool-sdk';
+import { MintSnapshot, namedAssetLines, ContentScanPort, coinsUnavailableFailure, describeTxFailure, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatFiatAmount, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate, parseCatId } from 'ordpool-sdk';
 /** cat21.space's page for a sat and for a cat, where the SDK's card and notice link them. */
 const cat21SatUrl = (sat: number | string): string => `https://cat21.space/sat/${sat}`;
 const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${catNumber}`;
@@ -114,7 +115,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
     catNumbers?.forEach((number, id) => net.catNumbers.set(id, number));
     net.install();
     TestBed.configureTestingModule({
-      declarations: [Cat21MintComponent, AssetConsentComponent, ShortenStringPipe],
+      declarations: [Cat21MintComponent, AssetConsentComponent, AssetCountsComponent, AssetListComponent, ShortenStringPipe],
       imports: [CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
       schemas: [NO_ERRORS_SCHEMA],
       providers: [
@@ -878,7 +879,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       const port: ContentScanPort = {
         classify: async () => ({
           verdict: 'has-assets',
-          assets: { inscriptionIds: [], runeNames: [], catIds: [parseCatId('c'.repeat(64))], cats: [{ catId: parseCatId('c'.repeat(64)), number: null, sat: 0 }], catSat: 0, rareSat: null, rareSats: [], incomplete: false, runeBalances: null },
+          assets: { inscriptionIds: [], runeNames: [], catIds: [parseCatId('c'.repeat(64))], cats: [{ catId: parseCatId('c'.repeat(64)), number: null, sat: 0 }], catSat: 0, rareSat: null, rareSats: [], moreRareSats: false, incomplete: false, runeBalances: null },
         }),
       };
       await boot(oneAddressWallet(), coin, catOutputFixture(), port);
@@ -911,25 +912,87 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       expect(link?.getAttribute('rel')).toBe('noopener');
     });
   });
-  // The insufficient line names the fee rate its verdict was computed at (audit
-  // N8). An empty fee field never reaches the orchestrator, so the verdict stays
-  // the one at the last valid rate; the line must name that rate and never print
-  // a made-up "1 sat/vB" in its place.
-  describe('insufficient names the fee rate its verdict was computed at', () => {
-    it('after the fee field is cleared it still names the last valid rate', async () => {
-      await boot(separateAddressWallet(), electrsUtxo('9', 600), cleanOutputFixture());
+  // When no coin pays, the line is the SDK's sentence word for word, with the
+  // amount its verdict was computed at. An empty fee field never reaches the
+  // orchestrator, so the amount stays the one of the last valid rate and is
+  // never a made-up one for "1 sat/vB" (audit N8).
+  describe('no coin pays: the SDK\'s sentence with the amount and the address', () => {
+    const shown = (): string => (q('[data-testid="funding-insufficient-message"]')?.textContent ?? '');
+    const missing = () => {
+      const m = component.insufficientFunds();
+      if (!m) { throw new Error('nothing is missing'); }
+      return m;
+    };
+
+    it('names what to send at the last valid rate, also after the fee field is cleared, and copies the address', async () => {
+      const wallet = separateAddressWallet();
+      await boot(wallet, electrsUtxo('9', 600), cleanOutputFixture());
+      const atFirstRate = missing().requiredSats ?? 0;
       const fee = q('[data-testid="cat21-fee-rate"]');
       if (!(fee instanceof HTMLInputElement)) { throw new Error('fee input not rendered'); }
       fee.value = '7';
       fee.dispatchEvent(new Event('input'));
       await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'insufficient' && component.verdictFeeRate() === 7);
-      expect(textOf(q('[data-testid="funding-insufficient-rate"]'))).toBe('7 sat/vB');
+
+      const required = missing().requiredSats ?? 0;
+      expect(required).not.toBe(atFirstRate);
+      const sentence = `There is not enough bitcoin in your wallet to pay for this mint at this fee rate. Send at least ${formatSats(required)} sats to ${wallet.paymentAddress}, or lower the fee rate.`;
+      expect(shown()).toBe(sentence);
+      expect((q('[data-testid="funding-insufficient-copy"]') as unknown as { text: string }).text).toBe(wallet.paymentAddress);
 
       fee.value = '';
       fee.dispatchEvent(new Event('input'));
       fixture.detectChanges();
       expect(component.verdictFeeRate()).toBe(7);
-      expect(textOf(q('[data-testid="funding-insufficient-rate"]'))).toBe('7 sat/vB');
+      expect(shown()).toBe(sentence);
+    });
+  });
+
+  // More assets of one kind than anyone reads by name: the line counts, and
+  // the full list opens from it. Nobody can judge a coin by a bare number.
+  describe('many-assets: the only covering coin carries twelve inscriptions', () => {
+    const IDS = Array.from({ length: 12 }, (_, i) => i.toString(16).repeat(64) + 'i0');
+    const manyInscriptions = (): CoinScan => {
+      const one = leavingInscriptionFixture(IDS[0]);
+      return { ...one, ord: { ...one.ord, inscriptions: [...IDS] } };
+    };
+    const listIn = (within: string): HTMLDetailsElement => {
+      const d = q(`${within} [data-testid="asset-list"]`);
+      if (!(d instanceof HTMLDetailsElement)) { throw new Error(`no openable list in ${within}`); }
+      return d;
+    };
+
+    for (const layout of ['separate', 'one'] as const) {
+      it(`blocks on a ${layout}-address wallet, counts them, and offers no second scan`, async () => {
+        await boot(layout === 'one' ? oneAddressWallet() : separateAddressWallet(), electrsUtxo('a', COVERING_SCANNED), manyInscriptions());
+        expect(q('[data-testid="funding-warning"]')?.getAttribute('data-cause')).toBe('many-assets');
+        expect(textOf(listIn('[data-testid="funding-warning-assets"]').querySelector('summary'))).toBe('12 inscriptions');
+        expect(q('[data-testid="funding-warning-retry"]')).toBeNull();
+        expect(component.hasFundingSource()).toBe(false);
+      });
+    }
+
+    it('the box and the coin card each open to all twelve, linked; both stay open when the page renders again, the card also through a new fee rate', async () => {
+      await boot(separateAddressWallet(), electrsUtxo('a', COVERING_SCANNED), manyInscriptions());
+      if (!component.showCoinList()) { component.openCoinList(); fixture.detectChanges(); }
+      const places = ['[data-testid="funding-warning-assets"]', '[data-testid="utxo-row-assets"]'];
+      for (const place of places) {
+        const list = listIn(place);
+        expect(list.open).toBe(false);
+        expect(Array.from(list.querySelectorAll('li a')).map((a) => a.getAttribute('title'))).toEqual(IDS);
+        list.open = true;
+      }
+      const before = places.map(listIn);
+      fixture.detectChanges();
+      places.forEach((place, i) => {
+        expect(listIn(place) === before[i]).toBe(true);
+        expect(listIn(place).open).toBe(true);
+      });
+      // A new rate takes the box away until its verdict is in; the card stays.
+      component.onFeeRateInput('9');
+      await settle(() => fixture.detectChanges(), () => component.verdictFeeRate() === 9 && component.fundingCta().kind === 'warning');
+      expect(listIn(places[1]) === before[1]).toBe(true);
+      expect(listIn(places[1]).open).toBe(true);
     });
   });
 
@@ -957,6 +1020,47 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       expect(textOf(mark)).toBe(HARD);
       expect(mark?.getAttribute('data-kind')).toBe('hard');
       expect(mintButton().disabled).toBe(true);
+    });
+
+    // Every sentence that counts has its list beside it, wherever the page
+    // prints it. The snapshot is the orchestrator's own, with counted sentences
+    // in the places it carries them.
+    it('a counted sentence has its own list on the coin row, in the blocked reason and in both errors', async () => {
+      const cat = electrsUtxo('d', COVERING_SCANNED);
+      await boot(separateAddressWallet(), cat, catOutputFixture());
+      await settle(() => fixture.detectChanges(), () => component.fundingCta().kind !== 'scanning' && q('[data-testid="utxo-landing-mark"]') !== null);
+      const counted = (digit: string, n: number) => ({
+        userMessage: `This coin carries ${n} inscriptions.`,
+        userMessageCounts: [{
+          label: `${n} inscriptions`, kind: 'inscription' as const, complete: true,
+          items: Array.from({ length: n }, (_, i) => { const id = `${digit.repeat(64)}i${i}`; return { kind: 'inscription' as const, id, name: `Inscription ${id}`, link: { kind: 'inscription' as const, ref: id } }; }),
+        }],
+      });
+      const page = component as unknown as { snap: WritableSignal<MintSnapshot>; mintAttempted: boolean };
+      const patch = (over: object): void => { page.snap.set({ ...page.snap(), ...over }); fixture.detectChanges(); };
+      const listIn = (host: Element | null | undefined): string[] => [
+        ...Array.from(host?.querySelectorAll('[data-testid="asset-list"] summary') ?? []).map((e) => textOf(e)),
+        ...Array.from(host?.querySelectorAll('[data-testid="asset-list"] li a') ?? []).map((e) => e.getAttribute('href') ?? ''),
+      ];
+      const expected = (digit: string, n: number): string[] => [`${n} inscriptions`, ...namedAssetLines(counted(digit, n).userMessageCounts[0].items).map((l) => l.href ?? '')];
+
+      const rec = page.snap().fundingRecommendation;
+      const refusal = page.snap().actionInputRefusal;
+      expect(refusal).not.toBeNull();
+      patch({
+        fundingRecommendation: { ...rec, candidates: rec.candidates.map((c) => ({ ...c, landingRefusal: c.landingRefusal ? { ...c.landingRefusal, ...counted('1', 11) } : c.landingRefusal })) },
+        actionInputRefusal: { ...refusal, ...counted('2', 12) },
+      });
+      expect(listIn(rowOf(cat.txid).querySelector('[data-testid="utxo-landing-mark"]'))).toEqual(expected('1', 11));
+      expect(listIn(q('[data-testid="mint-blocked-reason"]'))).toEqual(expected('2', 12));
+
+      patch({ state: 'error', ...counted('3', 13) });
+      expect(listIn(q('[data-testid="utxo-error"]')?.parentElement)).toEqual(expected('3', 13));
+      // A click: the state goes through `minting` before the error.
+      page.mintAttempted = true;
+      patch({ state: 'minting' });
+      patch({ state: 'error', ...counted('4', 14) });
+      expect(listIn(q('[data-testid="mint-error"]')?.parentElement)).toEqual(expected('4', 14));
     });
 
     it('a refused coin passed over for another: the refused row carries the SDK sentence, the coin that pays keeps its label and no mark', async () => {

@@ -5,6 +5,7 @@
  * Proves: the picked coin's radio is checked only while the SDK still spends the pick; a pick the SDK drops (gone, or below the requirement at a raised fee rate) is named in a notice beside the coin the mint spends instead; the first Mint click on a dropped pick is refused with nothing signed or broadcast and the refusal shown, the pick is released, and the next click spends the coin the notice names
  */
 import { AssetConsentComponent } from '../asset-consent/asset-consent.component';
+import { AssetCountsComponent, AssetListComponent } from '../asset-list/asset-list.component';
 import { CommonModule } from '@angular/common';
 import { NO_ERRORS_SCHEMA, Pipe, PipeTransform } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -70,7 +71,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
     for (const c of coins) { net.scans.set(outpointOf(c), cleanOutputFixture()); }
     net.install();
     TestBed.configureTestingModule({
-      declarations: [Cat21MintComponent, AssetConsentComponent, ShortenStringPipe],
+      declarations: [Cat21MintComponent, AssetConsentComponent, AssetCountsComponent, AssetListComponent, ShortenStringPipe],
       imports: [CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
       schemas: [NO_ERRORS_SCHEMA],
       providers: [
@@ -212,17 +213,18 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
   });
 
   // On a wallet with one address, the coin spent instead of a dropped pick is
-  // only what recommendFunding allows there: a coin with assets is
-  // expert-required, so the button is disabled until the person picks again,
-  // and the warning naming what that coin carries stands before the button.
-  describe('gone on a one-address wallet, and the only coin left carries an inscription', () => {
+  // only what recommendFunding allows there: a coin whose inscription sits off
+  // the landing sat is expert-required, so the button is disabled until the
+  // person picks again, and the warning naming what that coin carries stands
+  // before the button.
+  describe('gone on a one-address wallet, and the only coin left carries an inscription off the landing sat', () => {
     const ONLY_COIN_INSCRIPTION = 'd'.repeat(64) + 'i0';
 
     beforeEach(async () => {
       await boot([small, large], oneAddressWallet());
       await pick(small);
       net.utxosByAddress.set(wallet.paymentAddress, [large]);
-      net.scans.set(outpointOf(large), inscribedOutputFixture(ONLY_COIN_INSCRIPTION));
+      net.scans.set(outpointOf(large), leavingInscriptionFixture(ONLY_COIN_INSCRIPTION));
       TestBed.inject(UtxoContentScanner).reset();
       component.retryFundingScan();
       await settle(() => fixture.detectChanges(), () => component.droppedSelection() !== null && component.fundingCta().kind === 'warning');
@@ -245,6 +247,33 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       expect(textOf(q('[data-testid="funding-dropped-selection"]'))).toBe(
         `The coin you picked, ${shortOutpointOf(small)}, is no longer available. No plain coin covers the mint right now. The warning above says why. Choose another coin`,
       );
+    });
+  });
+
+  // With the inscription on the landing sat, in output 0 at the wallet's own
+  // address, nothing leaves: the coin pays, and the information line says so.
+  describe('gone on a one-address wallet, and the only coin left carries an inscription on the landing sat', () => {
+    const ONLY_COIN_INSCRIPTION = 'd'.repeat(64) + 'i0';
+
+    beforeEach(async () => {
+      await boot([small, large], oneAddressWallet());
+      await pick(small);
+      net.utxosByAddress.set(wallet.paymentAddress, [large]);
+      net.scans.set(outpointOf(large), inscribedOutputFixture(ONLY_COIN_INSCRIPTION));
+      TestBed.inject(UtxoContentScanner).reset();
+      component.retryFundingScan();
+      await settle(() => fixture.detectChanges(), () => component.droppedSelection() !== null && component.resolvedFundingCoin() !== null);
+    });
+
+    it('the coin pays, the information line says the inscription stays, no warning and no checkbox', () => {
+      expect(q('[data-testid="funding-dropped-selection"]')?.getAttribute('data-reason')).toBe('gone');
+      expect(resolvedOutpoint()).toBe(outpointOf(large));
+      expect(all('[data-testid="mint-landing-info-line"]').map((e) => textOf(e))).toEqual([
+        `The new cat is minted on the sat of Inscription ${shortenIdentifier(ONLY_COIN_INSCRIPTION)}. It is not lost: it stays yours and now also carries the new cat.`,
+      ]);
+      expect(q('[data-testid="funding-warning"]')).toBeNull();
+      expect(q('[data-testid^="mint-consent-check-"]')).toBeNull();
+      expect(mintButton().disabled).toBe(false);
     });
   });
 
