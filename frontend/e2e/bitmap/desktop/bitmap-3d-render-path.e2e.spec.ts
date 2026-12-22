@@ -6,6 +6,7 @@
  */
 import { expect, Page, test } from '@playwright/test';
 
+import { REFINE_DELAY_MS } from '../../../src/app/components/_ordpool/cube-world/cube-stage';
 import { loadBitmapFixture, mountFixture, readDebug, waitForState } from '../_shared/bitmap-3d-debug';
 
 const fixture = loadBitmapFixture();
@@ -23,6 +24,14 @@ test.describe('bitmap-3d render path', () => {
   test('a resize draws straight, and the refined frame follows once the size holds', async ({ page }) => {
     // The test browser draws in software and would start on the low tier, which draws no refined frame: the high tier is pinned.
     await page.addInitScript(() => localStorage.setItem('ordpool.cube-quality', JSON.stringify({ choice: 'high' })));
+    // The refined frame follows REFINE_DELAY_MS after the last change. On a
+    // busy machine two size changes can lie farther apart than that, and the
+    // size then really has held; during the resize below the wait is longer.
+    await page.addInitScript((delay) => {
+      const real = window.setTimeout.bind(window);
+      window.setTimeout = ((cb: TimerHandler, ms?: number, ...args: unknown[]) =>
+        real(cb, ms === delay && (window as unknown as { __slowRefine?: boolean }).__slowRefine ? 3000 : ms, ...args)) as typeof window.setTimeout;
+    }, REFINE_DELAY_MS);
     await mountFixture(page, fixture.sizes);
     await waitForState(page, 'orbit');
     await expect.poll(async () => (await readDebug(page)).refinedFrames, { message: 'no refined still frame in orbit' }).toBeGreaterThan(0);
@@ -30,6 +39,7 @@ test.describe('bitmap-3d render path', () => {
 
     // Three size changes in a row, a frame apart, as a dragged edge sends them.
     const during = await page.evaluate(async () => {
+      (window as unknown as { __slowRefine: boolean }).__slowRefine = true;
       const host = document.querySelector('[data-testid="bitmap-3d-renderer"]') as HTMLElement;
       const frame = () => new Promise((r) => requestAnimationFrame(() => r(undefined)));
       for (const w of [560, 520, 480]) {
