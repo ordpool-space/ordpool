@@ -27,8 +27,16 @@ module.exports = [
     changeOrigin: true,
     proxyTimeout: 30000,
   },
+  // Patterns and plain paths in entries of their own: http-proxy-middleware refuses a list that mixes them.
   {
-    context: ['/r/**', '/blockheight', '/blockhash', '/blockhash/**', '/blocktime'],
+    context: ['/r/**', '/blockhash/**'],
+    target: 'https://ord.ordpool.space',
+    secure: false,
+    changeOrigin: true,
+    proxyTimeout: 30000,
+  },
+  {
+    context: ['/blockheight', '/blockhash', '/blocktime'],
     target: 'https://ord.ordpool.space',
     secure: false,
     changeOrigin: true,
