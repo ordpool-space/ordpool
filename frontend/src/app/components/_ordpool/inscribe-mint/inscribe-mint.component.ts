@@ -6,7 +6,7 @@ import { AbstractControl, FormControl, FormGroup, Validators } from '@angular/fo
 import { BehaviorSubject, combineLatest, debounceTime, filter, firstValueFrom, map, shareReplay, Subject, take, tap } from 'rxjs';
 
 import { detectMimeType } from 'ordpool-parser';
-import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, AssetConsent, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, esploraInscribeTransport, findRareSatsInOutputs, getMinimumUtxoSize, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, SatPickerRow, singleAddressCaveat, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, droppedPickLine, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE, isConsentRefusalCode, LandingRefusal, ToldSentence } from 'ordpool-sdk';
+import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, AssetConsent, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, findRareSatsInOutputs, getMinimumUtxoSize, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, SatPickerRow, singleAddressCaveat, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, droppedPickLine, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE, isConsentRefusalCode, LandingRefusal, ToldSentence } from 'ordpool-sdk';
 import { shownFeeRate } from '../shown-fee-rate';
 import { FeeSeed } from '../fee-seed';
 import { CoinListState, coinCardOf, coinLineTestId, fiatOf, landingMarkOf, noticeFor, splitCaveat, trackAssetLine, trackCoin } from '../calm-form';
@@ -18,6 +18,7 @@ import { environment } from '../../../../environments/environment';
 
 import { StateService } from '../../../services/state.service';
 import { SeoService } from '../../../services/seo.service';
+import { PAIR_NOT_SAVED, RevealToSend, SignedRevealsService } from './signed-reveals.service';
 import { PsbtExportPromptService } from '../psbt-export-prompt/psbt-export-prompt.service';
 import { RuneEtchingResolverService } from '../rune-etching-resolver.service';
 
@@ -142,11 +143,12 @@ export class InscribeMintComponent implements OnInit {
   private destroyRef = inject(DestroyRef);
 
   /**
-   * Our electrs behind `Cat21Service.mempoolApiUrl`. The orchestrator sends
-   * commit and reveal through it as one package, and {@link resendReveal}
-   * sends a kept reveal through the same transport.
+   * Our electrs, behind the service that stores the signed pair before it is
+   * sent. The orchestrator sends commit and reveal through it as one package,
+   * and {@link resendReveal} sends a kept reveal through the same transport.
    */
-  private transport = esploraInscribeTransport([`${this.cat21.mempoolApiUrl}/api`]);
+  readonly signedReveals = inject(SignedRevealsService);
+  private transport = this.signedReveals.transport;
 
   /**
    * The framework-agnostic inscribe orchestrator (a plain SDK class, constructed
@@ -528,7 +530,7 @@ export class InscribeMintComponent implements OnInit {
   );
   readonly mintError = computed(() =>
     this.state() === 'error' && this.mintAttempted
-      ? this.snap().userMessage ?? ''
+      ? this.signedReveals.storingFailed() ? PAIR_NOT_SAVED : this.snap().userMessage ?? ''
       : '',
   );
 
@@ -543,6 +545,15 @@ export class InscribeMintComponent implements OnInit {
    * strand this commit's output, which only this reveal can spend.
    */
   readonly revealPending = signal<InscribeRevealPendingError | null>(null);
+  /** A reveal kept from an earlier visit that this page is sending or has sent. */
+  private readonly takenUp = signal<RevealToSend | null>(null);
+  /** A reveal kept from an earlier visit; one that failed on this page has its box at the button. */
+  readonly keptReveal = computed(() => this.revealPending() ? null : this.takenUp() ?? this.signedReveals.stranded()[0] ?? null);
+  /** Whether this browser holds the shown reveal. Computed once per reveal: the lookup reads and checks every stored transaction. */
+  readonly revealIsHeld = computed(() => {
+    const shown = this.revealPending() ?? this.keptReveal();
+    return shown !== null && this.signedReveals.holds(shown.revealTxId);
+  });
   readonly revealResendState = signal<'idle' | 'sending' | 'sent' | 'failed'>('idle');
   readonly revealResendError = signal<string | null>(null);
 
@@ -1916,6 +1927,7 @@ export class InscribeMintComponent implements OnInit {
     }
     this.mintGateError = '';
     this.mintAttempted = true;
+    this.signedReveals.storingFailed.set(false);
     // A new click confirms the coin the panel shows now.
     this.fundingReconfirm.set(null);
 
@@ -1983,6 +1995,7 @@ export class InscribeMintComponent implements OnInit {
   private inscribeBatch(wallet: WalletInfo): void {
     this.mintGateError = '';
     this.mintAttempted = true;
+    this.signedReveals.storingFailed.set(false);
     this.fundingReconfirm.set(null);
     if (!this.batchFiles.length) { return; }
     // The SDK's batch gate: every body, the sum of all bodies against the batch
@@ -2036,6 +2049,8 @@ export class InscribeMintComponent implements OnInit {
   private onMintFailed(err: unknown): void {
     if (err instanceof InscribeRevealPendingError) {
       this.revealPending.set(err);
+      // Outlives this page: the person may have left before the SDK gave up.
+      this.signedReveals.strand(err);
       this.revealResendState.set('idle');
       this.revealResendError.set(null);
     }
@@ -2061,19 +2076,22 @@ export class InscribeMintComponent implements OnInit {
    * is caught.
    */
   resendReveal(): Promise<void> {
-    const pending = this.revealPending();
+    const pending = this.revealPending() ?? this.keptReveal();
     if (!pending || this.revealResendState() === 'sending' || this.revealResendState() === 'sent') { return Promise.resolve(); }
+    if (!this.revealPending()) { this.takenUp.set(pending); }
     this.revealResendState.set('sending');
     this.revealResendError.set(null);
     this.cd.markForCheck();
     return this.transport.sendTransaction(pending.revealHex).then(
       () => {
+        this.signedReveals.sent(pending);
         this.revealResendState.set('sent');
         this.cd.markForCheck();
       },
       (err: unknown) => {
         const reason = err instanceof Error ? err.message : String(err);
         if (reason.includes('txn-already-in-mempool')) {
+          this.signedReveals.sent(pending);
           this.revealResendState.set('sent');
         } else {
           this.revealResendState.set('failed');
@@ -2090,6 +2108,7 @@ export class InscribeMintComponent implements OnInit {
     // only this reveal can spend it.
     if (this.revealResendState() === 'sent') {
       this.revealPending.set(null);
+      this.takenUp.set(null);
       this.revealResendState.set('idle');
       this.revealResendError.set(null);
     }

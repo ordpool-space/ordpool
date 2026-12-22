@@ -1,13 +1,14 @@
 /**
  * @test-kind e2e
  * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, no extension: a watch-only tpub from makeWatchOnlyTestAccount (ordpool-sdk), its PSBT signed outside the browser with that account's key
- * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs)
- * Proves: the /inscribe page connects a pasted tpub as Taproot, exports the commit PSBT, accepts it signed and broadcasts commit and reveal: both confirm with locktime 21 and the on-chain body is br/gzip-compressed and decodes byte-identical to the fixture
+ * Faked:  in the reload test the two answers that keep the reveal off the network (the package submit and the single sends); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs)
+ * Proves: the /inscribe page connects a pasted tpub as Taproot, exports the commit PSBT, accepts it signed and broadcasts commit and reveal: both confirm with locktime 21 and the on-chain body is br/gzip-compressed and decodes byte-identical to the fixture; with only the commit on the network and the page reloaded, the stored reveal goes out by itself and confirms
  */
 /* eslint-disable no-console */
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
+import { randomBytes } from 'node:crypto';
 
 import { InscriptionParserService } from 'ordpool-parser';
 
@@ -24,6 +25,7 @@ import {
   installContextErrorGuard,
   launchOfflineContext,
   regtestServiceUrls,
+  waitForUtxoAt,
 } from 'ordpool-sdk/e2e';
 
 /**
@@ -101,12 +103,16 @@ async function shot(p: Page, name: string): Promise<void> {
 // wallet-extension pages are outside the guard (installContextErrorGuard).
 let errorGuard: ReturnType<typeof installContextErrorGuard> | undefined;
 
-test.afterEach(() => {
+test.afterEach(async () => {
   if (!errorGuard) throw new Error('browser-error guard was never installed');
-  errorGuard.assertClean();
+  try {
+    errorGuard.assertClean();
+  } finally {
+    await context.close();
+  }
 });
 
-test.beforeAll(async () => {
+test.beforeAll(() => {
   if (!fs.existsSync(FIXTURE_PATH)) {
     throw new Error(`inscription fixture missing at ${FIXTURE_PATH}`);
   }
@@ -117,7 +123,11 @@ test.beforeAll(async () => {
       'mined past coinbase maturity before this spec ran.',
     );
   }
+});
 
+// A browser per test: the connected wallet and the stored reveals live in the
+// profile, and each test connects an account of its own.
+test.beforeEach(async () => {
   // No extension: a headed Chromium under xvfb, no .crx, no seeded
   // user-data-dir; the watch-only wallet is a pasted key. The SDK's offline
   // launch without an extension, under the same guarantees as
@@ -125,10 +135,6 @@ test.beforeAll(async () => {
   // one net log named `xpub`).
   context = await launchOfflineContext({ name: 'xpub', headless: false, options: { viewport: { width: 1280, height: 900 } } });
   errorGuard = installContextErrorGuard(context);
-});
-
-test.afterAll(async () => {
-  await context?.close();
 });
 
 test('inscribe round-trip on regtest via the Angular /inscribe page + watch-only xpub', async () => {
@@ -288,4 +294,63 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + watch-only
   expect(onChain.length).toBeLessThan(EXPECTED_BODY.length);
   const decoded = Buffer.from(await parsed[0].getData(), 'base64');
   expect(decoded.equals(EXPECTED_BODY)).toBe(true);
+});
+
+test('the commit is out, the reveal is not, the page is reloaded: the stored reveal goes out and confirms', async () => {
+  const account = makeWatchOnlyTestAccount({ seed: new Uint8Array(randomBytes(32)) });
+  await fundCommonSats(account.addressAt(0), FUND_AMOUNT_BTC);
+  await waitForUtxoAt(account.addressAt(0), Math.round(FUND_AMOUNT_BTC * 1e8));
+
+  const page = await context.newPage();
+  await page.goto(`${FRONTEND_URL}${MINT_PATH}`, { waitUntil: 'domcontentloaded' });
+  await page.getByTestId('connect-wallet-trigger').first().click();
+  await page.getByTestId('wallet-connect-xpub').click();
+  await page.getByTestId('xpub-connect-input').fill(account.accountExtendedPublicKey);
+  await page.getByTestId('xpub-connect-scan').click();
+  await page.getByTestId('xpub-script-type').selectOption({ label: 'Taproot (P2TR), recommended for cats' });
+  await page.getByTestId('xpub-connect-scan').click();
+  await page.getByTestId('xpub-connect-confirm').click();
+  await page.getByTestId('inscribe-file-input').setInputFiles(FIXTURE_PATH);
+  await page.getByTestId('inscribe-fee-rate').fill('1');
+  await page.getByTestId('inscribe-fee-rate').press('Tab');
+
+  // The node takes the commit and never hears of the reveal: the commit goes in
+  // by itself over RPC, and every send the page makes ends without an answer.
+  let pair: string[] = [];
+  await page.route('**/api/txs/package', async (route) => {
+    pair = route.request().postDataJSON() as string[];
+    rpc('sendrawtransaction', pair[0]);
+    await route.fulfill({ status: 502, body: 'no answer' });
+  });
+  await page.route('**/api/tx', (route) => route.fulfill({ status: 502, body: 'no answer' }));
+  if (!errorGuard) throw new Error('browser-error guard was never installed');
+  errorGuard.expectBrowserError(/Failed to load resource: the server responded with a status of 502/, 'the sends this test leaves unanswered');
+
+  await expect(page.getByTestId('inscribe-btn')).toBeEnabled();
+  await page.getByTestId('inscribe-btn').click();
+  const unsigned = page.getByTestId('psbt-export-unsigned');
+  await expect(unsigned).toBeVisible();
+  await page.getByTestId('psbt-export-signed').fill(account.signExportedPsbt((await unsigned.inputValue()).trim()));
+  await page.getByTestId('psbt-export-submit').click();
+  await expect(page.getByTestId('inscribe-reveal-pending')).toBeVisible();
+  await shot(page, '09-reveal-held-back');
+  const [commitTxId, revealTxId] = pair.map((raw) => (JSON.parse(rpc('decoderawtransaction', raw)) as { txid: string }).txid);
+  const mempool = () => JSON.parse(rpc('getrawmempool')) as string[];
+  expect(mempool()).toContain(commitTxId);
+  expect(mempool()).not.toContain(revealTxId);
+  // `/tx/<txid>` is 404 until electrs has the commit; `/status` would answer 200 at once.
+  await expect.poll(async () => getTx(commitTxId).then((t) => t.txid, () => null), { message: 'electrs has the commit' }).toBe(commitTxId);
+
+  // The page goes, and with it everything it held in memory.
+  await page.unrouteAll();
+  errorGuard.expectBrowserError(/Failed to load resource: the server responded with a status of 404/, 'the lookup of the reveal the network does not have');
+  await page.reload();
+  await expect.poll(mempool).toContain(revealTxId);
+  await expect(page.getByTestId('inscribe-reveal-pending')).toHaveCount(0);
+
+  await waitForElectrsSync(mineBlocks(1));
+  await waitForTxConfirmed(revealTxId);
+  const reveal = await getTx(revealTxId) as unknown as { vin: { witness: string[] }[] };
+  const [inscription] = InscriptionParserService.parse({ txid: revealTxId, vin: reveal.vin });
+  expect(Buffer.from(await inscription.getData(), 'base64').equals(EXPECTED_BODY)).toBe(true);
 });
