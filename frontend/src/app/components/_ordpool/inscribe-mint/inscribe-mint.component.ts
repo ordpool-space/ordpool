@@ -549,6 +549,11 @@ export class InscribeMintComponent implements OnInit {
   private readonly takenUp = signal<RevealToSend | null>(null);
   /** A reveal kept from an earlier visit; one that failed on this page has its box at the button. */
   readonly keptReveal = computed(() => this.revealPending() ? null : this.takenUp() ?? this.signedReveals.stranded()[0] ?? null);
+  /** Whether this browser holds the shown reveal. Computed once per reveal: the lookup reads and checks every stored transaction. */
+  readonly revealIsHeld = computed(() => {
+    const shown = this.revealPending() ?? this.keptReveal();
+    return shown !== null && this.signedReveals.holds(shown.revealTxId);
+  });
   readonly revealResendState = signal<'idle' | 'sending' | 'sent' | 'failed'>('idle');
   readonly revealResendError = signal<string | null>(null);
 
@@ -1922,6 +1927,7 @@ export class InscribeMintComponent implements OnInit {
     }
     this.mintGateError = '';
     this.mintAttempted = true;
+    this.signedReveals.storingFailed.set(false);
     // A new click confirms the coin the panel shows now.
     this.fundingReconfirm.set(null);
 
@@ -1989,6 +1995,7 @@ export class InscribeMintComponent implements OnInit {
   private inscribeBatch(wallet: WalletInfo): void {
     this.mintGateError = '';
     this.mintAttempted = true;
+    this.signedReveals.storingFailed.set(false);
     this.fundingReconfirm.set(null);
     if (!this.batchFiles.length) { return; }
     // The SDK's batch gate: every body, the sum of all bodies against the batch

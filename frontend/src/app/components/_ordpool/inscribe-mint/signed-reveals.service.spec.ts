@@ -273,6 +273,23 @@ describe('SignedRevealsService: the signed reveal is kept until it confirms', ()
     expect(localStorage.getItem(KEY)).toBe('{broken');
   });
 
+  it('an unreadable record beside an open one, in a full browser: the open reveal is still held and sent', async () => {
+    const node = stubNode();
+    const pair = pairOf(1);
+    await send(load(), pair);
+    const raw = JSON.stringify([...JSON.parse(localStorage.getItem(KEY) as string), { v: 1 }]);
+    localStorage.setItem(KEY, raw);
+    refuseWrites(() => true);
+    node.where.set(pair.commitTxId, 'mempool');
+    node.sent.length = 0;
+    node.single = ok(pair.revealTxId);
+    const next = load();
+    expect(next.holds(pair.revealTxId)).toBe(true);
+    await next.sendMissing();
+    expect(node.sent).toEqual([pair.revealHex]);
+    expect(localStorage.getItem(KEY)).toBe(raw);
+  });
+
   it('a pair stored in another tab during the lookup survives it, and a confirmed one stays confirmed', async () => {
     const node = stubNode();
     const [first, second] = [pairOf(1), pairOf(2)];

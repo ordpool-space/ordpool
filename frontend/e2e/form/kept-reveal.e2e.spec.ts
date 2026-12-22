@@ -177,3 +177,27 @@ test('a pair the browser cannot save is not sent, and the page says why', async 
   expect(node.revealHex).toBe('');
   expect(node.resent).toEqual([]);
 });
+
+for (const batch of [false, true]) {
+  test(`after a failed save, a rejection in the wallet is told as a rejection (${batch ? 'batch' : 'single'})`, async ({ page }) => {
+    await commitOnlyNode(page);
+    await page.addInitScript(() => {
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key: string, value: string) {
+        if (key.startsWith('ordpool-signed-reveals')) { throw new DOMException('full', 'QuotaExceededError'); }
+        setItem.call(this, key, value);
+      };
+    });
+    await inscribe(page, batch);
+    const error = page.getByTestId('inscribe-error-message');
+    await expect(error).toContainText('Your browser could not save the second transaction');
+    await page.evaluate(() => {
+      (window as unknown as { LeatherProvider: { request: () => Promise<never> } }).LeatherProvider.request =
+        () => Promise.reject({ error: { code: 4001, message: 'User rejected request' } });
+    });
+    await expect(page.getByTestId('inscribe-btn')).toBeEnabled();
+    await page.getByTestId('inscribe-btn').click();
+    await expect(error).toContainText(/reject|cancel|declin/i);
+    await expect(error).not.toContainText('could not save');
+  });
+}

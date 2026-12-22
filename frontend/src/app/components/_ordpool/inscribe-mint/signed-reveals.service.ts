@@ -200,20 +200,21 @@ export class SignedRevealsService {
     }
   }
 
-  /** The stored records. Throws when the browser blocks its storage. */
+  /** The stored records that can be read. Throws when the browser blocks its storage. */
   private read(): InscribeHistoryRecord[] {
-    const raw = localStorage.getItem(this.storageKey);
-    if (raw === null) { return []; }
+    return this.parse(localStorage.getItem(this.storageKey)).records;
+  }
+
+  private parse(raw: string | null): { records: InscribeHistoryRecord[]; complete: boolean } {
+    if (raw === null) { return { records: [], complete: true }; }
     let value: unknown;
     try {
       value = JSON.parse(raw);
     } catch {
-      this.setAside(raw);
-      return [];
+      return { records: [], complete: false };
     }
     const records = readInscribeHistory(value);
-    if (!Array.isArray(value) || records.length !== value.length) { this.setAside(raw); }
-    return records;
+    return { records, complete: Array.isArray(value) && records.length === value.length };
   }
 
   /** What cannot be read as records may still hold a signed reveal, so its text is kept before a write replaces it. */
@@ -231,7 +232,10 @@ export class SignedRevealsService {
    * meanwhile. Only confirmed records give way when space runs out.
    */
   private write(history: readonly InscribeHistoryRecord[]): void {
-    let list = merged(this.read(), history);
+    const raw = localStorage.getItem(this.storageKey);
+    const { records, complete } = this.parse(raw);
+    if (raw !== null && !complete) { this.setAside(raw); }
+    let list = merged(records, history);
     const surplus = new Set(list.filter((r) => r.status === 'confirmed').slice(CONFIRMED_KEPT));
     list = list.filter((r) => !surplus.has(r));
     for (;;) {

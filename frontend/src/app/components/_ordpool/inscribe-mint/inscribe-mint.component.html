@@ -21,7 +21,7 @@
       <!-- The commit may be out while its reveal is not: one box, one action. -->
       <div class="mint-notice" role="alert" data-testid="inscribe-reveal-pending">
         <strong class="mint-notice-title" *ngIf="revealResendState() !== 'sent'">Your commit may be in the mempool, but its reveal is not.</strong>&ngsp;
-        <p *ngIf="revealResendState() !== 'sent'">{{ signedReveals.holds(pending.revealTxId) ? 'The reveal is already signed and saved in this browser. Send it again;' : 'The reveal is already signed. Keep this page open and send it again;' }} a new inscription would pay for a second commit.</p>
+        <p *ngIf="revealResendState() !== 'sent'">{{ revealIsHeld() ? 'The reveal is already signed and saved in this browser. Send it again;' : 'The reveal is already signed. Keep this page open and send it again;' }} a new inscription would pay for a second commit.</p>
         <dl class="mint-breakdown">
           <dt>Commit</dt>
           <dd><a class="mint-id" target="_blank" rel="noopener" data-testid="inscribe-reveal-pending-commit" [routerLink]="['/tx/' | relativeUrl, pending.commitTxId]" [title]="pending.commitTxId">{{ pending.commitTxId | shortenString:16 }}</a></dd>
