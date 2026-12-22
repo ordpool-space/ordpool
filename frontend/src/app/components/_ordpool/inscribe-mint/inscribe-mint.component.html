@@ -17,6 +17,34 @@
 
     <ng-container *ngIf="{ connectedWallet: connectedWallet$ | async, fiat: fiatRate$ | async } as x">
 
+      <ng-template #revealBox let-pending>
+      <!-- The commit may be out while its reveal is not: one box, one action. -->
+      <div class="mint-notice" role="alert" data-testid="inscribe-reveal-pending">
+        <strong class="mint-notice-title" *ngIf="revealResendState() !== 'sent'">Your commit may be in the mempool, but its reveal is not.</strong>&ngsp;
+        <p *ngIf="revealResendState() !== 'sent'">{{ signedReveals.holds(pending.revealTxId) ? 'The reveal is already signed and saved in this browser. Send it again;' : 'The reveal is already signed. Keep this page open and send it again;' }} a new inscription would pay for a second commit.</p>
+        <dl class="mint-breakdown">
+          <dt>Commit</dt>
+          <dd><a class="mint-id" target="_blank" rel="noopener" data-testid="inscribe-reveal-pending-commit" [routerLink]="['/tx/' | relativeUrl, pending.commitTxId]" [title]="pending.commitTxId">{{ pending.commitTxId | shortenString:16 }}</a></dd>
+          <dt>Reveal</dt>
+          <dd><span class="mint-id" data-testid="inscribe-reveal-pending-reveal" [title]="pending.revealTxId">{{ pending.revealTxId | shortenString:16 }}</span></dd>
+        </dl>
+        <button type="button" class="btn btn-warning justify-self-start" data-testid="inscribe-reveal-resend"
+          [disabled]="revealResendState() === 'sending' || revealResendState() === 'sent'"
+          (click)="resendReveal()">
+          <ng-container *ngIf="revealResendState() !== 'sending'">Send the reveal again</ng-container>
+          <ng-container *ngIf="revealResendState() === 'sending'"><i class="spinner-border spinner-border-sm" aria-hidden="true"></i> Sending the reveal</ng-container>
+        </button>
+        <p *ngIf="revealResendState() === 'sent'" data-testid="inscribe-reveal-resend-sent">
+          &#10003; The reveal is in the mempool. Inscription
+          <a [routerLink]="['/tx/' | relativeUrl, pending.revealTxId]" [title]="inscriptionId(pending.revealTxId)">{{ inscriptionId(pending.revealTxId) | shortenString:16 }}</a>, shown once it confirms.
+        </p>
+        <p *ngIf="revealResendState() === 'failed'" data-testid="inscribe-reveal-resend-failed">
+          The node refused the reveal: {{ revealResendError() }}. The commit is still paid for, so you can send it again.
+        </p>
+      </div>
+      </ng-template>
+      <ng-container *ngIf="keptReveal() as kept" [ngTemplateOutlet]="revealBox" [ngTemplateOutletContext]="{ $implicit: kept }"></ng-container>
+
       <!-- What to inscribe: one file, several files in one commit, or a delegate
            to an existing inscription. The one switch above the inputs. -->
       <div class="mint-modes mint-toggle" role="group" aria-label="What to inscribe" data-testid="inscribe-mode" data-form-section="mode">
@@ -742,30 +770,7 @@
         <button type="button" data-testid="inscribe-another" (click)="inscribeAnother()" class="btn btn-primary text-white mint-button">Inscribe another file</button>
       </div>
 
-      <!-- The commit may be out while its reveal is not: one box, one action. -->
-      <div class="mint-notice" role="alert" *ngIf="revealPending() as pending" data-testid="inscribe-reveal-pending">
-        <strong class="mint-notice-title">Your commit may be in the mempool, but its reveal is not.</strong>&ngsp;
-        <p>The reveal is already signed. Keep this page open and send it again; a new inscription would pay for a second commit.</p>
-        <dl class="mint-breakdown">
-          <dt>Commit</dt>
-          <dd><a class="mint-id" data-testid="inscribe-reveal-pending-commit" [routerLink]="['/tx/' | relativeUrl, pending.commitTxId]" [title]="pending.commitTxId">{{ pending.commitTxId | shortenString:16 }}</a></dd>
-          <dt>Reveal</dt>
-          <dd><span class="mint-id" data-testid="inscribe-reveal-pending-reveal" [title]="pending.revealTxId">{{ pending.revealTxId | shortenString:16 }}</span></dd>
-        </dl>
-        <button type="button" class="btn btn-warning justify-self-start" data-testid="inscribe-reveal-resend"
-          [disabled]="revealResendState() === 'sending' || revealResendState() === 'sent'"
-          (click)="resendReveal()">
-          <ng-container *ngIf="revealResendState() !== 'sending'">Send the reveal again</ng-container>
-          <ng-container *ngIf="revealResendState() === 'sending'"><i class="spinner-border spinner-border-sm" aria-hidden="true"></i> Sending the reveal</ng-container>
-        </button>
-        <p *ngIf="revealResendState() === 'sent'" data-testid="inscribe-reveal-resend-sent">
-          &#10003; The reveal is in the mempool. Inscription
-          <a [routerLink]="['/tx/' | relativeUrl, pending.revealTxId]" [title]="inscriptionId(pending.revealTxId)">{{ inscriptionId(pending.revealTxId) | shortenString:16 }}</a>, shown once it confirms.
-        </p>
-        <p *ngIf="revealResendState() === 'failed'" data-testid="inscribe-reveal-resend-failed">
-          The node refused the reveal: {{ revealResendError() }}. The commit is still paid for, so you can send it again.
-        </p>
-      </div>
+      <ng-container *ngIf="revealPending() as pending" [ngTemplateOutlet]="revealBox" [ngTemplateOutletContext]="{ $implicit: pending }"></ng-container>
 
     </ng-container>
   </div>

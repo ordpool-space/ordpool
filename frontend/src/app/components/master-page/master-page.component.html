@@ -197,6 +197,9 @@
   <div class="flex-grow-1 d-flex flex-column">
     <app-testnet-alert *ngIf="network.val === 'testnet' || network.val === 'testnet4' || network.val === 'signet'"></app-testnet-alert>
 
+    <!-- HACK: Ordpool - an inscription whose second transaction is not out yet -->
+    <app-signed-reveal-notice></app-signed-reveal-notice>
+
     <main style="min-width: 375px; max-width: 100vw">
       <router-outlet></router-outlet>
     </main>

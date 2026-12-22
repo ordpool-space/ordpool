@@ -150,7 +150,8 @@ export async function visit(page: Page, path: string, { wallet, coins = 'clean',
     await page.addInitScript((w) => { localStorage.setItem('LAST_CONNECTED_WALLET', w); }, JSON.stringify(LEATHER));
   }
   await page.addInitScript(() => {
-    (window as unknown as { LeatherProvider: object }).LeatherProvider = { request: async () => { throw new Error('the form checks never sign'); } };
+    // A wallet the spec put there itself stays.
+    (window as unknown as { LeatherProvider?: object }).LeatherProvider ??= { request: async () => { throw new Error('the form checks never sign'); } };
   });
   await page.routeWebSocket('**/api/v1/ws', (ws) => {
     ws.onMessage(() => undefined);
