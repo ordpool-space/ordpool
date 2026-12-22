@@ -5,18 +5,10 @@ import { environment } from '@environments/environment';
 import { TransactionStripped } from '@interfaces/node-api.interface';
 import { Transaction } from '@interfaces/electrs.interface';
 import type { CubeBoxNow } from '@components/_ordpool/cube-world/cube-field';
-import { addImageShader, AtlasUniform, createImageAttribute, writeImageRects } from '@components/_ordpool/cube-world/cube-image-shader';
-import { lookAtCube } from '@components/_ordpool/cube-world/look-at-cube';
-import { CubeStage, isMobileLike, prefersReducedMotion, WebGLUnavailableError } from '@components/_ordpool/cube-world/cube-stage';
-import { centredBox, fitDistance, ISO_DIR, TOP_DIR, TOP_UP, Vec3, WORLD_UP } from '@components/_ordpool/cube-world/iso-framing';
-import { addSunLighting, createSunLighting } from '@components/_ordpool/cube-world/sun-lighting';
-import { QualityDriver } from '@components/_ordpool/cube-world/quality-driver';
-import { createTronGrid } from '@components/_ordpool/cube-world/tron-grid';
-import { OctreeCollider } from '@components/_ordpool/cube-world/walk-collider';
-import { EYE_Y, FOV_WALK, PLAYER_HEIGHT, WALK_FOLLOW, WalkController } from '@components/_ordpool/cube-world/walk-controller';
-import { WalkFigureSlot } from '@components/_ordpool/cube-world/walk-figure';
+import type { AtlasUniform } from '@components/_ordpool/cube-world/cube-image-shader';
+import type { Vec3 } from '@components/_ordpool/cube-world/iso-framing';
+import { WebGLUnavailableError } from '@components/_ordpool/cube-world/webgl-unavailable';
 import { WalkOverlayComponent } from '@components/_ordpool/cube-world/walk-overlay.component';
-import { spawnZ } from '@components/_ordpool/cube-world/walk-physics';
 
 /** Field of view of the iso view: narrow, so the cubes keep their parallel edges. */
 const FOV_ISO = 15;
@@ -225,7 +217,11 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
     // Dynamic imports: three.js + addons land in a separate webpack chunk.
     // Visitors who never open a .bitmap inscription pay zero bytes for this.
     const [THREE, { OrbitControls }, { Octree }, { Capsule }, { EffectComposer }, { SAOPass }, { SSAARenderPass }, css3d,
-           parser, { CubeDresser }, { CubeFaceHosts }] = await Promise.all([
+           parser, {
+             addImageShader, addSunLighting, centredBox, createImageAttribute, createSunLighting, createTronGrid, CubeDresser, CubeFaceHosts, CubeStage,
+             EYE_Y, fitDistance, FOV_WALK, ISO_DIR, isMobileLike, lookAtCube, OctreeCollider, PLAYER_HEIGHT, prefersReducedMotion, QualityDriver, spawnZ,
+             TOP_DIR, TOP_UP, WALK_FOLLOW, WalkController, WalkFigureSlot, WORLD_UP, writeImageRects,
+           }] = await Promise.all([
       import('three'),
       import('three/examples/jsm/controls/OrbitControls.js'),
       // FPS-demo pattern: Octree for the static world + Capsule for the player.
@@ -236,9 +232,7 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
       import('three/examples/jsm/postprocessing/SSAARenderPass.js'),
       import('three/examples/jsm/renderers/CSS3DRenderer.js'),
       import('ordpool-parser'),
-      // The faces and what they load, only for a reader who opens the 3D view.
-      import('@components/_ordpool/cube-world/cube-dresser'),
-      import('@components/_ordpool/cube-world/cube-face-host'),
+      import('@components/_ordpool/cube-world/cube-world-parts'),
     ]);
 
     // three's colour management turns brand orange into a muddy brown under

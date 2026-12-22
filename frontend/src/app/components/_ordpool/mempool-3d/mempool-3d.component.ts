@@ -1,26 +1,15 @@
-import { AfterViewInit, ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, EventEmitter, inject, Input, NgZone, OnDestroy, Output, ViewChild } from '@angular/core';
+import { AfterViewInit, ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, EventEmitter, inject, Injector, Input, NgZone, OnDestroy, Output, ViewChild } from '@angular/core';
 import { environment } from '@environments/environment';
 import { TransactionStripped } from '@interfaces/node-api.interface';
 import { Transaction } from '@interfaces/electrs.interface';
 import { bitmapBrandOrange } from '@components/_ordpool/digital-artifact-viewer/bitmap-viewer/bitmap-brand-color';
-import { CameraFly } from '@components/_ordpool/cube-world/camera-fly';
-import { CUBE_GAP, CubeField, Rgb } from '@components/_ordpool/cube-world/cube-field';
-import { MotionTiming } from '@components/_ordpool/cube-world/cube-motion';
-import { CubeStage, isMobileLike, prefersReducedMotion, WebGLUnavailableError } from '@components/_ordpool/cube-world/cube-stage';
-import { centredBox, fitDistance, FrameBox, ISO_DIR, WORLD_UP } from '@components/_ordpool/cube-world/iso-framing';
-import { addSunLighting, createSunLighting } from '@components/_ordpool/cube-world/sun-lighting';
-import { createTronGrid } from '@components/_ordpool/cube-world/tron-grid';
-import { BoxGridCollider, CubeBox } from '@components/_ordpool/cube-world/walk-collider';
-import { EYE_Y, FOV_WALK, PLAYER_HEIGHT, WALK_FOLLOW, WalkController } from '@components/_ordpool/cube-world/walk-controller';
-import { WalkFigureSlot } from '@components/_ordpool/cube-world/walk-figure';
+import type { Rgb } from '@components/_ordpool/cube-world/cube-field';
+import type { MotionTiming } from '@components/_ordpool/cube-world/cube-motion';
+import type { FrameBox } from '@components/_ordpool/cube-world/iso-framing';
+import type { CubeBox } from '@components/_ordpool/cube-world/walk-collider';
+import { WebGLUnavailableError } from '@components/_ordpool/cube-world/webgl-unavailable';
 import { WalkOverlayComponent } from '@components/_ordpool/cube-world/walk-overlay.component';
-import { spawnZ } from '@components/_ordpool/cube-world/walk-physics';
 import { isCoinbasePlaceholder } from '@components/_ordpool/block-layout/coinbase-placeholder';
-import { CubeDresser } from '@components/_ordpool/cube-world/cube-dresser';
-import { lookAtCube } from '@components/_ordpool/cube-world/look-at-cube';
-import { CubeFaceHosts } from '@components/_ordpool/cube-world/cube-face-host';
-import { LADDER } from '@components/_ordpool/cube-world/cube-quality';
-import { QualityDriver } from '@components/_ordpool/cube-world/quality-driver';
 import { CubeFilter, cubeColor, hexToRgb, layoutMempoolCubes, MempoolCubeLayout, NO_FILTER, Rgb as CubeRgb } from './mempool-cube-layout';
 import { BlockLayoutKind, DEFAULT_BLOCK_LAYOUT, vbytesPerUnit } from '@components/_ordpool/block-layout/block-layout';
 
@@ -80,7 +69,7 @@ const CLICK_SLOP_PX = 6;
 export class Mempool3dComponent implements AfterViewInit, OnDestroy {
   private zone = inject(NgZone);
   private cd = inject(ChangeDetectorRef);
-  private faceHosts = inject(CubeFaceHosts);
+  private injector = inject(Injector);
 
   /** The block's height, null for a block not yet mined: the cubes' faces show only what can exist there. */
   @Input() blockHeight: number | null = null;
@@ -187,7 +176,11 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
   }
 
   private async build(): Promise<void> {
-    const [THREE, { OrbitControls }, { Capsule }, { EffectComposer }, { SAOPass }, { SSAARenderPass }, css3d] = await Promise.all([
+    const [THREE, { OrbitControls }, { Capsule }, { EffectComposer }, { SAOPass }, { SSAARenderPass }, css3d, {
+      addSunLighting, BoxGridCollider, CameraFly, centredBox, createSunLighting, createTronGrid, CUBE_GAP, CubeDresser, CubeFaceHosts, CubeField, CubeStage,
+      EYE_Y, fitDistance, FOV_WALK, ISO_DIR, isMobileLike, LADDER, lookAtCube, PLAYER_HEIGHT, prefersReducedMotion, QualityDriver, spawnZ, WALK_FOLLOW,
+      WalkController, WalkFigureSlot, WORLD_UP,
+    }] = await Promise.all([
       import('three'),
       import('three/examples/jsm/controls/OrbitControls.js'),
       import('three/examples/jsm/math/Capsule.js'),
@@ -195,6 +188,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
       import('three/examples/jsm/postprocessing/SAOPass.js'),
       import('three/examples/jsm/postprocessing/SSAARenderPass.js'),
       import('three/examples/jsm/renderers/CSS3DRenderer.js'),
+      import('@components/_ordpool/cube-world/cube-world-parts'),
     ]);
     if (this.destroyed) return;
     // Colours as written: three's colour management turns the brand and fee
@@ -276,7 +270,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
       boxes: (now) => field.boxesAt(now),
       boxOf: (id, now) => field.boxOf(id, now),
       setImages: (rects) => field.setImages(rects),
-    }, this.faceHosts.create({
+    }, this.injector.get(CubeFaceHosts).create({
       summary: (id) => byId.get(id),
       height: () => this.blockHeight,
       color: (id) => field.colorOf(id),

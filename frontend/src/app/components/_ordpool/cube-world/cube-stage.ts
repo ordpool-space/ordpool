@@ -1,3 +1,5 @@
+import { WebGLUnavailableError } from './webgl-unavailable';
+
 type Three = typeof import('three');
 type EffectComposerCtor = typeof import('three/examples/jsm/postprocessing/EffectComposer.js')['EffectComposer'];
 type SSAARenderPassCtor = typeof import('three/examples/jsm/postprocessing/SSAARenderPass.js')['SSAARenderPass'];
@@ -24,8 +26,6 @@ export interface CubeStageOptions {
   onResize(width: number, height: number): void;
 }
 
-/** No WebGL context could be created on this device. */
-export class WebGLUnavailableError extends Error {}
 
 /**
  * Wait after the last change before the refined frame: long enough that a

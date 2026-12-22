@@ -1,6 +1,5 @@
 import { Cat21MintComponent } from './components/_ordpool/cat21-mint/cat21-mint.component';
 import { InscribeMintComponent } from './components/_ordpool/inscribe-mint/inscribe-mint.component';
-import { OrdpoolStatsComponent } from './components/_ordpool/ordpool-stats/ordpool-stats.component';
 import { OpenTimestampsComponent } from './components/_ordpool/open-timestamps/open-timestamps.component';
 
 
@@ -13,9 +12,10 @@ export const extraOrdpoolRoutes = [
     path: 'inscribe',
     component: InscribeMintComponent,
   },
+  // Loaded only when opened: the page brings the chart library with it.
   {
     path: 'ordpool-stats/:type/:interval/:aggregation',
-    component: OrdpoolStatsComponent
+    loadComponent: () => import('./components/_ordpool/ordpool-stats/ordpool-stats.component').then((m) => m.OrdpoolStatsComponent),
   },
   {
     path: 'open-timestamps',

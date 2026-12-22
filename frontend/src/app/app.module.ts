@@ -37,7 +37,6 @@ import { Cat21ApiService, Cat21SdkConfig, Cat21Service, UtxoContentScanner, Wall
 import { cat21Config, bitcoinNetwork, contentScanFor } from '@app/services/ordinals/sdk-tokens';
 import { environment } from '@environments/environment';
 import { BlockstreamApiService } from '@app/services/ordinals/blockstream-api.service';
-import { OrdpoolStatsComponent } from '@components/_ordpool/ordpool-stats/ordpool-stats.component';
 
 import { HIGHLIGHT_OPTIONS } from 'ngx-highlightjs';
 
@@ -103,6 +102,8 @@ const providers = [
       languages: {
         json: () => import('highlight.js/lib/languages/json'),
         yaml: () => import('highlight.js/lib/languages/yaml'),
+        javascript: () => import('highlight.js/lib/languages/javascript'),
+        css: () => import('highlight.js/lib/languages/css'),
       },
     }
   }
@@ -115,7 +116,6 @@ const providers = [
         AppRoutingModule,
         BrowserAnimationsModule,
         SharedModule,
-        OrdpoolStatsComponent
       ],
       providers: [
         provideHttpClient(withInterceptorsFromDi()),
