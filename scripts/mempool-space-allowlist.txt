@@ -11,6 +11,9 @@ LICENSE|the mempool.space Vertical Logo, and the mempool.space Horizontal Logo a
 LICENSE|<https://mempool.space/trademark-policy>.|upstream license text naming the trademark owner
 README.md|Mempool is the fully-featured mempool visualizer, explorer, and API service running at [mempool.space](https://mempool.space/).|Markdown reference
 README.md|Other install methods are meant for developers and others with experience managing servers. If you want support for your own production instance of Mempool, or if you'd like to have your own instance of Mempool run by the mempool.space team on their own global ISP infrastructure—check out <a href="https://mempool.space/enterprise" target="_blank">Mempool Enterprise®</a>.|Markdown reference
+SECURITY.md|- Email: security@mempool.space|Markdown reference
+SECURITY.md|This policy applies to the code in this repository and to the mempool.space website.|Markdown reference
+WALLET.md|| `WALLET_REQUIRES_INVITE` | `false` | Limits the wallet to logged-in mempool.space accounts with the `mempool-wallet` feature ||Markdown reference
 backend/.claude/CLAUDE.md|Fork of mempool.space; mark ordpool changes so upstream merges stay clean.|Markdown reference
 backend/README.md|If you choose to use these instructions for a production setup, be aware that you will still probably need to do additional configuration for your specific OS, environment, use-case, etc. We do our best here to provide a good starting point, but only proceed if you know what you're doing. Mempool only provides support for custom setups to project sponsors through [Mempool Enterprise®](https://mempool.space/enterprise).|Markdown reference
 backend/README.md|[Pick an Electrum Server implementation](https://mempool.space/docs/faq#address-lookup-issues), configure it, and make sure it's synced.|Markdown reference
@@ -66,7 +69,6 @@ frontend/src/app/components/about/about-sponsors.component.ts|@Input() host = 'h
 frontend/src/app/components/about/about.component.html|specific to mempool.space and not relevant for ordpool.space. -->|comment noting upstream mempool.space content left out on ordpool
 frontend/src/app/components/accelerate-checkout/accelerate-checkout.component.html|<span i18n="accelerator.payment-to-mempool-space">Payment to mempool.space for acceleration of txid <a [routerLink]="'/tx/' + tx.txid" target="_blank">{{ tx.txid.substr(0, 10) }}..{{ tx.txid.substr(-10) }}</a></span>|accelerator checkout text, gated by ACCELERATOR_BUTTON, off on ordpool (deploy-config.ordpool.spec.ts)
 frontend/src/app/components/accelerate-checkout/accelerate-checkout.component.html|<ng-container i18n="accelerator.payment-to-mempool-space">Payment to mempool.space for acceleration of txid <a [routerLink]="'/tx/' + tx.txid" target="_blank">{{ tx.txid.substr(0, 10) }}..{{ tx.txid.substr(-10) }}</a></ng-container>|accelerator checkout text, gated by ACCELERATOR_BUTTON, off on ordpool (deploy-config.ordpool.spec.ts)
-frontend/src/app/components/address/address.component.html|<a href="https://mempool.space/address/{{ addressString }}" target="_blank">https://mempool.space/address/{{ addressString }}</a>|upstream line kept inside a HACK comment block; the active line uses our own value
 frontend/src/app/components/privacy-policy/privacy-policy.component.html|<p *ngIf="officialMempoolSpace">The <a href="https://mempool.space/">mempool.space</a> website, the <a href="https://liquid.network/">liquid.network</a> website, the <a href="https://bitcoin.gob.sv/">bitcoin.gob.sv</a> website, their associated API services, and related network and server infrastructure (collectively, the "Website") are operated by Mempool Holdings S.A. de C.V. in El Salvador ("Mempool", "We", or "Us") and self-hosted from <a href="https://bgp.tools/as/142052#connectivity">AS142052</a>.</p>|upstream legal page text; the rewrite waits for the maintainer's wording
 frontend/src/app/components/privacy-policy/privacy-policy.component.html|build is NOT official mempool.space, i.e. always on ordpool, and tells|upstream legal page text; the rewrite waits for the maintainer's wording
 frontend/src/app/components/privacy-policy/privacy-policy.component.html|our users that mempool.space's privacy policy governs them. Ordpool does|upstream legal page text; the rewrite waits for the maintainer's wording
@@ -124,7 +126,6 @@ frontend/src/app/docs/api-docs/api-docs-data.ts|default: 'Subscribe to multiple 
 frontend/src/app/docs/api-docs/api-docs-data.ts|default: 'Subscribe to new mempool events, such as new transactions entering the mempool. Available fields: <code>added</code>, <code>removed</code>, <code>mined</code>, <code>replaced</code>. <br> Because this is potentially a lot of data, consider using the <code>track-mempool-txids</code> endpoint described below instead, or upgrade to an <a href=\'https://mempool.space/enterprise\'>enterprise sponsorship</a>.'|upstream API docs, not reachable on ordpool.space (/docs/api redirects to the FAQ)
 frontend/src/app/docs/api-docs/api-docs-data.ts|default: '<p>Returns details on the range of blocks between <code>:minHeight</code> and <code>:maxHeight</code>, inclusive, up to 10 blocks. If <code>:maxHeight</code> is not specified, it defaults to the current tip.</p><p>To return data for more than 10 blocks, consider becoming an <a href=\'https://mempool.space/enterprise\'>enterprise sponsor</a>.</p>'|upstream API docs, not reachable on ordpool.space (/docs/api redirects to the FAQ)
 frontend/src/app/docs/api-docs/api-docs-data.ts|title: 'How big is the mempool used by mempool.space?',|upstream API docs, not reachable on ordpool.space (/docs/api redirects to the FAQ)
-frontend/src/app/docs/api-docs/api-docs-nav.component.html|<a class="btn btn-small btn-purple" [href]="['https://mempool.space/enterprise' + (network.val.length ? `?network=${network.val}` : '')]" [target]="'blank'">More Info <fa-icon [icon]="['fas', 'angle-right']"></fa-icon></a>|upstream API docs, not reachable on ordpool.space (/docs/api redirects to the FAQ)
 frontend/src/app/docs/api-docs/api-docs.component.html|<!-- HACK -- Ordpool: rebranded. This disclaimer is unguarded, so our own FAQ introduced itself as mempool.space. -->|upstream line kept as a HACK comment; the active line uses our own value
 frontend/src/app/docs/api-docs/api-docs.component.html|<a class="btn btn-small btn-purple" [href]="[ isMempoolSpaceBuild ? '/enterprise' : 'https://mempool.space/enterprise']" [target]="isMempoolSpaceBuild ? '' : 'blank'">More Info <fa-icon [icon]="['fas', 'angle-right']"></fa-icon></a>|upstream API docs, not reachable on ordpool.space (/docs/api redirects to the FAQ)
 frontend/src/app/docs/api-docs/api-docs.component.html|<p class="doc-welcome-note api-note" *ngIf="officialMempoolInstance">Note that we enforce rate limits. If you exceed these limits, you will get an HTTP 429 error. If you repeatedly exceed the limits, you may be banned from accessing the service altogether. Consider an <a href="https://mempool.space/enterprise">enterprise sponsorship</a> if you need higher API limits.</p>|upstream API docs, not reachable on ordpool.space (/docs/api redirects to the FAQ)
@@ -150,16 +151,12 @@ frontend/src/app/lightning/group/group-preview.component.ts|this.seoService.setT
 frontend/src/app/lightning/group/group-preview.component.ts|this.seoService.setDescription(`See all Lightning nodes run by mempool.space -- these are the nodes that provide the data on the mempool.space Lightning dashboard.`);|upstream Lightning module, not in the ordpool build
 frontend/src/app/lightning/group/group-preview.component.ts|this.groupId = 'mempool.space';|upstream Lightning module, not in the ordpool build
 frontend/src/app/lightning/group/group-preview.component.ts|description: 'These are the Lightning nodes operated by The Mempool Open Source Project that provide data for the mempool.space website. Connect to us!',|upstream Lightning module, not in the ordpool build
-frontend/src/app/lightning/group/group.component.html|<td><div class="description-text">These are the Lightning nodes operated by The Mempool Open Source Project that provide data for the mempool.space website. Connect to us!|upstream Lightning module, not in the ordpool build
 frontend/src/app/lightning/group/group.component.ts|this.seoService.setTitle(`Mempool.space Lightning Nodes`);|upstream Lightning module, not in the ordpool build
 frontend/src/app/lightning/group/group.component.ts|this.seoService.setDescription(`See all Lightning nodes run by mempool.space -- these are the nodes that provide the data on the mempool.space Lightning dashboard.`);|upstream Lightning module, not in the ordpool build
 frontend/src/app/lightning/group/group.component.ts|this.nodes$ = this.lightningApiService.getNodeGroup$('mempool.space')|upstream Lightning module, not in the ordpool build
 frontend/src/app/previews.routing.module.ts|/* HACK -- Ordpool: the wallet page needs mempool.space's wallet service and the multi-address Esplora join, neither of which we serve.|upstream line kept as a HACK comment; the active line uses our own value
 frontend/src/app/services/enterprise.service.ts|exclusiveHostName = '.mempool.space';|runs only on *.mempool.space hosts; on ordpool.space the hostname matches no case
 frontend/src/app/services/enterprise.service.ts|window.location.href = 'https://mempool.space' + window.location.pathname;|runs only on *.mempool.space hosts; on ordpool.space the hostname matches no case
-frontend/src/app/services/enterprise.service.ts|let statsUrl = '//stats.mempool.space/';|runs only on *.mempool.space hosts; on ordpool.space the hostname matches no case
-frontend/src/app/services/enterprise.service.ts|case 'mempool.space':|runs only on *.mempool.space hosts; on ordpool.space the hostname matches no case
-frontend/src/app/services/enterprise.service.ts|statsUrl = '//stats.mempool.space/';|runs only on *.mempool.space hosts; on ordpool.space the hostname matches no case
 frontend/src/app/services/ordinals/blockchain-api.service.ts|Mempool.space Transaction format:|comment naming a data format
 frontend/src/app/services/services-api.ordpool.spec.ts|* ordpool.space never calls mempool.space (HQ CLAUDE.md, "Never call|test asserting that no mempool.space address is configured
 frontend/src/app/services/services-api.ordpool.spec.ts|* mempool.space from shipping code"). mempool's services backend (accounts,|test asserting that no mempool.space address is configured
@@ -511,7 +508,6 @@ production/mempool-config.liquid.json|"http://node202.tk7.mempool.space:3001",|u
 production/mempool-config.liquid.json|"http://node203.tk7.mempool.space:3001",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.liquid.json|"http://node204.tk7.mempool.space:3001",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.liquid.json|"http://node205.tk7.mempool.space:3001",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.liquid.json|"http://node206.tk7.mempool.space:3001"|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.liquidtestnet.json|"http://node201.hnl.mempool.space:3004",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.liquidtestnet.json|"http://node202.hnl.mempool.space:3004",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.liquidtestnet.json|"http://node203.hnl.mempool.space:3004",|upstream mempool production deployment file, not used by the ordpool deploy
@@ -553,7 +549,6 @@ production/mempool-config.liquidtestnet.json|"http://node202.tk7.mempool.space:3
 production/mempool-config.liquidtestnet.json|"http://node203.tk7.mempool.space:3004",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.liquidtestnet.json|"http://node204.tk7.mempool.space:3004",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.liquidtestnet.json|"http://node205.tk7.mempool.space:3004",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.liquidtestnet.json|"http://node206.tk7.mempool.space:3004"|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.mainnet-lightning.json|"http://node201.hnl.mempool.space:3000",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.mainnet-lightning.json|"http://node202.hnl.mempool.space:3000",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.mainnet-lightning.json|"http://node203.hnl.mempool.space:3000",|upstream mempool production deployment file, not used by the ordpool deploy
@@ -643,18 +638,6 @@ production/mempool-config.mainnet.json|"http://node214.va1.mempool.space:3000",|
 production/mempool-config.mainnet.json|"http://node201.sg1.mempool.space:3000",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.mainnet.json|"http://node202.sg1.mempool.space:3000",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.mainnet.json|"http://node203.sg1.mempool.space:3000",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"http://node204.sg1.mempool.space:3000"|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node201.hnl.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node202.hnl.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node203.hnl.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node204.hnl.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node201.sv1.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node202.sv1.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node203.sv1.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node204.sv1.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node205.sv1.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node206.sv1.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node201.fra.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.mainnet.json|"node202.fra.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.mainnet.json|"node203.fra.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.mainnet.json|"node204.fra.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
@@ -662,36 +645,14 @@ production/mempool-config.mainnet.json|"node205.fra.mempool.space",|upstream mem
 production/mempool-config.mainnet.json|"node206.fra.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.mainnet.json|"node207.fra.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.mainnet.json|"node208.fra.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node209.fra.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node210.fra.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node211.fra.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node212.fra.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node213.fra.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node214.fra.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node201.tk7.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node202.tk7.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.mainnet.json|"node203.tk7.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.mainnet.json|"node204.tk7.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node205.tk7.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node206.tk7.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node201.va1.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.mainnet.json|"node202.va1.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node203.va1.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.mainnet.json|"node204.va1.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.mainnet.json|"node205.va1.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node206.va1.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.mainnet.json|"node207.va1.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node208.va1.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.mainnet.json|"node209.va1.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.mainnet.json|"node210.va1.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node211.va1.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node212.va1.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node213.va1.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node214.va1.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node201.sg1.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node202.sg1.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node203.sg1.mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.mainnet.json|"node204.sg1.mempool.space"|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.mainnet.json|"API": "https://mempool.space/api/v1/services",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.signet-lightning.json|"http://node201.hnl.mempool.space:3003",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.signet-lightning.json|"http://node202.hnl.mempool.space:3003",|upstream mempool production deployment file, not used by the ordpool deploy
@@ -776,7 +737,6 @@ production/mempool-config.signet.json|"http://node202.tk7.mempool.space:3003",|u
 production/mempool-config.signet.json|"http://node203.tk7.mempool.space:3003",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.signet.json|"http://node204.tk7.mempool.space:3003",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.signet.json|"http://node205.tk7.mempool.space:3003",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.signet.json|"http://node206.tk7.mempool.space:3003"|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.testnet-lightning.json|"http://node201.hnl.mempool.space:3002",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.testnet-lightning.json|"http://node202.hnl.mempool.space:3002",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.testnet-lightning.json|"http://node203.hnl.mempool.space:3002",|upstream mempool production deployment file, not used by the ordpool deploy
@@ -860,7 +820,6 @@ production/mempool-config.testnet.json|"http://node202.tk7.mempool.space:3002",|
 production/mempool-config.testnet.json|"http://node203.tk7.mempool.space:3002",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.testnet.json|"http://node204.tk7.mempool.space:3002",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.testnet.json|"http://node205.tk7.mempool.space:3002",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.testnet.json|"http://node206.tk7.mempool.space:3002"|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.testnet4.json|"http://node201.hnl.mempool.space:3005",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.testnet4.json|"http://node202.hnl.mempool.space:3005",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.testnet4.json|"http://node203.hnl.mempool.space:3005",|upstream mempool production deployment file, not used by the ordpool deploy
@@ -902,7 +861,6 @@ production/mempool-config.testnet4.json|"http://node202.tk7.mempool.space:3005",
 production/mempool-config.testnet4.json|"http://node203.tk7.mempool.space:3005",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.testnet4.json|"http://node204.tk7.mempool.space:3005",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-config.testnet4.json|"http://node205.tk7.mempool.space:3005",|upstream mempool production deployment file, not used by the ordpool deploy
-production/mempool-config.testnet4.json|"http://node206.tk7.mempool.space:3005"|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-frontend-config.bitb.json|"MEMPOOL_WEBSITE_URL": "https://mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-frontend-config.liquid.json|"MEMPOOL_WEBSITE_URL": "https://mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
 production/mempool-frontend-config.mainnet.json|"MEMPOOL_WEBSITE_URL": "https://mempool.space",|upstream mempool production deployment file, not used by the ordpool deploy
@@ -935,3 +893,108 @@ scripts/get_block_tip_height.sh|NODE_HEIGHT=$(curl -sk https://node$NODE.$LOCATI
 scripts/get_block_tip_height.sh|echo $(echo node$NODE.$LOCATION.mempool.space) - $NODE_HEIGHT|upstream mempool ops script, not used by ordpool
 scripts/get_block_tip_height.sh|echo $(echo node$NODE.$LOCATION.mempool.space) is not in sync. delta: $COUNT|upstream mempool ops script, not used by ordpool
 frontend/e2e/net-log-allow/wallet-hosts.txt|mempool.space|net-log allowlist: the Wizz extension tries the host itself and the SDK offline routes catch it; nothing reaches it
+frontend/src/app/components/address/address.component.ts|clearnet: `https://mempool.space${prefix}${path}`,|link shown only by an upstream block that is commented out in address.component.html
+frontend/src/app/components/transaction/transaction-accelerate.component.html|<a [href]="[ isMempoolSpaceBuild ? '/accelerator' : 'https://mempool.space/accelerator']" [target]="isMempoolSpaceBuild ? '' : 'blank'">|upstream accelerator page, no route leads to it on ordpool (deploy-config.ordpool.spec.ts)
+frontend/src/app/components/transaction/transaction-details/transaction-details.component.html|<td colspan="2" style="--bs-table-bg-type: var(--tertiary); white-space: normal; text-align: center;" i18n="transaction.pro-savings">Could have saved <app-fiat [blockConversion]="tx.price" [value]="acceleratorSavingsSats"></app-fiat> using <a href="https://mempool.space/enterprise#accelerator-pro" target="_blank" rel="noopener">Mempool Accelerator&reg; Pro</a></td>|accelerator hint, shown only with OFFICIAL_MEMPOOL_SPACE, off on ordpool (deploy-config.ordpool.spec.ts)
+frontend/src/app/docs/api-docs/api-docs-nav.component.html|<a class="btn btn-small btn-purple" [href]="['https://mempool.space/enterprise' + (network.val.length ? `?network=${network.val}` : '')]" [target]="'blank'"><ng-container i18n="shared.more-info">More Info</ng-container>&nbsp;<fa-icon [icon]="['fas', 'angle-right']"></fa-icon></a>|upstream API docs, not reachable on ordpool.space (/docs/api redirects to the FAQ)
+frontend/src/app/lightning/group/group.component.html|<td><div class="description-text" i18n="lightning.group.description">These are the Lightning nodes operated by The Mempool Open Source Project that provide data for the mempool.space website. Connect to us!|upstream Lightning module, not in the ordpool build
+frontend/src/app/services/analytics.service.ts|const TRACKED_HOSTNAMES = ['mempool.space', 'liquid.network', 'mempool.ninja', 'memepool.space', 'mempoo.space'];|runs only with ANALYTICS_URL and OFFICIAL_MEMPOOL_SPACE, both off on ordpool (deploy-config.ordpool.spec.ts)
+frontend/src/app/services/analytics.service.ts|return TRACKED_HOSTNAMES.includes(hostname) || hostname.endsWith('.mempool.space');|runs only with ANALYTICS_URL and OFFICIAL_MEMPOOL_SPACE, both off on ordpool (deploy-config.ordpool.spec.ts)
+frontend/src/app/shared/components/global-footer/global-footer.component.html|<!-- HACK -- Ordpool: off, no mempool.space account here|comment on an upstream block that is commented out
+production/mempool-config.liquid.json|"http://node201.es1.mempool.space:3001",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquid.json|"http://node201.sv1.mempool.space:3001",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquid.json|"http://node202.es1.mempool.space:3001"|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquid.json|"http://node202.sv1.mempool.space:3001",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquid.json|"http://node203.sv1.mempool.space:3001",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquid.json|"http://node204.sv1.mempool.space:3001",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquid.json|"http://node205.sv1.mempool.space:3001",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquid.json|"http://node206.sv1.mempool.space:3001",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquid.json|"http://node206.tk7.mempool.space:3001",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquid.json|"http://node207.tk7.mempool.space:3001",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquid.json|"http://node208.tk7.mempool.space:3001",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquid.json|"http://node209.tk7.mempool.space:3001",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquid.json|"http://node210.tk7.mempool.space:3001",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquid.json|"http://node211.tk7.mempool.space:3001",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquid.json|"http://node212.tk7.mempool.space:3001",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquid.json|"http://node213.tk7.mempool.space:3001",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquid.json|"http://node214.tk7.mempool.space:3001",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquidtestnet.json|"http://node201.es1.mempool.space:3004",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquidtestnet.json|"http://node201.sv1.mempool.space:3004",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquidtestnet.json|"http://node202.es1.mempool.space:3004"|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquidtestnet.json|"http://node202.sv1.mempool.space:3004",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquidtestnet.json|"http://node203.sv1.mempool.space:3004",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquidtestnet.json|"http://node204.sv1.mempool.space:3004",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquidtestnet.json|"http://node205.sv1.mempool.space:3004",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquidtestnet.json|"http://node206.sv1.mempool.space:3004",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquidtestnet.json|"http://node206.tk7.mempool.space:3004",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquidtestnet.json|"http://node207.tk7.mempool.space:3004",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquidtestnet.json|"http://node208.tk7.mempool.space:3004",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquidtestnet.json|"http://node209.tk7.mempool.space:3004",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquidtestnet.json|"http://node210.tk7.mempool.space:3004",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquidtestnet.json|"http://node211.tk7.mempool.space:3004",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquidtestnet.json|"http://node212.tk7.mempool.space:3004",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquidtestnet.json|"http://node213.tk7.mempool.space:3004",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.liquidtestnet.json|"http://node214.tk7.mempool.space:3004",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.mainnet.json|"http://node201.es1.mempool.space:3000",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.mainnet.json|"http://node202.es1.mempool.space:3000"|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.mainnet.json|"http://node204.sg1.mempool.space:3000",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.mainnet.json|"http://node207.tk7.mempool.space:3000",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.mainnet.json|"http://node208.tk7.mempool.space:3000",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.mainnet.json|"http://node209.tk7.mempool.space:3000",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.mainnet.json|"http://node210.tk7.mempool.space:3000",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.mainnet.json|"http://node211.tk7.mempool.space:3000",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.mainnet.json|"http://node212.tk7.mempool.space:3000",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.mainnet.json|"http://node213.tk7.mempool.space:3000",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.mainnet.json|"http://node214.tk7.mempool.space:3000",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.mainnet.json|"node205.tk7.mempool.space"|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.signet.json|"http://node201.es1.mempool.space:3003",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.signet.json|"http://node201.sv1.mempool.space:3003",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.signet.json|"http://node202.es1.mempool.space:3003"|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.signet.json|"http://node202.sv1.mempool.space:3003",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.signet.json|"http://node203.sv1.mempool.space:3003",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.signet.json|"http://node204.sv1.mempool.space:3003",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.signet.json|"http://node205.sv1.mempool.space:3003",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.signet.json|"http://node206.sv1.mempool.space:3003",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.signet.json|"http://node206.tk7.mempool.space:3003",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.signet.json|"http://node207.tk7.mempool.space:3003",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.signet.json|"http://node208.tk7.mempool.space:3003",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.signet.json|"http://node209.tk7.mempool.space:3003",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.signet.json|"http://node210.tk7.mempool.space:3003",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.signet.json|"http://node211.tk7.mempool.space:3003",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.signet.json|"http://node212.tk7.mempool.space:3003",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.signet.json|"http://node213.tk7.mempool.space:3003",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.signet.json|"http://node214.tk7.mempool.space:3003",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet.json|"http://node201.es1.mempool.space:3002",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet.json|"http://node201.sv1.mempool.space:3002",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet.json|"http://node202.es1.mempool.space:3002"|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet.json|"http://node202.sv1.mempool.space:3002",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet.json|"http://node203.sv1.mempool.space:3002",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet.json|"http://node204.sv1.mempool.space:3002",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet.json|"http://node205.sv1.mempool.space:3002",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet.json|"http://node206.sv1.mempool.space:3002",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet.json|"http://node206.tk7.mempool.space:3002",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet.json|"http://node207.tk7.mempool.space:3002",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet.json|"http://node208.tk7.mempool.space:3002",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet.json|"http://node209.tk7.mempool.space:3002",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet.json|"http://node210.tk7.mempool.space:3002",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet.json|"http://node211.tk7.mempool.space:3002",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet.json|"http://node212.tk7.mempool.space:3002",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet.json|"http://node213.tk7.mempool.space:3002",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet.json|"http://node214.tk7.mempool.space:3002",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet4.json|"http://node201.es1.mempool.space:3005",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet4.json|"http://node201.sv1.mempool.space:3005",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet4.json|"http://node202.es1.mempool.space:3005"|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet4.json|"http://node202.sv1.mempool.space:3005",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet4.json|"http://node203.sv1.mempool.space:3005",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet4.json|"http://node204.sv1.mempool.space:3005",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet4.json|"http://node205.sv1.mempool.space:3005",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet4.json|"http://node206.sv1.mempool.space:3005",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet4.json|"http://node206.tk7.mempool.space:3005",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet4.json|"http://node207.tk7.mempool.space:3005",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet4.json|"http://node208.tk7.mempool.space:3005",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet4.json|"http://node209.tk7.mempool.space:3005",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet4.json|"http://node210.tk7.mempool.space:3005",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet4.json|"http://node211.tk7.mempool.space:3005",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet4.json|"http://node212.tk7.mempool.space:3005",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet4.json|"http://node213.tk7.mempool.space:3005",|upstream mempool production deployment file, not used by the ordpool deploy
+production/mempool-config.testnet4.json|"http://node214.tk7.mempool.space:3005",|upstream mempool production deployment file, not used by the ordpool deploy

@@ -24,6 +24,12 @@ const routes: Routes = [
     path: 'preview',
     component: TransactionRawComponent,
   },
+  // HACK -- Ordpool: the accelerator is mempool's paid service, its page links there
+  {
+    path: ':id/accelerate',
+    redirectTo: ':id',
+  },
+  /* HACK -- Ordpool: original accelerate route, preserved for merge clarity.
   {
     path: ':id/accelerate',
     component: TransactionAccelerateComponent,
@@ -31,6 +37,7 @@ const routes: Routes = [
       ogImage: true
     }
   },
+  */
   {
     path: ':id',
     component: TransactionComponent,

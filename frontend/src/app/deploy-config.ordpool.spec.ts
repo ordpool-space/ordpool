@@ -33,6 +33,22 @@ describe('the deploy build configuration', () => {
     expect(s.ACCELERATOR ?? 'false').toBe('false');
   });
 
+  it("is no official mempool instance: no accelerator savings hint on a transaction, no analytics", () => {
+    const s = settings(scripts['config:defaults:ordpool']);
+    expect(s.OFFICIAL_MEMPOOL_SPACE ?? 'false').toBe('false');
+    expect(s.ANALYTICS_URL ?? '').toBe('');
+    const defaults = readFileSync(join(__dirname, 'services', 'state.service.ts'), 'utf8');
+    expect(defaults).toContain("'OFFICIAL_MEMPOOL_SPACE': false,");
+    expect(defaults).not.toMatch(/'ANALYTICS_URL':/);
+  });
+
+  it('sends the accelerate page of a transaction to the transaction', () => {
+    const routes = readFileSync(join(__dirname, 'components', 'transaction', 'transaction.module.ts'), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(routes).toMatch(/path: ':id\/accelerate',\s*redirectTo: ':id',/);
+    expect(routes).not.toContain('component: TransactionAccelerateComponent');
+  });
+
   it('sets nothing to a mempool.space address', () => {
     expect(scripts['config:defaults:ordpool']).not.toMatch(/mempool\.space/);
   });
