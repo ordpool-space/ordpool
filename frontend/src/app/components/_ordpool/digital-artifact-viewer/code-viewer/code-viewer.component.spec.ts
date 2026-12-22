@@ -2,6 +2,8 @@ import { TestBed } from '@angular/core/testing';
 import { Highlight, HIGHLIGHT_OPTIONS } from 'ngx-highlightjs';
 import { CommonModule } from '@angular/common';
 import { CodeViewerComponent } from './code-viewer.component';
+import * as layout from './format-code';
+import { MAX_HIGHLIGHTED } from './highlight-limit';
 
 /** The code viewer with the real highlighter and its real languages. */
 describe('code viewer', () => {
@@ -55,5 +57,28 @@ describe('code viewer', () => {
     const code = await render('a: "b"', 'application/yaml');
     expect(code.textContent).toBe('a: "b"');
     expect(marked(code, 'attr')).toEqual(['a:']);
+  });
+
+  it('shows text above the limit plain and complete', () => {
+    TestBed.configureTestingModule({ declarations: [CodeViewerComponent], imports: [CommonModule, Highlight], providers: [{ provide: HIGHLIGHT_OPTIONS, useValue: {} }] });
+    const fixture = TestBed.createComponent(CodeViewerComponent);
+    const text = 'a;'.repeat(MAX_HIGHLIGHTED / 2) + 'b';
+    fixture.componentInstance.textAndContentType = { text, contentType: 'text/javascript' };
+    fixture.detectChanges();
+    const code = (fixture.nativeElement as HTMLElement).querySelector('code') as HTMLElement;
+    expect(code.textContent === text).toBe(true);
+    expect(code.classList).not.toContain('hljs');
+  });
+
+  it('shows the inscribed code when laying it out fails, and reports the failure', () => {
+    const failure = new Error('layout failed');
+    const layOut = jest.spyOn(layout, 'formatCode').mockImplementation(() => { throw failure; });
+    const report = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const viewer = new CodeViewerComponent();
+    viewer.textAndContentType = { text: 'a;b', contentType: 'text/javascript' };
+    expect(viewer.formatedText).toBe('a;b');
+    expect(report).toHaveBeenCalledWith(expect.any(String), failure);
+    layOut.mockRestore();
+    report.mockRestore();
   });
 });

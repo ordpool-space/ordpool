@@ -2,7 +2,6 @@ import * as bitcoinjs from 'bitcoinjs-lib';
 import { Request } from 'express';
 import { DigitalArtifactAnalyserService } from 'ordpool-parser';
 import { getOtsFlag } from './ordpool-ots-flag';
-import { ordpoolFlagsShownAt } from 'ordpool-parser'; // HACK -- Ordpool flag windows
 import { lookupVariableFlags, storeVariableFlags } from './ordpool-variable-flags-memo'; // HACK -- Ordpool
 import { EffectiveFeeStats, MempoolBlockWithTransactions, TransactionExtended, MempoolTransactionExtended, TransactionStripped, WorkingEffectiveFeeStats, TransactionClassified, TransactionFlags } from '../mempool.interfaces';
 import config from '../config';
@@ -621,7 +620,7 @@ export class Common {
     // HACK -- Ordpool: same inputs on the early-return path, same result (ordpool-variable-flags-memo.ts)
     const memoised = lookupVariableFlags(tx);
     if (memoised !== undefined) {
-      return Common.ordpoolFlagsShown(memoised, tx, height); // HACK -- Ordpool flag windows
+      return memoised;
     }
 
     let flags = tx.flags ? BigInt(tx.flags) : 0n;
@@ -662,7 +661,7 @@ export class Common {
       // HACK -- Ordpool: remember the result for these inputs (ordpool-variable-flags-memo.ts)
       const result = flags.toString();
       storeVariableFlags(tx, result);
-      return Common.ordpoolFlagsShown(result, tx, height); // HACK -- Ordpool flag windows
+      return result;
       /* HACK -- Ordpool: returned above, after storing it in the memo
       return flags.toString();
       */
@@ -817,17 +816,7 @@ export class Common {
       logger.warn('ordpool-parser analyseTransaction failed: ' + (e instanceof Error ? e.message : e));
     }
 
-    return Common.ordpoolFlagsShown(flags.toString(), tx, height); // HACK -- Ordpool flag windows
-  }
-
-  // HACK -- Ordpool flag windows: the flags without those that cannot be meaningful
-  // at the tx's block (ORDPOOL_FLAG_WINDOWS in ordpool-parser: Labitbu only in its
-  // mint window, never on an unconfirmed tx). Applied on the way out, so the memo
-  // and the cached tx.flags keep the parser's answer for every later block.
-  private static ordpoolFlagsShown(flags: string, tx: TransactionExtended, height?: number): string {
-    // The tx's own block first: `height` can be the chain tip a caller checks standardness against.
-    const at = tx.status?.confirmed ? tx.status.block_height : height;
-    return ordpoolFlagsShownAt(BigInt(flags), at).toString();
+    return flags.toString();
   }
 
   // HACK -- Ordpool: async

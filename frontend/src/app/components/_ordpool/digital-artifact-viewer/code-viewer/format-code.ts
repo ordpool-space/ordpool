@@ -3,6 +3,10 @@ export type CodeLanguage = 'javascript' | 'css';
 /** Code with no line longer than this is laid out by its author already. */
 const READABLE_LINE = 200;
 const INDENT = '  ';
+/** Laid-out code stays well below this many times its source; what would grow further is mostly indentation nobody can read. */
+const MAX_GROWTH = 5;
+/** Searches for the end of a regular expression that found none may read this many times the code's length in all. */
+const REGEX_READS = 10;
 /** After one of these words a slash starts a regular expression, not a division. */
 const BEFORE_REGEX = new Set(['return', 'typeof', 'case', 'in', 'of', 'delete', 'void', 'throw', 'new', 'else', 'do', 'instanceof', 'yield', 'await']);
 /** These words stay on the line of the brace before them. */
@@ -53,15 +57,22 @@ function endOfTemplate(s: string, i: number): number {
   return s.length;
 }
 
-/** The end of the regular expression starting at `i`, or -1 when the line ends first: then it was a division. */
-function endOfRegex(s: string, i: number): number {
+/**
+ * The end of the regular expression starting at `i`, or -1 when the line ends
+ * first: then it was a division. `reads` counts the characters such searches
+ * read in vain; once it is used up, every further slash is a division, so
+ * many slashes on one long line cannot each read to its end.
+ */
+function endOfRegex(s: string, i: number, reads: { left: number }): number {
   let inClass = false;
-  for (let j = i + 1; j < s.length && s[j] !== '\n'; j++) {
+  let j = i + 1;
+  for (; j < s.length && s[j] !== '\n' && j - i <= reads.left; j++) {
     if (s[j] === '\\') j++;
     else if (s[j] === '[') inClass = true;
     else if (s[j] === ']') inClass = false;
     else if (s[j] === '/' && !inClass) return j + 1;
   }
+  reads.left -= j - i;
   return -1;
 }
 
@@ -74,7 +85,8 @@ function endOfRegex(s: string, i: number): number {
  * reader sees the inscribed code: strings, templates, comments and regular
  * expressions are copied whole, and code that does not parse still comes out
  * complete. It is no parser: a slash it takes for a division only costs a
- * line break in an odd place.
+ * line break in an odd place. Code nested so deeply that its indentation would
+ * outgrow it (MAX_GROWTH) is returned as it is.
  */
 export function formatCode(source: string, language: CodeLanguage): string {
   if (!source.split('\n').some((line) => line.length > READABLE_LINE)) return source;
@@ -89,9 +101,15 @@ export function formatCode(source: string, language: CodeLanguage): string {
   let blankDue = false;
   /** The last token that is no comment, to tell a regular expression from a division. */
   let last = '';
+  const reads = { left: source.length * REGEX_READS };
+  /** White space added so far. */
+  let added = 0;
 
   const put = (token: string) => {
-    if (out.length && lineDue) out.push('\n', INDENT.repeat(braces));
+    if (out.length && lineDue) {
+      out.push('\n', INDENT.repeat(braces));
+      added += 1 + braces * INDENT.length;
+    }
     else if (out.length && blankDue) out.push(' ');
     lineDue = blankDue = false;
     out.push(token);
@@ -104,6 +122,7 @@ export function formatCode(source: string, language: CodeLanguage): string {
 
   let i = 0;
   while (i < source.length) {
+    if (added > source.length * MAX_GROWTH) return source;
     const c = source[i];
     if (/\s/.test(c)) {
       if (c === '\n') lineDue = true;
@@ -123,7 +142,7 @@ export function formatCode(source: string, language: CodeLanguage): string {
     }
     if (c === '"' || c === "'") end = endOfString(source, i);
     else if (js && c === '`') end = endOfTemplate(source, i);
-    else if (js && c === '/' && (!last || /[(,=:[!&|?{};+\-*%~^<>]$/.test(last) || BEFORE_REGEX.has(last))) end = Math.max(end, endOfRegex(source, i));
+    else if (js && c === '/' && (!last || /[(,=:[!&|?{};+\-*%~^<>]$/.test(last) || BEFORE_REGEX.has(last))) end = Math.max(end, endOfRegex(source, i, reads));
     else if (/[\w$]/.test(c)) while (end < source.length && /[\w$]/.test(source[end])) end++;
     const token = source.slice(i, end);
 

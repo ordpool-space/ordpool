@@ -57,3 +57,34 @@ describe('format code: CSS', () => {
     expect(css('a{b:url(data:image/png;base64,AA);c:url(//d.e/f)}')).toBe('a{\n  b:url(data:image/png;base64,AA);\n  c:url(//d.e/f)\n}');
   });
 });
+
+describe('format code: text no reader could follow', () => {
+  it('returns code as it is that is nested so deeply that indentation would outgrow it', () => {
+    for (const language of ['javascript', 'css'] as const) {
+      const nested = '{'.repeat(20_000);
+      expect(formatCode(nested, language)).toBe(nested);
+      const wide = '{'.repeat(300) + 'a;'.repeat(5_000);
+      expect(formatCode(wide, language)).toBe(wide);
+    }
+  });
+
+  it('lays out code nested as deeply as real bundles are', () => {
+    const depth = 12;
+    const code = `${'if(a){'.repeat(depth)}${'call(argument,other);'.repeat(20)}${'}'.repeat(depth)}`;
+    expect(formatCode(code, 'javascript').split('\n')).toContain(`${'  '.repeat(depth)}call(argument,other);`);
+  });
+
+  it('gives up on regular expressions once many slashes were read in vain, so reading stays linear', () => {
+    const vain = '=/['.repeat(200);
+    const regex = '\nd=/x;{/g;';
+    const formatted = formatCode(vain + regex, 'javascript');
+    expect(bare(formatted)).toBe(bare(vain + regex));
+    // The slash counts as a division by then, so the semicolon and the brace behind it break the line.
+    expect(formatted).toContain('d=/x;{\n');
+    expect(formatCode('=/['.repeat(3) + regex, 'javascript')).toContain('d=/x;{/g;');
+  });
+
+  it('still finds a regular expression after slashes that opened none', () => {
+    expect(js('a=/[b\n];c;d=/x;{/g;e')).toContain('c;\nd=/x;{/g;\ne');
+  });
+});
