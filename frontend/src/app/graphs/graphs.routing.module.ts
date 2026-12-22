@@ -110,7 +110,6 @@ const routes: Routes = [
           networkSpecific: true,
         }
       },
-      /* HACK -- Ordpool: the wallet page needs mempool.space's wallet service and the multi-address Esplora join, neither of which we serve.
       {
         path: 'scripthash/:id',
         children: [],
@@ -120,6 +119,7 @@ const routes: Routes = [
           networkSpecific: true,
         }
       },
+      /* HACK -- Ordpool: the wallet page needs mempool.space's wallet service and the multi-address Esplora join, neither of which we serve.
       {
         path: 'wallet/:wallet',
         children: [],

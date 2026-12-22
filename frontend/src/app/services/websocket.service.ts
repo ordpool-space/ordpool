@@ -17,8 +17,10 @@ import { environment } from '@environments/environment';
 const OFFLINE_RETRY_AFTER_MS = 2000; // HACK -- Ordpool: unused, see websocket-backoff.ordpool.ts
 const OFFLINE_PING_CHECK_AFTER_MS = 30000;
 const EXPECT_PING_RESPONSE_AFTER_MS = 5000;
+/* HACK -- Ordpool: the reload is spread by deployReloadDelayMs()
 const DEPLOY_RELOAD_MIN_MS = 60_000;
 const DEPLOY_RELOAD_JITTER_MS = 60_000;
+*/
 
 const initData = makeStateKey('/api/v1/init-data');
 

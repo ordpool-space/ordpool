@@ -248,6 +248,8 @@ export class AddressComponent implements OnInit, OnDestroy {
   private pageReload$ = new Subject<void>();
   private pagingSubscription: Subscription;
   private pagingAddressId: string;
+  /** With paging: the unconfirmed txids that live updates added to mempoolStats. */
+  private countedLiveTxids = new Set<string>();
 
   constructor(
     private route: ActivatedRoute,
@@ -329,6 +331,7 @@ export class AddressComponent implements OnInit, OnDestroy {
           this.address = null;
           this.isLoadingTransactions = true;
           this.transactions = null;
+          this.countedLiveTxids.clear(); // HACK -- Ordpool
           this.hideBlockStrip = true;
           this.resetStripHistory();
           this.updateBlockGroups();
@@ -548,6 +551,21 @@ export class AddressComponent implements OnInit, OnDestroy {
   }
 
   private handleMempoolTx(tx: Transaction): void {
+    // HACK -- Ordpool: with paging the list is one page, which can be loading or
+    // leave the row out, so the totals count each txid once on their own
+    if (this.pagingActive) {
+      if (!this.address) {
+        return;
+      }
+      if (this.addTransaction(tx)) {
+        this.processTransactionsInputs([tx], true);
+      }
+      if (!this.countedLiveTxids.has(tx.txid)) {
+        this.countedLiveTxids.add(tx.txid);
+        this.mempoolStats.addTx(tx);
+      }
+      return;
+    }
     if (!this.address || !this.transactions) {
       return;
     }
@@ -562,22 +580,28 @@ export class AddressComponent implements OnInit, OnDestroy {
   }
 
   private handleMempoolRemovedTx(tx: Transaction): void {
-    if (!this.address || !this.transactions) {
+    // HACK -- Ordpool: with paging the totals change while a page loads, too
+    if (!this.address || (!this.transactions && !this.pagingActive)) {
       return;
     }
-    this.removeTransaction(tx);
+    this.countedLiveTxids.delete(tx.txid);
+    if (this.transactions) {
+      this.removeTransaction(tx);
+    }
     this.mempoolStats.removeTx(tx); // counted even when the transaction isn't loaded in the list
     this.updateBlockGroups();
   }
 
   private handleBlockTx(transaction: Transaction): void {
-    if (!this.address || !this.transactions) {
+    // HACK -- Ordpool: with paging the totals change while a page loads, too
+    if (!this.address || (!this.transactions && !this.pagingActive)) {
       return;
     }
+    const counted = this.countedLiveTxids.delete(transaction.txid);
     if (this.address.is_scripthash) {
       this.syncScriptOutput([transaction]);
     }
-    const tx = this.transactions.find((t) => t.txid === transaction.txid);
+    const tx = this.transactions?.find((t) => t.txid === transaction.txid);
     if (tx) {
       tx.status = transaction.status;
       this.sortTransactions();
@@ -585,6 +609,10 @@ export class AddressComponent implements OnInit, OnDestroy {
       this.audioService.playSound('magic');
       this.confirmTransaction(tx);
     } else {
+      // HACK -- Ordpool: counted as unconfirmed, but its row is not on this page
+      if (counted) {
+        this.mempoolStats.removeTx(transaction);
+      }
       if (this.addTransaction(transaction, false)) {
         this.audioService.playSound('magic');
       }
@@ -915,8 +943,10 @@ export class AddressComponent implements OnInit, OnDestroy {
   }
 
   // HACK -- Ordpool: numbered paging of the history (ORDPOOL_ADDRESS_PAGING).
+  // A script hash page loads its history as upstream does: the page requests
+  // take an address or a script, not a finished script hash.
   get pagingActive(): boolean {
-    return this.pagingEnabled && !this.pagingFallback;
+    return this.pagingEnabled && !this.pagingFallback && !this.isScriptHashRoute;
   }
 
   /** "Try again" of a paging notice or error: loads the same page again. */
