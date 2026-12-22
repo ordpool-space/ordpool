@@ -1,0 +1,110 @@
+name: Benchmark (cube world)
+
+# Frame times of the block's 3D cube field, rung by rung of its quality
+# ladder, at a phone's and a desktop's pixel count. The tables are in the
+# run's summary, the raw rounds in its artifact. No time is a gate: the runner
+# draws in software and differs from run to run, so the figures compare the
+# rungs of one run with each other. The run is red when a rung did not draw.
+
+on:
+  workflow_dispatch:
+  push:
+    branches-ignore: [stage_prod]
+    paths:
+      - '.github/workflows/cube-world-bench.yml'
+      - 'frontend/e2e/bench/**'
+      - 'frontend/src/app/components/_ordpool/cube-world/**'
+      - 'frontend/src/app/components/_ordpool/mempool-3d/**'
+  pull_request:
+    paths:
+      - '.github/workflows/cube-world-bench.yml'
+      - 'frontend/e2e/bench/**'
+      - 'frontend/src/app/components/_ordpool/cube-world/**'
+      - 'frontend/src/app/components/_ordpool/mempool-3d/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cube-world-bench-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  npm_config_fetch_retries: "5"
+  npm_config_fetch_retry_mintimeout: "20000"
+  npm_config_fetch_retry_maxtimeout: "120000"
+  npm_config_fetch_timeout: "600000"
+
+jobs:
+  bench:
+    name: Cube world (${{ matrix.profile }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [pixel8, fullhd]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "26.12.1"
+          registry-url: "https://registry.npmjs.org"
+          cache: 'npm'
+          cache-dependency-path: 'frontend/package-lock.json'
+
+      - name: Install npm deps
+        run: npm ci
+        working-directory: frontend
+
+      - name: Resolve Playwright version
+        id: pw-version
+        run: |
+          v=$(node -p "require('@playwright/test/package.json').version")
+          echo "version=$v" >> $GITHUB_OUTPUT
+        working-directory: frontend
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ steps.pw-version.outputs.version }}
+
+      - name: Install Playwright Chromium (with system deps)
+        run: npx playwright install --with-deps chromium
+        working-directory: frontend
+
+      - name: Generate ordpool config + themes
+        run: |
+          npm run generate-themes
+          npm run generate-config
+        working-directory: frontend
+
+      - name: Run the benchmark
+        run: npm run ordpool-bench
+        working-directory: frontend
+        env:
+          CI: 'true'
+          PROFILE: ${{ matrix.profile }}
+          # The runner draws a few frames a second at 1920x1080: long enough for a steady median.
+          BENCH_SECONDS: '10'
+          ORDPOOL_E2E_NET_LOG_DIR: ${{ github.workspace }}/net-log
+
+      - name: Check the net logs (nothing left the machine, every host tried is on the list)
+        if: always()
+        working-directory: frontend
+        run: node node_modules/ordpool-sdk/scripts/check-net-log.mjs "${{ github.workspace }}/net-log" --allow e2e/net-log-allow/app-hosts.txt
+
+      - name: Upload the raw rounds
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cube-world-bench-${{ matrix.profile }}
+          path: |
+            frontend/test-results/
+            net-log
+          retention-days: 90

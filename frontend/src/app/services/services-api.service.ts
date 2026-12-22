@@ -1,6 +1,6 @@
 import { Router, NavigationStart } from '@angular/router';
 import { Injectable } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpContext } from '@angular/common/http';
 import { StateService } from '@app/services/state.service';
 import { StorageService } from '@app/services/storage.service';
 import { MenuGroup } from '@interfaces/services.interface';
@@ -236,8 +236,9 @@ export class ServicesApiServices {
     return this.httpClient.get<any[]>(`${this.stateService.env.SERVICES_API}/payments/bitcoin/invoice?id=${invoiceId}`);
   }
 
-  getPaymentStatus$(orderId: string): Observable<any> {
-    return this.httpClient.get<any>(`${this.stateService.env.SERVICES_API}/payments/bitcoin/check?order_id=${orderId}`, { observe: 'response' });
+  // HACK -- Ordpool: context = ownRetry() for a caller that retries itself (http-retry.interceptor.ts)
+  getPaymentStatus$(orderId: string, context?: HttpContext): Observable<any> {
+    return this.httpClient.get<any>(`${this.stateService.env.SERVICES_API}/payments/bitcoin/check?order_id=${orderId}`, { observe: 'response', context });
   }
 
   getSimpleProofs$(key: string): Observable<Record<string, SimpleProof>> {

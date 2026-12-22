@@ -36,6 +36,19 @@ import { LOOPBACK_HOSTS, netLogArgs, offlineLaunchArgs } from 'ordpool-sdk/e2e';
 // physics-grounded transitions need (waitForFunction itself polls via
 // setInterval inside the page). These flags keep the rendering pipeline
 // running at full rate.
+/**
+ * One literal for the readiness probe and for what the specs navigate to,
+ * matching the address `start:ordpool-e2e` is pinned to with `--host`.
+ *
+ * `localhost` is not usable here: it resolves to ::1 first on macOS and to
+ * 127.0.0.1 first on most Linux, while `ng serve` binds a single address.
+ * Probing one name that resolves differently than the server bound is how
+ * the readiness check ends up talking to nobody -- the run then dies on
+ * webServer.timeout with no hint as to why. Pinning both ends to the same
+ * literal removes the question.
+ */
+const E2E_ORIGIN = 'http://127.0.0.1:4242';
+
 const KEEP_ALIVE_FLAGS = [
   '--disable-renderer-backgrounding',
   '--disable-background-timer-throttling',
@@ -72,6 +85,11 @@ export default defineConfig({
   reporter: [
     [process.env.CI ? 'github' : 'list'],
     ['html', { outputFolder: 'playwright-report', open: 'never' }],
+    // The passing count for e2e/bitmap/check-count-floor.sh. Written only
+    // when asked for, so a local run leaves no file behind.
+    ...(process.env.ORDPOOL_E2E_RESULTS_JSON
+      ? [['json', { outputFile: process.env.ORDPOOL_E2E_RESULTS_JSON }] as const]
+      : []),
   ],
   // Each test pays a one-time setup tax in headless: full Angular boot,
   // three.js dynamic import, octree build for 3721 cubes, intro tween
@@ -82,7 +100,7 @@ export default defineConfig({
     timeout: WAIT_TIMEOUT_MS,
   },
   use: {
-    baseURL: 'http://localhost:4242',
+    baseURL: E2E_ORIGIN,
     actionTimeout: WAIT_TIMEOUT_MS,
     navigationTimeout: WAIT_TIMEOUT_MS,
     trace: 'retain-on-failure',
@@ -129,6 +147,37 @@ export default defineConfig({
       },
     },
     {
+      // The mempool cube field on a generated set of transactions
+      // (/e2e/mempool-3d); each test sets its own viewport.
+      name: 'mempool',
+      testDir: './e2e/mempool',
+      testIgnore: '**/mobile/**',
+      use: {
+        ...devices['Desktop Chrome'],
+        launchOptions: { args: launchArgs('mempool') },
+      },
+    },
+    // The cube field's benchmark (e2e/bench): only with BENCH set
+    // (`npm run ordpool-bench`), never with the suite.
+    ...(process.env['BENCH'] ? [{
+      name: 'bench',
+      testDir: './e2e/bench',
+      use: {
+        ...devices['Desktop Chrome'],
+        launchOptions: { args: launchArgs('bench') },
+      },
+    }] : []),
+    {
+      // The block's cube field on a phone: walking with the sticks and the
+      // jump button, as a reader without a keyboard must be able to.
+      name: 'mempool-mobile',
+      testDir: './e2e/mempool/mobile',
+      use: {
+        ...devices['Pixel 7'],
+        launchOptions: { args: launchArgs('mempool-mobile') },
+      },
+    },
+    {
       name: 'mobile',
       testDir: './e2e/bitmap/mobile',
       // Pixel 7: hasTouch=true, isMobile=true, 412×915 viewport, dpr=2.625.
@@ -142,7 +191,7 @@ export default defineConfig({
   ],
   webServer: {
     command: 'npm run start:ordpool-e2e',
-    url: 'http://localhost:4242',
+    url: E2E_ORIGIN,
     reuseExistingServer: !process.env.CI,
     timeout: 180_000,
   },

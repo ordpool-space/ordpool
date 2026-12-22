@@ -7,6 +7,7 @@
 import { test, expect } from '@playwright/test';
 import {
   distanceHolding,
+  holdLoop,
   loadBitmapFixture,
   mountFixture,
   readDebug,
@@ -51,6 +52,7 @@ test.describe('bitmap-3d renderer', () => {
     await waitForState(page, 'orbit');
     await page.getByTestId('e2e-enter-pfp').dispatchEvent('click');
     await waitForState(page, 'pfp');
+    await holdLoop(page);
 
     // Even one tick is enough — the post-substep ray-ground check fires
     // immediately and finds the ground collider directly below the spawn.
@@ -64,6 +66,7 @@ test.describe('bitmap-3d renderer', () => {
     await waitForState(page, 'orbit');
     await page.getByTestId('e2e-enter-pfp').dispatchEvent('click');
     await waitForState(page, 'pfp');
+    await holdLoop(page);
     await tick(page, 1);
 
     // One-shot jump pulse (same path as the on-screen jump button — no
@@ -91,6 +94,7 @@ test.describe('bitmap-3d renderer', () => {
     await waitForState(page, 'orbit');
     await page.getByTestId('e2e-enter-pfp').dispatchEvent('click');
     await waitForState(page, 'pfp');
+    await holdLoop(page);
     await tick(page, 1);
 
     const restingFov = (await readDebug(page)).fov;
@@ -143,6 +147,7 @@ test.describe('bitmap-3d renderer', () => {
     await waitForState(page, 'orbit');
     await page.getByTestId('e2e-enter-pfp').dispatchEvent('click');
     await waitForState(page, 'pfp');
+    await holdLoop(page);
     await tick(page, 1);
 
     // Baseline: walk for 60 frames (1 simulated second).
@@ -157,10 +162,34 @@ test.describe('bitmap-3d renderer', () => {
     expect(hopDist).toBeGreaterThan(walkDist * 1.2);
   });
 
+  test('while the spec holds the loop, the page draws nothing and only tick moves the player', async ({ page }) => {
+    await waitForState(page, 'orbit');
+    await page.getByTestId('e2e-enter-pfp').dispatchEvent('click');
+    await waitForState(page, 'pfp');
+    await holdLoop(page);
+    await tick(page, 1);
+    await setKey(page, 'KeyW', true);
+    const before = await readDebug(page);
+    // Real frames pass (rAF keeps firing) without drawing or stepping.
+    await page.evaluate(() => new Promise<void>((done) => {
+      let left = 10;
+      const next = () => (--left > 0 ? requestAnimationFrame(next) : done());
+      requestAnimationFrame(next);
+    }));
+    const still = await readDebug(page);
+    expect(still.directFrames + still.refinedFrames).toBe(before.directFrames + before.refinedFrames);
+    expect(still.pos).toEqual(before.pos);
+    await tick(page, 30);
+    const moved = await readDebug(page);
+    expect(Math.hypot(moved.pos[0] - before.pos[0], moved.pos[2] - before.pos[2])).toBeGreaterThan(0.5);
+    await setKey(page, 'KeyW', false);
+  });
+
   test('walking forward translates the player position', async ({ page }) => {
     await waitForState(page, 'orbit');
     await page.getByTestId('e2e-enter-pfp').dispatchEvent('click');
     await waitForState(page, 'pfp');
+    await holdLoop(page);
     await tick(page, 1);
 
     const distance = await distanceHolding(page, ['KeyW'], 30);  // 0.5s of walking

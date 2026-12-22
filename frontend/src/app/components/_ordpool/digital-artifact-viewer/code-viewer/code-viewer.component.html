@@ -1,3 +1,4 @@
 <div class="formatedText" *ngIf="formatedText">
-  <pre class="mb-0"><code [highlight]="formatedText"></code></pre>
+  <pre class="mb-0" *ngIf="highlighted; else plain"><code [highlight]="formatedText" [languages]="languages"></code></pre>
+  <ng-template #plain><pre class="mb-0"><code>{{ formatedText }}</code></pre></ng-template>
 </div>

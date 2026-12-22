@@ -9,7 +9,9 @@
   [style.maxHeight.px]="tooltipMaxHeight"
   [style.overflowY]="tooltipMaxHeight !== null ? 'auto' : null"
 >
-  <table class="table-fixed">
+  <!-- HACK -- Ordpool coinbase placeholder -->
+  <p *ngIf="coinbasePlaceholder" class="coinbase-placeholder-note" data-testid="coinbase-placeholder-note" i18n="mempool-block.coinbase-placeholder">This place is kept for the block's coinbase transaction. Its size is the latest block's coinbase; its miner and outputs are known once the block is mined.</p>
+  <table class="table-fixed" *ngIf="!coinbasePlaceholder">
     <tbody>
       <tr>
         <td class="label" i18n="shared.transaction">Transaction</td>

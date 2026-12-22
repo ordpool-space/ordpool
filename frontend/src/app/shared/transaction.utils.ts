@@ -6,7 +6,7 @@ import { StateService } from '@app/services/state.service';
 import { hash, Hash } from '@app/shared/sha256';
 import { AddressType, AddressTypeInfo, detectAddressType } from '@app/shared/address-utils';
 import * as secp256k1 from '@noble/secp256k1';
-import { DigitalArtifactAnalyserService, OrdpoolTransactionFlags } from 'ordpool-parser';
+import { DigitalArtifactAnalyserService, OrdpoolTransactionFlags, ordpoolFlagsShownAt } from 'ordpool-parser';
 // HACK -- Ordpool: client-side resolver for the indexer-derived ordpool_ots
 // bit; see ORDPOOL-FLAGS-ARCHITECTURE.md §4.
 import type { OtsKnowledgeService } from '@app/services/ordinals/ots-knowledge.service';
@@ -867,7 +867,7 @@ export async function getTransactionFlags(
   // pushes carry `flags` pre-computed by the backend's getTransactionFlags,
   // which already ORed in ordpool bits via analyseTransaction), trust it.
   if (tx.flags) {
-    return flags;
+    return ordpoolFlagsShownAt(flags, tx.status?.confirmed ? tx.status.block_height : height, network ?? ''); // HACK -- Ordpool flag windows: its own block first
   }
 
   // Process static flags
@@ -1056,7 +1056,7 @@ export async function getTransactionFlags(
     if (tx.isOtsCommit === true) flags |= OrdpoolTransactionFlags.ordpool_ots;
   }
 
-  return flags;
+  return ordpoolFlagsShownAt(flags, tx.status?.confirmed ? tx.status.block_height : height, network ?? ''); // HACK -- Ordpool flag windows: its own block first
 }
 
 export function getUnacceleratedFeeRate(tx: Transaction, accelerated: boolean): number {

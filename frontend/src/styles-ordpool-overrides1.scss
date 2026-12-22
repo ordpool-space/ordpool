@@ -154,6 +154,9 @@ app-block-filters {
   position: static !important;
   height: auto !important;
   margin-bottom: 8px;
+  // The chips share their left edge with the layout row above and the
+  // drawing below, so no inner padding at the sides or the top.
+  padding: 0 0 8px !important;
 
   h5 {
     margin-top: 0 !important;

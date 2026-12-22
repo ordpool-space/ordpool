@@ -17,11 +17,17 @@ import { ThemeService } from '@app/services/theme.service';
   selector: 'app-mempool-blocks',
   templateUrl: './mempool-blocks.component.html',
   styleUrls: ['./mempool-blocks.component.scss'],
+  // HACK -- Ordpool: a new projected block slides in from exactly one
+  // stride away. The decorator is evaluated once at class definition and
+  // never sees an instance, so the distance arrives as an animation param
+  // the template fills from blockOffset -- the strip is rendered at three
+  // different block widths (dashboard, clock, API docs) and a baked-in
+  // pixel count is right for at most one of them.
   animations: [trigger('blockEntryTrigger', [
     transition(':enter', [
-      style({ transform: 'translateX(-155px)' }),
+      style({ transform: 'translateX({{ entryOffset }}px)' }),
       animate('2s 0s ease', style({ transform: '' })),
-    ]),
+    ], { params: { entryOffset: -155 } }),
   ])],
   standalone: false,
   changeDetection: ChangeDetectionStrategy.OnPush,

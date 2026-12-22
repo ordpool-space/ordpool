@@ -17,6 +17,7 @@
       [attr.data-at]="p.at"
       [tx]="p.c.tx"
       [relativeTime]="p.c.relativeTime"
+      [blockHeight]="blockHeight"
       [auditEnabled]="p.c.auditEnabled ?? false"
       [cursorPosition]="p.cursor"
       [clickable]="true"
@@ -31,6 +32,7 @@
           <app-block-overview-tooltip
             [tx]="c.tx"
             [relativeTime]="c.relativeTime"
+            [blockHeight]="blockHeight"
             [auditEnabled]="c.auditEnabled ?? false"
             [clickable]="true"
           ></app-block-overview-tooltip>

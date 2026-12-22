@@ -1,5 +1,5 @@
 import { Component, ViewChild, Input, Output, EventEmitter,
-  OnInit, OnDestroy, OnChanges, ChangeDetectionStrategy, ChangeDetectorRef, AfterViewInit } from '@angular/core';
+  OnInit, OnDestroy, OnChanges, ChangeDetectionStrategy, ChangeDetectorRef, AfterViewInit, inject } from '@angular/core';
 import { StateService } from '@app/services/state.service';
 import { MempoolBlockDelta, isMempoolDelta } from '@interfaces/websocket.interface';
 import { TransactionStripped } from '@interfaces/node-api.interface';
@@ -11,6 +11,9 @@ import { Router } from '@angular/router';
 import { Color } from '@components/block-overview-graph/sprite-types';
 import TxView from '@components/block-overview-graph/tx-view';
 import { FilterMode, GradientMode } from '@app/shared/filters.utils';
+// HACK -- Ordpool coinbase placeholder
+import { COINBASE_PLACEHOLDER_TXID, withCoinbasePlaceholder } from '@components/_ordpool/block-layout/coinbase-placeholder';
+import { CoinbasePlaceholderService } from '@components/_ordpool/block-layout/coinbase-placeholder.service';
 
 @Component({
   selector: 'app-mempool-block-overview',
@@ -40,6 +43,10 @@ export class MempoolBlockOverviewComponent implements OnInit, OnDestroy, OnChang
 
   blockSub: Subscription;
   firstLoad: boolean = true;
+  // HACK -- Ordpool coinbase placeholder: the place of this projected block's coinbase
+  private placeholder: TransactionStripped | null = null;
+  private placeholderSub: Subscription | null = null;
+  private readonly placeholders = inject(CoinbasePlaceholderService);
 
   constructor(
     public stateService: StateService,
@@ -59,12 +66,18 @@ export class MempoolBlockOverviewComponent implements OnInit, OnDestroy, OnChang
 
   ngAfterViewInit(): void {
     this.blockSub = this.stateService.mempoolBlockUpdate$.subscribe((update) => {
+      // HACK -- Ordpool block layout: the live state has the update applied
+      // in template order (StateService subscribes first); the drawing follows it.
+      const state = this.stateService.mempoolBlockState;
+      if (state && state.block === update.block) {
+        this.blockGraph?.setOrderHint([COINBASE_PLACEHOLDER_TXID, ...Object.keys(state.transactions)]);
+      }
       // process update
       if (isMempoolDelta(update)) {
         // delta
         this.updateBlock(update);
       } else {
-        const transactionsStripped = update.transactions;
+        const transactionsStripped = withCoinbasePlaceholder(update.transactions, this.placeholder); // HACK -- Ordpool coinbase placeholder
         // new transactions
         if (this.firstLoad) {
           this.replaceBlock(transactionsStripped);
@@ -108,6 +121,9 @@ export class MempoolBlockOverviewComponent implements OnInit, OnDestroy, OnChang
 
   ngOnChanges(changes): void {
     if (changes.index) {
+      // HACK -- Ordpool coinbase placeholder
+      this.placeholderSub?.unsubscribe();
+      this.placeholderSub = this.placeholders.placeholder$(changes.index.currentValue).subscribe((next) => this.setPlaceholder(next));
       this.firstLoad = true;
       if (this.blockGraph) {
         this.blockGraph.clear(changes.index.currentValue > changes.index.previousValue ? this.chainDirection : this.poolDirection);
@@ -125,6 +141,7 @@ export class MempoolBlockOverviewComponent implements OnInit, OnDestroy, OnChang
     this.blockSub.unsubscribe();
     this.timeLtrSubscription.unsubscribe();
     this.websocketService.stopTrackMempoolBlock();
+    this.placeholderSub?.unsubscribe(); // HACK -- Ordpool coinbase placeholder
   }
 
   replaceBlock(transactionsStripped: TransactionStripped[]): void {
@@ -145,7 +162,7 @@ export class MempoolBlockOverviewComponent implements OnInit, OnDestroy, OnChang
     const blockMined = (this.stateService.latestBlockHeight > this.lastBlockHeight);
     if (this.blockIndex !== this.index) {
       const direction = (this.blockIndex == null || this.index < this.blockIndex) ? this.poolDirection : this.chainDirection;
-      this.blockGraph.replace(delta.added, direction);
+      this.blockGraph.replace(withCoinbasePlaceholder(delta.added, this.placeholder), direction); // HACK -- Ordpool coinbase placeholder
     } else {
       if (blockMined) {
         this.blockGraph.update(delta.added, delta.removed, delta.changed || [], blockMined ? this.chainDirection : this.poolDirection, blockMined);
@@ -162,13 +179,30 @@ export class MempoolBlockOverviewComponent implements OnInit, OnDestroy, OnChang
   resumeBlock(transactionsStripped: TransactionStripped[]): void {
     if (this.blockGraph) {
       this.firstLoad = false;
-      this.blockGraph.setup(transactionsStripped, true);
+      this.blockGraph.setup(withCoinbasePlaceholder(transactionsStripped, this.placeholder), true); // HACK -- Ordpool coinbase placeholder
       this.blockIndex = this.index;
       this.isLoading$.next(false);
     } else {
       requestAnimationFrame(() => {
         this.resumeBlock(transactionsStripped);
       });
+    }
+  }
+
+  // HACK -- Ordpool coinbase placeholder: a new size or value replaces the
+  // drawn placeholder; the block's transactions stay where they are.
+  private setPlaceholder(next: TransactionStripped | null): void {
+    this.placeholder = next;
+    const scene = this.blockGraph?.scene;
+    if (!scene || !Object.keys(scene.txs).length) {
+      return;
+    }
+    if (scene.txs[COINBASE_PLACEHOLDER_TXID]) {
+      this.blockGraph.update([], [COINBASE_PLACEHOLDER_TXID], [], this.poolDirection);
+    }
+    if (next) {
+      this.blockGraph.setOrderHint([COINBASE_PLACEHOLDER_TXID, ...Object.keys(scene.txs)]);
+      this.blockGraph.update([next], [], [], this.poolDirection);
     }
   }
 

@@ -1,3 +1,4 @@
+import { ownRetry } from '@app/services/http-retry.interceptor'; // HACK -- Ordpool
 import { Component, OnInit, OnDestroy, HostListener, Inject, ChangeDetectorRef, ChangeDetectionStrategy, NgZone } from '@angular/core';
 import { ElectrsApiService } from '@app/services/electrs-api.service';
 import { OtsKnowledgeService } from '@app/services/ordinals/ots-knowledge.service';
@@ -212,7 +213,7 @@ export class TrackerComponent implements OnInit, OnDestroy {
       .pipe(
         switchMap((txId) =>
           this.apiService
-            .getCpfpinfo$(txId)
+            .getCpfpinfo$(txId, ownRetry())
             .pipe(retryWhen((errors) => errors.pipe(
               mergeMap((error) => {
                 if (!this.tx?.status || this.tx.status.confirmed) {

@@ -91,6 +91,10 @@ export interface MempoolBlockDelta {
   added: TransactionCompressed[];
   removed: string[];
   changed: MempoolDeltaChange[];
+  // HACK -- Ordpool block layout: template order as runs over the
+  // receiver's reference order (api/_ordpool/template-order.ts); absent when
+  // the reference order is the template order.
+  ordpoolOrder?: number[];
 }
 
 export interface MempoolDeltaTxids {

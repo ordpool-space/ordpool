@@ -7,7 +7,10 @@
       "@app/*" : ["src/app/*"],
       "@components/*" : ["src/app/components/*"],
       "@environments/*" : ["src/environments/*"],
-      "@interfaces/*" : ["src/app/interfaces/*"]
+      "@interfaces/*" : ["src/app/interfaces/*"],
+      // HACK -- Ordpool: moduleResolution "node" reads no package `exports`; three's GLTFLoader typings import these two subpaths, so they point at their declarations here (the bundler resolves the modules through the exports maps)
+      "meshoptimizer/decoder": ["node_modules/meshoptimizer/meshopt_decoder.d.ts"],
+      "three/webgpu": ["node_modules/@types/three/build/three.webgpu.d.ts"]
     }
   },
   "files": [

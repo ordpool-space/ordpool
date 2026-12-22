@@ -7,6 +7,17 @@ import { ThemeService } from '@app/services/theme.service';
 // HACK -- Ordpool artifact image previews (inscriptions + stamps + atomicals)
 import { OrdpoolArtifactKind, OrdpoolInscriptionAtlas } from '@components/block-overview-graph/_ordpool/ordpool-inscription-atlas';
 import { TransactionFlags } from '@app/shared/filters.utils';
+// HACK -- Ordpool block layout
+import { isCoinbasePlaceholder } from '@components/_ordpool/block-layout/coinbase-placeholder';
+import { layOutBlock, BlockLayoutKind, DEFAULT_BLOCK_LAYOUT, gridScale } from '@components/_ordpool/block-layout/block-layout';
+
+// HACK -- Ordpool block layout: every view reads like a page, the first
+// square top left, rows running down (gridToScreen's 'bottom' turns the grid's
+// first row to the top).
+const READING_ORIENTATION = 'bottom';
+const READING_FLIP = false;
+// HACK -- Ordpool block layout: the shared layout core places every square.
+const ORDPOOL_LAID_OUT = true;
 
 // Smaller squares can't show recognisable image content; below this vsize we
 // keep the colored fallback rather than fighting subpixel filtering.
@@ -26,6 +37,15 @@ function pickArtifactKind(flags: bigint): OrdpoolArtifactKind | null {
     return 'atomical';
   }
   return null;
+}
+
+// HACK -- Ordpool coinbase placeholder: a projected block's coinbase is not
+// known yet; its place is drawn in the panel tone
+// (--panel-bg, #26262f), whatever the colour function: an empty, reserved place,
+// apart from the gray upstream gives transactions a filter leaves out.
+const COINBASE_PLACEHOLDER_COLOR: Color = { r: 0x26 / 255, g: 0x26 / 255, b: 0x2f / 255, a: 1 };
+function withPlaceholderColor(colorFunction: (tx: TxView) => Color): (tx: TxView) => Color {
+  return (tx: TxView) => isCoinbasePlaceholder(tx.txid) ? COINBASE_PLACEHOLDER_COLOR : colorFunction(tx);
 }
 
 export default class BlockScene {
@@ -57,6 +77,15 @@ export default class BlockScene {
   // requestInscriptionSlot/releaseInscriptionSlot rather than reaching directly
   // into the atlas, so the eligibility threshold + image-flag check stay here.
   private ordpoolAtlas: OrdpoolInscriptionAtlas | null = null;
+  // HACK -- Ordpool block layout: every view places its squares with the
+  // shared layout core (block order, fee rate or the Bitmap drawing), in
+  // reading direction. See docs/block-visualisation-concept.md.
+  private layoutKind: BlockLayoutKind = DEFAULT_BLOCK_LAYOUT;
+  // Grid units per layout unit: 1 for rows, the fit-to-grid factor for the Bitmap drawing.
+  private layoutScale = 1;
+  // HACK -- Ordpool block layout: the projected block's template order,
+  // from the live state; deltas reach the drawing later and without positions.
+  private orderHint: Map<string, number> | null = null;
 
   constructor({ width, height, resolution, blockLimit, animationDuration, animationOffset, orientation, flip, vertexArray, theme, highlighting, colorFunction, ordpoolAtlas }:
       { width: number, height: number, resolution: number, blockLimit: number, animationDuration: number, animationOffset: number,
@@ -84,8 +113,12 @@ export default class BlockScene {
   }
 
   setOrientation(orientation: string, flip: boolean): void {
+    /* HACK -- Ordpool block layout: every view reads like a page (first square top left)
     this.orientation = orientation;
     this.flip = flip;
+    */
+    this.orientation = READING_ORIENTATION;
+    this.flip = READING_FLIP;
     this.dirty = true;
     if (this.initialised && this.scene) {
       this.updateAll(performance.now(), 50);
@@ -101,6 +134,7 @@ export default class BlockScene {
 
   setColorFunction(colorFunction: ((tx: TxView) => Color) | null): void {
     this.theme.theme === 'contrast' || this.theme.theme === 'bukele' ? this.getColor = colorFunction || contrastColorFunction : this.getColor = colorFunction || defaultColorFunction;
+    this.getColor = withPlaceholderColor(this.getColor); // HACK -- Ordpool coinbase placeholder
     this.updateAllColors();
   }
 
@@ -120,6 +154,7 @@ export default class BlockScene {
 
   // set up the scene with an initial set of transactions, without any transition animation
   setup(txs: TransactionStripped[], sort: boolean = false) {
+    this.orderHint = null; // HACK -- Ordpool block layout: the set brings its own order
     // clean up any old transactions
     Object.values(this.txs).forEach(tx => {
       tx.destroy();
@@ -127,12 +162,20 @@ export default class BlockScene {
     });
     this.layout = new BlockLayout({ width: this.gridWidth, height: this.gridHeight });
     let txViews = txs.map(tx => new TxView(tx, this));
+    /* HACK -- Ordpool block layout: the layout decides the order, not the caller
     if (sort) {
       txViews = txViews.sort(feeRateDescending);
     }
+    */
     txViews.forEach(txView => {
       this.txs[txView.txid] = txView;
+    });
+    this.layOutAll();
+    txViews.forEach(txView => {
+      /* HACK -- Ordpool block layout: placed by layOutAll() above
+      this.txs[txView.txid] = txView;
       this.place(txView);
+      */
       this.saveGridToScreenPosition(txView);
       this.applyTxUpdate(txView, {
         display: {
@@ -164,6 +207,7 @@ export default class BlockScene {
 
   // Reset layout and replace with new set of transactions
   replace(txs: TransactionStripped[], direction: string = 'left', sort: boolean = true, startTime: number = performance.now()): void {
+    this.orderHint = null; // HACK -- Ordpool block layout: the set brings its own order
     const nextIds = {};
     const remove = [];
     txs.forEach(tx => {
@@ -189,6 +233,7 @@ export default class BlockScene {
       });
     }, (startTime - performance.now()) + this.animationDuration + 1000);
 
+    /* HACK -- Ordpool block layout: the layout decides the order, not the caller
     this.layout = new BlockLayout({ width: this.gridWidth, height: this.gridHeight });
 
     if (sort) {
@@ -200,6 +245,15 @@ export default class BlockScene {
         this.place(this.txs[tx.txid]);
       });
     }
+    */
+    // The new set in the order given (block or template order); a kept
+    // transaction moves to its place in it.
+    const ordered: { [key: string]: TxView } = {};
+    txs.forEach(tx => {
+      ordered[tx.txid] = this.txs[tx.txid];
+    });
+    this.txs = ordered;
+    this.layOutAll();
 
     this.updateAll(startTime, 50, direction);
   }
@@ -215,7 +269,25 @@ export default class BlockScene {
       });
     }, (startTime - performance.now()) + this.animationDuration + 1000);
 
-    if (resetLayout) {
+    // HACK -- Ordpool block layout: one placement for every update, the
+    // same as the 3D view's, so both show each transaction in the same place.
+    if (ORDPOOL_LAID_OUT) {
+      change.forEach(tx => {
+        if (this.txs[tx.txid]) {
+          this.txs[tx.txid].acc = tx.acc;
+          this.txs[tx.txid].feerate = tx.rate || (this.txs[tx.txid].fee / this.txs[tx.txid].vsize);
+          this.txs[tx.txid].rate = tx.rate;
+          this.txs[tx.txid].dirty = true;
+          this.updateColor(this.txs[tx.txid], startTime, 50, true);
+        }
+      });
+      add.forEach(tx => {
+        if (!this.txs[tx.txid]) {
+          this.txs[tx.txid] = new TxView(tx, this);
+        }
+      });
+      this.layOutAll();
+    } else if (resetLayout) {
       add.forEach(tx => {
         if (!this.txs[tx.txid]) {
           this.txs[tx.txid] = new TxView(tx, this);
@@ -253,6 +325,11 @@ export default class BlockScene {
 
   // return the tx at this screen position, if any
   getTxAt(position: Position): TxView | void {
+    // HACK -- Ordpool block layout: squares need not sit on whole grid
+    // cells (the Bitmap drawing), so the hit test reads the squares themselves.
+    if (ORDPOOL_LAID_OUT) {
+      return this.txAtGridPoint(this.screenToGridExact(position));
+    }
     if (this.layout) {
       const gridPosition = this.screenToGrid(position);
       return this.layout.getTx(gridPosition);
@@ -292,6 +369,64 @@ export default class BlockScene {
     this.animateUntil = Math.max(this.animateUntil, tx.setHighlight(value));
   }
 
+  // HACK -- Ordpool block layout
+  setLayout(kind: BlockLayoutKind): void {
+    if (kind === this.layoutKind) return;
+    this.layoutKind = kind;
+    if (this.initialised && this.scene && Object.keys(this.txs).length) {
+      this.layOutAll();
+      this.updateAll(performance.now(), 50);
+    }
+  }
+
+  // HACK -- Ordpool block layout: the projected block's template order.
+  // Applies from the next placement on, to the transactions it names; any
+  // other transaction follows them in the order it arrived.
+  setOrderHint(txids: string[]): void {
+    this.orderHint = new Map(txids.map((txid, i) => [txid, i]));
+  }
+
+  // HACK -- Ordpool block layout: places every transaction, in the order
+  // `this.txs` holds them (block or template order, or the order hint), with
+  // the shared core.
+  private layOutAll(): void {
+    const views = Object.values(this.txs);
+    const hint = this.orderHint;
+    if (hint) {
+      const at = (tx: TxView) => hint.get(tx.txid) ?? Number.MAX_SAFE_INTEGER;
+      views.sort((a, b) => at(a) - at(b));
+    }
+    const laidOut = layOutBlock(views, this.layoutKind, { unitVbytes: this.vbytesPerUnit, gridWidth: this.gridWidth });
+    // Scaled to fit the square grid: the Bitmap drawing has its own size, and
+    // rows with many gaps can need more rows than the grid has.
+    this.layoutScale = gridScale(laidOut, this.gridWidth);
+    const k = this.layoutScale;
+    // The rows layout still answers the upstream code that reads it.
+    this.layout = new BlockLayout({ width: this.gridWidth, height: this.gridHeight });
+    for (const tx of views) {
+      const slot = laidOut.slots.get(tx.txid);
+      if (slot) {
+        tx.applyGridPosition({ x: slot.x * k, y: slot.y * k, s: slot.size * k });
+      }
+    }
+  }
+
+  // HACK -- Ordpool block layout: grid coordinates of a screen point,
+  // without rounding to a cell; the views read in reading direction.
+  private screenToGridExact(position: Position): Position {
+    return { x: position.x / this.gridSize, y: position.y / this.gridSize };
+  }
+
+  // HACK -- Ordpool block layout
+  private txAtGridPoint(point: Position): TxView | void {
+    for (const tx of Object.values(this.txs)) {
+      const p = tx.gridPosition;
+      if (p && point.x >= p.x && point.x < p.x + p.s && point.y >= p.y && point.y < p.y + p.s) {
+        return tx;
+      }
+    }
+  }
+
   private init({ width, height, resolution, blockLimit, animationDuration, animationOffset, orientation, flip, vertexArray, theme, highlighting, colorFunction }:
       { width: number, height: number, resolution: number, blockLimit: number, animationDuration: number, animationOffset: number,
         orientation: string, flip: boolean, vertexArray: FastVertexArray, theme: ThemeService, highlighting: boolean, colorFunction: ((tx: TxView) => Color) | null }
@@ -299,11 +434,16 @@ export default class BlockScene {
     this.animationDuration = animationDuration || this.animationDuration || 1000;
     this.configAnimationOffset = animationOffset;
     this.animationOffset = this.configAnimationOffset == null ? (this.width * 1.4) : this.configAnimationOffset;
+    /* HACK -- Ordpool block layout: every view reads like a page (first square top left)
     this.orientation = orientation;
     this.flip = flip;
+    */
+    this.orientation = READING_ORIENTATION;
+    this.flip = READING_FLIP;
     this.vertexArray = vertexArray;
     this.highlightingEnabled = highlighting;
     theme.theme === 'contrast' || theme.theme === 'bukele' ? this.getColor = colorFunction || contrastColorFunction : this.getColor = colorFunction || defaultColorFunction;
+    this.getColor = withPlaceholderColor(this.getColor); // HACK -- Ordpool coinbase placeholder
     this.theme = theme;
 
     this.scene = {
@@ -757,7 +897,9 @@ class Row {
   }
 }
 
-class BlockLayout {
+// HACK -- Ordpool block layout: exported so the shared layout core
+// (components/_ordpool/block-layout) packs rows with this exact algorithm.
+export class BlockLayout {
   width: number;
   height: number;
   rows: Row[];

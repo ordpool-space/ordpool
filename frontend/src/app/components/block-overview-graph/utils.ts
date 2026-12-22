@@ -2,6 +2,7 @@ import { OrdpoolTransactionFlags, isFlagSetOnTransaction } from 'ordpool-parser'
 import { feeLevels, defaultMempoolFeeColors, contrastMempoolFeeColors } from '@app/app.constants';
 import { Color } from '@components/block-overview-graph/sprite-types';
 import TxView from '@components/block-overview-graph/tx-view';
+import { FilterMode } from '@app/shared/filters.utils';
 
 export function hexToColor(hex: string): Color {
   return {
@@ -221,6 +222,16 @@ export function ageColorFunction(
     b: color.b,
     a: color.a * (1 - ageLevel)
   };
+}
+
+// HACK -- Ordpool: whether a transaction passes the active filters, for every
+// view that colours by them (the 2D drawing and the 3D cube field).
+// `txFlags` carries the acceleration flag for an accelerated transaction, as
+// TxView.bigintFlags does. 'nor' matches nothing: ordpool's chips offer 'and'
+// and 'or'.
+export function ordpoolFilterMatch(txFlags: bigint, flags: bigint, mode: FilterMode): boolean {
+  return (mode === 'and' && (txFlags & flags) === flags) ||
+    (mode === 'or' && (flags === 0n || (txFlags & flags) > 0n));
 }
 
 // HACK -- ordpoolColorFunction

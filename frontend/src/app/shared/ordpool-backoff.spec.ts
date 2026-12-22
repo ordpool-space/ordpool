@@ -2,7 +2,7 @@ import { HttpClient, HttpErrorResponse, provideHttpClient, withInterceptorsFromD
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { defer, of, throwError } from 'rxjs';
-import { HttpRetryInterceptor } from '../services/http-retry.interceptor';
+import { HttpRetryInterceptor, ownRetry } from '../services/http-retry.interceptor';
 import { backoffDelayMs, backoffTicks, isRetryable, repeatWithBackoff, retryWithBackoff } from './ordpool-backoff';
 
 const err = (status: number) => new HttpErrorResponse({ status, statusText: 'x', url: '/x' });
@@ -121,6 +121,12 @@ describe('HttpRetryInterceptor', () => {
       http.get('/b').subscribe({ error: (e) => { error = e; } });
       expect([status, answerAll('/b', status), error?.status]).toEqual([status, 1, status]);
     }
+  });
+
+  test('a GET whose caller retries itself is sent once, even on 504', () => {
+    let error: HttpErrorResponse | undefined;
+    http.get('/own', { context: ownRetry() }).subscribe({ error: (e) => { error = e; } });
+    expect([answerAll('/own', 504), error?.status]).toEqual([1, 504]);
   });
 
   test('a POST is never sent twice, even on 502', () => {

@@ -1192,6 +1192,23 @@ describe('InscribeMintComponent', () => {
       expect(component.rareSatUnknownCount).toBe(1);
     });
 
+    it.each([
+      [1, 'Couldn’t check 1 coin. It may still be waiting for a block, or ord did not answer. It isn’t ruled out; scan again later.'],
+      [2, 'Couldn’t check 2 coins. They may still be waiting for a block, or ord did not answer. They aren’t ruled out; scan again later.'],
+    ])('%i unchecked beside a common coin: the page says so and never that there is no rare sat', async (count, sentence) => {
+      walletSubject.next(wallet());
+      fixture.detectChanges();
+      findRareSatsInOutputsImpl = async () => [
+        row({ rareSat: null, status: 'scanned' }),
+        ...Array.from({ length: count }, () => row({ status: 'unknown', address: null, rareSat: null })),
+      ];
+      await component.scanForRareSats(ORDINALS_ADDRESS);
+      fixture.detectChanges();
+      const note = (id: string) => (fixture.nativeElement as HTMLElement).querySelector(`[data-testid="${id}"]`)?.textContent?.trim();
+      expect(note('inscribe-raresat-unknown')).toBe(sentence);
+      expect(note('inscribe-raresat-empty')).toBeUndefined();
+    });
+
     // ordpool-sdk 5857c66: a row names everything on its coin (contentLines)
     // and, when the SDK refuses the sat (the coin carries more than that
     // sat), its refusal: the sentence replaces "Inscribe here", no button.

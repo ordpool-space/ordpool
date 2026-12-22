@@ -1,3 +1,4 @@
+import { ownRetry } from '@app/services/http-retry.interceptor'; // HACK -- Ordpool
 import { Component, EventEmitter, Input, OnChanges, OnDestroy, Output, SimpleChanges } from '@angular/core';
 import { DomSanitizer, SafeUrl } from '@angular/platform-browser';
 import { Subscription, of, catchError } from 'rxjs';
@@ -61,7 +62,7 @@ export class BitcoinInvoiceComponent implements OnChanges, OnDestroy {
     if (this.paymentStatusSubscription) {
       this.paymentStatusSubscription.unsubscribe();
     }
-    this.paymentStatusSubscription = this.apiService.getPaymentStatus$(this.invoice.btcpayInvoiceId).pipe(
+    this.paymentStatusSubscription = this.apiService.getPaymentStatus$(this.invoice.btcpayInvoiceId, ownRetry()).pipe(
       tap(result => {
         if (result.status === 204) { // Manually trigger an error in that case so we can retry
           throw result;

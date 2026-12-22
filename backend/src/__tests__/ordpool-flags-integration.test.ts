@@ -195,3 +195,31 @@ describe('Common.classifyTransaction — async ordpool flow', () => {
     }
   });
 });
+
+describe('Common.getTransactionFlags: what is stored is the parser\'s answer', () => {
+  // The flag windows (ordpool-parser ORDPOOL_FLAG_WINDOWS) are applied where flags are shown.
+  // Stored flags without them stay comparable across blocks and need no new flag generation.
+  let parseSpy: jest.SpyInstance;
+  beforeEach(() => { parseSpy = jest.spyOn(DigitalArtifactAnalyserService, 'analyseTransaction'); });
+  afterEach(() => parseSpy.mockRestore());
+
+  it('keeps a flag at the tx\'s own block on both sides of its window', async () => {
+    const rune = OrdpoolTransactionFlags.ordpool_rune | OrdpoolTransactionFlags.ordpool_rune_mint;
+    parseSpy.mockImplementation(async (_tx, flags: bigint) => flags | rune);
+    for (const block_height of [839_999, 840_000]) {
+      const stored = BigInt(await Common.getTransactionFlags(createMockTx({ txid: `at-${block_height}`, status: { confirmed: true, block_height } } as any), 980_000));
+      expect(stored & rune).toBe(rune);
+    }
+  });
+
+  it('keeps Labitbu on an unconfirmed tx and at its mint, also on the early-return path and from the memo', async () => {
+    const labitbu = OrdpoolTransactionFlags.ordpool_labitbu;
+    const mempoolTx = createMockTx({ txid: 'lab-mempool', status: { confirmed: false } } as any);
+    (mempoolTx as any).flags = labitbu.toString();
+    expect(BigInt(await Common.getTransactionFlags(mempoolTx)) & labitbu).toBe(labitbu);
+    expect(BigInt(await Common.getTransactionFlags(mempoolTx)) & labitbu).toBe(labitbu);
+    const minted = createMockTx({ txid: 'lab-mint', status: { confirmed: true, block_height: 908_100 } } as any);
+    (minted as any).flags = labitbu.toString();
+    expect(BigInt(await Common.getTransactionFlags(minted)) & labitbu).toBe(labitbu);
+  });
+});

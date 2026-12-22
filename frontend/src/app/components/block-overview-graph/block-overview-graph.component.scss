@@ -65,3 +65,34 @@
     opacity: 0;
   }
 }
+
+// HACK -- Ordpool block layout: the layout switch, a quiet row above the chips.
+.ordpool-layout-row {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px 16px;
+  margin-bottom: 12px;
+}
+
+// HACK -- Ordpool 3D view: the drawing, idle while the cube field shows, is hidden beneath it.
+.block-overview-canvas.ordpool-under-cubes {
+  visibility: hidden;
+}
+
+// HACK -- Ordpool 3D view: the cube field covers the square of the drawing.
+.ordpool-cube-field {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+
+// HACK -- Ordpool block layout: the drawing fills its column, so its edges
+// line up with the layout row and the chips above. Upstream snaps the width
+// to whole columns of `resolution` px (one pixel per grid unit) and centres
+// the rest; Ordpool's layouts scale every block into its square anyway.
+.grid-align {
+  display: block;
+}

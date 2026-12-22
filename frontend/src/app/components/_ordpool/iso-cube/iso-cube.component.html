@@ -1,0 +1,53 @@
+<svg class="iso-shape" viewBox="0 0 160 160" aria-hidden="true">
+  <defs>
+    <!-- lighting overlays; ids are per instance because SVG ids are document-global -->
+    <!-- both gradients average out to zero over their face, so the flat
+         face colours stay the cube's mean colours -->
+    <linearGradient [attr.id]="'iso-gloss-' + uid" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.4"/>
+      <stop offset="0.5" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000" stop-opacity="0.18"/>
+    </linearGradient>
+    <linearGradient [attr.id]="'iso-shade-' + uid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.16"/>
+      <stop offset="0.5" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000" stop-opacity="0.28"/>
+    </linearGradient>
+    <!-- Lines are clipped to the shape they belong to, so no stroke end or
+         half-width pokes past a corner: the cube's outline for the edges,
+         the right face for the fill level. -->
+    <clipPath [attr.id]="'iso-outline-' + uid">
+      <polygon points="80,0 149.28,40 149.28,120 80,160 10.72,120 10.72,40"/>
+    </clipPath>
+    <clipPath [attr.id]="'iso-right-' + uid">
+      <polygon points="80,80 149.28,40 149.28,120 80,160"/>
+    </clipPath>
+  </defs>
+  <polygon class="face-top" points="80,80 149.28,40 80,0 10.72,40"/>
+  <polygon class="face-left" points="80,80 10.72,40 10.72,120 80,160"/>
+  <polygon class="face-right" points="80,80 149.28,40 149.28,120 80,160"/>
+  <!-- How full the block is: the empty share of the right face, above a
+       level that runs parallel to the face's bottom edge, the way a fill
+       line looks on the side of a box seen corner-on. Under the shading
+       overlay, so both parts are lit alike. -->
+  @if (emptyFacePoints; as empty) {
+    <polygon class="face-right-empty" [attr.points]="empty.points"/>
+  }
+  <polygon points="80,80 149.28,40 80,0 10.72,40" [attr.fill]="'url(#iso-gloss-' + uid + ')'"/>
+  <polygon points="80,80 10.72,40 10.72,120 80,160" [attr.fill]="'url(#iso-shade-' + uid + ')'"/>
+  <polygon points="80,80 149.28,40 149.28,120 80,160" [attr.fill]="'url(#iso-shade-' + uid + ')'"/>
+  <g [attr.clip-path]="'url(#iso-outline-' + uid + ')'">
+    <polyline class="edge edge-lit" points="10.72,40 80,0 149.28,40"/>
+    <polyline class="edge edge-ridge" points="10.72,40 80,80 149.28,40"/>
+    <line class="edge edge-ridge" x1="80" y1="80" x2="80" y2="160"/>
+    <polyline class="edge edge-dark" points="10.72,120 80,160 149.28,120"/>
+  </g>
+  <!-- The fill level's own edge, lit like the top face: a surface catching
+       the light makes the level crisp whatever the two shares' colours. -->
+  @if (emptyFacePoints; as empty) {
+    <line class="fill-level" [attr.clip-path]="'url(#iso-right-' + uid + ')'" x1="80" [attr.y1]="empty.centreY" x2="149.28" [attr.y2]="empty.outerY" vector-effect="non-scaling-stroke"/>
+  }
+</svg>
+<div class="iso-face iso-top"><ng-content select="[iso-top]"></ng-content></div>
+<div class="iso-face iso-left"><ng-content select="[iso-left]"></ng-content></div>
+<div class="iso-face iso-right"><ng-content select="[iso-right]"></ng-content></div>

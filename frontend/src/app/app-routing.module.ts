@@ -187,12 +187,16 @@ const regtestRoutes: Routes = browserWindowEnv.REGTEST_ENABLED ? [
   },
 ] : [];
 
-// Playwright E2E mount: /e2e/bitmap-3d. Gated on environment.testHooks so
+// Playwright E2E mounts: /e2e/bitmap-3d, /e2e/mempool-3d. Gated on environment.testHooks so
 // the chunk drops out of production builds.
 const e2eRoutes: Routes = environment.testHooks ? [
   {
     path: 'e2e/bitmap-3d',
     loadChildren: () => import('@components/_ordpool/digital-artifact-viewer/bitmap-viewer/bitmap-3d-e2e.module').then(m => m.Bitmap3dE2EModule),
+  },
+  {
+    path: 'e2e/mempool-3d',
+    loadComponent: () => import('@components/_ordpool/mempool-3d/mempool-3d-e2e.component').then(m => m.Mempool3dE2EComponent),
   },
 ] : [];
 

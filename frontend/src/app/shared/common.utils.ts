@@ -187,7 +187,8 @@ export function uncompressDeltaChange(block: number, delta: MempoolBlockDeltaCom
       rate: tx[1],
       flags: tx[2],
       acc: !!tx[3],
-    }))
+    })),
+    ...(delta.ordpoolOrder ? { ordpoolOrder: delta.ordpoolOrder } : {}), // HACK -- Ordpool block layout
   };
 }
 

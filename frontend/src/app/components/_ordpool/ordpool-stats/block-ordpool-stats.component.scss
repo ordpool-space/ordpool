@@ -59,3 +59,28 @@ small {
   max-width: 70ch;
   white-space: normal;
 }
+// A section heading that folds its rows. It looks like the heading it
+// replaces; the marker is the browser's own disclosure triangle (the
+// counter style a <summary> uses), so it reads like every <details> on
+// the site. A <details> cannot wrap table rows, hence a button.
+.section-toggle {
+  display: inline-flex;
+  align-items: baseline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.section-marker {
+  display: list-item;
+  list-style: disclosure-closed inside;
+  width: 1.1em;
+
+  &.open {
+    list-style-type: disclosure-open;
+  }
+}

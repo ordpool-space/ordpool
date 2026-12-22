@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import { HttpClient, HttpParams, HttpResponse } from '@angular/common/http';
+import { HttpClient, HttpContext, HttpParams, HttpResponse } from '@angular/common/http';
 import { CpfpInfo, OptimizedMempoolStats, AddressInformation, LiquidPegs, ITranslators, PoolStat, BlockExtended, TransactionStripped, RewardStats, AuditScore, BlockSizesAndWeights,
   RbfTree, BlockAudit, CurrentPegs, AuditStatus, FederationAddress, FederationUtxo, RecentPeg, PegsVolume, AccelerationInfo, TestMempoolAcceptResult, WalletAddress, Treasury, SubmitPackageResult, ChainTip, StaleTip } from '@interfaces/node-api.interface';
 import { BehaviorSubject, Observable, catchError, filter, map, of, shareReplay, switchMap, take, tap } from 'rxjs';
@@ -127,12 +127,13 @@ export class ApiService {
     return this.httpClient.get<OptimizedMempoolStats[]>(this.apiBaseUrl + this.apiBasePath + '/api/v1/statistics/all');
   }
 
-  getTransactionTimes$(txIds: string[]): Observable<number[]> {
+  // HACK -- Ordpool: context = ownRetry() for a caller that retries itself (http-retry.interceptor.ts)
+  getTransactionTimes$(txIds: string[], context?: HttpContext): Observable<number[]> {
     let params = new HttpParams();
     txIds.forEach((txId: string) => {
       params = params.append('txId[]', txId);
     });
-    return this.httpClient.get<number[]>(this.apiBaseUrl + this.apiBasePath + '/api/v1/transaction-times', { params });
+    return this.httpClient.get<number[]>(this.apiBaseUrl + this.apiBasePath + '/api/v1/transaction-times', { params, context });
   }
 
   getAboutPageProfiles$(): Observable<any[]> {
@@ -155,8 +156,9 @@ export class ApiService {
     return this.httpClient.get<WebsocketResponse>(this.apiBaseUrl + this.apiBasePath + '/api/v1/init-data');
   }
 
-  getCpfpinfo$(txid: string): Observable<CpfpInfo> {
-    return this.httpClient.get<CpfpInfo>(this.apiBaseUrl + this.apiBasePath + '/api/v1/cpfp/' + txid);
+  // HACK -- Ordpool: context = ownRetry() for a caller that retries itself (http-retry.interceptor.ts)
+  getCpfpinfo$(txid: string, context?: HttpContext): Observable<CpfpInfo> {
+    return this.httpClient.get<CpfpInfo>(this.apiBaseUrl + this.apiBasePath + '/api/v1/cpfp/' + txid, { context });
   }
 
   validateAddress$(address: string): Observable<AddressInformation> {
@@ -322,17 +324,19 @@ export class ApiService {
       );
   }
 
-  getBlocks$(from: number): Observable<BlockExtended[]> {
+  // HACK -- Ordpool: context = ownRetry() for a caller that retries itself (http-retry.interceptor.ts)
+  getBlocks$(from: number, context?: HttpContext): Observable<BlockExtended[]> {
     return this.httpClient.get<BlockExtended[]>(
       this.apiBaseUrl + this.apiBasePath + `/api/v1/blocks` +
-      (from !== undefined ? `/${from}` : ``)
+      (from !== undefined ? `/${from}` : ``), { context }
     ).pipe(
       switchMap((blocks) => this.minersService.applyBlocksMinerDetails$(blocks))
     );
   }
 
-  getBlock$(hash: string): Observable<BlockExtended> {
-    return this.httpClient.get<BlockExtended>(this.apiBaseUrl + this.apiBasePath + '/api/v1/block/' + hash).pipe(
+  // HACK -- Ordpool: context = ownRetry() for a caller that retries itself (http-retry.interceptor.ts)
+  getBlock$(hash: string, context?: HttpContext): Observable<BlockExtended> {
+    return this.httpClient.get<BlockExtended>(this.apiBaseUrl + this.apiBasePath + '/api/v1/block/' + hash, { context }).pipe(
       switchMap((block) => this.minersService.applyBlockMinerDetails$(block))
     );
   }
@@ -364,10 +368,11 @@ export class ApiService {
       );
   }
 
-  getHistoricalPoolsHashrate$(interval: string | undefined): Observable<any> {
+  // HACK -- Ordpool: context = ownRetry() for a caller that retries itself (http-retry.interceptor.ts)
+  getHistoricalPoolsHashrate$(interval: string | undefined, context?: HttpContext): Observable<any> {
     return this.httpClient.get<any[]>(
         this.apiBaseUrl + this.apiBasePath + `/api/v1/mining/hashrate/pools` +
-        (interval !== undefined ? `/${interval}` : ''), { observe: 'response' }
+        (interval !== undefined ? `/${interval}` : ''), { observe: 'response', context }
       );
   }
 
@@ -426,9 +431,10 @@ export class ApiService {
     );
   }
 
-  getBlockTxAudit$(hash: string, txid: string) : Observable<TxAuditStatus> {
+  // HACK -- Ordpool: context = ownRetry() for a caller that retries itself (http-retry.interceptor.ts)
+  getBlockTxAudit$(hash: string, txid: string, context?: HttpContext) : Observable<TxAuditStatus> {
     return this.httpClient.get<TxAuditStatus>(
-      this.apiBaseUrl + this.apiBasePath + `/api/v1/block/${hash}/tx/${txid}/audit`
+      this.apiBaseUrl + this.apiBasePath + `/api/v1/block/${hash}/tx/${txid}/audit`, { context }
     );
   }
 

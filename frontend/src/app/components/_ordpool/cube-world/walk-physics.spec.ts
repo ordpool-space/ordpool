@@ -1,6 +1,10 @@
 import {
   capVariableJump,
   clampPitch,
+  clipForState,
+  followDistance,
+  followOffset,
+  forwardOfYaw,
   computeMoveInput,
   derivePlayerState,
   easeAlpha,
@@ -8,7 +12,9 @@ import {
   gravityForStep,
   SPEED_RUN_SQ as RUN_SQ,
   SPEED_WALK_SQ as WALK_SQ,
-} from './bitmap-3d-physics';
+  spawnZ,
+  turnToward,
+} from './walk-physics';
 
 describe('derivePlayerState', () => {
 
@@ -212,5 +218,78 @@ describe('easeAlpha', () => {
 
   it('returns 0 for zero dt', () => {
     expect(easeAlpha(0, 10)).toBe(0);
+  });
+});
+
+describe('spawnZ', () => {
+  // A 10-deep layout: its +Z edge sits at z = 5.
+  const H = 10;
+  const EYE = 0.58;
+  const MAX = Math.PI / 4;   // tan = 1, so the gap in front of a cube equals its rise
+  const GAP = 2;
+
+  it('stays at the minimum gap when every cube is below eye level', () => {
+    expect(spawnZ([{ position: { x: 0, y: 9 }, size: 1 }], H, EYE, MAX, GAP)).toBe(7);
+  });
+
+  it('steps back from a tall cube at the front until its top is at the limit', () => {
+    // side 5.5 at z 9..14.5 in layout units, near face at 14.5 - 5 = 9.5;
+    // it rises 4.92 above the eye, so the spawn sits 4.92 in front of it.
+    expect(spawnZ([{ position: { x: 0, y: 9 }, size: 6 }], H, EYE, MAX, GAP)).toBeCloseTo(9.5 + 4.92, 10);
+  });
+
+  it('counts a tall cube behind the front row, not only the front row', () => {
+    const front = { position: { x: 0, y: 9 }, size: 1 };
+    // Near face at 0 + 9.5 - 5 = 4.5, rise 8.92.
+    const tallBehind = { position: { x: 3, y: 0 }, size: 10 };
+    expect(spawnZ([front, tallBehind], H, EYE, MAX, GAP)).toBeCloseTo(4.5 + 8.92, 10);
+  });
+
+  it('keeps the gap for an empty layout', () => {
+    expect(spawnZ([], H, EYE, MAX, GAP)).toBe(7);
+  });
+});
+
+describe('follow camera and figure helpers', () => {
+  it('turns a yaw into the direction it looks: 0 towards -Z, a quarter turn left towards -X', () => {
+    const f0 = forwardOfYaw(0);
+    expect([f0.x, f0.z].map((v) => +v.toFixed(9))).toEqual([-0, -1].map((v) => +v.toFixed(9)));
+    const f1 = forwardOfYaw(Math.PI / 2);
+    expect(f1.x).toBeCloseTo(-1, 9);
+    expect(f1.z).toBeCloseTo(0, 9);
+  });
+
+  it('puts the follow camera behind the view, above it when the view looks down', () => {
+    const o = followOffset(0, -0.3, 2);
+    expect(o.x).toBeCloseTo(0, 9);
+    expect(o.y).toBeCloseTo(2 * Math.sin(0.3), 9);
+    expect(o.z).toBeCloseTo(2 * Math.cos(0.3), 9);
+    expect(Math.hypot(o.x, o.y, o.z)).toBeCloseTo(2, 9);
+    const side = followOffset(Math.PI / 2, 0, 1);
+    expect(side.x).toBeCloseTo(1, 9);
+    expect(side.z).toBeCloseTo(0, 9);
+  });
+
+  it('pulls the camera in at once when something is in the way, lets it out gently, never nearer than the minimum', () => {
+    expect(followDistance(2.4, 2.4, 0.9, 0.3, 0.1)).toBe(0.9);
+    expect(followDistance(0.9, 2.4, Infinity, 0.3, 0.1)).toBeCloseTo(0.9 + 1.5 * 0.1, 9);
+    expect(followDistance(2.4, 2.4, Infinity, 0.3, 0.1)).toBe(2.4);
+    expect(followDistance(1, 2.4, -1, 0.3, 0.1)).toBe(0.3);
+  });
+
+  it('turns the short way round, by at most the step', () => {
+    expect(turnToward(0, 0.5, 1)).toBe(0.5);
+    expect(turnToward(0, 2, 0.5)).toBe(0.5);
+    // from just left of pi to just right of -pi: across the back, not the long way
+    expect(turnToward(3, -3, 0.1)).toBeCloseTo(3.1, 9);
+    expect(turnToward(-3, 3, 0.1)).toBeCloseTo(-3.1, 9);
+  });
+
+  it('plays a clip for every walk state', () => {
+    expect(clipForState('idle')).toBe('Idle_Loop');
+    expect(clipForState('walking')).toBe('Jog_Fwd_Loop');
+    expect(clipForState('running')).toBe('Sprint_Loop');
+    expect(clipForState('jumping')).toBe('Jump_Loop');
+    expect(clipForState('falling')).toBe('Jump_Loop');
   });
 });

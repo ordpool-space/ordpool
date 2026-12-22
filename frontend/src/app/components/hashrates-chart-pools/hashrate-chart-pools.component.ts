@@ -1,3 +1,4 @@
+import { ownRetry } from '@app/services/http-retry.interceptor'; // HACK -- Ordpool
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, Inject, Input, LOCALE_ID, OnInit, HostBinding } from '@angular/core';
 import { EChartsOption, echarts } from '@app/graphs/echarts';
 import { Observable } from 'rxjs';
@@ -97,7 +98,7 @@ export class HashrateChartPoolsComponent implements OnInit {
           this.timespan = timespan;
           firstRun = false;
           this.isLoading = true;
-          return this.apiService.getHistoricalPoolsHashrate$(timespan)
+          return this.apiService.getHistoricalPoolsHashrate$(timespan, ownRetry())
             .pipe(
               tap((response) => {
                 this.hashrates = response.body;

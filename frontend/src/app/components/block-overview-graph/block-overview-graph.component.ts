@@ -9,13 +9,22 @@ import { Price } from '@app/services/price.service';
 import { StateService } from '@app/services/state.service';
 import { ThemeService } from '@app/services/theme.service';
 import { Subscription } from 'rxjs';
-import { defaultColorFunction, setOpacity, defaultAuditColors, defaultColors, ageColorFunction, contrastColorFunction, contrastAuditColors, contrastColors, ordpoolColorFunction } from '@components/block-overview-graph/utils';
+import { defaultColorFunction, setOpacity, defaultAuditColors, defaultColors, ageColorFunction, contrastColorFunction, contrastAuditColors, contrastColors, ordpoolColorFunction, ordpoolFilterMatch } from '@components/block-overview-graph/utils';
 import { ActiveFilter, FilterMode, toFlags } from '@app/shared/filters.utils';
 import { detectWebGL } from '@app/shared/graphs.utils';
 // HACK -- Ordpool inscription image previews: shaders moved into a dedicated file so the atlas
 // vertex/fragment pair is grep-friendly and out of this upstream component.
 import { ordpoolVertexShaderSrc, ordpoolFragmentShaderSrc } from '@components/block-overview-graph/_ordpool/ordpool-shaders';
 import { ATLAS_SIZE, OrdpoolInscriptionAtlas } from '@components/block-overview-graph/_ordpool/ordpool-inscription-atlas';
+// HACK -- Ordpool block layout
+import { isCoinbasePlaceholder } from '@components/_ordpool/block-layout/coinbase-placeholder';
+import { BlockLayoutService } from '@components/_ordpool/block-layout/block-layout.service';
+// HACK -- Ordpool 3D view
+import { StorageService } from '@app/services/storage.service';
+import { SegmentedOption } from '@components/_ordpool/segmented-switch/segmented-switch.component';
+import { CubeHover } from '@components/_ordpool/mempool-3d/mempool-3d.component';
+import { CubeFilter } from '@components/_ordpool/mempool-3d/mempool-cube-layout';
+import { detectWebGL2, initialMempoolView, MEMPOOL_VIEW_PREFERENCE, MempoolView } from '@components/_ordpool/mempool-3d/mempool-view-preference';
 
 const unmatchedOpacity = 0.2;
 const unmatchedAuditColors = {
@@ -118,14 +127,33 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
   activeFilterFlags: bigint | null = null;
 
   webGlEnabled = true;
+  // HACK -- Ordpool block layout
+  private layoutSubscription: Subscription;
+  // HACK -- Ordpool 3D view: the same block as a cube field, chosen beside the
+  // layout; one remembered choice for every block drawing.
+  readonly canDraw3d = this.stateService.isBrowser && detectWebGL2();
+  view: MempoolView = 'classic';
+  readonly viewOptions: SegmentedOption<MempoolView>[] = [
+    { value: '3d', label: $localize`:@@mempool-block.view-3d:3D`, testId: 'block-view-3d', disabled: !this.canDraw3d },
+    { value: 'classic', label: $localize`:@@mempool-block.view-classic:Classic`, testId: 'block-view-classic' },
+  ];
+  /** The drawn transactions in their order, for the cube field; null while the classic drawing shows. */
+  cubeTransactions: TransactionStripped[] | null = null;
+  cubeHover: CubeHover | null = null;
 
   constructor(
     readonly ngZone: NgZone,
     readonly elRef: ElementRef,
     public stateService: StateService,
     private themeService: ThemeService,
+    // HACK -- Ordpool block layout
+    readonly blockLayoutService: BlockLayoutService,
+    // HACK -- Ordpool 3D view
+    private storageService: StorageService,
   ) {
     this.webGlEnabled = this.stateService.isBrowser && detectWebGL();
+    // HACK -- Ordpool 3D view
+    this.view = initialMempoolView(MEMPOOL_VIEW_PREFERENCE.read(this.storageService), this.canDraw3d);
     this.vertexArray = new FastVertexArray(512, TxSprite.dataSize);
     // HACK -- Ordpool inscription image previews: instantiate atlas alongside the vertex array.
     // GL texture allocation is deferred to initCanvas() once the context exists.
@@ -135,6 +163,14 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
       // texture lands on screen even if the render loop has settled to heartbeat.
       this.ordpoolAtlas.onUpdate = () => this.start();
     }
+    // HACK -- Ordpool block layout: one layout for every block view.
+    this.layoutSubscription = this.blockLayoutService.layout$.subscribe((layout) => {
+      // While the cube field shows, the drawing is laid out again when it returns.
+      if (this.scene && !this.cubesShown) {
+        this.scene.setLayout(layout);
+        this.start();
+      }
+    });
     this.searchSubscription = this.stateService.searchText$.subscribe((text) => {
       this.searchText = text;
       this.updateSearchHighlight();
@@ -207,6 +243,8 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
     if (this.scene) {
       this.scene.destroy();
     }
+    // HACK -- Ordpool block layout
+    this.layoutSubscription?.unsubscribe();
     this.vertexArray.destroy();
     this.vertexArray = null;
     // HACK -- Ordpool inscription image previews: release atlas texture + cancel in-flight image fetches.
@@ -229,6 +267,7 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
   destroy(): void {
     if (this.scene) {
       this.scene.destroy();
+      this.syncCubes(); // HACK -- Ordpool 3D view
       this.clearUpdateQueue();
       this.start();
     }
@@ -244,6 +283,7 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
     if (this.scene) {
       this.clearUpdateQueue();
       this.scene.setup(transactions, sort);
+      this.syncCubes(); // HACK -- Ordpool 3D view
       this.readyNextFrame = true;
       this.start();
       this.updateSearchHighlight();
@@ -254,6 +294,7 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
     if (this.scene) {
       this.clearUpdateQueue();
       this.scene.enter(transactions, direction);
+      this.syncCubes(); // HACK -- Ordpool 3D view
       this.start();
       this.updateSearchHighlight();
     }
@@ -263,6 +304,7 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
     if (this.scene) {
       this.clearUpdateQueue();
       this.scene.exit(direction);
+      this.syncCubes(); // HACK -- Ordpool 3D view
       this.start();
       this.updateSearchHighlight();
     }
@@ -272,9 +314,73 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
     if (this.scene) {
       this.clearUpdateQueue();
       this.scene.replace(transactions || [], direction, sort, startTime);
+      this.syncCubes(); // HACK -- Ordpool 3D view
       this.start();
       this.updateSearchHighlight();
     }
+  }
+
+  // HACK -- Ordpool 3D view: the reader switches between the cube field and
+  // the classic drawing; the choice is remembered for every block drawing.
+  chooseView(view: MempoolView): void {
+    if (view === this.view) return;
+    MEMPOOL_VIEW_PREFERENCE.write(this.storageService, view);
+    this.view = view;
+    this.cubeHover = null;
+    if (this.cubesShown && this.animationFrameRequest) {
+      cancelAnimationFrame(this.animationFrameRequest);
+      this.animationFrameRequest = null;
+      this.running = false;
+    }
+    this.syncCubes();
+    if (!this.cubesShown) {
+      this.scene?.setLayout(this.blockLayoutService.layout);
+      this.start();
+    }
+  }
+
+  // HACK -- Ordpool 3D view: the cube field shows only where the drawing offers the
+  // switch (its layout row); a drawing nested in the mempool page's own switch stays 2D.
+  get cubesShown(): boolean {
+    return this.view === '3d' && this.showFilters && this.webGlEnabled;
+  }
+
+  // HACK -- Ordpool 3D view: 3D could not run here; the classic drawing takes over for this visit.
+  fallBackToClassic(): void {
+    this.view = 'classic';
+    this.cubeHover = null;
+    this.cubeTransactions = null;
+    this.scene?.setLayout(this.blockLayoutService.layout);
+    this.start();
+  }
+
+  // HACK -- Ordpool 3D view: the filter the chips chose, for the cubes' colours.
+  get cubeFilter(): CubeFilter {
+    return { flags: this.activeFilterFlags ?? 0n, mode: this.filterMode };
+  }
+
+  // HACK -- Ordpool 3D view: the scene holds the block in its order (block
+  // or template order); the cube field gets the same transactions after
+  // every change, and nothing while the classic drawing shows.
+  private syncCubes(): void {
+    if (!this.cubesShown || !this.scene) {
+      this.cubeTransactions = null;
+      return;
+    }
+    this.cubeTransactions = Object.values(this.scene.txs).map((tx) => ({
+      txid: tx.txid, fee: tx.fee, vsize: tx.vsize, value: tx.value, rate: tx.rate, flags: tx.flags, acc: tx.acc, time: tx.time,
+    }));
+  }
+
+  // HACK -- Ordpool 3D view: a click on a cube opens the transaction, as a click on a square does.
+  onCubeClick(event: { tx: TransactionStripped; keyModifier: boolean }): void {
+    this.txClickEvent.emit(event);
+  }
+
+  // HACK -- Ordpool block layout: the projected block's template order,
+  // for the next placement of its transactions.
+  setOrderHint(txids: string[]): void {
+    this.scene?.setOrderHint(txids);
   }
 
   // collates deferred updates into a set of consistent pending changes
@@ -340,6 +446,7 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
         this.scene.updateAllColors();
       }
       this.scene.update(add, remove, change, direction, resetLayout);
+      this.syncCubes(); // HACK -- Ordpool 3D view
       this.start();
       this.lastUpdate = performance.now();
       this.updateSearchHighlight();
@@ -441,6 +548,8 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
           // HACK -- Ordpool inscription image previews: scene needs atlas to register/release tx slots.
           ordpoolAtlas: this.ordpoolAtlas,
           colorFunction: this.getColorFunction() });
+        // HACK -- Ordpool block layout
+        this.scene.setLayout(this.blockLayoutService.layout);
         this.start();
       }
     }
@@ -486,6 +595,10 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
   }
 
   start(): void {
+    // HACK -- Ordpool 3D view: while the cube field shows, the drawing does not render at all.
+    if (this.cubesShown) {
+      return;
+    }
     this.running = true;
     this.ngZone.runOutsideAngular(() => this.doRun());
   }
@@ -709,7 +822,8 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
       const x = cssX * window.devicePixelRatio;
       const y = cssY * window.devicePixelRatio;
       const selected = this.scene.getTxAt({ x, y });
-      if (selected && selected.txid) {
+      // HACK -- Ordpool coinbase placeholder: hovered for its note, but no transaction to open
+      if (selected && selected.txid && !isCoinbasePlaceholder(selected.txid)) {
         this.txClickEvent.emit({ tx: selected, keyModifier });
       }
     }
@@ -738,9 +852,7 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
 
     return (tx: TxView) => {
 
-      const hasMatch = (
-        (this.filterMode === 'and' && (tx.bigintFlags & flags) === flags) ||
-        (this.filterMode === 'or' && (flags === 0n || (tx.bigintFlags & flags) > 0n)));
+      const hasMatch = ordpoolFilterMatch(tx.bigintFlags, flags, this.filterMode);
 
       return ordpoolColorFunction(
         tx, this.relativeTime || (Date.now() / 1000),

@@ -136,6 +136,11 @@ import { BlockViewComponent } from '@components/block-view/block-view.component'
 import { EightBlocksComponent } from '@components/eight-blocks/eight-blocks.component';
 import { MempoolBlockViewComponent } from '@components/mempool-block-view/mempool-block-view.component';
 import { MempoolBlockOverviewComponent } from '@components/mempool-block-overview/mempool-block-overview.component';
+import { Mempool3dComponent } from '@components/_ordpool/mempool-3d/mempool-3d.component'; // HACK -- Ordpool
+import { WalkOverlayComponent } from '@components/_ordpool/cube-world/walk-overlay.component'; // HACK -- Ordpool
+import { MempoolBlockViewSwitchComponent } from '@components/_ordpool/mempool-3d/mempool-block-view-switch.component'; // HACK -- Ordpool
+import { BlockLayoutSwitchComponent } from '@components/_ordpool/block-layout/block-layout-switch.component'; // HACK -- Ordpool
+import { SegmentedSwitchComponent } from '@components/_ordpool/segmented-switch/segmented-switch.component'; // HACK -- Ordpool
 import { ClockchainComponent } from '@components/clockchain/clockchain.component';
 import { ClockFaceComponent } from '@components/clock-face/clock-face.component';
 import { ClockComponent } from '@components/clock/clock.component';
@@ -195,6 +200,7 @@ import { Src721ViewerComponent } from '@components/_ordpool/digital-artifact-vie
 import { Src101ViewerComponent } from '@components/_ordpool/digital-artifact-viewer/src101-viewer/src101-viewer.component';
 import { LabitbuViewerComponent } from '@components/_ordpool/digital-artifact-viewer/labitbu-viewer/labitbu-viewer.component';
 import { MiniInscriptionViewerComponent } from '@components/_ordpool/digital-artifact-viewer/inscription-viewer/mini-inscription-viewer.component';
+import { IsoCubeComponent } from '@components/_ordpool/iso-cube/iso-cube.component';
 import { OrdpoolFeesBoxClickableComponent } from '@components/_ordpool/ordpool-fees-box-clickable/ordpool-fees-box-clickable.component';
 import { HighlightModule } from 'ngx-highlightjs';
 
@@ -307,6 +313,7 @@ import { HighlightModule } from 'ngx-highlightjs';
     EightBlocksComponent,
     MempoolBlockViewComponent,
     MempoolBlockOverviewComponent,
+    MempoolBlockViewSwitchComponent, // HACK -- Ordpool
     ClockchainComponent,
     ClockComponent,
     ClockFaceComponent,
@@ -388,6 +395,11 @@ import { HighlightModule } from 'ngx-highlightjs';
     AtomicalViewerComponent,
     ArtifactOutcomeNoteComponent,
     MiniInscriptionViewerComponent,
+    IsoCubeComponent,
+    Mempool3dComponent,
+    WalkOverlayComponent,
+    BlockLayoutSwitchComponent,
+    SegmentedSwitchComponent,
     CapitalizeFirstPipe,
     SafeResourceUrlPipe,
   ],
@@ -405,6 +417,7 @@ import { HighlightModule } from 'ngx-highlightjs';
   exports: [
     SignedRevealNoticeComponent,
     MenuComponent,
+    IsoCubeComponent,
     RouterModule,
     ReactiveFormsModule,
     NgbNavModule,
@@ -527,6 +540,7 @@ import { HighlightModule } from 'ngx-highlightjs';
     BitcoinsatoshisPipe,
 
     MempoolBlockOverviewComponent,
+    MempoolBlockViewSwitchComponent, // HACK -- Ordpool
     ClockchainComponent,
     ClockComponent,
     ClockFaceComponent,
@@ -548,6 +562,7 @@ import { HighlightModule } from 'ngx-highlightjs';
     OtsPendingQueueComponent,
     OrdpoolFeesBoxClickableComponent,
     Bitmap3dRendererComponent,
+    BitmapViewerComponent,
   ]
 })
 export class SharedModule {
