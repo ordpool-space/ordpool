@@ -3,7 +3,7 @@ import * as btc from '@scure/btc-signer';
 import { hex } from '@scure/base';
 import { secp256k1 } from '@noble/curves/secp256k1';
 import { catIdOfCat21OrdKey } from 'ordpool-sdk';
-import { electrsConfirmedUtxoFixture, catInscriptionFixture, catOutputFixture, cleanOutputFixture, inscribedAt0CoinAnswers, inscribedOutputFixture, notIndexedOutputFixture, rareSatOutputFixture, runeOutputFixture } from 'ordpool-sdk/testing';
+import { OUTSPEND_ANSWERS, electrsConfirmedUtxoFixture, catInscriptionFixture, catOutputFixture, cleanOutputFixture, inscribedAt0CoinAnswers, inscribedOutputFixture, notIndexedOutputFixture, rareSatOutputFixture, runeOutputFixture } from 'ordpool-sdk/testing';
 import type { Recommendedfees } from '../../src/app/interfaces/websocket.interface';
 
 /**
@@ -126,6 +126,9 @@ export async function visit(page: Page, path: string, { wallet, coins = 'clean',
   });
   const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   await page.route(/\/api\/address\/[^/]+\/utxo$/, (r) => r.fulfill(json(coins === 'rare-inscribed' ? (r.request().url().includes(LEATHER.ordinalsAddress) ? [RARE_INSCRIBED] : [CLEAN]) : coins === 'both' ? [INSCRIBED, CLEAN] : coins === 'rune' ? [RUNED, CLEAN] : coins === 'rune-only' ? [RUNED] : coins === 'inscribed-only' || coins === 'inscribed-fee' ? [INSCRIBED] : coins === 'large' ? [LARGE] : coins === 'unindexed' ? [UNINDEXED, CLEAN] : coins === 'cat' ? [CAT, CLEAN] : coins === 'cat-only' ? [CAT] : [CLEAN])));
+  // electrs' answer for a coin nothing has spent, which the scanner reads beside
+  // both ords' /output for a coin that carries something (captured, ordpool-sdk/testing).
+  await page.route(/\/api\/tx\/[0-9a-f]{64}\/outspend\/\d+$/, (r) => r.fulfill(json(OUTSPEND_ANSWERS.unspent)));
   await page.route(/^https:\/\/ord\.(ordpool|cat21)\.space\/output\//, (r) => {
     const url = r.request().url();
     const outpoint = url.split('/output/')[1];

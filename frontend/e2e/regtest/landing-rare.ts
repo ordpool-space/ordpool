@@ -6,11 +6,12 @@ const urls = regtestServiceUrls();
 /**
  * The scanner the page runs on regtest: stock ord for sats and inscriptions,
  * cat21-ord for cats, rare palindromes off as `contentScanFor` sets them, or on
- * for the lane cell whose build switches them on.
+ * for the lane cell whose build switches them on. electrs is read through the
+ * fees stub, which answers it under /api as api.ordpool.space does.
  */
 function scannerFor(rarePalindromes: 'on' | 'off'): UtxoContentScanner {
   return new UtxoContentScanner({
-    mempoolApiUrl: urls.electrs, cat21ApiUrl: '', ordApiUrl: urls.ordStock, cat21OrdApiUrl: urls.ord,
+    mempoolApiUrl: urls.feesStub, cat21ApiUrl: '', ordApiUrl: urls.ordStock, cat21OrdApiUrl: urls.ord,
     contentScan: { network: Network.Regtest, rarePalindromes },
   });
 }

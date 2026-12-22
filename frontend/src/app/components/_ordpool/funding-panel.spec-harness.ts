@@ -10,7 +10,9 @@
  *     and cat21-ord `GET /output/:outpoint` from the SDK's canonical
  *     `/output` fixtures, or an HTTP 503 for a coin whose scan must fail;
  *     ord `GET /inscription/:id` for a batch parent (`ordInscriptionAnswer`),
- *     and the same `/output` answers on the ord base the rare-sat picker reads.
+ *     and the same `/output` answers on the ord base the rare-sat picker reads;
+ *     electrs `GET /api/tx/:txid/outspend/:vout` with the SDK's captured
+ *     answers (`OUTSPEND_ANSWERS`), unspent unless a spec says otherwise.
  *     Every other URL is answered 404, the indexer status reads on the mint
  *     hero fall back to their empty state on it.
  *   - WalletService's storage: a persisted `LAST_CONNECTED_WALLET`, which is
@@ -26,7 +28,7 @@ import { hex } from '@scure/base';
 import {
   Cat21ApiService, Cat21SdkConfig, Cat21Service, catIdOfCat21OrdKey, toScureNetwork, KnownOrdinalWalletType, LAST_CONNECTED_WALLET, Network, shortenIdentifier, TxnOutput, UtxoContentScanner, WalletInfo, WalletService,
 } from 'ordpool-sdk';
-import { electrsConfirmedUtxoFixture, catInscriptionFixture, inscribedAt0CoinAnswers, inscribedOutputFixture, OutputFixture } from 'ordpool-sdk/testing';
+import { electrsConfirmedUtxoFixture, catInscriptionFixture, inscribedAt0CoinAnswers, inscribedOutputFixture, OUTSPEND_ANSWERS, OutputFixture } from 'ordpool-sdk/testing';
 
 import { bitcoinNetwork, cat21Config, contentScanFor } from '@app/services/ordinals/sdk-tokens';
 import { environment } from '../../../environments/environment';
@@ -199,9 +201,11 @@ export function cardOutpoint(el: Element | null): string {
 /**
  * What the fake network answers for one coin: both `/output` reads, and where
  * stock ord's `/inscription` places each inscription the scan names
- * (`inscriptionOffset`, the sat offset into the coin; 0 when absent).
+ * (`inscriptionOffset`, the sat offset into the coin; 0 when absent), and
+ * whether electrs says a mempool transaction spends the coin while it still
+ * lists it in the UTXO read (`spentInMempool`; unspent when absent).
  */
-export type CoinScan = (OutputFixture & { inscriptionOffset?: number }) | 'ord-unavailable';
+export type CoinScan = (OutputFixture & { inscriptionOffset?: number; spentInMempool?: boolean }) | 'ord-unavailable';
 
 /**
  * A coin carrying `id` 1000 sats in, off its first sat: the new inscription
@@ -289,6 +293,11 @@ export class FakeNetwork {
     if (utxoMatch) {
       if (this.utxoReadStatus !== null) { return fail(this.utxoReadStatus, 'electrs unavailable'); }
       return json(this.utxosByAddress.get(utxoMatch[1]) ?? []);
+    }
+    const outspendMatch = url.match(/^http:\/\/electrs\.test\/api\/tx\/([0-9a-f]{64})\/outspend\/(\d+)$/);
+    if (outspendMatch) {
+      const scan = this.scans.get(`${outspendMatch[1]}:${outspendMatch[2]}`);
+      return json(scan && scan !== 'ord-unavailable' && scan.spentInMempool ? OUTSPEND_ANSWERS.mempool : OUTSPEND_ANSWERS.unspent);
     }
     const catMatch = url.match(/^http:\/\/cat21-ord\.test\/inscription\/(.+)$/);
     if (catMatch) {

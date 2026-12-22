@@ -1315,5 +1315,27 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       expect(paying.querySelector('[data-testid="utxo-landing-mark"]')).toBeNull();
       expect(inscribeButton().disabled).toBe(false);
     });
+
+    // electrs still lists a coin in the UTXO read while its outspend answer says
+    // a mempool transaction spends it: the SDK never uses it (`outpoint-spent`).
+    it('a coin already spent: passed over for another with the SDK sentence on its row, and refused when picked by hand', async () => {
+      const SPENT = 'This coin has already been spent, so it is not used.';
+      const spent = electrsUtxo('d', COVERING_SCANNED);
+      const unspent = electrsUtxo('a', COVERING_SCANNED + 5_000);
+      await boot(separateAddressWallet(), [[spent, { ...leavingInscriptionFixture(`${'e'.repeat(64)}i0`), spentInMempool: true }], [unspent, leavingInscriptionFixture(INSCRIPTION_ID)]], null);
+      await settle(() => fixture.detectChanges(), () => !component.repricing() && component.fundingCta().kind !== 'scanning' && component.resolvedFundingCoin()?.txid === unspent.txid);
+      const mark = rowOf(spent.txid).querySelector('[data-testid="utxo-landing-mark"]');
+      expect(textOf(mark)).toBe(SPENT);
+      expect(mark?.getAttribute('data-kind')).toBe('hard');
+      expect(badges(rowOf(spent.txid))).toEqual([]);
+      expect(badges(rowOf(unspent.txid))).toEqual(['Best fit']);
+      expect(inscribeButton().disabled).toBe(false);
+
+      (rowOf(spent.txid).querySelector('[data-testid="utxo-row-pick"]') as HTMLInputElement).click();
+      await settle(() => fixture.detectChanges(), () => q('[data-testid="inscribe-blocked-reason"]') !== null);
+      expect(textOf(q('[data-testid="inscribe-blocked-reason"]'))).toBe(`${SPENT} Choose another coin`);
+      expect(q('[data-testid*="-consent-check-"]')).toBeNull();
+      expect(inscribeButton().disabled).toBe(true);
+    });
   });
 });
