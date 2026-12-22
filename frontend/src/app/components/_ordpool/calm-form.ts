@@ -1,5 +1,5 @@
 import { computed, Signal, signal } from '@angular/core';
-import { CandidateFeeRow, formatFiatAmount, CoinCardContentLine, CoinCardView, coinCardView, FundingNoticePick, FundingNoticeView, fundingNoticeView, FundingRecommendationStatus, LandingRefusal, outpointKey, toAssetDetail, TxnOutput, usesSingleAddress, UtxoScanBucket, UtxoScanState, WalletInfo } from 'ordpool-sdk';
+import { CandidateFeeRow, formatFiatAmount, CoinCardContentLine, CoinCardView, coinCardView, FundingNoticeOptions, FundingNoticePick, FundingNoticeView, fundingNoticeView, FundingRecommendationStatus, LandingRefusal, outpointKey, toAssetDetail, TxnOutput, usesSingleAddress, UtxoScanBucket, UtxoScanState, WalletInfo } from 'ordpool-sdk';
 import type { FiatRate } from './fiat-available';
 
 /**
@@ -121,10 +121,13 @@ export const trackAssetLine = (index: number, line: CoinCardContentLine): string
 /**
  * Every string of the funding notice box, from the SDK's `fundingNoticeView`,
  * for the coin the notice is about, with the wallet's address layout as its
- * muted line. Null when that coin is plain bitcoin.
+ * muted line. `status` is the funding status the page shows that coin in: on
+ * `expert-required` nothing is chosen yet and the heading asks for a choice.
+ * Null when that coin is plain bitcoin.
  */
-export function noticeFor(pick: FundingNoticePick | null, wallet: WalletInfo | null | undefined, runeEtchingTxid: (name: string) => string | null): FundingNoticeView | null {
+export function noticeFor(pick: FundingNoticePick | null, status: FundingNoticeOptions['status'], wallet: WalletInfo | null | undefined, runeEtchingTxid: (name: string) => string | null): FundingNoticeView | null {
   return fundingNoticeView(pick, {
+    status,
     topology: wallet ? (usesSingleAddress(wallet) ? 'one-address-for-everything' : 'separate-payment-address') : undefined,
     runeEtchingTxid,
   });

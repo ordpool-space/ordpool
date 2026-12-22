@@ -1,20 +1,48 @@
 // The count opens the full list, which scrolls in its own box so a thousand
 // entries never push the button off the page. The space below keeps the next
 // statement apart from an open list.
-.asset-list {
+:host {
+  display: block;
   margin-bottom: 0.5rem;
+}
 
+.asset-list {
   > summary {
     text-decoration: underline;
     cursor: pointer;
   }
 
+  // That the list goes on shows without scrolling: the scrollbar is always
+  // drawn (a styled one never hides, as the overlay bars of macOS and phones
+  // do), and a shadow lies on an edge that cuts entries off. The first two
+  // gradients scroll with the entries and cover the shadow once that end is
+  // reached; they need the list's own opaque ground.
   > ul {
+    --ground: var(--box-bg);
+    --shadow: color-mix(in srgb, var(--fg) 45%, transparent);
     max-height: 12rem;
     margin: 0.25rem 0 0;
-    padding-left: 1.25rem;
+    padding: 0.25rem 0.5rem 0.25rem 1.5rem;
     overflow-y: auto;
     overflow-wrap: anywhere;
+    background:
+      linear-gradient(var(--ground) 30%, transparent) top / 100% 2rem no-repeat local,
+      linear-gradient(transparent, var(--ground) 70%) bottom / 100% 2rem no-repeat local,
+      linear-gradient(var(--shadow), transparent) top / 100% 0.6rem no-repeat scroll,
+      linear-gradient(transparent, var(--shadow)) bottom / 100% 0.6rem no-repeat scroll,
+      var(--ground);
+
+    &::-webkit-scrollbar {
+      width: 0.6rem;
+    }
+
+    &::-webkit-scrollbar-track {
+      background: color-mix(in srgb, var(--fg) 15%, transparent);
+    }
+
+    &::-webkit-scrollbar-thumb {
+      background: color-mix(in srgb, var(--fg) 60%, transparent);
+    }
   }
 
   a {

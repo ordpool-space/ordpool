@@ -41,10 +41,21 @@ for (const width of [1280, 390]) {
       await visit(page, form.path, { wallet: true, coins: 'many-only' });
       await form.prepare(page);
       await expect(page.getByTestId(form.button)).toBeDisabled();
-      await pickTheCoin(page);
+      // Nothing is chosen yet: the notice asks for a coin, and the open list says how to go on.
+      const warning = page.getByTestId('funding-warning');
+      await expect(warning.getByTestId('funding-notice-heading')).toHaveText('Choose a coin for this payment');
+      await warning.getByRole('button', { name: 'Choose a coin' }).click();
+      await expect(page.getByTestId('coin-list-expert-line')).toHaveText('Pick one of the coins below to pay with it, or send plain bitcoin to your payment address.');
+      await page.getByTestId('coin-list').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${SHOTS}/${width}-${form.name}-0-choose.png`, fullPage: true });
+      await page.locator('[data-testid="utxo-row"][data-bucket="assets"] [data-testid="utxo-row-pick"]').click();
 
       const box = page.getByTestId(`${form.name}-consent-0`);
       await expect(box).toBeVisible();
+      // The choice is made, so the list no longer asks for one.
+      await page.getByTestId('funding-refusal-choose-coin').click();
+      await expect(page.getByTestId('coin-list')).toBeVisible();
+      await expect(page.getByTestId('coin-list-expert-line')).toHaveCount(0);
       const check = page.getByTestId(`${form.name}-consent-check-0`);
       const button = page.getByTestId(form.button);
       const statement = box.getByTestId(`${form.name}-consent-statement`);
@@ -62,16 +73,19 @@ for (const width of [1280, 390]) {
         await expect(list.locator('li').first()).toBeVisible();
         await expectFits(page, list);
       }
+      // What stays is told before the decision, as information outside the confirmation.
+      const staying = page.getByTestId(`${form.name}-landing-info`).getByTestId('asset-list');
+      await expect(staying.locator('summary')).toHaveText(['12 inscriptions']);
+      expect(await hrefs(staying)).toEqual(MANY_STAYING.map(ordpoolLink));
       // Reading a list confirms nothing.
       await expect(check).not.toBeChecked();
       await expect(button).toBeDisabled();
       await action.screenshot({ path: `${SHOTS}/${width}-${form.name}-2-open.png` });
 
-      // The statement is the box's label. Once confirmed, the SDK also tells what stays.
+      // The statement is the box's label. The information stays when it is ticked.
       await statement.click();
       await expect(check).toBeChecked();
       await expect(button).toBeEnabled();
-      const staying = page.getByTestId(`${form.name}-landing-info`).getByTestId('asset-list');
       await expect(staying.locator('summary')).toHaveText(['12 inscriptions']);
       expect(await hrefs(staying)).toEqual(MANY_STAYING.map(ordpoolLink));
       await staying.locator('summary').click();
@@ -126,12 +140,22 @@ for (const width of [1280, 390]) {
   test(`a coin with more rare sats than the list holds says so (${width})`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
     await visit(page, '/cat21-mint', { wallet: true, coins: 'many-rare' });
-    await pickTheCoin(page);
+    // The coin card says it in the label of its list.
+    await page.getByRole('button', { name: 'Choose a coin' }).click();
+    const card = page.locator('[data-testid="utxo-row"][data-bucket="assets"]');
+    await expect(card.getByTestId('utxo-row-assets').getByTestId('asset-list').locator('summary')).toHaveText('More than 1,000 rare sats');
+    await card.getByTestId('utxo-row-pick').click();
     const lists = page.locator('[data-form-section="action"]').getByTestId('asset-list');
     await expect(lists.first()).toBeVisible();
+    // Said beside every list while it is still closed.
+    const more = page.locator('[data-form-section="action"]').getByTestId('asset-list-more');
+    await expect(more).toHaveCount(await lists.count());
+    for (const line of await more.all()) {
+      await expect(line).toBeVisible();
+      await expect(line).toHaveText('This coin carries more rare sats than listed here.');
+    }
     for (const list of await lists.all()) {
       await list.locator('summary').click();
-      await expect(list.getByTestId('asset-list-more')).toHaveText('This coin carries more rare sats than listed here.');
       await expect(list.locator('li')).toHaveCount(1_000);
       await expectFits(page, list);
     }

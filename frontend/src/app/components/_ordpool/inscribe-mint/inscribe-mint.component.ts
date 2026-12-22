@@ -6,7 +6,7 @@ import { AbstractControl, FormControl, FormGroup, Validators } from '@angular/fo
 import { BehaviorSubject, combineLatest, debounceTime, filter, firstValueFrom, map, shareReplay, Subject, take, tap } from 'rxjs';
 
 import { detectMimeType } from 'ordpool-parser';
-import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, AssetConsent, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, findRareSatsInOutputs, getMinimumUtxoSize, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, SatPickerRow, singleAddressCaveat, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListLine, droppedPickLine, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE, isConsentRefusalCode, LandingRefusal, ToldSentence } from 'ordpool-sdk';
+import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, AssetConsent, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, findRareSatsInOutputs, getMinimumUtxoSize, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, SatPickerRow, singleAddressCaveat, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListDetails, droppedPickLine, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE, isConsentRefusalCode, LandingRefusal, ToldSentence } from 'ordpool-sdk';
 import { shownFeeRate } from '../shown-fee-rate';
 import { FeeSeed } from '../fee-seed';
 import { CoinListState, coinCardOf, coinLineTestId, fiatOf, landingMarkOf, noticeFor, splitCaveat, trackAssetLine, trackCoin } from '../calm-form';
@@ -1809,12 +1809,14 @@ export class InscribeMintComponent implements OnInit {
    * signal read re-renders the row when the lookup lands.
    */
   /**
-   * The muted line above the open coin list when the funding is blocked and no
-   * notice can name what the covering coins carry, from the SDK.
+   * The muted line above the open coin list while the page waits for a pick:
+   * how to go on, from the SDK, with the lists behind any count in it. What
+   * the coin carries is said by the notice box and the coin cards. Bound to
+   * the resolved status: the recommendation describes the coins, so it stays
+   * expert-required after one has been picked.
    */
-  expertListLine(): string | null {
-    return expertRequiredListLine(this.snap().fundingRecommendation);
-  }
+  readonly expertListLine = computed(() =>
+    this.snap().resolvedFundingStatus === 'expert-required' ? expertRequiredListDetails(this.snap().fundingRecommendation) : null);
 
   /**
    * The notice box for the coin the action will spend, from the SDK. The coin
@@ -1823,7 +1825,7 @@ export class InscribeMintComponent implements OnInit {
    * names only what returns home as change.
    */
   noticeView(wallet: WalletInfo | null | undefined): FundingNoticeView | null {
-    return noticeFor(this.snap().resolvedFundingUtxo, wallet, (name) => this.runeTxEtching(name));
+    return noticeFor(this.snap().resolvedFundingUtxo, this.snap().resolvedFundingStatus, wallet, (name) => this.runeTxEtching(name));
   }
 
   /**
@@ -1835,7 +1837,7 @@ export class InscribeMintComponent implements OnInit {
   warningView(wallet: WalletInfo | null | undefined): FundingNoticeView | null {
     const coin = this.snap().fundingRecommendation.recommended;
     const pick: FundingNoticePick = coin ? { bucket: coin.bucket, assets: coin.assets } : { bucket: 'failed' };
-    return noticeFor(pick, wallet, (name) => this.runeTxEtching(name));
+    return noticeFor(pick, this.snap().resolvedFundingStatus, wallet, (name) => this.runeTxEtching(name));
   }
 
   /** The line for a replaced pick whose reason has no sentence of the page's own, from the SDK. */

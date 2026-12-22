@@ -3,10 +3,11 @@
 </ul>
 <div class="asset-consent" *ngIf="requests.length" [attr.data-testid]="testIdPrefix + '-consent'">
   <div class="asset-consent-lead" *ngIf="lead"><span [attr.data-testid]="testIdPrefix + '-consent-lead'">{{ lead.text }}</span><app-asset-counts [counts]="lead.counts"></app-asset-counts></div>
-  <!-- Each statement labels the box, and its lists stand beside the label, not in it: opening a list never ticks the box. -->
+  <!-- Each statement labels the box, and its lists stand beside the label, not in it: opening a list never ticks the box.
+       The box comes after them, so a keyboard or a screen reader meets what it confirms first. -->
   <div class="asset-consent-item" *ngFor="let req of requests; let i = index; trackBy: trackRequest" [attr.data-testid]="testIdPrefix + '-consent-' + i">
+    <div class="asset-consent-statements"><ng-container *ngFor="let told of req.statementDetails; trackBy: trackSentence"><label class="asset-consent-statement" [for]="testIdPrefix + '-consent-check-' + i" [attr.data-testid]="testIdPrefix + '-consent-statement'">{{ told.text }}</label><app-asset-counts [counts]="told.counts"></app-asset-counts></ng-container></div>
     <input type="checkbox" class="form-check-input" [id]="testIdPrefix + '-consent-check-' + i" [attr.data-testid]="testIdPrefix + '-consent-check-' + i"
            [checked]="isTicked(req.token)" (change)="setTicked(req.token, $any($event.target).checked)">
-    <div class="asset-consent-statements"><ng-container *ngFor="let told of req.statementDetails; trackBy: trackSentence"><label class="asset-consent-statement" [for]="testIdPrefix + '-consent-check-' + i" [attr.data-testid]="testIdPrefix + '-consent-statement'">{{ told.text }}</label><app-asset-counts [counts]="told.counts"></app-asset-counts></ng-container></div>
   </div>
 </div>

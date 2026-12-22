@@ -87,6 +87,15 @@ describe('AssetConsentComponent', () => {
     expect(flat(el().querySelector('summary'))).toBe('more than 12 rare sats');
     expect(flat(el().querySelector('[data-testid="asset-list-more"]'))).toBe('This coin carries more rare sats than listed here.');
     expect(all('li', el())).toHaveLength(12);
+    // Beside the closed list, not inside it: nobody has to open it to learn that it is not all.
+    expect(el().querySelector('[data-testid="asset-list-more"]')?.closest('details')).toBeNull();
+  });
+
+  it('the box comes after every statement and list it confirms', () => {
+    show([request([...range(1, 12).map((n): [NamedAsset, Destination] => [inscription(n), recipient]), ...range(101, 11).map((n): [NamedAsset, Destination] => [inscription(n), fee])])]);
+    const told = all('[data-testid="consent-consent-0"] [data-testid="consent-consent-statement"], [data-testid="consent-consent-0"] [data-testid="asset-list"]');
+    expect(told).toHaveLength(4);
+    for (const e of told) { expect(e.compareDocumentPosition(box()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); }
   });
 
   it('a statement that names everything has no list', () => {
