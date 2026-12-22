@@ -103,12 +103,16 @@ async function shot(p: Page, name: string): Promise<void> {
 // wallet-extension pages are outside the guard (installContextErrorGuard).
 let errorGuard: ReturnType<typeof installContextErrorGuard> | undefined;
 
-test.afterEach(() => {
+test.afterEach(async () => {
   if (!errorGuard) throw new Error('browser-error guard was never installed');
-  errorGuard.assertClean();
+  try {
+    errorGuard.assertClean();
+  } finally {
+    await context.close();
+  }
 });
 
-test.beforeAll(async () => {
+test.beforeAll(() => {
   if (!fs.existsSync(FIXTURE_PATH)) {
     throw new Error(`inscription fixture missing at ${FIXTURE_PATH}`);
   }
@@ -119,7 +123,11 @@ test.beforeAll(async () => {
       'mined past coinbase maturity before this spec ran.',
     );
   }
+});
 
+// A browser per test: the connected wallet and the stored reveals live in the
+// profile, and each test connects an account of its own.
+test.beforeEach(async () => {
   // No extension: a headed Chromium under xvfb, no .crx, no seeded
   // user-data-dir; the watch-only wallet is a pasted key. The SDK's offline
   // launch without an extension, under the same guarantees as
@@ -127,10 +135,6 @@ test.beforeAll(async () => {
   // one net log named `xpub`).
   context = await launchOfflineContext({ name: 'xpub', headless: false, options: { viewport: { width: 1280, height: 900 } } });
   errorGuard = installContextErrorGuard(context);
-});
-
-test.afterAll(async () => {
-  await context?.close();
 });
 
 test('inscribe round-trip on regtest via the Angular /inscribe page + watch-only xpub', async () => {
