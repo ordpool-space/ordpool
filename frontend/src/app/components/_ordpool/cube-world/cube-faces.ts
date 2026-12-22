@@ -59,6 +59,8 @@ export interface FaceHost {
   tx(id: string): FaceTx | null;
   /** The block's height, null for a block not yet mined; decides which artifacts can exist. */
   height(): number | null;
+  /** The network the block belongs to, as StateService names it ('' is mainnet). */
+  network(): string;
   /** The cube's colour (linear RGB), for the QR code's modules. */
   color(id: string): readonly [number, number, number] | undefined;
   /** A fee rate in sat/vB, as the reader's rate unit shows it: [number, unit]. */
@@ -343,7 +345,7 @@ export class CubeFaces {
         return paintFee(px, font, rate, unit);
       }
       case 'facts':
-        return paintFacts(px, font, factRows(tx, this.host.height(), (n) => this.host.num(n)));
+        return paintFacts(px, font, factRows(tx, this.host.height(), this.host.network(), (n) => this.host.num(n)));
       case 'flow':
         return paintFlow(px, font, detail ? flowSides(detail.flow.inputs, detail.flow.outputs) : null);
       case 'qr': {
@@ -371,7 +373,7 @@ export class CubeFaces {
     const tx = this.host.tx(id);
     if (!tx) return;
     this.pending.add(id);
-    this.host.detail(tx.txid, mayCarryArtifact(tx.flags, this.host.height())).then(
+    this.host.detail(tx.txid, mayCarryArtifact(tx.flags, this.host.height(), this.host.network())).then(
       (d) => d,
       // No detail (the transaction could not be loaded): the faces stay as the summary draws them.
       () => null,

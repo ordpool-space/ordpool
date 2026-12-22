@@ -13,6 +13,7 @@
           [animationOffset]="animationOffset"
           [disableSpinner]="true"
           [relativeTime]="blockInfo[i]?.timestamp"
+          [blockHeight]="blockInfo[i]?.height ?? null"
           (txClickEvent)="onTxClick($event)"
         ></app-block-overview-graph>
         <div *ngIf="showInfo && blockInfo[i]" class="info" @infoChange>

@@ -119,6 +119,16 @@ describe('getTransactionFlags: flag windows (ordpool-parser ORDPOOL_FLAG_WINDOWS
     const flags = await getTransactionFlags(tx, null, null, undefined, 'mainnet');
     expect(flags & OrdpoolTransactionFlags.ordpool_labitbu).toBe(0n);
   });
+
+  it.each(['testnet', 'testnet4', 'signet', 'regtest'])('keeps a flag at any height on %s, on both paths', async (network) => {
+    const parsed = deepClone(COUNTERPARTY_MPMA_TX);
+    parsed.status = { ...parsed.status, block_height: 150 };
+    expect(await getTransactionFlags(parsed, null, null, 150, network) & OrdpoolTransactionFlags.ordpool_counterparty).toBe(OrdpoolTransactionFlags.ordpool_counterparty);
+    const sent = deepClone(PLAIN_P2PKH_TX);
+    sent.status = { ...sent.status, block_height: 150 };
+    (sent as { flags?: string }).flags = OrdpoolTransactionFlags.ordpool_rune.toString();
+    expect(await getTransactionFlags(sent, null, null, 150, network) & OrdpoolTransactionFlags.ordpool_rune).toBe(OrdpoolTransactionFlags.ordpool_rune);
+  });
 });
 
 describe('getTransactionFlags + OtsKnowledgeService — cold load /tx/<ots-commit>', () => {

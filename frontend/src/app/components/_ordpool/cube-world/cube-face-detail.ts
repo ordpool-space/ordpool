@@ -24,7 +24,7 @@ export class CubeFaceDetailLoader {
     private readonly runeName: (block: bigint, tx: number) => Promise<string | null>,
   ) {}
 
-  load(txid: string, height: number | null, artifacts: boolean): Promise<FaceDetail> {
+  load(txid: string, height: number | null, network: string, artifacts: boolean): Promise<FaceDetail> {
     return this.slot(async () => {
       const tx = await this.fetchTx(txid);
       const flow = {
@@ -35,9 +35,9 @@ export class CubeFaceDetailLoader {
       if (paper) return { flow, artifact: paper, page: null, cat: null };
       if (!artifacts) return { flow, artifact: null, page: null, cat: null };
       const list = DigitalArtifactsParserService.parse(tx);
-      const chosen = pickArtifact(list, height);
+      const chosen = pickArtifact(list, height, network);
       const art = chosen ? await artifactArt(chosen, this.runeName) : null;
-      const minted = artifactsShownAt(list, height).some((a) => a.type === DigitalArtifactType.Cat21);
+      const minted = artifactsShownAt(list, height, network).some((a) => a.type === DigitalArtifactType.Cat21);
       return { flow, artifact: art, page: chosen ? livePage(chosen) : null, cat: minted ? catPixels(tx) : null };
     });
   }

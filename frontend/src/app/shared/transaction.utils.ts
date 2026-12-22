@@ -836,7 +836,7 @@ export async function getTransactionFlags(
   // pushes carry `flags` pre-computed by the backend's getTransactionFlags,
   // which already ORed in ordpool bits via analyseTransaction), trust it.
   if (tx.flags) {
-    return ordpoolFlagsShownAt(flags, tx.status?.confirmed ? tx.status.block_height : height); // HACK -- Ordpool flag windows: its own block first
+    return ordpoolFlagsShownAt(flags, tx.status?.confirmed ? tx.status.block_height : height, network ?? ''); // HACK -- Ordpool flag windows: its own block first
   }
 
   // Process static flags
@@ -1011,7 +1011,7 @@ export async function getTransactionFlags(
     if (tx.isOtsCommit === true) flags |= OrdpoolTransactionFlags.ordpool_ots;
   }
 
-  return ordpoolFlagsShownAt(flags, tx.status?.confirmed ? tx.status.block_height : height); // HACK -- Ordpool flag windows: its own block first
+  return ordpoolFlagsShownAt(flags, tx.status?.confirmed ? tx.status.block_height : height, network ?? ''); // HACK -- Ordpool flag windows: its own block first
 }
 
 export function getUnacceleratedFeeRate(tx: Transaction, accelerated: boolean): number {

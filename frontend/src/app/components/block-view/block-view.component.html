@@ -9,6 +9,7 @@
       [flip]="false"
       [disableSpinner]="true"
       [relativeTime]="block?.timestamp"
+      [blockHeight]="blockHeight ?? null"
       (txClickEvent)="onTxClick($event)"
     ></app-block-overview-graph>
   </div>

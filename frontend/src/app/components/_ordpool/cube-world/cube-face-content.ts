@@ -46,8 +46,8 @@ const PROTOCOLS: ReadonlyArray<[OrdpoolFlagKey, string]> = [
   ['ordpool_ots', 'OpenTimestamps'],
 ];
 
-function has(flags: bigint, key: OrdpoolFlagKey, height: number | null | undefined): boolean {
-  return (flags & OrdpoolTransactionFlags[key]) !== 0n && isOrdpoolFlagShownAt(key, height);
+function has(flags: bigint, key: OrdpoolFlagKey, height: number | null | undefined, network: string): boolean {
+  return (flags & OrdpoolTransactionFlags[key]) !== 0n && isOrdpoolFlagShownAt(key, height, network);
 }
 
 /**
@@ -55,8 +55,8 @@ function has(flags: bigint, key: OrdpoolFlagKey, height: number | null | undefin
  * only where it can exist (ORDPOOL_FLAG_WINDOWS): a flag outside its window is
  * never named.
  */
-export function protocolsOf(flags: bigint, height: number | null | undefined): string[] {
-  return PROTOCOLS.filter(([key]) => has(flags, key, height)).map(([, label]) => label);
+export function protocolsOf(flags: bigint, height: number | null | undefined, network: string): string[] {
+  return PROTOCOLS.filter(([key]) => has(flags, key, height, network)).map(([, label]) => label);
 }
 
 /**
@@ -64,8 +64,8 @@ export function protocolsOf(flags: bigint, height: number | null | undefined): s
  * artifact worth parsing the full transaction for. OpenTimestamps is not
  * one: it carries nothing to draw.
  */
-export function mayCarryArtifact(flags: bigint, height: number | null | undefined): boolean {
-  return PROTOCOLS.some(([key]) => key !== 'ordpool_ots' && has(flags, key, height));
+export function mayCarryArtifact(flags: bigint, height: number | null | undefined, network: string): boolean {
+  return PROTOCOLS.some(([key]) => key !== 'ordpool_ots' && has(flags, key, height, network));
 }
 
 /** The flag that stands for each artifact type, for its window. */
@@ -83,8 +83,8 @@ const TYPE_FLAG: Record<DigitalArtifactType, OrdpoolFlagKey> = {
 };
 
 /** The artifacts that can exist at `height`, in the parser's order. */
-export function artifactsShownAt<T extends { type: DigitalArtifactType }>(artifacts: readonly T[], height: number | null | undefined): T[] {
-  return artifacts.filter((a) => isOrdpoolFlagShownAt(TYPE_FLAG[a.type], height));
+export function artifactsShownAt<T extends { type: DigitalArtifactType }>(artifacts: readonly T[], height: number | null | undefined, network: string): T[] {
+  return artifacts.filter((a) => isOrdpoolFlagShownAt(TYPE_FLAG[a.type], height, network));
 }
 
 /** Artifacts an inscription in the same transaction wins over: a minted cat (it stands on the top instead) and a runestone. */
@@ -98,8 +98,8 @@ const YIELDS_TO_INSCRIPTION: ReadonlySet<DigitalArtifactType> = new Set([Digital
  * one that only moves runes along) is named on the facts face. Only
  * artifacts that can exist at `height` count. Null when there is none.
  */
-export function pickArtifact<T extends { type: DigitalArtifactType }>(artifacts: readonly T[], height: number | null | undefined): T | null {
-  const shown = artifactsShownAt(artifacts, height);
+export function pickArtifact<T extends { type: DigitalArtifactType }>(artifacts: readonly T[], height: number | null | undefined, network: string): T | null {
+  const shown = artifactsShownAt(artifacts, height, network);
   if (!shown.length) return null;
   if (YIELDS_TO_INSCRIPTION.has(shown[0].type)) {
     const inscription = shown.find((a) => a.type === DigitalArtifactType.Inscription);
@@ -126,13 +126,13 @@ export interface FactRow {
 }
 
 /** The facts face's rows, from the summary alone. `num` formats a number for the reader's locale. */
-export function factRows(tx: FaceTx, height: number | null | undefined, num: (n: number) => string): FactRow[] {
+export function factRows(tx: FaceTx, height: number | null | undefined, network: string, num: (n: number) => string): FactRow[] {
   const rows: FactRow[] = [
     { label: 'Fee', value: `${num(tx.fee)} sats` },
     { label: 'Size', value: `${num(tx.vsize)} vB` },
     { label: 'Value', value: btc(tx.value) },
   ];
-  const protocols = protocolsOf(tx.flags, height);
+  const protocols = protocolsOf(tx.flags, height, network);
   if (protocols.length) rows.push({ label: 'Carries', value: protocols.join(', ') });
   return rows;
 }

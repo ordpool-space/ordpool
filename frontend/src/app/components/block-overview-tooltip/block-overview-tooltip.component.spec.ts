@@ -14,6 +14,8 @@ import { TestBed } from '@angular/core/testing';
 
 import { DigitalArtifactsFetcherService } from '@app/services/ordinals/digital-artifacts-fetcher.service';
 import { BlockOverviewTooltipComponent } from './block-overview-tooltip.component';
+import { StateService } from '@app/services/state.service';
+import { OrdpoolTransactionFlags } from 'ordpool-parser';
 import { coinbasePlaceholder } from '@components/_ordpool/block-layout/coinbase-placeholder';
 
 /**
@@ -46,6 +48,7 @@ describe('BlockOverviewTooltipComponent placement', () => {
     TestBed.configureTestingModule({
       providers: [
         { provide: DigitalArtifactsFetcherService, useValue: { fetchArtifacts: () => ({ pipe: () => ({}) }) } },
+        { provide: StateService, useValue: { network: '' } },
       ],
     });
 
@@ -109,7 +112,7 @@ describe('BlockOverviewTooltipComponent placement', () => {
 
 describe('BlockOverviewTooltipComponent coinbase placeholder', () => {
   function create() {
-    TestBed.configureTestingModule({ providers: [{ provide: DigitalArtifactsFetcherService, useValue: { fetchArtifacts: () => ({ pipe: () => ({}) }) } }] });
+    TestBed.configureTestingModule({ providers: [{ provide: DigitalArtifactsFetcherService, useValue: { fetchArtifacts: () => ({ pipe: () => ({}) }) } }, { provide: StateService, useValue: { network: '' } }] });
     const cd = { markForCheck: jest.fn() };
     const zone = { run: (fn: () => void) => fn() } as unknown as NgZone;
     return TestBed.runInInjectionContext(() => new BlockOverviewTooltipComponent(cd as unknown as ChangeDetectorRef, zone));
@@ -129,5 +132,38 @@ describe('BlockOverviewTooltipComponent coinbase placeholder', () => {
     tooltip.ngOnChanges({ tx: { currentValue: tooltip.tx } });
     expect(tooltip.coinbasePlaceholder).toBe(false);
     expect(tooltip.txid).toBe('ab'.repeat(32));
+  });
+});
+
+describe('BlockOverviewTooltipComponent tags by block (flag windows)', () => {
+  const F = OrdpoolTransactionFlags;
+
+  function tagsAt(blockHeight: number | null, network = '') {
+    TestBed.configureTestingModule({ providers: [
+      { provide: DigitalArtifactsFetcherService, useValue: { fetchArtifacts: () => ({ pipe: () => ({}) }) } },
+      { provide: StateService, useValue: { network } },
+    ] });
+    const tooltip = TestBed.runInInjectionContext(() => new BlockOverviewTooltipComponent({ markForCheck: jest.fn() } as unknown as ChangeDetectorRef, { run: (fn: () => void) => fn() } as unknown as NgZone));
+    tooltip.blockHeight = blockHeight;
+    tooltip.tx = { txid: 'ab'.repeat(32), fee: 500, vsize: 100, value: 1_000, rate: 5, flags: (F.ordpool_rune | F.ordpool_labitbu | F.ordpool_ots).toString() };
+    tooltip.ngOnChanges({ tx: { currentValue: tooltip.tx } });
+    return { keys: tooltip.filters.map((f) => f.key).filter((k) => k === 'ordpool_rune' || k === 'ordpool_labitbu'), ots: tooltip.isOtsCommit };
+  }
+
+  it.each([
+    [426_993, [], false],
+    [839_999, [], true],
+    [840_000, ['ordpool_rune'], true],
+    [908_100, ['ordpool_rune', 'ordpool_labitbu'], true],
+    [908_197, ['ordpool_rune'], true],
+    [null, ['ordpool_rune'], true],
+  ])('names in block %s only what could exist there', (height, keys, ots) => {
+    const shown = tagsAt(height);
+    expect([...shown.keys].sort()).toEqual([...keys].sort());
+    expect(shown.ots).toBe(ots);
+  });
+
+  it.each(['testnet', 'testnet4', 'signet', 'regtest'])('names every tag at any height on %s', (network) => {
+    expect(tagsAt(150, network)).toEqual({ keys: expect.arrayContaining(['ordpool_rune', 'ordpool_labitbu']), ots: true });
   });
 });

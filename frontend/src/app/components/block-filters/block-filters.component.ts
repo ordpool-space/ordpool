@@ -59,7 +59,7 @@ export class BlockFiltersComponent implements OnInit, OnChanges, OnDestroy {
       // meaningful here. Mempool / cluster / Next Block views have
       // blockHeight null: unconfirmed, so only open windows apply.
       for (const key of Object.keys(ORDPOOL_FLAG_WINDOWS) as OrdpoolFlagKey[]) {
-        if (!isOrdpoolFlagShownAt(key, this.blockHeight)) {
+        if (!isOrdpoolFlagShownAt(key, this.blockHeight, this.stateService.network)) {
           this.disabledFilters[key] = true;
         }
       }

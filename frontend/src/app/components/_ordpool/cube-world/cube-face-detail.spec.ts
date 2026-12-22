@@ -19,7 +19,7 @@ describe('cube face detail', () => {
 
   it('gives the genesis coinbase its newspaper and its one output, though its flags promise no artifact', async () => {
     const loader = new CubeFaceDetailLoader(async () => genesisCoinbase, async () => null);
-    const d = await loader.load(genesisCoinbase.txid, 0, false);
+    const d = await loader.load(genesisCoinbase.txid, 0, '', false);
     expect(d.artifact?.kind).toBe('newspaper');
     expect(d.flow).toEqual({ inputs: [], outputs: [5_000_000_000] });
     expect(d.cat).toBe(null);
@@ -34,7 +34,7 @@ describe('cube face detail', () => {
       peak = Math.max(peak, running);
       return new Promise((resolve) => release.push(() => { running--; resolve(genesisCat); }));
     }, async () => null);
-    const all = [1, 2, 3, 4].map(() => loader.load(genesisCat.txid, 824_205, false));
+    const all = [1, 2, 3, 4].map(() => loader.load(genesisCat.txid, 824_205, '', false));
     await Promise.resolve();
     expect(release.length).toBe(2);
     while (release.length) {

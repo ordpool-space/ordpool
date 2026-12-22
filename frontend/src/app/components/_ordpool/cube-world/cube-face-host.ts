@@ -51,13 +51,14 @@ export class CubeFaceHosts {
         return { txid: t.txid, fee: t.fee, vsize: t.vsize, value: t.value, rate: t.rate, flags: t.flags ? BigInt(t.flags) : 0n };
       },
       height: () => world.height(),
+      network: () => this.stateService.network,
       color: (id) => world.color(id),
       rate: (r) => (this.stateService.rateUnits$.value === 'wu'
         ? [feeRounding.transform(r / 4), 'sat/WU']
         : [feeRounding.transform(r), 'sat/vB']),
       num: (n) => formatNumber(n, this.locale, '1.0-0'),
       url: (txid) => `${this.stateService.env.MEMPOOL_WEBSITE_URL}/tx/${txid}`,
-      detail: (txid, artifacts) => loader.load(txid, world.height(), artifacts),
+      detail: (txid, artifacts) => loader.load(txid, world.height(), this.stateService.network, artifacts),
       font: getComputedStyle(document.body).fontFamily || 'sans-serif',
       changed: () => world.changed(),
     };

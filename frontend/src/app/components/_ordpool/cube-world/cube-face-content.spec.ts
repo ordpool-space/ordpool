@@ -10,44 +10,53 @@ describe('cube face content', () => {
   const F = OrdpoolTransactionFlags;
 
   it('names a protocol only where it can exist: runes from 840000, Labitbu only in its mint window', () => {
-    expect(protocolsOf(F.ordpool_rune, 839_999)).toEqual([]);
-    expect(protocolsOf(F.ordpool_rune, 840_000)).toEqual(['Rune']);
-    expect(protocolsOf(F.ordpool_labitbu, 908_100)).toEqual(['Labitbu']);
-    expect(protocolsOf(F.ordpool_labitbu, null)).toEqual([]);
-    expect(protocolsOf(F.ordpool_inscription | F.ordpool_ots, 980_000)).toEqual(['Inscription', 'OpenTimestamps']);
+    expect(protocolsOf(F.ordpool_rune, 839_999, '')).toEqual([]);
+    expect(protocolsOf(F.ordpool_rune, 840_000, '')).toEqual(['Rune']);
+    expect(protocolsOf(F.ordpool_labitbu, 908_100, '')).toEqual(['Labitbu']);
+    expect(protocolsOf(F.ordpool_labitbu, null, '')).toEqual([]);
+    expect(protocolsOf(F.ordpool_inscription | F.ordpool_ots, 980_000, '')).toEqual(['Inscription', 'OpenTimestamps']);
+  });
+
+  it('names and picks at any height on a test network, whose blocks the windows do not count', () => {
+    for (const network of ['testnet', 'testnet4', 'signet', 'regtest']) {
+      expect(protocolsOf(F.ordpool_rune | F.ordpool_cat21, 150, network)).toEqual(['Rune', 'CAT-21']);
+      expect(mayCarryArtifact(F.ordpool_inscription, 150, network)).toBe(true);
+      expect(pickArtifact([{ type: DigitalArtifactType.Runestone }], 150, network)?.type).toBe(DigitalArtifactType.Runestone);
+    }
+    expect(pickArtifact([{ type: DigitalArtifactType.Runestone }], 150, '')).toBe(null);
   });
 
   it('parses the full transaction only when a flag promises an artifact that can exist at the height', () => {
-    expect(mayCarryArtifact(F.ordpool_inscription, 767_429)).toBe(false);
-    expect(mayCarryArtifact(F.ordpool_inscription, 767_430)).toBe(true);
+    expect(mayCarryArtifact(F.ordpool_inscription, 767_429, '')).toBe(false);
+    expect(mayCarryArtifact(F.ordpool_inscription, 767_430, '')).toBe(true);
     // OpenTimestamps carries nothing to draw.
-    expect(mayCarryArtifact(F.ordpool_ots, 980_000)).toBe(false);
-    expect(mayCarryArtifact(0n, 980_000)).toBe(false);
+    expect(mayCarryArtifact(F.ordpool_ots, 980_000, '')).toBe(false);
+    expect(mayCarryArtifact(0n, 980_000, '')).toBe(false);
   });
 
   it('shows the inscription of a transaction whose runestone the parser lists first', () => {
     const list = DigitalArtifactsParserService.parse(inscriptionWithRunestone as never);
     expect(list.map((a) => a.type)).toEqual([DigitalArtifactType.Runestone, DigitalArtifactType.Inscription]);
-    expect(pickArtifact(list, 980_455)?.type).toBe(DigitalArtifactType.Inscription);
+    expect(pickArtifact(list, 980_455, '')?.type).toBe(DigitalArtifactType.Inscription);
   });
 
   it('drops an artifact outside its window: before 840000 that transaction has no runestone to name', () => {
     const list = DigitalArtifactsParserService.parse(inscriptionWithRunestone as never);
-    expect(artifactsShownAt(list, 800_000).map((a) => a.type)).toEqual([DigitalArtifactType.Inscription]);
-    expect(pickArtifact(list, 700_000)).toBe(null);
+    expect(artifactsShownAt(list, 800_000, '').map((a) => a.type)).toEqual([DigitalArtifactType.Inscription]);
+    expect(pickArtifact(list, 700_000, '')).toBe(null);
   });
 
   it('shows the cat of a mint without an inscription, and a Labitbu as a Labitbu', () => {
-    expect(pickArtifact(DigitalArtifactsParserService.parse(genesisCat as never), 824_205)?.type).toBe(DigitalArtifactType.Cat21);
-    expect(pickArtifact(DigitalArtifactsParserService.parse(labitbu as never), 908_072)?.type).toBe(DigitalArtifactType.Labitbu);
+    expect(pickArtifact(DigitalArtifactsParserService.parse(genesisCat as never), 824_205, '')?.type).toBe(DigitalArtifactType.Cat21);
+    expect(pickArtifact(DigitalArtifactsParserService.parse(labitbu as never), 908_072, '')?.type).toBe(DigitalArtifactType.Labitbu);
   });
 
   it('lets an inscription win over a cat or a runestone listed before it, and keeps the parser order otherwise', () => {
     const T = DigitalArtifactType;
-    expect(pickArtifact([{ type: T.Cat21 }, { type: T.Inscription }], 900_000)?.type).toBe(T.Inscription);
-    expect(pickArtifact([{ type: T.Cat21 }, { type: T.Runestone }], 900_000)?.type).toBe(T.Cat21);
-    expect(pickArtifact([{ type: T.Atomical }, { type: T.Inscription }], 900_000)?.type).toBe(T.Atomical);
-    expect(pickArtifact([{ type: T.Counterparty }], 900_000)?.type).toBe(T.Counterparty);
+    expect(pickArtifact([{ type: T.Cat21 }, { type: T.Inscription }], 900_000, '')?.type).toBe(T.Inscription);
+    expect(pickArtifact([{ type: T.Cat21 }, { type: T.Runestone }], 900_000, '')?.type).toBe(T.Cat21);
+    expect(pickArtifact([{ type: T.Atomical }, { type: T.Inscription }], 900_000, '')?.type).toBe(T.Atomical);
+    expect(pickArtifact([{ type: T.Counterparty }], 900_000, '')?.type).toBe(T.Counterparty);
   });
 
   it('writes sats as BTC without trailing zeros', () => {
@@ -57,7 +66,7 @@ describe('cube face content', () => {
   });
 
   it('lists fee, size, value and the protocols on the facts face', () => {
-    const rows = factRows({ txid: 'x', fee: 14_125, vsize: 2_242, value: 41_400_000_000, flags: F.ordpool_rune | F.ordpool_inscription }, 980_455, (n) => n.toLocaleString('en-US'));
+    const rows = factRows({ txid: 'x', fee: 14_125, vsize: 2_242, value: 41_400_000_000, flags: F.ordpool_rune | F.ordpool_inscription }, 980_455, '', (n) => n.toLocaleString('en-US'));
     expect(rows).toEqual([
       { label: 'Fee', value: '14,125 sats' },
       { label: 'Size', value: '2,242 vB' },

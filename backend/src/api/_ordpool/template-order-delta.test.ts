@@ -5,7 +5,7 @@ import { MempoolBlockDelta, MempoolBlockWithTransactions, TransactionClassified 
 
 // The projected-block delta as the websocket sends it: the upstream fields
 // plus the template order, through MempoolBlocks' own delta calculation.
-const tx = (txid: string, rate = 1): TransactionClassified => ({ txid, fee: 100 * rate, vsize: 100, value: 0, rate, flags: 0, time: 0 } as TransactionClassified);
+const tx = (txid: string, rate = 1): TransactionClassified => ({ txid, fee: 100 * rate, vsize: 100, value: 0, rate, flags: '0', time: 0 } as TransactionClassified);
 const block = (...txs: TransactionClassified[]): MempoolBlockWithTransactions => ({ transactions: txs } as unknown as MempoolBlockWithTransactions);
 const deltas = (prev: MempoolBlockWithTransactions[], next: MempoolBlockWithTransactions[]): MempoolBlockDelta[] =>
   (mempoolBlocks as unknown as { calculateMempoolDeltas: (p: MempoolBlockWithTransactions[], n: MempoolBlockWithTransactions[]) => MempoolBlockDelta[] })

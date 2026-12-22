@@ -8,9 +8,9 @@ import { BlockFiltersComponent } from './block-filters.component';
 // a filter that cannot match anything there is not offered, and a filter the
 // reader chose stays chosen, ignored, until a block where it can match.
 
-function setUp(filters: string[], blockHeight: number | null) {
+function setUp(filters: string[], blockHeight: number | null, network = '') {
   const goggles = new BehaviorSubject<ActiveFilter>({ mode: 'or', filters, gradient: 'fee' });
-  const state = { activeGoggles$: goggles } as unknown as StateService;
+  const state = { activeGoggles$: goggles, network } as unknown as StateService;
   const chips = new BlockFiltersComponent(state, { markForCheck: () => undefined } as unknown as ChangeDetectorRef);
   const emitted: ActiveFilter[] = [];
   chips.onFilterChanged.subscribe((f: ActiveFilter | null) => f && emitted.push(f));
@@ -34,6 +34,11 @@ describe('BlockFiltersComponent flag windows', () => {
     expect(setUp([], null).chips.disabledFilters['ordpool_labitbu']).toBe(true);
     // open windows apply in the mempool
     expect(setUp([], null).chips.disabledFilters['ordpool_inscription']).toBeUndefined();
+  });
+
+  it.each(['testnet', 'testnet4', 'signet', 'regtest'])('offers every chip at any height on %s, whose blocks the windows do not count', (network) => {
+    expect(setUp([], 150, network).chips.disabledFilters).toEqual({});
+    expect(setUp([], null, network).chips.disabledFilters).toEqual({});
   });
 
   it('ignores a chosen filter where it cannot match, and keeps it chosen when another chip is clicked', () => {

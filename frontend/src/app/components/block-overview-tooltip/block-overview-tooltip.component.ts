@@ -6,7 +6,8 @@ import { Price } from '@app/services/price.service';
 import { TransactionStripped } from '@interfaces/node-api.interface.js';
 import { Filter, FilterMode, TransactionFlags, toFilters } from '@app/shared/filters.utils';
 import { Block } from '@interfaces/electrs.interface.js';
-import { DigitalArtifact, DigitalArtifactAnalyserService, OrdpoolTransactionFlags } from 'ordpool-parser';
+import { DigitalArtifact, DigitalArtifactAnalyserService, OrdpoolTransactionFlags, ordpoolFlagsShownAt } from 'ordpool-parser';
+import { StateService } from '@app/services/state.service'; // HACK -- Ordpool flag windows
 import { Observable, catchError, of, startWith } from 'rxjs';
 import { DigitalArtifactsFetcherService } from '@app/services/ordinals/digital-artifacts-fetcher.service';
 import { computeTooltipPosition } from './block-overview-tooltip.position';
@@ -29,8 +30,11 @@ export class BlockOverviewTooltipComponent implements OnChanges, AfterViewInit, 
   @Input() blockConversion: Price;
   @Input() filterFlags: bigint | null = null;
   @Input() filterMode: FilterMode = 'and';
+  // HACK -- Ordpool flag windows: the block the tx is in, null while it is unconfirmed
+  @Input() blockHeight: number | null = null;
 
   private digitalArtifactsFetcher = inject(DigitalArtifactsFetcherService);
+  private stateService = inject(StateService); // HACK -- Ordpool flag windows
   digitalArtifacts$: Observable<DigitalArtifact[]> = of(null);
 
   txid = '';
@@ -126,7 +130,11 @@ export class BlockOverviewTooltipComponent implements OnChanges, AfterViewInit, 
       this.vsize = this.tx.vsize || 1;
       this.feeRate = this.fee / this.vsize;
       this.effectiveRate = this.tx.rate;
+      /* HACK -- Ordpool flag windows: replaced by the line below
       const txFlags = BigInt(this.tx.flags) || 0n;
+      */
+      // The stored flags are the parser's answer; a tag that cannot be meaningful at this block is not shown.
+      const txFlags = ordpoolFlagsShownAt(BigInt(this.tx.flags) || 0n, this.blockHeight, this.stateService.network);
       // HACK -- Ordpool: bit 81 is preserved across the JSON Number
       // round-trip even though the lower bits get quantized to ~2^29.
       this.isOtsCommit = (txFlags & OrdpoolTransactionFlags.ordpool_ots) !== 0n;

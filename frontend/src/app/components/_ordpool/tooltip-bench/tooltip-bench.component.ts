@@ -73,6 +73,8 @@ export class TooltipBenchComponent implements OnInit {
   readonly cases = signal<BenchCase[]>([]);
   readonly error = signal<string | null>(null);
   readonly placements = PLACEMENTS;
+  /** A block inside every flag's window (ORDPOOL_FLAG_WINDOWS), so each case shows all its tags. */
+  readonly blockHeight = 908_100;
 
   /** The placement section's case and cursor (viewport px), from the query string. */
   readonly placed = signal<{ c: BenchCase; at: string; cursor: { x: number; y: number } } | null>(null);
