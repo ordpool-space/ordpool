@@ -13,6 +13,7 @@ import { ActivatedRoute } from '@angular/router';
 import { FiatShortenerPipe } from '@app/shared/pipes/fiat-shortener.pipe';
 import { FiatCurrencyPipe } from '@app/shared/pipes/fiat-currency.pipe';
 import { StateService } from '@app/services/state.service';
+import { isMobile } from '@app/shared/common.utils';
 
 @Component({
   selector: 'app-block-rewards-graph',
@@ -107,6 +108,7 @@ export class BlockRewardsGraphComponent implements OnInit {
   }
 
   prepareChartOptions(data) {
+    const showFiat = !this.stateService.isAnyTestnet() && data.blockRewardsFiat.length > 0;
     let title: object;
     if (data.blockRewards.length === 0) {
       title = {
@@ -142,7 +144,7 @@ export class BlockRewardsGraphComponent implements OnInit {
         left: this.left,
       },
       tooltip: {
-        show: !this.isMobile(),
+        show: !isMobile(),
         trigger: 'axis',
         axisPointer: {
           type: 'line'
@@ -177,12 +179,13 @@ export class BlockRewardsGraphComponent implements OnInit {
       xAxis: data.blockRewards.length === 0 ? undefined :
       {
         type: 'time',
-        splitNumber: this.isMobile() ? 5 : 10,
+        splitNumber: isMobile() ? 5 : 10,
         axisLabel: {
           hideOverlap: true,
         }
       },
-      legend: data.blockRewards.length === 0 ? undefined : {
+      legend: (data.blockRewards.length === 0 || !showFiat) ? undefined : {
+        top: 'top',
         data: [
           {
             name: 'Rewards BTC',
@@ -225,7 +228,7 @@ export class BlockRewardsGraphComponent implements OnInit {
             }
           },
         },
-        {
+        ...(showFiat ? [{
           min: (value) => {
             return Math.round(value.min * (1.0 - scaleFactor) * 10) / 10;
           },
@@ -237,13 +240,13 @@ export class BlockRewardsGraphComponent implements OnInit {
           axisLabel: {
             color: 'rgb(110, 112, 121)',
             formatter: function(val) {
-              return this.fiatShortenerPipe.transform(val, null, this.currency);
+              return this.fiatShortenerPipe.transform(val, this.currency);
             }.bind(this)
           },
           splitLine: {
             show: false,
           },
-        },
+        }] : []),
       ],
       series: data.blockRewards.length === 0 ? undefined : [
         {
@@ -256,7 +259,7 @@ export class BlockRewardsGraphComponent implements OnInit {
           smooth: 0.25,
           symbol: 'none',
         },
-        {
+        ...(showFiat ? [{
           legendHoverLink: false,
           zlevel: 1,
           yAxisIndex: 1,
@@ -272,7 +275,7 @@ export class BlockRewardsGraphComponent implements OnInit {
           areaStyle: {
             opacity: 0.05,
           }
-        },
+        }] : []),
       ],
       dataZoom: data.blockRewards.length === 0 ? undefined : [{
         type: 'inside',
@@ -304,10 +307,6 @@ export class BlockRewardsGraphComponent implements OnInit {
 
   onChartInit(ec) {
     this.chartInstance = ec;
-  }
-
-  isMobile() {
-    return (window.innerWidth <= 767.98);
   }
 
   onSaveChart() {

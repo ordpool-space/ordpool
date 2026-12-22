@@ -41,7 +41,7 @@ describe('Boot order — ordpoolOtsTxidSet.bootstrap() must precede mempool-cach
 
   it('ordpoolOtsTxidSet.bootstrap() appears before redisCache.\$loadCache()', () => {
     const bootstrapLine = lineOf('ordpoolOtsTxidSet.bootstrap()');
-    const redisLoadLine = lineOf('redisCache.$loadCache()');
+    const redisLoadLine = lineOf('redisCache.$loadCache(');
     expect(bootstrapLine).toBeLessThan(redisLoadLine);
   });
 

@@ -1,8 +1,11 @@
-import { NgModule } from '@angular/core';
+import { NgModule, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { Routes, RouterModule, ActivatedRouteSnapshot, RouterStateSnapshot } from '@angular/router';
+import { Routes, Router, RouterModule, ActivatedRouteSnapshot, RouterStateSnapshot } from '@angular/router';
 import { MasterPageComponent } from '@components/master-page/master-page.component';
 import { SharedModule } from '@app/shared/shared.module';
+import { WalletAccessService } from '@app/services/wallet-access.service';
+import { Observable } from 'rxjs';
+import { take } from 'rxjs/operators';
 
 import { StartComponent } from '@components/start/start.component';
 import { PushTransactionComponent } from '@components/push-transaction/push-transaction.component';
@@ -25,6 +28,18 @@ const browserWindowEnv = browserWindow.__env || {};
 import { extraOrdpoolRoutes } from './master-page.module.ordpool';
 import { ActiveClassMatchDirective } from './components/_ordpool/active-class-match.directive';
 
+/* HACK -- Ordpool: off, belongs to the watch-only wallet page below
+function watchWalletRouteEnabled(): Observable<boolean> | boolean {
+  const router = inject(Router);
+  const access = inject(WalletAccessService);
+  const navigation = router.getCurrentNavigation();
+  const url = navigation ? router.serializeUrl(navigation.extractedUrl) : router.url;
+  if (!access.runsOn(access.networkOfUrl(url))) {
+    return false;
+  }
+  return access.walletAvailable$.pipe(take(1));
+}
+*/
 
 const routes: Routes = [
   {
@@ -107,6 +122,17 @@ const routes: Routes = [
         data: { preload: true, networkSpecific: true },
         loadChildren: () => import('@components/block/block.module').then(m => m.BlockModule),
       },
+      /* HACK -- Ordpool: the watch-only wallet page is off. It needs @scure/btc-signer 2.x, @scure/bip32 and
+         @noble/hashes, while ordpool-sdk pins @scure/btc-signer to 1.6.x for every PSBT it builds.
+      {
+        // canMatch, so when it fails the chunk never loads and the URL falls through.
+        // pathMatch 'full' leaves /wallet/:name to its own route.
+        path: 'wallet',
+        pathMatch: 'full',
+        canMatch: [watchWalletRouteEnabled],
+        loadChildren: () => import('@app/watch/watch.module').then(m => m.WatchModule),
+      },
+      */
       {
         path: 'docs',
         loadChildren: () => import('@app/docs/docs.module').then(m => m.DocsModule),

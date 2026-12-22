@@ -216,15 +216,20 @@ export interface BlockExtension {
   feeRange?: number[];
   reward?: number;
   coinbaseRaw?: string;
+  coinbaseBip54?: boolean | null;
+  sv2?: boolean;
   matchRate?: number;
   expectedFees?: number;
   expectedWeight?: number;
   feeDelta?: number;
   similarity?: number;
+  firstSeen?: number | null;
   pool?: {
     id: number;
     name: string;
     slug: string;
+    minerName?: string;
+    minerSlug?: string;
     minerNames: string[] | null;
   }
 
@@ -453,11 +458,13 @@ export interface Acceleration {
 export interface AccelerationHistoryParams {
   status?: string; // Single status or comma separated list of status
   timeframe?: string;
-  poolUniqueId?: number;
+  minedByPoolUniqueId?: number;
   blockHash?: string;
   blockHeight?: number;
   page?: number;
   pageLength?: number;
+  from?: number;
+  to?: number;
 }
 
 export interface AccelerationInfo {
@@ -527,7 +534,19 @@ export interface ChainTip {
   status: 'invalid' | 'active' | 'valid-fork' | 'valid-headers' | 'headers-only';
 }
 
+export interface TxOverlap {
+  shared: number;
+  staleOnly: number;
+  canonicalOnly: number;
+}
+
+export interface StaleTipBlock extends Pick<BlockExtended, 'id' | 'height' | 'timestamp' | 'size' | 'weight' | 'tx_count'> {
+  extras?: Pick<BlockExtension, 'medianFee' | 'feeRange' | 'minFee' | 'maxFee' | 'pool' | 'firstSeen'>;
+}
+
 export interface StaleTip extends ChainTip {
-  stale: BlockExtended;
-  canonical: BlockExtended;
+  stale: StaleTipBlock;
+  canonical: StaleTipBlock;
+  resolvedBy?: StaleTipBlock;
+  txOverlap?: TxOverlap;
 }

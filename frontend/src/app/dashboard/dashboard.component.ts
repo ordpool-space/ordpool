@@ -1,6 +1,6 @@
-import { AfterViewInit, ChangeDetectionStrategy, Component, HostListener, Inject, OnDestroy, OnInit, PLATFORM_ID } from '@angular/core';
-import { combineLatest, EMPTY, fromEvent, interval, merge, Observable, of, Subject, Subscription, timer } from 'rxjs';
-import { catchError, delayWhen, distinctUntilChanged, filter, map, scan, share, shareReplay, startWith, switchMap, takeUntil, tap, throttleTime } from 'rxjs/operators';
+import { AfterViewInit, ChangeDetectionStrategy, ChangeDetectorRef, Component, HostListener, Inject, OnDestroy, OnInit, PLATFORM_ID } from '@angular/core';
+import { combineLatest, EMPTY, fromEvent, interval, merge, Observable, of, Subject, Subscription, throwError, timer } from 'rxjs';
+import { catchError, delayWhen, distinctUntilChanged, filter, map, retry, scan, share, shareReplay, startWith, switchMap, takeUntil, tap, throttleTime } from 'rxjs/operators';
 import { AuditStatus, BlockExtended, CurrentPegs, FederationAddress, FederationUtxo, OptimizedMempoolStats, RecentPeg } from '@interfaces/node-api.interface';
 import { MempoolInfo, ReplacementInfo } from '@interfaces/websocket.interface';
 import { ApiService } from '@app/services/api.service';
@@ -9,6 +9,7 @@ import { WebsocketService } from '@app/services/websocket.service';
 import { SeoService } from '@app/services/seo.service';
 import { ActiveFilter, FilterMode, GradientMode, toFlags } from '@app/shared/filters.utils';
 import { detectWebGL } from '@app/shared/graphs.utils';
+import { MIN_POINTS_TO_DRAW } from '@components/incoming-transactions-graph/incoming-transactions-graph.component';
 
 interface MempoolBlocksData {
   blocks: number;
@@ -44,7 +45,9 @@ export class DashboardComponent implements OnInit, OnDestroy, AfterViewInit {
   replacements$: Observable<ReplacementInfo[]>;
   latestBlockHeight: number;
   mempoolTransactionsWeightPerSecondData: any;
-  mempoolStats$: Observable<MempoolStatsData>;
+  mempoolStats: MempoolStatsData;
+  mempoolStatsError: any;
+  isMempoolStatsLoading = true;
   transactionsWeightPerSecondOptions: any;
   isLoadingWebSocket$: Observable<boolean>;
   liquidPegsMonth$: Observable<any>;
@@ -59,6 +62,7 @@ export class DashboardComponent implements OnInit, OnDestroy, AfterViewInit {
   emergencySpentUtxosStats$: Observable<any>;
   fullHistory$: Observable<any>;
   isLoad: boolean = true;
+  mempoolStatsSubscription: Subscription;
   filterSubscription: Subscription;
   mempoolInfoSubscription: Subscription;
   currencySubscription: Subscription;
@@ -74,7 +78,7 @@ export class DashboardComponent implements OnInit, OnDestroy, AfterViewInit {
   goggleCycle: { index: number, name: string, mode: FilterMode, filters: string[], gradient: GradientMode }[] = [
     { index: 0, name: $localize`:@@dfc3c34e182ea73c5d784ff7c8135f087992dac1:All`, mode: 'and', filters: [], gradient: 'age' },
     { index: 1, name: $localize`Consolidation`, mode: 'and', filters: ['consolidation'], gradient: 'fee' },
-    { index: 2, name: $localize`Coinjoin`, mode: 'and', filters: ['coinjoin'], gradient: 'fee' },
+    { index: 2, name: $localize`Post-Quantum`, mode: 'and', filters: ['post_quantum'], gradient: 'fee' },
     { index: 3, name: $localize`Data`, mode: 'or', filters: ['inscription', 'fake_pubkey', 'fake_scripthash', 'op_return'], gradient: 'fee' },
   ];
   goggleFlags = 0n;
@@ -90,6 +94,7 @@ export class DashboardComponent implements OnInit, OnDestroy, AfterViewInit {
     private websocketService: WebsocketService,
     private seoService: SeoService,
     @Inject(PLATFORM_ID) private platformId: object,
+    private cd: ChangeDetectorRef,
   ) {
     this.webGlEnabled = this.stateService.isBrowser && detectWebGL();
   }
@@ -99,6 +104,7 @@ export class DashboardComponent implements OnInit, OnDestroy, AfterViewInit {
   }
 
   ngOnDestroy(): void {
+    this.mempoolStatsSubscription.unsubscribe();
     this.filterSubscription.unsubscribe();
     this.mempoolInfoSubscription.unsubscribe();
     this.currencySubscription.unsubscribe();
@@ -213,44 +219,43 @@ export class DashboardComponent implements OnInit, OnDestroy, AfterViewInit {
 
     this.replacements$ = this.stateService.rbfLatestSummary$;
 
-    this.mempoolStats$ = this.stateService.connectionState$
+    this.mempoolStatsSubscription = this.stateService.connectionState$
       .pipe(
         filter((state) => state === 2),
-        switchMap(() => this.apiService.list2HStatistics$().pipe(
-          catchError((e) => {
-            return of(null);
-          })
+        tap(() => {
+          this.isMempoolStatsLoading = true;
+          this.mempoolStatsError = null;
+        }),
+        switchMap(() => merge(
+          this.apiService.list2HStatistics$().pipe(
+            retry({ delay: (err, retryCount) => this.scheduleMempoolStatsRetry(err, retryCount) }),
+            catchError((err) => {
+              this.mempoolStatsError = err;
+              return of([]);
+            }),
+          ),
+          this.stateService.live2Chart$,
+        ).pipe(
+          scan((acc, update) => this.accumulateMempoolStats(acc, update), [] as OptimizedMempoolStats[]),
+          tap((mempoolStats) => {
+            if (mempoolStats.length >= MIN_POINTS_TO_DRAW) {
+              this.mempoolStatsError = null;
+            }
+          }),
         )),
-        switchMap((mempoolStats) => {
-          return merge(
-            this.stateService.live2Chart$
-              .pipe(
-                scan((acc, stats) => {
-                  const now = Date.now() / 1000;
-                  const start = now - (2 * 60 * 60);
-                  acc.unshift(stats);
-                  acc = acc.filter(p => p.added >= start);
-                  return acc;
-                }, (mempoolStats || []))
-              ),
-            of(mempoolStats)
-          );
-        }),
-        map((mempoolStats) => {
-          if (mempoolStats) {
-            return {
-              mempool: mempoolStats,
-              weightPerSecond: this.handleNewMempoolData(mempoolStats.concat([])),
-            };
-          } else {
-            return null;
-          }
-        }),
-        shareReplay(1),
-      );
+        map((mempoolStats) => ({
+          mempool: mempoolStats,
+          weightPerSecond: this.handleNewMempoolData(mempoolStats.concat([])),
+        })),
+      ).subscribe((mempoolStats) => {
+        this.isMempoolStatsLoading = false;
+        this.mempoolStats = mempoolStats;
+        this.cd.markForCheck();
+      });
 
     if (this.stateService.network === 'liquid') {
-      this.auditStatus$ = this.stateService.blocks$.pipe(
+      // Bitcoin reserves can change even when no new Liquid block arrives.
+      this.auditStatus$ = merge(this.stateService.blocks$, timer(0, 60_000)).pipe(
         takeUntil(this.destroy$),
         throttleTime(40000),
         delayWhen(_ => this.isLoad ? timer(0) : timer(2000)),
@@ -392,6 +397,36 @@ export class DashboardComponent implements OnInit, OnDestroy, AfterViewInit {
     });
   }
 
+  private scheduleMempoolStatsRetry(err: any, retryCount: number): Observable<number> {
+    const MEMPOOL_STATS_FAST_RETRIES = 3;
+    const MEMPOOL_STATS_RETRY_MAX_MS = 30000;
+
+    if (retryCount > 12) {
+      return throwError(() => err);
+    }
+
+    if (retryCount > MEMPOOL_STATS_FAST_RETRIES) {
+      if (!this.stateService.isBrowser) {
+        return throwError(() => err);
+      }
+      this.isMempoolStatsLoading = false;
+      this.cd.markForCheck();
+    }
+
+    const slowRetries = Math.max(0, retryCount - MEMPOOL_STATS_FAST_RETRIES);
+    const backoff = Math.min(1000 * 2 ** slowRetries, MEMPOOL_STATS_RETRY_MAX_MS);
+    return timer(backoff);
+  }
+
+  private accumulateMempoolStats(acc: OptimizedMempoolStats[], update: OptimizedMempoolStats | OptimizedMempoolStats[]): OptimizedMempoolStats[] {
+    if (Array.isArray(update)) {
+      const newestFetched = update[0]?.added ?? 0;
+      return acc.filter(p => p.added > newestFetched).concat(update);
+    }
+    const start = Date.now() / 1000 - (2 * 60 * 60);
+    return [update, ...acc].filter(p => p.added >= start);
+  }
+
   handleNewMempoolData(mempoolStats: OptimizedMempoolStats[]) {
     mempoolStats.reverse();
     const labels = mempoolStats.map(stats => stats.added);
@@ -404,6 +439,10 @@ export class DashboardComponent implements OnInit, OnDestroy, AfterViewInit {
 
   trackByBlock(index: number, block: BlockExtended) {
     return block.height;
+  }
+
+  trackByTxid(index: number, tx: { txid: string }): string {
+    return tx.txid;
   }
 
   getArrayFromNumber(num: number): number[] {

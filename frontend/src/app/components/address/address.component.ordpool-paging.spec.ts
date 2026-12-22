@@ -56,15 +56,17 @@ function setup({ paging, query = {}, chain = () => of(descPage(1, 25)), mempool 
     mempoolRemovedTransactions$: NEVER,
     blockTransactions$: NEVER,
     accelerations$: NEVER,
+    multiScriptPubkeyTransactions$: NEVER,
   };
-  const ws = { want: jest.fn(), startTrackAddress: jest.fn(), stopTrackingAddress: jest.fn(), ensureTrackAccelerations: jest.fn(), stopTrackAccelerations: jest.fn() };
+  const ws = { want: jest.fn(), startTrackAddress: jest.fn(), stopTrackingAddress: jest.fn(), startTrackScriptPubkeys: jest.fn(), stopTrackingScriptPubkeys: jest.fn(), ensureTrackAccelerations: jest.fn(), stopTrackAccelerations: jest.fn() };
   const seo = { setTitle: jest.fn(), setDescription: jest.fn(), logSoft404: jest.fn() };
   const queryParamMap = new BehaviorSubject(convertToParamMap(query));
-  const route = { paramMap: new BehaviorSubject(convertToParamMap({ id: address.address })), queryParamMap, fragment: of(null) };
+  const route = { paramMap: new BehaviorSubject(convertToParamMap({ id: address.address })), queryParamMap, fragment: of(null), snapshot: { routeConfig: { path: 'address/:id' } } };
   const api = { getTransactionTimes$: jest.fn((txids: string[]) => of(txids.map((_, i) => 100 + i))), validateAddress$: jest.fn() };
   const component = new AddressComponent(
     route as any, electrs as any, ws as any, state as any, { playSound: jest.fn() } as any,
     api as any, seo as any, new UntypedFormBuilder(),
+    { nativeElement: document.createElement('div') } as any, { runOutsideAngular: (fn: () => unknown) => fn(), run: (fn: () => unknown) => fn() } as any,
   );
   return { component, electrs, queryParamMap, mempoolTransactions$, api };
 }

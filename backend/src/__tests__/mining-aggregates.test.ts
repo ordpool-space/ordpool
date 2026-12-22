@@ -16,8 +16,8 @@ jest.mock('../api/mining/mining', () => ({
     $getBlockFeesTimespan: jest.fn().mockResolvedValue([]),
     $getHistoricalBlockRewards: jest.fn().mockResolvedValue([]),
     $getHistoricalBlockFeeRates: jest.fn().mockResolvedValue([]),
-    $getHistoricalBlockSizes: jest.fn().mockResolvedValue([]),
-    $getHistoricalBlockWeights: jest.fn().mockResolvedValue([]),
+    $getHistoricalBlockSizesAndWeights: jest.fn().mockResolvedValue({ sizes: [], weights: [] }),
+    $getPoolsHistoricalHashrate: jest.fn().mockResolvedValue([]),
     $getBlocksHealthHistory: jest.fn().mockResolvedValue([]),
     $getRewardStats: jest.fn().mockResolvedValue({ totalReward: 1 }),
   },
@@ -59,9 +59,9 @@ const INTERVAL_ROUTES: Array<[string, string]> = [
   ['mining/blocks/fees/', '$getHistoricalBlockFees'],
   ['mining/blocks/rewards/', '$getHistoricalBlockRewards'],
   ['mining/blocks/fee-rates/', '$getHistoricalBlockFeeRates'],
-  ['mining/blocks/sizes-weights/', '$getHistoricalBlockSizes'],
+  ['mining/blocks/sizes-weights/', '$getHistoricalBlockSizesAndWeights'],
   ['mining/blocks/predictions/', '$getBlocksHealthHistory'],
-  ['mining/hashrate/pools/', ''],
+  ['mining/hashrate/pools/', '$getPoolsHistoricalHashrate'],
   ['mining/hashrate/', ''],
   ['mining/difficulty-adjustments/', ''],
 ];
@@ -83,6 +83,14 @@ describe('mining intervals', () => {
     for (const good of ['24h', '3y', 'all']) {
       expect([good, (await request(await loopback(app)).get(prefix + route + good)).status]).toEqual([good, 200]);
     }
+  });
+
+  test('mining/blocks/fee-rates/<unknown>/precise is 400 and runs no aggregation, a known interval is answered', async () => {
+    const get = async (interval: string) => (await request(await loopback(app)).get(`${prefix}mining/blocks/fee-rates/${interval}/precise`)).status;
+    expect([await get('5y'), await get('1M'), await get('0')]).toEqual([400, 400, 400]);
+    expect(m.$getHistoricalBlockFeeRates).not.toHaveBeenCalled();
+    expect(await get('1w')).toBe(200);
+    expect(m.$getHistoricalBlockFeeRates.mock.calls).toEqual([['1w', true]]);
   });
 
   test('mining/hashrate/pools without an interval is 400, not the all-time network hashrate', async () => {
@@ -162,8 +170,8 @@ describe('aggregation cache', () => {
   test.each([
     ['mining/blocks/rewards/1w', '$getHistoricalBlockRewards'],
     ['mining/blocks/fee-rates/1w', '$getHistoricalBlockFeeRates'],
-    ['mining/blocks/sizes-weights/1w', '$getHistoricalBlockSizes'],
-    ['mining/blocks/sizes-weights/1w', '$getHistoricalBlockWeights'],
+    ['mining/blocks/fee-rates/1w/precise', '$getHistoricalBlockFeeRates'],
+    ['mining/blocks/sizes-weights/1w', '$getHistoricalBlockSizesAndWeights'],
     ['mining/blocks/predictions/1w', '$getBlocksHealthHistory'],
     ['mining/reward-stats/144', '$getRewardStats'],
   ])('%s is computed once for repeated requests (%s)', async (route, call) => {

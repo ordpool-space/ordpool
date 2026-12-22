@@ -27,7 +27,7 @@ const step = (name: string, result: any = undefined, block = 0) => jest.fn(async
   return result;
 });
 
-jest.mock('./api/common', () => ({ Common: { indexingEnabled: () => true } }));
+jest.mock('./api/common', () => ({ Common: { indexingEnabled: () => true, blockPricesIndexingEnabled: () => true } }));
 jest.mock('./api/mempool', () => ({ __esModule: true, default: { hasPriority: () => false } }));
 jest.mock('./config', () => ({
   __esModule: true,
@@ -52,6 +52,7 @@ jest.mock('./api/blocks', () => ({
     $generateAuditStats: step('blocks.$generateAuditStats'),
     $indexBlocksFirstSeen: step('blocks.$indexBlocksFirstSeen'),
     $classifyBlocks: step('blocks.$classifyBlocks'),
+    $updateBlocksMissingBip54Tag: step('blocks.$updateBlocksMissingBip54Tag'),
   },
 }));
 jest.mock('./api/mining/mining', () => ({
@@ -104,6 +105,7 @@ describe('Indexer.$run stall journal spans (ordpool)', () => {
       'indexer.BlocksAuditsRepository.$migrateAuditsV0toV1',
       'indexer.BlocksRepository.$migrateBlocks',
       'indexer.blocks.$classifyBlocks',
+      'indexer.blocks.$updateBlocksMissingBip54Tag',
     ]);
     // the run still calls the same steps
     expect(calls).toEqual(expect.arrayContaining([

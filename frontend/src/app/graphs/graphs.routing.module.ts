@@ -26,6 +26,8 @@ import { AddressComponent } from '@components/address/address.component';
 // HACK -- Ordpool: wallet route switched off below.
 // import { WalletComponent } from '@components/wallet/wallet.component';
 import { CalculatorComponent } from '@components/calculator/calculator.component';
+// HACK -- Ordpool: no goggles graph
+// import { BlockGogglesGraphComponent } from '@components/block-goggles-graph/block-goggles-graph.component';
 
 const browserWindow = window || {};
 // @ts-ignore
@@ -110,6 +112,15 @@ const routes: Routes = [
       },
       /* HACK -- Ordpool: the wallet page needs mempool.space's wallet service and the multi-address Esplora join, neither of which we serve.
       {
+        path: 'scripthash/:id',
+        children: [],
+        component: AddressComponent,
+        data: {
+          ogImage: true,
+          networkSpecific: true,
+        }
+      },
+      {
         path: 'wallet/:wallet',
         children: [],
         component: WalletComponent,
@@ -137,6 +148,13 @@ const routes: Routes = [
             component: StatisticsComponent,
           },
           */
+          /* HACK -- Ordpool: no goggles graph, its table holds 64-bit flags and ordpool flags reach bit 82
+          {
+            path: 'goggles',
+            data: { networks: [ 'bitcoin' ]},
+            component: BlockGogglesGraphComponent,
+          },
+          */
           {
             path: 'mining/hashrate-difficulty',
             data: { networks: ['bitcoin'] },
@@ -159,7 +177,7 @@ const routes: Routes = [
           },
           {
             path: 'mining/block-fees-subsidy',
-            data: { networks: ['bitcoin'] },
+            data: { networks: ['bitcoin'], networkSpecific: true, onlySubnet: [''] },
             component: BlockFeesSubsidyGraphComponent,
           },
           {

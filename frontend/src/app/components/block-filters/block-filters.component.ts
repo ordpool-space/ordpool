@@ -16,6 +16,7 @@ import { isLabitbuRange } from 'ordpool-parser';
 export class BlockFiltersComponent implements OnInit, OnChanges, OnDestroy {
   @Input() cssWidth: number = 800;
   @Input() excludeFilters: string[] = [];
+  @Input() showTint: boolean = true;
   // HACK -- Ordpool: block height of the block being viewed (null for the
   // mempool / cluster views). Used to hide the labitbu filter chip outside
   // the labitbu mint window.

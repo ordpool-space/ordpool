@@ -7,9 +7,9 @@ import { faFilter, faAngleDown, faAngleUp, faAngleRight, faAngleLeft, faBolt, fa
   faFileAlt, faRedoAlt, faArrowAltCircleRight, faExternalLinkAlt, faListUl, faDownload, faQrcode, faArrowRightArrowLeft, faArrowsRotate, faCircleLeft,
   faFastForward, faWallet, faUserClock, faWrench, faUserFriends, faQuestionCircle, faHistory, faSignOutAlt, faKey, faSuitcase, faIdCardAlt, faNetworkWired, faUserCheck,
   faCircleCheck, faUserCircle, faCheck, faRocket, faScaleBalanced, faHourglassStart, faHourglassHalf, faHourglassEnd, faWandMagicSparkles, faTimeline,
-  faCircleXmark, faCalendarCheck, faMoneyBillTrendUp, faRobot, faShareNodes, faCreditCard, faMicroscope, faExclamationTriangle, faLockOpen, faPaperclip, faAddressCard,
+  faCircleXmark, faCalendarCheck, faMoneyBillTrendUp, faRobot, faShareNodes, faCreditCard, faMicroscope, faExclamationTriangle, faLockOpen, faAtom, faPaperclip, faAddressCard,
   faMedal, faBug, faFilePdf, faPiggyBank, faLayerGroup, faHeart, faCashRegister, faCodeFork, faCode,
-  faCalendar, faPause, faPlay,
+  faCalendar, faPause, faPlay, faExpand, faCompress,
   // HACK -- Ordpool: icons used in upstream master-page.component.html (nav links) +
   // pool.component.html that arrived via the April 2026 upstream-mempool merge but
   // were never added to the registry. Without these, the SPA crashes at runtime with
@@ -25,7 +25,7 @@ import { faFilter, faAngleDown, faAngleUp, faAngleRight, faAngleLeft, faBolt, fa
   // HACK -- Ordpool: upload icon on the /inscribe dropzones.
   faUpload,
 } from '@fortawesome/free-solid-svg-icons';
-import { InfiniteScrollModule } from 'ngx-infinite-scroll';
+import { InfiniteScrollDirective } from '@app/shared/directives/infinite-scroll.directive';
 import { MenuComponent } from '@components/menu/menu.component';
 import { PreviewTitleComponent } from '@components/master-page-preview/preview-title.component';
 import { VbytesPipe } from '@app/shared/pipes/bytes-pipe/vbytes.pipe';
@@ -68,6 +68,8 @@ import { RouterModule } from '@angular/router';
 import { CapAddressPipe } from '@app/shared/pipes/cap-address-pipe/cap-address-pipe';
 import { StartComponent } from '@components/start/start.component';
 import { TransactionsListComponent } from '@components/transactions-list/transactions-list.component';
+import { AddressBlocksComponent } from '@components/address-blocks/address-blocks.component';
+import { AddressBlockGroupHeaderComponent } from '@components/address-block-group-header/address-block-group-header.component';
 import { BlockOverviewGraphComponent } from '@components/block-overview-graph/block-overview-graph.component';
 import { BlockOverviewTooltipComponent } from '@components/block-overview-tooltip/block-overview-tooltip.component';
 import { BlockFiltersComponent } from '@components/block-filters/block-filters.component';
@@ -230,6 +232,7 @@ import { HighlightModule } from 'ngx-highlightjs';
     ColoredPriceDirective,
     BrowserOnlyDirective,
     ServerOnlyDirective,
+    InfiniteScrollDirective,
     BlockchainComponent,
     BlockViewComponent,
     EightBlocksComponent,
@@ -244,6 +247,8 @@ import { HighlightModule } from 'ngx-highlightjs';
     BlockOverviewTooltipComponent,
     BlockFiltersComponent,
     TransactionsListComponent,
+    AddressBlocksComponent,
+    AddressBlockGroupHeaderComponent,
     AddressGroupComponent,
     SearchFormComponent,
     AddressLabelsComponent,
@@ -374,7 +379,6 @@ import { HighlightModule } from 'ngx-highlightjs';
     NgbDropdownModule,
     NgbCollapseModule,
     NgbDatepickerModule,
-    InfiniteScrollModule,
     FontAwesomeModule,
     // HACK -- ordpool standalone components/pipes/modules
     NgbModalModule,
@@ -409,7 +413,6 @@ import { HighlightModule } from 'ngx-highlightjs';
     NgbTypeaheadModule,
     NgbDropdownModule,
     NgbCollapseModule,
-    InfiniteScrollModule,
     FontAwesomeModule,
     TimeComponent,
     ClipboardComponent,
@@ -441,6 +444,7 @@ import { HighlightModule } from 'ngx-highlightjs';
     ColoredPriceDirective,
     BrowserOnlyDirective,
     ServerOnlyDirective,
+    InfiniteScrollDirective,
     NoSanitizePipe,
     BlockchainComponent,
     MempoolBlocksComponent,
@@ -451,6 +455,8 @@ import { HighlightModule } from 'ngx-highlightjs';
     BlockOverviewTooltipComponent,
     BlockFiltersComponent,
     TransactionsListComponent,
+    AddressBlocksComponent,
+    AddressBlockGroupHeaderComponent,
     AddressGroupComponent,
     SearchFormComponent,
     AddressLabelsComponent,
@@ -614,6 +620,7 @@ export class SharedModule {
     library.addIcons(faMicroscope);
     library.addIcons(faExclamationTriangle);
     library.addIcons(faLockOpen);
+    library.addIcons(faAtom);
     library.addIcons(faPaperclip);
     library.addIcons(faMedal);
     library.addIcons(faAddressCard);
@@ -639,5 +646,7 @@ export class SharedModule {
     library.addIcons(faHammer);
     library.addIcons(faCheckCircle);
     library.addIcons(faTimesCircle);
+    library.addIcons(faExpand);
+    library.addIcons(faCompress);
   }
 }

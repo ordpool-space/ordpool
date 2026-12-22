@@ -36,13 +36,15 @@ function setup(transactions: () => any) {
     mempoolRemovedTransactions$: NEVER,
     blockTransactions$: NEVER,
     accelerations$: NEVER,
+    multiScriptPubkeyTransactions$: NEVER,
   };
-  const ws = { want: jest.fn(), startTrackAddress: jest.fn(), stopTrackingAddress: jest.fn(), ensureTrackAccelerations: jest.fn(), stopTrackAccelerations: jest.fn() };
+  const ws = { want: jest.fn(), startTrackAddress: jest.fn(), stopTrackingAddress: jest.fn(), startTrackScriptPubkeys: jest.fn(), stopTrackingScriptPubkeys: jest.fn(), ensureTrackAccelerations: jest.fn(), stopTrackAccelerations: jest.fn() };
   const seo = { setTitle: jest.fn(), setDescription: jest.fn(), logSoft404: jest.fn() };
-  const route = { paramMap: new BehaviorSubject(convertToParamMap({ id: ADDRESS })), fragment: of(null) };
+  const route = { paramMap: new BehaviorSubject(convertToParamMap({ id: ADDRESS })), fragment: of(null), snapshot: { routeConfig: { path: 'address/:id' } } };
   const component = new AddressComponent(
     route as any, electrs as any, ws as any, state as any, { playSound: jest.fn() } as any,
     { getTransactionTimes$: jest.fn(() => of([])), validateAddress$: jest.fn() } as any, seo as any, new UntypedFormBuilder(),
+    { nativeElement: document.createElement('div') } as any, { runOutsideAngular: (fn: () => unknown) => fn(), run: (fn: () => unknown) => fn() } as any,
   );
   return { component, electrs };
 }

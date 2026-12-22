@@ -64,3 +64,17 @@
   </div>
 
 </footer>
+
+<!-- HACK -- Ordpool: off, no mempool.space account here
+<ng-template #servicesCta let-classes="classes">
+  @if (stateService.isMempoolSpaceBuild && user) {
+    <a class="btn btn-purple sponsor justify-content-center" [ngClass]="classes" [routerLink]="['/services/landing']">
+      <span i18n="shared.my-account" class="nowrap">My Account</span>
+    </a>
+  } @else if (stateService.isMempoolSpaceBuild) {
+    <button type="button" class="btn btn-purple sponsor justify-content-center" [ngClass]="classes" (click)="openServicesPopup()">
+      <span i18n="shared.sign-in" class="nowrap">Sign In</span>
+    </button>
+  }
+</ng-template>
+-->

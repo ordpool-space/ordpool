@@ -200,7 +200,7 @@ export class LightningStatisticsChartComponent implements OnInit, OnChanges {
         }
       },
       legend: this.widget || data.channel_count.length === 0 ? undefined : {
-        padding: 10,
+        top: 'top',
         data: [
           {
             name: $localize`:@@807cf11e6ac1cde912496f764c176bdfdd6b7e19:Channels`,
@@ -347,6 +347,12 @@ export class LightningStatisticsChartComponent implements OnInit, OnChanges {
     // @ts-ignore
     const prevBottom = this.chartOptions.grid.bottom;
     const now = new Date();
+    if (this.chartOptions.legend) {
+      const currentLegend = this.chartInstance.getOption().legend;
+      if (currentLegend?.[0]?.selected) {
+        (this.chartOptions.legend as any).selected = currentLegend[0].selected;
+      }
+    }
     // @ts-ignore
     this.chartOptions.grid.bottom = 40;
     this.chartOptions.backgroundColor = 'var(--active-bg)';

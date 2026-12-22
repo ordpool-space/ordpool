@@ -3,7 +3,7 @@ import { ActivatedRoute } from '@angular/router';
 import { BehaviorSubject, combineLatest, map, Observable, share, tap } from 'rxjs';
 import { ApiService } from '@app/services/api.service';
 import { SeoService } from '@app/services/seo.service';
-import { getFlagEmoji } from '@app/shared/common.utils';
+import { getFlagEmoji, isMobile } from '@app/shared/common.utils';
 import { GeolocationData } from '@app/shared/components/geolocation/geolocation.component';
 
 @Component({
@@ -20,7 +20,7 @@ export class NodesPerISP implements OnInit {
   startingIndexSubject: BehaviorSubject<number> = new BehaviorSubject(0);
   page = 1;
   pageSize = 15;
-  maxSize = window.innerWidth <= 767.98 ? 3 : 5;
+  maxSize = isMobile() ? 3 : 5;
   isLoading = true;
 
   skeletonLines: number[] = [];
@@ -58,7 +58,7 @@ export class NodesPerISP implements OnInit {
 
           const sumLiquidity = response.nodes.reduce((partialSum, a) => partialSum + a.capacity, 0);
           const sumChannels = response.nodes.reduce((partialSum, a) => partialSum + a.channels, 0);
-          const countries = {};
+          const countries: Record<string, number> = {};
           const topCountry = {
             count: 0,
             country: '',
@@ -69,7 +69,7 @@ export class NodesPerISP implements OnInit {
             if (!node.geolocation.iso) {
               continue;
             }
-            countries[node.geolocation.iso] = countries[node.geolocation.iso] ?? 0 + 1;
+            countries[node.geolocation.iso] = (countries[node.geolocation.iso] ?? 0) + 1;
             if (countries[node.geolocation.iso] > topCountry.count) {
               topCountry.count = countries[node.geolocation.iso];
               topCountry.country = node.geolocation.country;

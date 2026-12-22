@@ -68,6 +68,7 @@
       [hasEffectiveFeeRate]="hasEffectiveFeeRate"
       [cpfpInfo]="cpfpInfo"
       [hasCpfp]="hasCpfp"
+      [cpfpMode]="cpfpMode"
       [accelerationInfo]="accelerationInfo"
       [replaced]="replaced"
       [isCached]="isCached"
@@ -82,16 +83,16 @@
     <!-- CPFP Details -->
     <ng-container *ngIf="cpfpMode && hasCpfp">
       <br>
-      <div class="subtitle-block">
-        <div class="title">
-          <h2 *ngIf="cpfpInfo?.cluster" i18n="transaction.cluster|Cluster">Cluster</h2>
-          <h2 *ngIf="!cpfpInfo?.cluster" i18n="transaction.related-transactions|CPFP List">Related Transactions</h2>
-        </div>
+      <div class="title float-start">
+        <h2 *ngIf="cpfpInfo?.cluster && !isAcceleration" i18n="transaction.cluster|Cluster">Cluster</h2>
+        <h2 *ngIf="!cpfpInfo?.cluster || isAcceleration" i18n="transaction.related-transactions|CPFP List">Related Transactions</h2>
       </div>
-      <ng-container *ngIf="cpfpInfo?.cluster; else legacyCpfp">
+      <button type="button" class="btn btn-outline-info btn-sm float-end" (click)="toggleCpfp()" i18n="hide">Hide</button>
+      <div class="clearfix"></div>
+      <ng-container *ngIf="cpfpInfo?.cluster && !isAcceleration; else legacyCpfp">
         <div class="box">
           <app-cluster-diagram
-            [cluster]="cpfpInfo.cluster" [txid]="tx.txid">
+            [cluster]="cpfpInfo.cluster" [txid]="tx.txid" [isMobile]="isMobile">
           </app-cluster-diagram>
         </div>
       </ng-container>
@@ -135,8 +136,14 @@
       <div class="title float-start">
         <h2 id="rbf" i18n="transaction.rbf-history|RBF Timeline">RBF Timeline</h2>
       </div>
+
+      <button *ngIf="rbfInfo.replaces?.length && !isLiquid" type="button" class="btn btn-outline-info rbf-diff-toggle btn-sm float-end" (click)="showRbfDiff = !showRbfDiff">
+        <span *ngIf="!showRbfDiff" i18n="rbf-diff.show">Show structural diff</span>
+        <span *ngIf="showRbfDiff" i18n="rbf-diff.hide">Hide structural diff</span>
+      </button>
+
       <div class="clearfix"></div>
-      <app-rbf-timeline [txid]="txId" [replacements]="rbfInfo"></app-rbf-timeline>
+      <app-rbf-timeline [txid]="txId" [replacements]="rbfInfo" [showDiff]="showRbfDiff"></app-rbf-timeline>
       <br>
     </ng-container>
 

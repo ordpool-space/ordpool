@@ -12,7 +12,7 @@ import { Acceleration, BlockAudit, BlockExtended, TransactionStripped } from '@i
 import { ApiService } from '@app/services/api.service';
 import { BlockOverviewGraphComponent } from '@components/block-overview-graph/block-overview-graph.component';
 import { detectWebGL } from '@app/shared/graphs.utils';
-import { seoDescriptionNetwork } from '@app/shared/common.utils';
+import { seoDescriptionNetwork, isMobile } from '@app/shared/common.utils';
 import { PriceService, Price } from '@app/services/price.service';
 import { CacheService } from '@app/services/cache.service';
 import { ServicesApiServices } from '@app/services/services-api.service';
@@ -73,7 +73,7 @@ export class BlockComponent implements OnInit, OnDestroy {
   auditModeEnabled: boolean = !this.stateService.hideAudit.value;
   auditAvailable = true;
   showAudit: boolean;
-  isMobile = window.innerWidth <= 767.98;
+  isMobile = isMobile();
   hoverTx: string;
   numMissing: number = 0;
   paginationMaxSize = window.matchMedia('(max-width: 670px)').matches ? 3 : 5;
@@ -174,7 +174,7 @@ export class BlockComponent implements OnInit, OnDestroy {
                 this.fees = block.extras.reward / 100000000 - this.blockSubsidy;
               }
             }
-          } else if (block.height === this.block?.height) {
+          } else if (block.height === this.block?.height && block.id !== this.block?.id) {
             this.block.stale = true;
             this.block.canonical = block.id;
             this.fetchCanonicalBlock();
@@ -226,7 +226,7 @@ export class BlockComponent implements OnInit, OnDestroy {
                 switchMap((hash) => {
                   this.blockHash = hash;
                   this.location.replaceState(
-                    this.router.createUrlTree([(this.network ? '/' + this.network : '') + '/block/', hash]).toString()
+                    this.router.createUrlTree([this.relativeUrlPipe.transform('/block/'), hash]).toString()
                   );
                   this.seoService.updateCanonical(this.location.path());
                   return this.apiService.getBlock$(hash).pipe(
@@ -274,6 +274,7 @@ export class BlockComponent implements OnInit, OnDestroy {
         }
         this.updateAuditAvailableFromBlockHeight(block.height);
         this.block = block;
+        this.blockHash = block.id;
         if (block.extras) {
           block.extras.minFee = this.getMinBlockFee(block);
           block.extras.maxFee = this.getMaxBlockFee(block);

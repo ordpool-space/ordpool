@@ -29,6 +29,7 @@ import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten
 import { CapAddressPipe } from '@app/shared/pipes/cap-address-pipe/cap-address-pipe';
 import { AppPreloadingStrategy } from '@app/app.preloading-strategy';
 import { ServicesApiServices } from '@app/services/services-api.service';
+import { AnalyticsService } from '@app/services/analytics.service';
 import { DatePipe } from '@angular/common';
 import { HttpRetryInterceptor } from '@app/services/http-retry.interceptor';
 import { DigitalArtifactsFetcherService } from '@app/services/ordinals/digital-artifacts-fetcher.service';
@@ -63,6 +64,7 @@ const providers = [
   AppPreloadingStrategy,
   ServicesApiServices,
   PreloadService,
+  AnalyticsService,
   { provide: HTTP_INTERCEPTORS, useClass: HttpCacheInterceptor, multi: true },
   { provide: ZONE_SERVICE, useClass: ZoneService },
   DigitalArtifactsFetcherService,
@@ -108,24 +110,26 @@ const providers = [
   }
 ];
 
-@NgModule({ declarations: [
-        AppComponent,
-    ],
-    bootstrap: [AppComponent], imports: [BrowserModule,
-        AppRoutingModule,
-        BrowserAnimationsModule,
-        SharedModule,
-        OrdpoolStatsComponent
-      ],
-      providers: [
-        provideHttpClient(withInterceptorsFromDi()),
-        DatePipe,
-        ...providers
-      ] })
+@NgModule({
+  declarations: [
+    AppComponent,
+  ],
+  bootstrap: [AppComponent], imports: [BrowserModule,
+    AppRoutingModule,
+    BrowserAnimationsModule,
+    SharedModule,
+    OrdpoolStatsComponent, // HACK -- Ordpool stats
+  ],
+  providers: [
+    provideHttpClient(withInterceptorsFromDi()),
+    DatePipe,
+    ...providers
+  ]
+})
 export class AppModule { }
 
 @NgModule({})
-export class MempoolSharedModule{
+export class MempoolSharedModule {
   static forRoot(): ModuleWithProviders<MempoolSharedModule> {
     return {
       ngModule: AppModule,

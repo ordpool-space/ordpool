@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, Inject, Input, LOCALE_ID, OnInit } from '@angular/core';
+import { ChangeDetectionStrategy, Component, Inject, Input, LOCALE_ID, OnDestroy, OnInit } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
 import { echarts, EChartsOption } from '@app/graphs/echarts';
 import { BehaviorSubject, Observable, Subscription, combineLatest, of } from 'rxjs';
@@ -10,6 +10,7 @@ import { AmountShortenerPipe } from '@app/shared/pipes/amount-shortener.pipe';
 import { formatNumber } from '@angular/common';
 import { SeoService } from '@app/services/seo.service';
 import { HttpErrorResponse } from '@angular/common/http';
+import { isMobile } from '@app/shared/common.utils';
 import { StratumJob } from '@interfaces/websocket.interface';
 import { WebsocketService } from '@app/services/websocket.service';
 import { MiningService } from '@app/services/mining.service';
@@ -26,7 +27,7 @@ interface AccelerationTotal {
   standalone: false,
   changeDetection: ChangeDetectionStrategy.OnPush
 })
-export class PoolComponent implements OnInit {
+export class PoolComponent implements OnInit, OnDestroy {
   @Input() right: number | string = 45;
   @Input() left: number | string = 75;
 
@@ -34,6 +35,7 @@ export class PoolComponent implements OnInit {
   stratumEnabled = this.stateService.env.STRATUM_ENABLED;
 
   formatNumber = formatNumber;
+  isMobile = isMobile;
   Math = Math;
   slugSubscription: Subscription;
   poolStats$: Observable<PoolStat>;
@@ -240,6 +242,7 @@ export class PoolComponent implements OnInit {
         }
       },
       legend: {
+        top: 'top',
         data: [
           {
             name: $localize`:@@79a9dc5b1caca3cbeb1733a19515edacc5fc7920:Hashrate`,
@@ -347,10 +350,6 @@ export class PoolComponent implements OnInit {
     };
   }
 
-  isMobile() {
-    return (window.innerWidth <= 767.98);
-  }
-
   loadMore() {
     this.loadMoreSubject.next(this.blocks[this.blocks.length - 1]?.height);
   }
@@ -365,5 +364,6 @@ export class PoolComponent implements OnInit {
 
   ngOnDestroy(): void {
     this.slugSubscription.unsubscribe();
+    this.websocketService.stopTrackStratum();
   }
 }

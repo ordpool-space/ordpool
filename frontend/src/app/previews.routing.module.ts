@@ -24,6 +24,11 @@ const routes: Routes = [
       },
       /* HACK -- Ordpool: the wallet page needs mempool.space's wallet service and the multi-address Esplora join, neither of which we serve.
       {
+        path: 'scripthash/:id',
+        children: [],
+        component: AddressPreviewComponent
+      },
+      {
         path: 'wallet/:wallet',
         children: [],
         component: WalletPreviewComponent

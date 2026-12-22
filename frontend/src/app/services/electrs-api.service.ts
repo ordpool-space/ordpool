@@ -1,7 +1,7 @@
 import { Injectable } from '@angular/core';
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpParams, HttpResponse } from '@angular/common/http';
 import { BehaviorSubject, Observable, catchError, filter, from, of, shareReplay, switchMap, take, tap } from 'rxjs';
-import { Transaction, Address, Outspend, Recent, Asset, ScriptHash, AddressTxSummary, Utxo } from '@interfaces/electrs.interface';
+import { Transaction, Address, Outspend, Recent, Asset, ScriptHash, AddressTxSummary, Utxo, AssetRegistryItem } from '@interfaces/electrs.interface';
 import { StateService } from '@app/services/state.service';
 import { BlockExtended } from '@interfaces/node-api.interface';
 import { calcScriptHash$ } from '@app/bitcoin.utils';
@@ -171,6 +171,18 @@ export class ElectrsApiService {
     );
   }
 
+  getScriptHashAddress$(scriptHash: string): Observable<Address> {
+    return this.httpClient.get<ScriptHash>(this.apiBaseUrl + this.apiBasePath + '/api/scripthash/' + scriptHash).pipe(
+      switchMap((scripthash: ScriptHash) => {
+        return of({
+          ...scripthash,
+          address: scriptHash,
+          is_scripthash: true,
+        });
+      })
+    );
+  }
+
   getAddressTransactions$(address: string,  txid?: string): Observable<Transaction[]> {
     let params = new HttpParams();
     if (txid) {
@@ -179,10 +191,17 @@ export class ElectrsApiService {
     return this.httpClient.get<Transaction[]>(this.apiBaseUrl + this.apiBasePath + '/api/address/' + address + '/txs', { params });
   }
 
-  getAddressesTransactions$(addresses: string[], txid?: string): Observable<Transaction[]> {
+  getAddressTransactionsChain$(address: string, lastSeenTxid?: string): Observable<Transaction[]> {
+    return this.httpClient.get<Transaction[]>(this.apiBaseUrl + this.apiBasePath + '/api/address/' + address + '/txs/chain' + (lastSeenTxid ? '/' + lastSeenTxid : ''));
+  }
+
+  getAddressesTransactions$(addresses: string[], txid?: string, maxTxs?: number): Observable<Transaction[]> {
     let params = new HttpParams();
     if (txid) {
       params = params.append('after_txid', txid);
+    }
+    if (maxTxs) {
+      params = params.append('max_txs', maxTxs);
     }
     return this.httpClient.post<Transaction[]>(
       this.apiBaseUrl + this.apiBasePath + '/api/addresses/txs',
@@ -250,6 +269,24 @@ export class ElectrsApiService {
     );
   }
 
+  getScriptHashTransactionsByHash$(scriptHash: string, txid?: string): Observable<Transaction[]> {
+    let params = new HttpParams();
+    if (txid) {
+      params = params.append('after_txid', txid);
+    }
+    return this.httpClient.get<Transaction[]>(this.apiBaseUrl + this.apiBasePath + '/api/scripthash/' + scriptHash + '/txs', { params });
+  }
+
+  getScriptHashTransactionsChain$(script: string, lastSeenTxid?: string): Observable<Transaction[]> {
+    return from(calcScriptHash$(script)).pipe(
+      switchMap(scriptHash => this.httpClient.get<Transaction[]>(this.apiBaseUrl + this.apiBasePath + '/api/scripthash/' + scriptHash + '/txs/chain' + (lastSeenTxid ? '/' + lastSeenTxid : ''))),
+    );
+  }
+
+  getScriptHashTransactionsChainByHash$(scriptHash: string, lastSeenTxid?: string): Observable<Transaction[]> {
+    return this.httpClient.get<Transaction[]>(this.apiBaseUrl + this.apiBasePath + '/api/scripthash/' + scriptHash + '/txs/chain' + (lastSeenTxid ? '/' + lastSeenTxid : ''));
+  }
+
   getScriptHashesTransactions$(scripts: string[],  txid?: string): Observable<Transaction[]> {
     let params = new HttpParams();
     if (txid) {
@@ -271,6 +308,10 @@ export class ElectrsApiService {
     );
   }
 
+  getScriptHashSummaryByHash$(scriptHash: string): Observable<AddressTxSummary[]> {
+    return this.httpClient.get<AddressTxSummary[]>(this.apiBaseUrl + this.apiBasePath + '/api/scripthash/' + scriptHash + '/txs/summary');
+  }
+
   getAddressUtxos$(address: string): Observable<Utxo[]> {
     // HACK -- Ordpool UTXO dedupe: one row per outpoint, so the address page never double-counts a balance
     return this.httpClient.get<Utxo[]>(this.apiBaseUrl + this.apiBasePath + '/api/address/' + address + '/utxo').pipe(map((utxos) => dedupeUtxosByOutpoint(utxos)));
@@ -282,6 +323,10 @@ export class ElectrsApiService {
       // HACK -- Ordpool UTXO dedupe: same electrs endpoint shape, same duplicate-outpoint quirk
       map((utxos) => dedupeUtxosByOutpoint(utxos)),
     );
+  }
+
+  getScriptHashUtxosByHash$(scriptHash: string): Observable<Utxo[]> {
+    return this.httpClient.get<Utxo[]>(this.apiBaseUrl + this.apiBasePath + '/api/scripthash/' + scriptHash + '/utxo');
   }
 
   getScriptHashesSummary$(scripts: string[],  txid?: string): Observable<AddressTxSummary[]> {
@@ -296,6 +341,25 @@ export class ElectrsApiService {
 
   getAsset$(assetId: string): Observable<Asset> {
     return this.httpClient.get<Asset>(this.apiBaseUrl + this.apiBasePath + '/api/asset/' + assetId);
+  }
+
+  getLiquidAssetsRegistry$(startIndex: number, limit: number): Observable<HttpResponse<AssetRegistryItem[]>> {
+    const params = new HttpParams()
+      .set('start_index', startIndex)
+      .set('limit', limit)
+      .set('sort_field', 'name')
+      .set('sort_dir', 'asc');
+
+    return this.httpClient.get<AssetRegistryItem[]>(this.apiBaseUrl + this.apiBasePath + '/api/assets/registry', { params, observe: 'response' });
+  }
+
+  getLiquidAssetsRegistrySearch$(query: string): Observable<AssetRegistryItem[]> {
+    const params = new HttpParams().set('q', query);
+    return this.httpClient.get<AssetRegistryItem[]>(this.apiBaseUrl + this.apiBasePath + '/api/assets/registry/search', { params });
+  }
+
+  getLiquidAssetRegistry$(assetId: string): Observable<AssetRegistryItem> {
+    return this.httpClient.get<AssetRegistryItem>(this.apiBaseUrl + this.apiBasePath + '/api/assets/registry/' + assetId);
   }
 
   getAssetTransactions$(assetId: string): Observable<Transaction[]> {
