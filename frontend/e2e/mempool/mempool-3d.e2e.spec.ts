@@ -104,21 +104,50 @@ test.describe('mempool 3D field', () => {
     expect(await target(page, beforeFirstSlot)).toMatchObject({ x: 0, z: 0 });
     const gone = txs[5].txid;
     const next = [...txs.filter((t) => t.txid !== gone), { txid: first, fee: 100_000, vsize: 140, value: 0 }];
-    await push(page, next);
+    // The update and the first look at it in one go: under load, separate
+    // round trips can outlast the 800 ms lift-off this checks.
+    const seen = await page.evaluate(async ([txsNext, ids]) => {
+      const w = window as unknown as Win;
+      w.__mempool3dPush?.(txsNext);
+      // The update reaches the field with the next change detection, before the next frame.
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
+      const h = w.__mempool3d as Hook;
+      return { first: h.target(ids.first), start: h.pose(ids.first), before: h.target(ids.before), gone: h.target(ids.gone), cubes: h.cubes };
+    }, [next, { first, before: beforeFirstSlot, gone }] as const);
 
     // The newcomer is headed for the first slot, and starts above the floor or out of sight.
-    expect(await target(page, first)).toMatchObject({ x: 0, z: 0 });
-    const start = await pose(page, first);
+    expect(seen.first).toMatchObject({ x: 0, z: 0 });
+    const start = seen.start;
     expect(start !== null && (start.y > 0 || start.scale === 0), 'the new cube started on the floor').toBe(true);
-    expect(await target(page, beforeFirstSlot)).not.toMatchObject({ x: 0, z: 0 });
+    expect(seen.before).not.toMatchObject({ x: 0, z: 0 });
     // The gone one is still drawn while it lifts off, and no longer a target.
-    expect(await target(page, gone)).toBeNull();
-    expect((await hook(page))?.cubes).toBe(301);
+    expect(seen.gone).toBeNull();
+    expect(seen.cubes).toBe(301);
 
     await settled(page);
     expect(await pose(page, first)).toMatchObject({ x: 0, y: 0, z: 0, scale: 1 });
     expect(await pose(page, gone)).toBeNull();
     expect((await hook(page))?.cubes).toBe(300);
+  });
+});
+
+test.describe('mempool 3D update bursts', () => {
+  test('updates that arrive while the cubes move become one move once they rest', async ({ page }) => {
+    const txs = mempoolSet(300);
+    await mount(page, txs);
+    await settled(page);
+    const a = { txid: 'aa'.repeat(32), fee: 90_000, vsize: 140, value: 0 };
+    const b = { txid: 'bb'.repeat(32), fee: 95_000, vsize: 140, value: 0 };
+    await push(page, [...txs, a]);
+    // While the first update moves the cubes, a second arrives: it waits for the rest.
+    await push(page, [...txs, a, b]);
+    expect(await target(page, b.txid), 'the second update moved the cubes before the first came to rest').toBeNull();
+    await settled(page);
+    // At rest, the waiting update moves the field; once it rests again both cubes stand.
+    await page.waitForFunction((id) => (window as unknown as Win).__mempool3d?.target(id) != null, b.txid, { polling: 100 });
+    await settled(page);
+    expect(await target(page, a.txid)).not.toBeNull();
+    expect((await hook(page))?.cubes).toBe(302);
   });
 });
 
@@ -271,5 +300,23 @@ test.describe('mempool 3D layout', () => {
     await page.evaluate(() => (window as unknown as Win).__mempool3dLayout?.('block'));
     await expect.poll(() => target(page, set[0].txid)).toEqual({ x: 0, z: 0, size: 1 });
     expect(await target(page, set[2].txid)).toEqual({ x: 2, z: 0, size: 1 });
+  });
+});
+
+test.describe('mempool 3D quality', () => {
+  test('?fps shows the frame rate, the rung and its tier over the field', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.addInitScript(`window.__mempool3dFixture = ${JSON.stringify({ transactions: mempoolSet(200) })};`);
+    // A pinned tier: the meter names it.
+    await page.addInitScript(() => localStorage.setItem('ordpool.cube-quality', JSON.stringify({ choice: 'medium' })));
+    await page.goto('/e2e/mempool-3d?fps');
+    await expect(page.getByTestId('cube-fps')).toHaveText(/^\d+ fps \| rung 3 \(medium\) \| [\d.]+x \| pinned$/);
+    expect(errors).toEqual([]);
+  });
+
+  test('without ?fps there is no meter', async ({ page }) => {
+    await mount(page, mempoolSet(50));
+    await expect(page.getByTestId('cube-fps')).toHaveCount(0);
   });
 });

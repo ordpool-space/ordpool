@@ -21,6 +21,8 @@ const uncountedFrames = (page: Page, n: number) =>
 
 test.describe('bitmap-3d render path', () => {
   test('a resize draws straight, and the refined frame follows once the size holds', async ({ page }) => {
+    // The test browser draws in software and would start on the low tier, which draws no refined frame: the high tier is pinned.
+    await page.addInitScript(() => localStorage.setItem('ordpool.cube-quality', JSON.stringify({ choice: 'high' })));
     await mountFixture(page, fixture.sizes);
     await waitForState(page, 'orbit');
     await expect.poll(async () => (await readDebug(page)).refinedFrames, { message: 'no refined still frame in orbit' }).toBeGreaterThan(0);

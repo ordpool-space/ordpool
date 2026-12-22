@@ -20,7 +20,8 @@ import { spawnZ } from '@components/_ordpool/cube-world/walk-physics';
 import { isCoinbasePlaceholder } from '@components/_ordpool/block-layout/coinbase-placeholder';
 import { CubeFaces, FaceReach } from '@components/_ordpool/cube-world/cube-faces';
 import { CubeImageAtlas, CubeImageKind } from '@components/_ordpool/cube-world/cube-image-atlas';
-import { deviceHints, Governor, LADDER, Look, loadQuality, saveQuality, startRung, TOUCH_DOWN_SECONDS, TOUCH_UP_SECONDS } from '@components/_ordpool/cube-world/cube-quality';
+import { LADDER } from '@components/_ordpool/cube-world/cube-quality';
+import { QualityDriver } from '@components/_ordpool/cube-world/quality-driver';
 import { OrdpoolTransactionFlags } from 'ordpool-parser';
 import { CubeFaceDetailLoader } from '@components/_ordpool/cube-world/cube-face-detail';
 import { FaceTx } from '@components/_ordpool/cube-world/cube-face-content';
@@ -125,7 +126,8 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
   @Input()
   set transactions(txs: readonly TransactionStripped[] | null | undefined) {
     this.latest = txs ?? null;
-    this.apply?.();
+    // A burst of updates while the cubes still move becomes one move once they rest.
+    this.applySoon?.();
   }
 
   private _layout: BlockLayoutKind = DEFAULT_BLOCK_LAYOUT;
@@ -164,6 +166,8 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
 
   /** Hands the newest transactions to the scene; set once it is built. */
   private apply: (() => void) | null = null;
+  /** Applies the newest transactions now, or once the cubes in motion have come to rest; set once the scene is built. */
+  private applySoon: (() => void) | null = null;
   /** Recolours the cubes for the current filter; set once the scene is built. */
   private recolour: (() => void) | null = null;
   /** Starts or ends the walk; set once the scene is built. */
@@ -201,6 +205,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
 
   private teardown(): void {
     this.apply = null;
+    this.applySoon = null;
     this.recolour = null;
     this.setWalk = null;
     const c = this.cleanup;
@@ -388,28 +393,10 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
     undo.push(() => sun.dispose());
 
     // ---- quality: the ladder's look, and the governor that moves along it --
-    const quality = loadQuality();
-    const hints = deviceHints(stage.renderer.getContext());
-    let rung = startRung(quality, hints);
-    let look: Look = LADDER[rung];
-    const applyLook = (next: Look) => {
-      look = next;
-      stage.setLook(next);
-      sun.setShadows(next.shadows);
+    const quality = new QualityDriver(stage, sun, (next) => {
       faces.setReach({ ...FACE_REACH, max: next.faces, detailMax: next.details, px: next.facePx });
-    };
-    applyLook(look);
-    // A pinned tier holds; auto lets the governor move and keeps the rung that held as this device's.
-    const governor = quality.choice === 'auto'
-      ? new Governor(rung, undefined, hints.touch ? { downSeconds: TOUCH_DOWN_SECONDS, upSeconds: TOUCH_UP_SECONDS } : undefined)
-      : null;
-    if (governor) governor.stable = (held) => saveQuality({ choice: 'auto', rung: held });
-    /** Set while the benchmark measures: the governor stands still, the frames are recorded. */
-    let benchSink: { frames: number[]; busy: number[] } | null = null;
-    const setRung = (next: number) => {
-      rung = Math.max(0, Math.min(LADDER.length - 1, next));
-      applyLook(LADDER[rung]);
-    };
+    });
+    undo.push(() => quality.dispose());
 
     const orange = new THREE.Color(bitmapBrandOrange());
     const grid = createTronGrid(THREE, { extent, originX: half, originZ: half, color: orange.clone().multiplyScalar(0.55) });
@@ -538,6 +525,11 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
 
     let firstSet = true;
     let moving = false;
+    let applyPending = false;
+    this.applySoon = () => {
+      if (moving) applyPending = true;
+      else this.apply?.();
+    };
     this.apply = () => {
       const txs = this.latest;
       if (!txs) return;
@@ -633,7 +625,6 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
     // ---- frame loop --------------------------------------------------------
     let firstFrameDrawn = false;
     let lastFrameAt = performance.now();
-    let drewLast = false;
     const loop = () => {
       frameId = requestAnimationFrame(loop);
       const now = performance.now();
@@ -678,6 +669,10 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
       const fieldWasMoving = moving;
       if (moving) {
         moving = field.update(now);
+        if (!moving && applyPending) {
+          applyPending = false;
+          this.apply?.();
+        }
         // The shadows follow the cubes while they move, and once more for
         // where they came to rest.
         sun.markShadowsDirty();
@@ -694,22 +689,11 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
       // Images that arrived go to the GPU, a few times a second at most.
       if (atlas.flush(now)) stage.requestRender();
       // Cats turn over their cubes: the view and their shadows draw on.
-      const catsTurning = look.cats && !stage.offScreen && facesFrame(now, frameDt, fieldWasMoving, state === 'walk');
-      if (!look.cats) facesFrame(now, frameDt, fieldWasMoving, false);
+      const catsTurning = quality.look.cats && !stage.offScreen && facesFrame(now, frameDt, fieldWasMoving, state === 'walk');
+      if (!quality.look.cats) facesFrame(now, frameDt, fieldWasMoving, false);
       if (catsTurning) sun.markShadowsDirty();
       const continuous = moving || cameraMoving || catsTurning;
-      const drew = stage.frame(continuous);
-      // The governor sees only frames drawn back to back: a still view drawn
-      // on demand says nothing about the frame rate.
-      if (benchSink && drew && drewLast && continuous) {
-        benchSink.frames.push(rawDt * 1000);
-        benchSink.busy.push(performance.now() - now);
-      }
-      if (governor && !benchSink && drew && drewLast && continuous) {
-        const next = governor.sample(rawDt, (performance.now() - now) / 1000);
-        if (next !== null) setRung(next);
-      }
-      drewLast = drew && continuous;
+      quality.frame(rawDt, now, stage.frame(continuous), continuous);
       if (!firstFrameDrawn && stage.directFrames + stage.refinedFrames > 0) {
         firstFrameDrawn = true;
         this.zone.run(() => this.ready.emit());
@@ -735,35 +719,19 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         /** The cubes that carry faces, nearest first, and whether each loaded its full transaction; and the cats on top. */
         get faces() { return { cubes: faces.state, cats: faces.catCount }; },
         /** The quality: the rung, its look, the pixel ratio drawn with, and whether the governor runs. */
-        get quality() { return { rung, look, pixelRatio: stage.pixelRatio, auto: governor !== null, renderer: hints.renderer }; },
+        get quality() { return quality.state; },
         /**
          * Measures each rung in `rungs` on the walk: the walker circles (W
-         * and a turn held) for `warmupS` seconds, then for `seconds` the
-         * frame intervals and the frame's own work are recorded, with the
-         * draw calls of the last frame. The governor stands still meanwhile.
+         * and a turn held) while the frames are recorded (QualityDriver.bench).
          */
         async bench(rungs: number[], seconds = 3, warmupS = 1) {
-          const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
           if (state !== 'walk') {
             walkTo(true);
-            while ((state as ViewState) !== 'walk') await wait(100);
+            while ((state as ViewState) !== 'walk') await new Promise((r) => setTimeout(r, 100));
           }
           walk.setKey('KeyW', true);
           walk.setKey('ArrowLeft', true);
-          const out: Array<{ rung: number; look: Look; frames: number; medianMs: number; p95Ms: number; busyMs: number; calls: number; triangles: number; dressed: number }> = [];
-          const median = (a: number[]) => { const b = [...a].sort((x, y) => x - y); return b.length ? b[Math.floor(b.length / 2)] : 0; };
-          const p95 = (a: number[]) => { const b = [...a].sort((x, y) => x - y); return b.length ? b[Math.min(b.length - 1, Math.floor(b.length * 0.95))] : 0; };
-          for (const r of rungs) {
-            setRung(r);
-            benchSink = null;
-            await wait(warmupS * 1000);
-            const sink = { frames: [] as number[], busy: [] as number[] };
-            benchSink = sink;
-            await wait(seconds * 1000);
-            benchSink = null;
-            const info = stage.renderer.info.render;
-            out.push({ rung: r, look: LADDER[r], frames: sink.frames.length, medianMs: median(sink.frames), p95Ms: p95(sink.frames), busyMs: median(sink.busy), calls: info.calls, triangles: info.triangles, dressed: faces.state.length });
-          }
+          const out = (await quality.bench(rungs, seconds, warmupS)).map((m) => ({ ...m, dressed: faces.state.length }));
           walk.setKey('KeyW', false);
           walk.setKey('ArrowLeft', false);
           return out;
@@ -771,7 +739,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         /** How many rungs the ladder has. */
         get ladderLength() { return LADDER.length; },
         /** Puts the view on rung `n` of the ladder (the benchmark measures each). */
-        setRung(n: number) { setRung(n); if (governor) { governor.rung = rung; governor.reset(); } },
+        setRung(n: number) { quality.setRung(n); },
         /** The image atlas: images loaded, and the cubes that show one. */
         get images() { return { loaded: atlas.loadedCount, edge: atlas.edge, shown: imageIds.filter((id) => field.imageOf(id)).length, wanted: imageIds.length }; },
         /**

@@ -5,6 +5,7 @@ import { environment } from '@environments/environment';
 import { CubeStage, isMobileLike, prefersReducedMotion, WebGLUnavailableError } from '@components/_ordpool/cube-world/cube-stage';
 import { centredBox, fitDistance, ISO_DIR, TOP_DIR, TOP_UP, Vec3, WORLD_UP } from '@components/_ordpool/cube-world/iso-framing';
 import { addSunLighting, createSunLighting } from '@components/_ordpool/cube-world/sun-lighting';
+import { QualityDriver } from '@components/_ordpool/cube-world/quality-driver';
 import { createTronGrid } from '@components/_ordpool/cube-world/tron-grid';
 import { OctreeCollider } from '@components/_ordpool/cube-world/walk-collider';
 import { EYE_Y, FOV_WALK, PLAYER_HEIGHT, WALK_FOLLOW, WalkController } from '@components/_ordpool/cube-world/walk-controller';
@@ -326,6 +327,9 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
     const sun = createSunLighting(THREE, maxSize, mobile);
     addSunLighting(THREE, scene, sun);
     undo.push(() => sun.dispose());
+    // The quality ladder: pixel ratio, refined still frame and shadows by what the device keeps up with.
+    const quality = new QualityDriver(stage, sun);
+    undo.push(() => quality.dispose());
 
     const grid = createTronGrid(THREE, {
       extent: maxSize,
@@ -592,8 +596,12 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
     // and no frame is drawn between its calls (software WebGL on a CI runner
     // spends seconds per frame and every page.evaluate waits behind it).
     let heldByTest = false;
+    let lastFrameAt = performance.now();
     const animate = () => {
       animFrame = requestAnimationFrame(animate);
+      const frameStart = performance.now();
+      const rawDt = (frameStart - lastFrameAt) / 1000;
+      lastFrameAt = frameStart;
 
       // Out of view, or the tab is in the background. Drawing is what gets
       // skipped (the stage does that) -- the state machine keeps running,
@@ -708,7 +716,7 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
 
       // 'orbit' is a still scene drawn on demand; every other state is
       // mid-animation and draws every frame, straight to the screen.
-      if (!heldByTest) stage.frame(state !== 'orbit');
+      if (!heldByTest) quality.frame(rawDt, frameStart, stage.frame(state !== 'orbit'), state !== 'orbit');
       // The chunk carrying three.js is large enough that the gap between
       // the click and this frame is worth covering; the viewer holds a
       // placeholder until it hears this.
@@ -787,6 +795,9 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
         // Stops (true) or restarts (false) the page's own walk physics and
         // drawing, for a spec that steps the walk only with `tick`.
         hold(on: boolean) { heldByTest = on; },
+        /** The quality: the rung, its look, the pixel ratio drawn with, and whether the governor runs. */
+        get quality() { return quality.state; },
+        setRung(n: number) { quality.setRung(n); },
         // Drive keyboard state without dispatching DOM events.
         setKey(code: string, down: boolean) { walk.setKey(code, down); },
         // Fire the one-shot jump (same path as the on-screen jump button).
