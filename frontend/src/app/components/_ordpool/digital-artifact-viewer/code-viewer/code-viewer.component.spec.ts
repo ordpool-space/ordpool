@@ -59,6 +59,14 @@ describe('code viewer', () => {
     expect(marked(code, 'attr')).toEqual(['a:']);
   });
 
+  it('lays out a library as long as the three.js inscribed on chain', () => {
+    const viewer = new CodeViewerComponent();
+    const statement = 'let a=1;';
+    viewer.textAndContentType = { text: statement.repeat(Math.ceil(671_193 / statement.length)), contentType: 'text/javascript' };
+    expect(viewer.highlighted).toBe(true);
+    expect(viewer.formatedText.startsWith('let a=1;\nlet a=1;\n')).toBe(true);
+  });
+
   it('shows text above the limit plain and complete', () => {
     TestBed.configureTestingModule({ declarations: [CodeViewerComponent], imports: [CommonModule, Highlight], providers: [{ provide: HIGHLIGHT_OPTIONS, useValue: {} }] });
     const fixture = TestBed.createComponent(CodeViewerComponent);
