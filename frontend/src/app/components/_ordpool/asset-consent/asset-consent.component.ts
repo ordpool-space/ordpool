@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, EventEmitter, Input, OnChanges, Output, SimpleChanges } from '@angular/core';
-import type { AssetConsent, AssetConsentRequest } from 'ordpool-sdk';
+import type { AssetConsent, AssetConsentRequest, ToldSentence } from 'ordpool-sdk';
 
 /**
  * What an action does with the assets on the coins it spends, in the SDK's
@@ -10,7 +10,8 @@ import type { AssetConsent, AssetConsentRequest } from 'ordpool-sdk';
  *   never a gate.
  * - `requests`: something leaves the wallet. One checkbox per request, never
  *   ticked in advance and never restored from storage, its label the
- *   request's `statements` word for word, one line each. Every change hands
+ *   request's statements word for word, one line each, and under a statement
+ *   that counts, the list of what it counts. Every change hands
  *   the ticked tokens to the page (`consentsChange`), which passes them to the
  *   SDK; the SDK decides whether all are confirmed.
  *
@@ -27,16 +28,19 @@ import type { AssetConsent, AssetConsentRequest } from 'ordpool-sdk';
 })
 export class AssetConsentComponent implements OnChanges {
   @Input() requests: ReadonlyArray<AssetConsentRequest> = [];
-  @Input() landingInfo: ReadonlyArray<string> = [];
+  @Input() landingInfo: ReadonlyArray<ToldSentence> = [];
   /**
    * The SDK's sentence that leads to the checkboxes (the funding coin's
    * `funding-sat-unconfirmed` refusal, "... Confirm it below to use this
    * coin."), shown as a neutral line directly above them. Null shows none.
    */
-  @Input() lead: string | null = null;
+  @Input() lead: ToldSentence | null = null;
   /** The page's data-testid prefix (`inscribe`, `mint`), so each page keeps its own ids. */
   @Input() testIdPrefix = 'consent';
   @Output() consentsChange = new EventEmitter<AssetConsent[]>();
+
+  readonly trackRequest = (_index: number, request: AssetConsentRequest): string => request.token;
+  readonly trackSentence = (index: number, told: ToldSentence): string => `${index} ${told.text}`;
 
   private ticked = new Set<string>();
 

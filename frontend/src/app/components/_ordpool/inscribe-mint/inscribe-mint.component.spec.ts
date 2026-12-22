@@ -67,6 +67,7 @@ import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/o
 import { InscribeMintComponent, type ViableInscribeSimulation } from './inscribe-mint.component';
 import { catUtxoContentOf } from '../cat-utxo-content.spec-util';
 import { AssetConsentComponent } from '../asset-consent/asset-consent.component';
+import { AssetCountsComponent, AssetListComponent } from '../asset-list/asset-list.component';
 import { RelativeUrlPipe } from '@app/shared/pipes/relative-url/relative-url.pipe';
 import { SafeResourceUrlPipe } from '../safe-url.pipe';
 import { SeoService } from '../../../services/seo.service';
@@ -224,7 +225,7 @@ describe('InscribeMintComponent', () => {
     const seo = { setTitle: jest.fn(), setDescription: jest.fn() };
 
     await TestBed.configureTestingModule({
-      declarations: [InscribeMintComponent, AssetConsentComponent, RelativeUrlPipe, ShortenStringPipe],
+      declarations: [InscribeMintComponent, AssetConsentComponent, AssetCountsComponent, AssetListComponent, RelativeUrlPipe, ShortenStringPipe],
       imports: [SafeResourceUrlPipe],
       providers: [
         { provide: Cat21Service, useValue: cat21 },
@@ -384,8 +385,8 @@ describe('InscribeMintComponent', () => {
     const fee = { kind: 'fee' as const, vout: null, script: null, address: null };
     const elsewhere = { kind: 'other' as const, vout: 1, script: '0014' + '11'.repeat(20), address: 'bcrt1qzyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3hje8rl' };
     const twoRequests = (): AssetConsentRequest[] => [
-      assetConsentRequest({ network: Network.Regtest, action: 'inscribe', role: 'sat-source', outpoint: 'a'.repeat(64) + ':0', reason: 'action-input-carries-assets', items: [{ text: 'Inscription ' + 'c'.repeat(64) + 'i0', destination: elsewhere }], unchecked: null, reinscription: null }),
-      assetConsentRequest({ network: Network.Regtest, action: 'inscribe', role: 'padding', outpoint: 'b'.repeat(64) + ':1', reason: 'action-input-carries-assets', items: [{ text: 'Cat #12', destination: fee }], unchecked: null, reinscription: null }),
+      assetConsentRequest({ network: Network.Regtest, action: 'inscribe', role: 'sat-source', outpoint: 'a'.repeat(64) + ':0', reason: 'action-input-carries-assets', items: [{ kind: 'inscription', text: 'Inscription ' + 'c'.repeat(64) + 'i0', id: 'c'.repeat(64) + 'i0', link: { kind: 'inscription', ref: 'c'.repeat(64) + 'i0' }, destination: elsewhere }], unchecked: null, moreRareSats: null, reinscription: null }),
+      assetConsentRequest({ network: Network.Regtest, action: 'inscribe', role: 'padding', outpoint: 'b'.repeat(64) + ':1', reason: 'action-input-carries-assets', items: [{ kind: 'cat', text: 'Cat #12', id: 'd'.repeat(64), link: { kind: 'cat', ref: '12' }, destination: fee }], unchecked: null, moreRareSats: null, reinscription: null }),
     ];
     let requests: AssetConsentRequest[];
     let handed: AssetConsent[][];
@@ -453,7 +454,7 @@ describe('InscribeMintComponent', () => {
     const userMessage = 'The coin holding the sat you picked also carries other assets, so it cannot be inscribed onto.';
     emit({
       resolvedFundingStatus: null,
-      actionInputRefusal: { role: 'sat-source', outpoint: 'a'.repeat(64) + ':0', code: 'action-input-carries-assets', userMessage, assets: null },
+      actionInputRefusal: { role: 'sat-source', outpoint: 'a'.repeat(64) + ':0', code: 'action-input-carries-assets', userMessage, userMessageCounts: [], assets: null },
       userMessage,
     });
     fixture.detectChanges();
@@ -792,7 +793,7 @@ describe('InscribeMintComponent', () => {
     const INSCRIPTION_ON_COIN = 'e'.repeat(64) + 'i0';
     const carriesInscription: UtxoClassification = {
       verdict: 'has-assets',
-      assets: { inscriptionIds: [INSCRIPTION_ON_COIN], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], incomplete: false },
+      assets: { inscriptionIds: [INSCRIPTION_ON_COIN], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], moreRareSats: false, incomplete: false },
     };
     const outpoint = (u: TxnOutput) => `${u.txid}:${u.vout}`;
 
@@ -902,8 +903,8 @@ describe('InscribeMintComponent', () => {
       const onPicked = 'b'.repeat(64) + 'i0';
       const small = coin('a', 60_000);
       const large = coin('b', 100_000);
-      verdicts.set(outpoint(small), { verdict: 'has-assets', assets: { inscriptionIds: [onRecommended], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], incomplete: false } });
-      verdicts.set(outpoint(large), { verdict: 'has-assets', assets: { inscriptionIds: [onPicked], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], incomplete: false } });
+      verdicts.set(outpoint(small), { verdict: 'has-assets', assets: { inscriptionIds: [onRecommended], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], moreRareSats: false, incomplete: false } });
+      verdicts.set(outpoint(large), { verdict: 'has-assets', assets: { inscriptionIds: [onPicked], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], moreRareSats: false, incomplete: false } });
       await fund(wallet(), [small, large]);
 
       const recommended = orchestrator.getSnapshot().fundingRecommendation.recommended;

@@ -110,6 +110,15 @@ export function coinLineTestId(line: CoinCardContentLine): string {
 }
 
 /**
+ * Track functions for the coin list and the asset lines: a recompute builds
+ * new view objects for the same coins, and an opened list ("12 inscriptions")
+ * stays open only while its element does. Two equal lines of one list are
+ * told apart by their index.
+ */
+export const trackCoin = (_index: number, row: CoinRow): string => outpointKey(row.paymentOutput);
+export const trackAssetLine = (index: number, line: CoinCardContentLine): string => `${index} ${line.title ?? line.text}`;
+
+/**
  * Every string of the funding notice box, from the SDK's `fundingNoticeView`,
  * for the coin the notice is about, with the wallet's address layout as its
  * muted line. Null when that coin is plain bitcoin.

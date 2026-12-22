@@ -71,6 +71,7 @@ import { bitcoinNetwork, cat21Config } from '@app/services/ordinals/sdk-tokens';
 import { Cat21MintComponent, ViableSimulation } from './cat21-mint.component';
 import { catUtxoContentOf } from '../cat-utxo-content.spec-util';
 import { AssetConsentComponent } from '../asset-consent/asset-consent.component';
+import { AssetCountsComponent, AssetListComponent } from '../asset-list/asset-list.component';
 import { SeoService } from '../../../services/seo.service';
 import { StateService } from '../../../services/state.service';
 import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
@@ -256,7 +257,7 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
     cat21 = new Cat21ServiceStub();
     cat21Api = new Cat21ApiServiceStub();
     await TestBed.configureTestingModule({
-      declarations: [Cat21MintComponent, AssetConsentComponent, ShortenStringPipe],
+      declarations: [Cat21MintComponent, AssetConsentComponent, AssetCountsComponent, AssetListComponent, ShortenStringPipe],
       providers: [
         { provide: Cat21Service, useValue: cat21 },
         { provide: bitcoinNetwork, useValue: 'mainnet' },
@@ -429,7 +430,7 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
 
     it('E3: does NOT auto-pick across a mixed clean+unscanned+assets list', async () => {
       await fund([
-        { u: big(90_000), scan: { kind: 'scanned-with-assets', content: { outpoint: 'a:0', inscriptionIds: ['i'], runes: null, catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], incomplete: false } } },
+        { u: big(90_000), scan: { kind: 'scanned-with-assets', content: { outpoint: 'a:0', inscriptionIds: ['i'], runes: null, catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], moreRareSats: false, incomplete: false } } },
         { u: big(70_000), scan: { kind: 'not-scanned' } },
         { u: big(5_000), scan: { kind: 'scanned-clean' } },
       ]);
@@ -439,8 +440,8 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
 
     it('E4: does NOT auto-pick when only asset-bearing coins are present', async () => {
       await fund([
-        { u: big(80_000), scan: { kind: 'scanned-with-assets', content: { outpoint: 'a:0', inscriptionIds: ['i'], runes: null, catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], incomplete: false } } },
-        { u: big(20_000), scan: { kind: 'scanned-with-assets', content: { outpoint: 'b:0', inscriptionIds: [], runes: { RUNE: {} }, catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], incomplete: false } } },
+        { u: big(80_000), scan: { kind: 'scanned-with-assets', content: { outpoint: 'a:0', inscriptionIds: ['i'], runes: null, catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], moreRareSats: false, incomplete: false } } },
+        { u: big(20_000), scan: { kind: 'scanned-with-assets', content: { outpoint: 'b:0', inscriptionIds: [], runes: { RUNE: {} }, catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], moreRareSats: false, incomplete: false } } },
       ]);
       expect(component.selectedPaymentOutput).toBeUndefined();
       expect(orchestrator.getSnapshot().selectedUtxo).toBeNull();
@@ -571,7 +572,7 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
       resolved('expert-required');
       expect(component.hasFundingSource()).toBe(false);
       const dirty = utxo({ value: 50_000 });
-      const annotated = annotatedCoin(dirty, 'assets', { inscriptionIds: ['abci0'], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], incomplete: false });
+      const annotated = annotatedCoin(dirty, 'assets', { inscriptionIds: ['abci0'], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], moreRareSats: false, incomplete: false });
       emit({
         fundingRecommendation: { status: 'expert-required', recommended: null, candidates: [annotated] },
         // The SDK hands the spent coin over annotated: bucket plus named assets.
@@ -588,9 +589,9 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
     // coin's assets would inform the reader about a coin that is not spent.
     it('after an explicit pick the notice names the assets of the coin that will be spent, not the recommended coin', () => {
       const recommended = annotatedCoin(utxo({ txid: 'a'.repeat(64), value: 30_000 }), 'assets',
-        { inscriptionIds: ['recommendedi0'], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], incomplete: false });
+        { inscriptionIds: ['recommendedi0'], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], moreRareSats: false, incomplete: false });
       const picked = annotatedCoin(utxo({ txid: 'b'.repeat(64), value: 60_000 }), 'assets',
-        { inscriptionIds: ['pickedi0'], runeBalances: null, runeNames: ['PICKED•RUNE'], catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], incomplete: false });
+        { inscriptionIds: ['pickedi0'], runeBalances: null, runeNames: ['PICKED•RUNE'], catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], moreRareSats: false, incomplete: false });
       emit({
         fundingRecommendation: { status: 'asset-notice', recommended, candidates: [recommended, picked] },
         resolvedFundingStatus: 'asset-notice', resolvedFundingUtxo: picked,
@@ -629,14 +630,14 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
       const mockResolve = lookupRuneEtching as jest.Mock;
       mockResolve.mockClear();
       const u = utxo({ txid: 'd'.repeat(64), vout: 0, value: 90_000 });
-      await fund([{ u, scan: { kind: 'scanned-with-assets', content: { outpoint: `${'d'.repeat(64)}:0`, inscriptionIds: [], runes: { ANARCHY: { amount: 1, divisibility: 0, symbol: 'X' } }, catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], incomplete: false } } }]);
+      await fund([{ u, scan: { kind: 'scanned-with-assets', content: { outpoint: `${'d'.repeat(64)}:0`, inscriptionIds: [], runes: { ANARCHY: { amount: 1, divisibility: 0, symbol: 'X' } }, catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], moreRareSats: false, incomplete: false } } }]);
       expect(mockResolve).toHaveBeenCalledWith('ANARCHY', expect.objectContaining({ ordBaseUrl: 'http://test-ord' }));
     });
 
     it('F4: runeTxEtching is a pure read — repeated calls trigger NO extra lookups (guards the per-CD refetch bug)', async () => {
       const mockResolve = lookupRuneEtching as jest.Mock;
       const u = utxo({ txid: 'e'.repeat(64), vout: 0, value: 90_000 });
-      await fund([{ u, scan: { kind: 'scanned-with-assets', content: { outpoint: `${'e'.repeat(64)}:0`, inscriptionIds: [], runes: { UNCOMMON: { amount: 1, divisibility: 0, symbol: null } }, catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], incomplete: false } } }]);
+      await fund([{ u, scan: { kind: 'scanned-with-assets', content: { outpoint: `${'e'.repeat(64)}:0`, inscriptionIds: [], runes: { UNCOMMON: { amount: 1, divisibility: 0, symbol: null } }, catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], moreRareSats: false, incomplete: false } } }]);
       await new Promise((r) => setTimeout(r, 0));
       const callsAfterScan = mockResolve.mock.calls.length;
       component.runeTxEtching('UNCOMMON');
@@ -671,7 +672,7 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
     });
 
     it('G2: scanned-with-assets requires explicit user pick', async () => {
-      const scan: UtxoScanState = { kind: 'scanned-with-assets', content: { outpoint: 'x:0', inscriptionIds: ['x'], runes: null, catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], incomplete: false } };
+      const scan: UtxoScanState = { kind: 'scanned-with-assets', content: { outpoint: 'x:0', inscriptionIds: ['x'], runes: null, catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], moreRareSats: false, incomplete: false } };
       await fund([{ u, scan }]);
       expect(component.selectedPaymentOutput).toBeUndefined();
       component.selectPaymentOutput({ paymentOutput: u, simulation: simulation(), available: true, scan, bucket: 'assets' });
@@ -1025,7 +1026,7 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
     });
 
     it('MATRIX-E2(B): **THE REGRESSION** — assets-only scenario must still expose the picker (viable rows > 0 even if no selection)', async () => {
-      const assetsScan: UtxoScanState = { kind: 'scanned-with-assets', content: { outpoint: 'x:0', inscriptionIds: ['i'], runes: null, catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], incomplete: false } };
+      const assetsScan: UtxoScanState = { kind: 'scanned-with-assets', content: { outpoint: 'x:0', inscriptionIds: ['i'], runes: null, catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], moreRareSats: false, incomplete: false } };
       await fund([{ u: big(50_000), scan: assetsScan }]);
       let rows: ViableSimulation[] | undefined;
       component.paymentOutputs$.subscribe((rs) => (rows = rs)).unsubscribe();
@@ -1045,7 +1046,7 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
     });
 
     it('MATRIX-E11(B): mint button disabled when there is no row selection', async () => {
-      const assetsScan: UtxoScanState = { kind: 'scanned-with-assets', content: { outpoint: 'a:0', inscriptionIds: ['i'], runes: null, catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], incomplete: false } };
+      const assetsScan: UtxoScanState = { kind: 'scanned-with-assets', content: { outpoint: 'a:0', inscriptionIds: ['i'], runes: null, catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], moreRareSats: false, incomplete: false } };
       await fund([{ u: big(50_000), scan: assetsScan }]);
       expect(component.selectedPaymentOutput).toBeUndefined();
       expect(component.form.invalid || !component.selectedPaymentOutput).toBe(true);
@@ -1053,7 +1054,7 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
 
     it('MATRIX-E12(B): mint button re-enables after the user explicitly picks an assets row ("Use anyway")', async () => {
       const u1 = big(50_000);
-      const assetsScan: UtxoScanState = { kind: 'scanned-with-assets', content: { outpoint: `${u1.txid}:0`, inscriptionIds: ['i'], runes: null, catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], incomplete: false } };
+      const assetsScan: UtxoScanState = { kind: 'scanned-with-assets', content: { outpoint: `${u1.txid}:0`, inscriptionIds: ['i'], runes: null, catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], moreRareSats: false, incomplete: false } };
       await fund([{ u: u1, scan: assetsScan }]);
       expect(component.selectedPaymentOutput).toBeUndefined();
       component.selectPaymentOutput({ paymentOutput: u1, simulation: simulation(), available: true, scan: assetsScan, bucket: 'assets' });
@@ -1218,7 +1219,7 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     stateSvc = new StateServiceStub();
     cat21 = new Cat21ServiceStub();
     await TestBed.configureTestingModule({
-      declarations: [Cat21MintComponent, AssetConsentComponent, ShortenStringPipe],
+      declarations: [Cat21MintComponent, AssetConsentComponent, AssetCountsComponent, AssetListComponent, ShortenStringPipe],
       imports: [CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
       schemas: [NO_ERRORS_SCHEMA],
       providers: [
@@ -1301,7 +1302,7 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
   // page never lets a resolved status stand in for the confirmation.
   it('the mint button stays off while a request is unconfirmed, also beside a resolved coin, and comes on once it is confirmed', async () => {
     await connectReal(dualAddr());
-    const request = assetConsentRequest({ network: Network.Regtest, action: 'mint', role: 'funding', outpoint: 'a'.repeat(64) + ':0', reason: 'funding-sat-unconfirmed', items: [], unchecked: { destinations: [{ kind: 'fee', vout: null, script: null, address: null }], known: [] }, reinscription: null });
+    const request = assetConsentRequest({ network: Network.Regtest, action: 'mint', role: 'funding', outpoint: 'a'.repeat(64) + ':0', reason: 'funding-sat-unconfirmed', items: [], unchecked: { destinations: [{ kind: 'fee', vout: null, script: null, address: null }], known: [] }, moreRareSats: null, reinscription: null });
     const button = (): HTMLButtonElement => (fixture.nativeElement as HTMLElement).querySelector('[data-testid="mint-cat-button"]') as HTMLButtonElement;
     // emit rebases on the orchestrator's own snapshot, so every emit carries the whole resolved state.
     const resolvedWith = (given: boolean): void => emit({ resolvedFundingStatus: 'ready', resolvedFundingUtxo: annotatedCoin(utxo({ value: 50_000 }), 'clean'), previewUpToDate: true, assetConsentRequests: [request], assetConsentGiven: given });
@@ -1474,7 +1475,7 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     const inscriptionId = `${'c'.repeat(64)}i0`;
     const inscribed = utxo({ txid: 'a'.repeat(64), value: 50_000 });
     const small = utxo({ txid: 'b'.repeat(64), value: 500 });
-    const content = { outpoint: outpoint(inscribed), inscriptionIds: [inscriptionId], runes: null, catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], incomplete: false };
+    const content = { outpoint: outpoint(inscribed), inscriptionIds: [inscriptionId], runes: null, catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], moreRareSats: false, incomplete: false };
     scanner.setStates([
       [outpoint(inscribed), { kind: 'scanned-with-assets', content } as UtxoScanState],
       [outpoint(small), { kind: 'scanned-clean' } as UtxoScanState],
@@ -1497,7 +1498,7 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     const recommendation = { status: 'asset-notice' as const, recommended: inscribed };
     const expected = [
       coinCardView(
-        { txid: inscribed.txid, vout: inscribed.vout, value: inscribed.value, bucket: 'assets', assets: { inscriptionIds: [inscriptionId], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], incomplete: false }, status: { confirmed: true } },
+        { txid: inscribed.txid, vout: inscribed.vout, value: inscribed.value, bucket: 'assets', assets: { inscriptionIds: [inscriptionId], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], moreRareSats: false, incomplete: false }, status: { confirmed: true } },
         { feeRate: 5, recommendation, pickedOutpoint: outpoint(inscribed), fee, runeEtchingTxid: () => null },
       ),
       coinCardView(
@@ -1538,7 +1539,7 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     await connectReal(dualAddr());
     const coin = utxo({ txid: 'd'.repeat(64), value: 50_000 });
     const runes = { 'UNCOMMON•GOODS': { amount: 12345, divisibility: 2, symbol: '⧉' } };
-    scanner.setStates([[outpoint(coin), { kind: 'scanned-with-assets', content: { outpoint: outpoint(coin), inscriptionIds: [], runes, catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], incomplete: false } } as UtxoScanState]]);
+    scanner.setStates([[outpoint(coin), { kind: 'scanned-with-assets', content: { outpoint: outpoint(coin), inscriptionIds: [], runes, catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], moreRareSats: false, incomplete: false } } as UtxoScanState]]);
     emit({
       simulations: [{ utxo: coin, simulation: simulation(), insufficient: false }],
       fundingRecommendation: { status: 'asset-notice', recommended: annotatedCoin(coin, 'assets'), candidates: [annotatedCoin(coin, 'assets')] },
@@ -1548,7 +1549,7 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     component.openCoinList();
     fixture.detectChanges();
     const [line] = coinAssetLines({
-      inscriptionIds: [], runeNames: ['UNCOMMON•GOODS'], catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], incomplete: false,
+      inscriptionIds: [], runeNames: ['UNCOMMON•GOODS'], catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], moreRareSats: false, incomplete: false,
       runeBalances: { 'UNCOMMON•GOODS': { amount: '12345', divisibility: 2, symbol: '⧉' } },
     });
     expect(line.text.replace(/\s+/g, ' ')).toBe('Rune UNCOMMON•GOODS 123.45 ⧉');

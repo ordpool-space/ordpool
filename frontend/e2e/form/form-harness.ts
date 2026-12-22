@@ -37,6 +37,9 @@ export const LEATHER = {
   signingSupported: true,
 };
 
+/** An address of someone else, for a file in a batch that goes to another recipient. */
+export const SOMEONE_ELSE = btc.p2tr(key(0x33).slice(1)).address as string;
+
 // Rates with two decimals and two-digit integers: the widest text the fee bar
 // shows, so the width checks meet the worst case.
 const FEES: Recommendedfees = { fastestFee: 12.34, halfHourFee: 10.12, hourFee: 8.76, economyFee: 0.12, minimumFee: 0.1 };
@@ -66,14 +69,34 @@ const RARE_INSCRIBED = electrsConfirmedUtxoFixture({ txid: 'a1a1'.repeat(16), vo
 const UNINDEXED = electrsConfirmedUtxoFixture({ txid: 'd00d'.repeat(16), vout: 0, value: 20_000 });
 /** A coin carrying a cat. */
 const CAT = electrsConfirmedUtxoFixture({ txid: 'ca7c'.repeat(16), vout: 0, value: 20_000 });
+/**
+ * A coin with more inscriptions than are named one by one: `MANY_STAYING` on its
+ * first sat, which the new output lands on and which stays the wallet's, and
+ * `MANY_TO_FEE` on its last sat, which the fee takes.
+ */
+const MANY = electrsConfirmedUtxoFixture({ txid: 'e1e1'.repeat(16), vout: 0, value: 50_000 });
+export const MANY_STAYING = Array.from({ length: 12 }, (_, i) => `${'5a'.repeat(32)}i${i}`);
+export const MANY_TO_FEE = Array.from({ length: 11 }, (_, i) => `${'fe'.repeat(32)}i${i}`);
+/**
+ * A coin with more rare sats than the SDK lists: the first sats of 1 200
+ * blocks of the first halving epoch (50 BTC each), then plain sats that hold
+ * no palindrome (the only 13-digit one starting 5000100 is 5000100010005).
+ */
+const MANY_RARE = electrsConfirmedUtxoFixture({ txid: 'e2e2'.repeat(16), vout: 0, value: 50_000 });
+const MANY_RARE_RANGES: Array<[number, number]> = [
+  ...Array.from({ length: 1_200 }, (_, i): [number, number] => [(2_100 + i) * 5_000_000_000, (2_100 + i) * 5_000_000_000 + 1]),
+  [5_000_100_020_000, 5_000_100_020_000 + 48_800],
+];
+/** A plain coin too small to pay for anything at the fee the page starts with. */
+const SMALL = electrsConfirmedUtxoFixture({ txid: 'e3e3'.repeat(16), vout: 0, value: 1_000 });
 /** A long etched rune name: its spacers (U+2022) offer no break point, so a narrow card must wrap it. */
 export const LONG_RUNE_NAME = 'UNCOMMON\u2022GOODS\u2022FOR\u2022EVERY\u2022SINGLE\u2022CAT';
 
 export interface Visit {
   /** A connected Leather wallet, or none. */
   wallet: boolean;
-  /** `clean`: one plain coin; `both`: an inscribed coin and a plain one; `rune`: a coin with a long-named rune and a plain one; `rune-only`: that rune coin alone; `inscribed-only`: the inscribed coin alone; `large`: one plain coin of 100 000 000 sat; `rare-inscribed`: a plain coin at the payment address and, at the ordinals address, a coin whose rare first sat already carries an inscription; `unindexed`: a coin ord has not indexed and a plain one; `cat`: a coin carrying a cat and a plain one; `cat-only`: that cat coin alone; `inscribed-fee`: the inscribed coin alone, its inscription on its last sat, which the fee takes. */
-  coins?: 'clean' | 'both' | 'rune' | 'rune-only' | 'inscribed-only' | 'large' | 'rare-inscribed' | 'unindexed' | 'cat' | 'cat-only' | 'inscribed-fee';
+  /** `clean`: one plain coin; `both`: an inscribed coin and a plain one; `rune`: a coin with a long-named rune and a plain one; `rune-only`: that rune coin alone; `inscribed-only`: the inscribed coin alone; `large`: one plain coin of 100 000 000 sat; `rare-inscribed`: a plain coin at the payment address and, at the ordinals address, a coin whose rare first sat already carries an inscription; `unindexed`: a coin ord has not indexed and a plain one; `cat`: a coin carrying a cat and a plain one; `cat-only`: that cat coin alone; `inscribed-fee`: the inscribed coin alone, its inscription on its last sat, which the fee takes; `many`: the coin with many inscriptions and a plain one; `many-only`: that coin alone; `many-rare`: the coin with more rare sats than the SDK lists, alone; `small`: one plain coin that pays for nothing. */
+  coins?: 'clean' | 'both' | 'rune' | 'rune-only' | 'inscribed-only' | 'large' | 'rare-inscribed' | 'unindexed' | 'cat' | 'cat-only' | 'inscribed-fee' | 'many' | 'many-only' | 'many-rare' | 'small';
   /** A live fiat rate in the websocket frame (default), a high one, or none: the forms then show sats alone. */
   rate?: boolean | 'high';
 }
@@ -110,6 +133,18 @@ function rareInscribedOutputFixture(): ReturnType<typeof rareSatOutputFixture> {
   return { ord: { ...fx.ord, inscriptions: [INSCRIPTION_ID] }, cat21Ord: fx.cat21Ord } as ReturnType<typeof rareSatOutputFixture>;
 }
 
+/** The SDK's captured inscribed answer, listing every inscription of the `MANY` coin. */
+function manyInscriptionsOutputFixture(): ReturnType<typeof inscribedOutputFixture> {
+  const fx = inscribedOutputFixture(INSCRIPTION_ID);
+  return { ord: { ...fx.ord, inscriptions: [...MANY_STAYING, ...MANY_TO_FEE] }, cat21Ord: fx.cat21Ord } as ReturnType<typeof inscribedOutputFixture>;
+}
+
+/** The SDK's captured rare-sat answer over the ranges of the `MANY_RARE` coin. */
+function manyRareSatsOutputFixture(): ReturnType<typeof rareSatOutputFixture> {
+  const fx = rareSatOutputFixture();
+  return { ord: { ...fx.ord, sat_ranges: MANY_RARE_RANGES }, cat21Ord: { ...fx.cat21Ord, sat_ranges: MANY_RARE_RANGES } } as ReturnType<typeof rareSatOutputFixture>;
+}
+
 export async function visit(page: Page, path: string, { wallet, coins = 'clean', rate = true }: Visit): Promise<void> {
   if (wallet) {
     await page.addInitScript((w) => { localStorage.setItem('LAST_CONNECTED_WALLET', w); }, JSON.stringify(LEATHER));
@@ -125,7 +160,7 @@ export async function visit(page: Page, path: string, { wallet, coins = 'clean',
     ws.send(JSON.stringify(rate ? { ...frame, conversions: rate === 'high' ? CONVERSIONS_HIGH : CONVERSIONS } : frame));
   });
   const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
-  await page.route(/\/api\/address\/[^/]+\/utxo$/, (r) => r.fulfill(json(coins === 'rare-inscribed' ? (r.request().url().includes(LEATHER.ordinalsAddress) ? [RARE_INSCRIBED] : [CLEAN]) : coins === 'both' ? [INSCRIBED, CLEAN] : coins === 'rune' ? [RUNED, CLEAN] : coins === 'rune-only' ? [RUNED] : coins === 'inscribed-only' || coins === 'inscribed-fee' ? [INSCRIBED] : coins === 'large' ? [LARGE] : coins === 'unindexed' ? [UNINDEXED, CLEAN] : coins === 'cat' ? [CAT, CLEAN] : coins === 'cat-only' ? [CAT] : [CLEAN])));
+  await page.route(/\/api\/address\/[^/]+\/utxo$/, (r) => r.fulfill(json(coins === 'rare-inscribed' ? (r.request().url().includes(LEATHER.ordinalsAddress) ? [RARE_INSCRIBED] : [CLEAN]) : coins === 'both' ? [INSCRIBED, CLEAN] : coins === 'rune' ? [RUNED, CLEAN] : coins === 'rune-only' ? [RUNED] : coins === 'inscribed-only' || coins === 'inscribed-fee' ? [INSCRIBED] : coins === 'large' ? [LARGE] : coins === 'unindexed' ? [UNINDEXED, CLEAN] : coins === 'cat' ? [CAT, CLEAN] : coins === 'cat-only' ? [CAT] : coins === 'many' ? [MANY, CLEAN] : coins === 'many-only' ? [MANY] : coins === 'many-rare' ? [MANY_RARE] : coins === 'small' ? [SMALL] : [CLEAN])));
   // electrs' answer for a coin nothing has spent, which the scanner reads beside
   // both ords' /output for a coin that carries something (captured, ordpool-sdk/testing).
   await page.route(/\/api\/tx\/[0-9a-f]{64}\/outspend\/\d+$/, (r) => r.fulfill(json(OUTSPEND_ANSWERS.unspent)));
@@ -133,7 +168,8 @@ export async function visit(page: Page, path: string, { wallet, coins = 'clean',
     const url = r.request().url();
     const outpoint = url.split('/output/')[1];
     const fx = outpoint.startsWith('a55e') ? inscribedOutputFixture(INSCRIPTION_ID) : outpoint.startsWith('b0b0') ? runeOutputFixture(LONG_RUNE_NAME) : outpoint.startsWith('a1a1') ? rareInscribedOutputFixture()
-      : outpoint.startsWith('d00d') ? notIndexedOutputFixture() : outpoint.startsWith('ca7c') ? catOutputFixture() : plainOutputFixture();
+      : outpoint.startsWith('d00d') ? notIndexedOutputFixture() : outpoint.startsWith('ca7c') ? catOutputFixture()
+      : outpoint.startsWith('e1e1') ? manyInscriptionsOutputFixture() : outpoint.startsWith('e2e2') ? manyRareSatsOutputFixture() : plainOutputFixture();
     const owner = outpoint.startsWith('a1a1') ? LEATHER.ordinalsAddress : LEATHER.paymentAddress;
     return r.fulfill(json(atWalletAddress(url.includes('ord.cat21.space') ? fx.cat21Ord : fx.ord, owner)));
   });
@@ -146,13 +182,19 @@ export async function visit(page: Page, path: string, { wallet, coins = 'clean',
   const inscribedCoin = coins === 'rare-inscribed'
     ? { coin: RARE_INSCRIBED, address: LEATHER.ordinalsAddress, offset: 0 }
     : { coin: INSCRIBED, address: LEATHER.paymentAddress, offset: coins === 'inscribed-fee' ? INSCRIBED.value - 1 : INSCRIBED_OFFSET };
-  await page.route(/^https:\/\/ord\.ordpool\.space\/inscription\//, (r) => r.fulfill(json({
-    ...Object.values(inscribedAt0CoinAnswers().ordInscriptions)[0],
-    id: INSCRIPTION_ID,
-    satpoint: `${inscribedCoin.coin.txid}:${inscribedCoin.coin.vout}:${inscribedCoin.offset}`,
-    address: inscribedCoin.address,
-    value: inscribedCoin.coin.value,
-  })));
+  await page.route(/^https:\/\/ord\.ordpool\.space\/inscription\//, (r) => {
+    const id = decodeURIComponent(r.request().url().split('/inscription/')[1]);
+    const placed = MANY_STAYING.includes(id) ? { id, coin: MANY, address: LEATHER.paymentAddress, offset: 0 }
+      : MANY_TO_FEE.includes(id) ? { id, coin: MANY, address: LEATHER.paymentAddress, offset: MANY.value - 1 }
+        : { id: INSCRIPTION_ID, ...inscribedCoin };
+    return r.fulfill(json({
+      ...Object.values(inscribedAt0CoinAnswers().ordInscriptions)[0],
+      id: placed.id,
+      satpoint: `${placed.coin.txid}:${placed.coin.vout}:${placed.offset}`,
+      address: placed.address,
+      value: placed.coin.value,
+    }));
+  });
   // cat21-ord's /inscription/<key> for the cat on the cat coin: the SDK's captured cat record.
   await page.route(/^https:\/\/ord\.cat21\.space\/inscription\//, (r) => r.fulfill(json(
     catInscriptionFixture(catIdOfCat21OrdKey(decodeURIComponent(r.request().url().split('/inscription/')[1])), 0),

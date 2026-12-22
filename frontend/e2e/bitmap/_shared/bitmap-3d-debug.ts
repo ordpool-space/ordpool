@@ -113,6 +113,26 @@ export const setKey = (page: Page, code: string, down: boolean) =>
   );
 
 /**
+ * Hold `codes` for N frames, release them, and return the ground distance the
+ * player covered. All in one call into the page: a call waits for the frame
+ * being drawn, which takes seconds on a runner without a GPU, and frames drawn
+ * between two calls would move the player by an amount the test does not know.
+ */
+export const distanceHolding = (page: Page, codes: string[], frames: number): Promise<number> =>
+  page.evaluate(
+    args => {
+      const d = (): Bitmap3dDebug => (window as unknown as Win).__bitmap3d!;
+      const [x, , z] = d().pos;
+      for (const code of args.codes) d().setKey(code, true);
+      d().tick(args.frames);
+      for (const code of args.codes) d().setKey(code, false);
+      const [endX, , endZ] = d().pos;
+      return Math.hypot(endX - x, endZ - z);
+    },
+    { codes, frames },
+  );
+
+/**
  * Common beforeEach: inject the fixture via addInitScript so it's
  * available before the SPA boots, navigate to /e2e/bitmap-3d, assert
  * the renderer mounted.
