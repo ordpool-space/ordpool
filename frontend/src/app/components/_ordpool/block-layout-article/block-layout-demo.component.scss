@@ -50,6 +50,8 @@
   table { margin: 0; font-size: 14px; }
   th, td { padding: 0.2rem 0.4rem; white-space: nowrap; }
   .unit { color: rgba(255, 255, 255, 0.6); }
+  th .unit { display: block; font-weight: normal; }
+  th { vertical-align: top; }
   tr.waiting { opacity: 0.35; }
   tr.current td { color: var(--primary); }
 }
