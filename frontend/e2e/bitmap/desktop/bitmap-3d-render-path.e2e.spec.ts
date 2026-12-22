@@ -23,7 +23,7 @@ const uncountedFrames = (page: Page, n: number) =>
 test.describe('bitmap-3d render path', () => {
   test('a resize draws straight, and the refined frame follows once the size holds', async ({ page }) => {
     // The test browser draws in software and would start on the low tier, which draws no refined frame: the high tier is pinned.
-    await page.addInitScript(() => localStorage.setItem('ordpool.cube-quality', JSON.stringify({ choice: 'high' })));
+    await page.addInitScript(() => localStorage.setItem('ordpool-cube-quality-preference', 'high'));
     // The refined frame follows REFINE_DELAY_MS after the last change. On a
     // busy machine two size changes can lie farther apart than that, and the
     // size then really has held; during the resize below the wait is longer.

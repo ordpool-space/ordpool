@@ -7,6 +7,7 @@ import { Transaction } from '@interfaces/electrs.interface';
 import type { CubeBoxNow } from '@components/_ordpool/cube-world/cube-field';
 import type { AtlasUniform } from '@components/_ordpool/cube-world/cube-image-shader';
 import type { Vec3 } from '@components/_ordpool/cube-world/iso-framing';
+import { StorageService } from '@app/services/storage.service';
 import { WebGLUnavailableError } from '@components/_ordpool/cube-world/webgl-unavailable';
 import { WalkOverlayComponent } from '@components/_ordpool/cube-world/walk-overlay.component';
 
@@ -218,7 +219,7 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
     // Visitors who never open a .bitmap inscription pay zero bytes for this.
     const [THREE, { OrbitControls }, { Octree }, { Capsule }, { EffectComposer }, { SAOPass }, { SSAARenderPass }, css3d,
            parser, {
-             addImageShader, addSunLighting, centredBox, createImageAttribute, createSunLighting, createTronGrid, CubeDresser, CubeFaceHosts, CubeStage,
+             addImageShader, addSunLighting, centredBox, createImageAttribute, createSunLighting, createTronGrid, CUBE_QUALITY_PREFERENCE, CubeDresser, CubeFaceHosts, CubeStage,
              extentNdc, fitDistance, FOV_WALK, ISO_DIR, isMobileLike, lookAtCube, OctreeCollider, prefersReducedMotion, QualityDriver, skylineSpawnZ, startWalk,
              TOP_DIR, TOP_UP, WORLD_UP, writeImageRects,
            }] = await Promise.all([
@@ -399,7 +400,7 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
     addSunLighting(THREE, scene, sun);
     undo.push(() => sun.dispose());
     // The quality ladder: pixel ratio, refined still frame and shadows by what the device keeps up with.
-    const quality = new QualityDriver(stage, sun, (next) => dresser.setLook(next));
+    const quality = new QualityDriver(stage, sun, CUBE_QUALITY_PREFERENCE.read(this.injector.get(StorageService)), (next) => dresser.setLook(next));
     undo.push(() => quality.dispose());
 
     const grid = createTronGrid(THREE, {

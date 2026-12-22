@@ -2,7 +2,7 @@
 
 How Ordpool lays out the transactions of a block, in the projected blocks of the mempool and in mined blocks, in the classic 2D drawing and in the 3D cube field. This document records what upstream mempool does, why that confuses readers, and what Ordpool does instead.
 
-Status: agreed with the maintainer on 2026-12-16, implementation in progress on `feat/iso-cubes`.
+Status: agreed with the maintainer on 2026-12-16. Section 11 says what is built and what is planned.
 
 ## 1. The problem
 
@@ -74,9 +74,9 @@ Only block 980372 had transactions (2) placed before a transaction paying more t
 
 ### 3.2 Where the block order comes from in the projection
 
-The backend knows the template order: `backend/src/api/mempool-blocks.ts` lists each projected block's transactions in the order the template algorithm selected them, and the first full `projected-block-transactions` message carries that order. The following delta messages (added, removed, changed) carry no position, and the frontend appends new transactions. After a few updates the order in the browser is no longer the template order.
+The backend knows the template order: `backend/src/api/mempool-blocks.ts` lists each projected block's transactions in the order the template algorithm selected them, and the first full `projected-block-transactions` message carries that order. The following delta messages (added, removed, changed) carry no position in upstream's message; a browser that appends new transactions drifts away from the template order after a few updates.
 
-Decision: the backend sends each transaction's template position in the delta (an extension of an upstream message, marked `HACK`). Recomputing the order in the frontend from `rate` and parent links was the alternative; it is close but not exact, and predicted numbers (section 7) need exact.
+Decision: the backend sends the template order with the delta (`ordpoolOrder`, runs over the order the browser already has, `backend/src/api/_ordpool/template-order.ts`; an extension of an upstream message, marked `HACK`). Recomputing the order in the frontend from `rate` and parent links was the alternative; it is close but not exact, and predicted numbers (section 7) need exact.
 
 ## 4. Ordpool's design
 
@@ -118,8 +118,9 @@ Every mined block starts with its coinbase, so a projected block reserves its pl
 
 - All Ordpool settings go through upstream's `StorageService` (`frontend/src/app/services/storage.service.ts`), which wraps `localStorage` and catches its failures. No direct `localStorage` access for settings.
 - Keys follow `ordpool-<topic>-preference`, matching upstream's `-preference` keys and recognisable as ours:
-  - `ordpool-block-arrangement-preference`: `block`, `fee` or `bitmap`;
-  - `ordpool-block-view-preference`: `3d` or `classic` (the 3D switch's key on this branch, unpublished, so nobody loses a stored choice).
+  - `ordpool-block-layout-preference`: `block`, `fee` or `bitmap`;
+  - `ordpool-block-view-preference`: `3d` or `classic`;
+  - `ordpool-cube-quality-preference`: `high`, `medium`, `low` or `auto`, the 3D views' detail. No control on the page writes it; `auto` follows the frame rate. The step `auto` settles on is a measurement, not a choice, so it lives in memory for the visit and is never stored.
 - Data-sparing: a key is written only when the reader actively changes a setting; choosing the default again removes the key; only fixed values from a short list, no ids, timestamps, blocks or transactions; an unknown or broken value is ignored and the default applies.
 - `ordpool:ots:pending` (pending OpenTimestamps stamps) is feature data, not a setting, and stays as it is.
 
@@ -140,11 +141,10 @@ In Ordpool's views:
 - On a mined block the Bitmap arrangement shows exactly the picture of that block's bitmap. A test compares every position with `MondrianLayout` and with `renderBitmapSvg`.
 - On a projected block it shows the bitmap the block would have if mined as projected, with the coinbase placeholder of section 4.5 in first place. The article says so.
 - In 3D the squares become cubes with height equal to their edge.
-- The 3D prototype on this branch fed `MondrianLayout` fee order and vsize; that is not the bitmap and is corrected.
 
 Parity is checked at three levels:
 
-1. **Unit test (CI):** our block summaries' output values give exactly the square sizes of the approved bitmap fixtures (`frontend/e2e/bitmap/fixtures/bitmap-500000.json`, `bitmap-800000.json`), and the Bitmap arrangement puts every square where `MondrianLayout` and `renderBitmapSvg` put it (`frontend/src/app/components/_ordpool/block-layout/block-arrangement.spec.ts`).
+1. **Unit test (CI):** our block summaries' output values give exactly the square sizes of the approved bitmap fixtures (`frontend/e2e/bitmap/fixtures/bitmap-500000.json`, `bitmap-800000.json`), and the Bitmap arrangement puts every square where `MondrianLayout` and `renderBitmapSvg` put it (`frontend/src/app/components/_ordpool/block-layout/block-layout.spec.ts`).
 2. **Mapping rows:** `ordpool-parser/docs/parser-protocols-mapping.md` BMP-01 (bitfeed's `logTxSize`) and BMP-03 (bitlodo's `SVGRenderer`), with their contract tests in the parser.
 3. **Visual comparison against other bitmap explorers**, done by hand when the Bitmap arrangement ships and whenever its code changes: the same blocks side by side with the renderers listed in the workspace `TODOS.md` ("Bitmap rendering": `ordinals-wallet/bitmap-renderer`, the `bitlodo/bitmap-utils` playground) and with Bitfeed (`bitfeed.live/block/height/<h>`), at least blocks 500000 and 800000 plus one recent block. A difference is a defect on our side until shown otherwise.
 
@@ -181,12 +181,12 @@ A dedicated article, linked in the footer, presented as an Ordpool feature. It e
 
 ## 9. Architecture
 
-- **Core** in `frontend/src/app/components/_ordpool/block-layout/`, pure functions without Angular: `orderTransactions(txs, arrangement)` and `arrange(txs, arrangement)` returning position and edge per transaction in reading direction. The rows packing uses upstream's `BlockLayout`, exported from `block-scene.ts` with a `HACK` marker; the bitmap packing uses `MondrianLayout` and `logTxSize` from `ordpool-parser` unchanged.
+- **Core** in `frontend/src/app/components/_ordpool/block-layout/`, pure functions without Angular: `orderTransactions(txs, layout)`, and `layOutBlock(txs, layout, options)` returning position and edge per transaction in reading direction. The rows packing uses upstream's `BlockLayout`, exported from `block-scene.ts` with a `HACK` marker; the bitmap packing uses `MondrianLayout` and `logTxSize` from `ordpool-parser` unchanged.
 - **Setting:** one service, backed by `StorageService`, exposing the arrangement as an observable to every view.
-- **2D:** `block-scene` takes the arrangement; rows keep their incremental updates, bitmap is recomputed and scaled to the grid.
+- **2D:** `block-scene` takes the arrangement; every arrangement is recomputed on every update and scaled into the block's square (sections 4.3 and 4.4).
 - **3D:** the cube field takes its layout from the same core.
-- **Controls:** a "Layout" list in the row above every block drawing (beside the 3D/Classic switch on the mempool page), with a "?" linking to the article at `/block-layout`. Layout row, filter chips and drawing share one left edge.
-- **Backend:** template position in the projected-block delta.
+- **Controls:** a "Layout" list in the row above every block drawing (beside the 3D/Classic switch on the mempool page). A "?" beside it links to the article once that exists. Layout row, filter chips and drawing share one left edge.
+- **Backend:** the template order in the projected-block delta.
 - **Contract test:** 2D and 3D receive identical positions for identical input.
 
 ## 10. Tests
@@ -195,14 +195,7 @@ A dedicated article, linked in the footer, presented as an Ordpool feature. It e
 - Playwright: the arrangement applies on mempool and block pages alike; no jump when a block is mined, checked by positions in both views; the article's demo.
 - Every test is mutation-checked; every visible change is looked at in a real browser on desktop and phone.
 
-## 11. Steps
+## 11. State
 
-1. Core and tests.
-2. Setting.
-3. 2D on every page.
-4. 3D on the core, bitmap corrected.
-5. Backend: template position in the delta.
-6. Numbers: mined blocks first, then the prediction.
-7. Article with the longer measurement, linked in the footer.
-
-Each step is its own commit, builds on its own and is tested.
+- **Built:** the core, the setting, the 2D drawing on every page, 3D on the core, the template order in the delta.
+- **Planned:** the article (section 8) at `/block-layout` with its links; inscription and cat numbers (section 7), mined blocks first, then the prediction.

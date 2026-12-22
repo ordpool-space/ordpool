@@ -88,7 +88,7 @@ test.describe('mempool 3D field', () => {
 
   test('draws the still field refined once the rain is over', async ({ page }) => {
     // The test browser draws in software and would start on the low tier, which draws no refined frame: the high tier is pinned.
-    await page.addInitScript(() => localStorage.setItem('ordpool.cube-quality', JSON.stringify({ choice: 'high' })));
+    await page.addInitScript(() => localStorage.setItem('ordpool-cube-quality-preference', 'high'));
     await mount(page, mempoolSet(300));
     await settled(page);
     await expect.poll(async () => (await hook(page))?.refinedFrames ?? 0, { message: 'no refined frame after the cubes settled' }).toBeGreaterThan(0);
@@ -314,7 +314,7 @@ test.describe('mempool 3D quality', () => {
     page.on('pageerror', (e) => errors.push(e.message));
     await page.addInitScript(`window.__mempool3dFixture = ${JSON.stringify({ transactions: mempoolSet(200) })};`);
     // A pinned tier: the meter names it.
-    await page.addInitScript(() => localStorage.setItem('ordpool.cube-quality', JSON.stringify({ choice: 'medium' })));
+    await page.addInitScript(() => localStorage.setItem('ordpool-cube-quality-preference', 'medium'));
     await page.goto('/e2e/mempool-3d?fps');
     await expect(page.getByTestId('cube-fps')).toHaveText(/^\d+ fps \| rung 3 \(medium\) \| [\d.]+x \| pinned$/);
     expect(errors).toEqual([]);

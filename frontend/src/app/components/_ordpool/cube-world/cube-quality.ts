@@ -1,3 +1,5 @@
+import { OrdpoolPreference } from '@components/_ordpool/preferences/ordpool-preference';
+
 /**
  * The cube worlds' picture quality: one ladder of looks from the picture as
  * designed down to the cheapest, and a governor that moves along it by the
@@ -103,37 +105,23 @@ export function deviceHints(gl: WebGLRenderingContext | WebGL2RenderingContext):
   return { renderer, touch: window.matchMedia('(pointer: coarse)').matches, cores: navigator.hardwareConcurrency ?? 0, memory };
 }
 
-/** The reader's choice, kept in the browser: a tier pinned by hand, or auto with the rung the governor last found smooth here. */
-export interface Quality {
-  choice: Tier | 'auto';
-  rung?: number;
-}
-export const QUALITY_KEY = 'ordpool.cube-quality';
+/** The reader's choice of detail: a tier pinned by hand, or auto, which follows the frame rate. */
+export const CUBE_QUALITY_PREFERENCE = new OrdpoolPreference<Tier | 'auto'>('ordpool-cube-quality-preference', [...TIERS, 'auto'], 'auto');
 
-export function loadQuality(): Quality {
-  try {
-    const kept = JSON.parse(localStorage.getItem(QUALITY_KEY) ?? '{}') as Partial<Quality>;
-    const choice = (TIERS as readonly string[]).includes(kept.choice as string) ? (kept.choice as Tier) : 'auto';
-    const rung = Number.isInteger(kept.rung) && (kept.rung as number) >= 0 && (kept.rung as number) < LADDER.length ? kept.rung : undefined;
-    return { choice, rung };
-  } catch {
-    // Storage blocked (a private window): the device's guess, every time.
-    return { choice: 'auto' };
-  }
+/**
+ * The rung auto last held smoothly, for the next cube world of this visit. A
+ * measurement, not a setting: it is never written to the browser's storage.
+ */
+let heldRung: number | null = null;
+
+export function holdRung(rung: number | null): void {
+  heldRung = rung;
 }
 
-export function saveQuality(quality: Quality): void {
-  try {
-    localStorage.setItem(QUALITY_KEY, JSON.stringify(quality));
-  } catch {
-    // Storage blocked: the choice holds for this visit only.
-  }
-}
-
-/** The rung to start on: a pinned tier's, else the last smooth rung on this device, else the device's guess. */
-export function startRung(quality: Quality, hints: DeviceHints): number {
-  if (quality.choice !== 'auto') return TIER_RUNGS[quality.choice];
-  return quality.rung ?? TIER_RUNGS[guessTier(hints)];
+/** The rung to start on: a pinned tier's, else the rung last held in this visit, else the device's guess. */
+export function startRung(choice: Tier | 'auto', hints: DeviceHints): number {
+  if (choice !== 'auto') return TIER_RUNGS[choice];
+  return heldRung ?? TIER_RUNGS[guessTier(hints)];
 }
 
 /** The frame rate the governor holds: below it for DOWN_SECONDS, it takes a rung down. */

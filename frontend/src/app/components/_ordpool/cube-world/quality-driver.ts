@@ -1,5 +1,5 @@
 import { CubeStage } from './cube-stage';
-import { deviceHints, DeviceHints, Governor, LADDER, Look, loadQuality, saveQuality, startRung, tierOf, TOUCH_DOWN_SECONDS, TOUCH_UP_SECONDS } from './cube-quality';
+import { deviceHints, DeviceHints, Governor, LADDER, holdRung, Look, startRung, Tier, tierOf, TOUCH_DOWN_SECONDS, TOUCH_UP_SECONDS } from './cube-quality';
 import { SunLighting } from './sun-lighting';
 
 /** One rung's measurement on the benchmark. */
@@ -16,7 +16,7 @@ export interface RungMeasure {
 
 /**
  * The quality ladder at work in one cube world: the start rung (a pinned
- * tier, the rung that last held on this device, or the device's guess), the
+ * tier, the rung that last held in this visit, or the device's guess), the
  * look applied to the stage, the sun and the world's own knobs, and the
  * governor fed with the frames drawn back to back. Also records frames for
  * the benchmark (cube-world-bench.e2e.spec.ts).
@@ -36,18 +36,19 @@ export class QualityDriver {
   constructor(
     private readonly stage: CubeStage,
     private readonly sun: SunLighting,
+    /** The reader's choice (CUBE_QUALITY_PREFERENCE). */
+    choice: Tier | 'auto',
     /** The world's own knobs (faces, cats), applied after the stage's and the sun's. */
     private readonly applyOwn: (look: Look) => void = () => undefined,
   ) {
-    const quality = loadQuality();
     this.hints = deviceHints(stage.renderer.getContext());
-    this.rung = startRung(quality, this.hints);
+    this.rung = startRung(choice, this.hints);
     this.look = LADDER[this.rung];
-    // A pinned tier holds; auto lets the governor move and keeps the rung that held as this device's.
-    this.governor = quality.choice === 'auto'
+    // A pinned tier holds; auto lets the governor move and keeps the rung that held for the next world.
+    this.governor = choice === 'auto'
       ? new Governor(this.rung, undefined, this.hints.touch ? { downSeconds: TOUCH_DOWN_SECONDS, upSeconds: TOUCH_UP_SECONDS } : undefined)
       : null;
-    if (this.governor) this.governor.stable = (held) => saveQuality({ choice: 'auto', rung: held });
+    if (this.governor) this.governor.stable = (held) => holdRung(held);
     this.apply();
     if (new URLSearchParams(location.search).has('fps')) this.meter = this.makeMeter();
   }

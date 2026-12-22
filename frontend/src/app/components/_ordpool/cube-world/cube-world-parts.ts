@@ -9,7 +9,7 @@ export { CubeDresser } from './cube-dresser';
 export { CubeFaceHosts } from './cube-face-host';
 export { CUBE_GAP, CubeField } from './cube-field';
 export { addImageShader, createImageAttribute, writeImageRects } from './cube-image-shader';
-export { LADDER } from './cube-quality';
+export { CUBE_QUALITY_PREFERENCE, LADDER } from './cube-quality';
 export { CubeStage, isMobileLike, prefersReducedMotion } from './cube-stage';
 export { centredBox, extentNdc, fitDistance, ISO_DIR, TOP_DIR, TOP_UP, WORLD_UP } from './iso-framing';
 export { lookAtCube } from './look-at-cube';

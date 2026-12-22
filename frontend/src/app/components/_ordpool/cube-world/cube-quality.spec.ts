@@ -1,4 +1,4 @@
-import { BACKOFF_SECONDS, CAP_STEPS, COOLDOWN_SECONDS, DeviceHints, DOWN_SECONDS, Governor, guessTier, LADDER, loadQuality, QUALITY_KEY, saveQuality, STABLE_SECONDS, startRung, tierOf, TIER_RUNGS, UP_SECONDS } from './cube-quality';
+import { BACKOFF_SECONDS, CAP_STEPS, COOLDOWN_SECONDS, DeviceHints, DOWN_SECONDS, Governor, guessTier, LADDER, STABLE_SECONDS, startRung, tierOf, TIER_RUNGS, UP_SECONDS, CUBE_QUALITY_PREFERENCE, holdRung } from './cube-quality';
 
 /** Feeds the governor `seconds` of frames at `fps`, each with `busy` (share of the frame) of own work; returns the rungs it switched to. */
 function run(governor: Governor, seconds: number, fps: number | ((rung: number) => number), busy = 0.2): number[] {
@@ -51,20 +51,31 @@ describe('cube quality: the device guess and the stored choice', () => {
     expect(guessTier({ ...desktop, renderer: 'ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)' })).toBe('medium');
   });
 
-  it('starts on a pinned tier, else the rung last found smooth, else the guess', () => {
-    expect(startRung({ choice: 'medium', rung: 9 }, desktop)).toBe(TIER_RUNGS.medium);
-    expect(startRung({ choice: 'auto', rung: 5 }, desktop)).toBe(5);
-    expect(startRung({ choice: 'auto' }, { ...desktop, touch: true })).toBe(TIER_RUNGS.low);
+  it('starts on a pinned tier, else the rung last held in this visit, else the guess', () => {
+    expect(startRung('auto', { ...desktop, touch: true })).toBe(TIER_RUNGS.low);
+    holdRung(5);
+    expect(startRung('auto', desktop)).toBe(5);
+    expect(startRung('medium', desktop)).toBe(TIER_RUNGS.medium);
+    holdRung(null);
+    expect(startRung('auto', desktop)).toBe(TIER_RUNGS.high);
   });
 
   it('keeps the choice in the browser and ignores what is not one', () => {
-    localStorage.removeItem(QUALITY_KEY);
-    expect(loadQuality()).toEqual({ choice: 'auto', rung: undefined });
-    saveQuality({ choice: 'auto', rung: 4 });
-    expect(loadQuality()).toEqual({ choice: 'auto', rung: 4 });
-    localStorage.setItem(QUALITY_KEY, JSON.stringify({ choice: 'ultra', rung: 99 }));
-    expect(loadQuality()).toEqual({ choice: 'auto', rung: undefined });
-    localStorage.removeItem(QUALITY_KEY);
+    const kept = new Map<string, string>();
+    const store = { getValue: (k: string) => kept.get(k) ?? null, setValue: (k: string, v: string) => { kept.set(k, v); }, removeItem: (k: string) => { kept.delete(k); } };
+    expect(CUBE_QUALITY_PREFERENCE.read(store)).toBe('auto');
+    CUBE_QUALITY_PREFERENCE.write(store, 'low');
+    expect([...kept]).toEqual([['ordpool-cube-quality-preference', 'low']]);
+    expect(CUBE_QUALITY_PREFERENCE.read(store)).toBe('low');
+    kept.set('ordpool-cube-quality-preference', 'ultra');
+    expect(CUBE_QUALITY_PREFERENCE.read(store)).toBe('auto');
+  });
+
+  it('writes nothing to the browser for a rung it measured', () => {
+    const before = localStorage.length;
+    holdRung(4);
+    expect(localStorage.length).toBe(before);
+    holdRung(null);
   });
 });
 

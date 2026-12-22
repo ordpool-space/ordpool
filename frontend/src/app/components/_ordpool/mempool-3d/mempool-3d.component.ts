@@ -7,6 +7,7 @@ import type { Rgb } from '@components/_ordpool/cube-world/cube-field';
 import type { MotionTiming } from '@components/_ordpool/cube-world/cube-motion';
 import type { FrameBox } from '@components/_ordpool/cube-world/iso-framing';
 import type { CubeBox } from '@components/_ordpool/cube-world/walk-collider';
+import { StorageService } from '@app/services/storage.service';
 import { WebGLUnavailableError } from '@components/_ordpool/cube-world/webgl-unavailable';
 import { WalkOverlayComponent } from '@components/_ordpool/cube-world/walk-overlay.component';
 import { isCoinbasePlaceholder } from '@components/_ordpool/block-layout/coinbase-placeholder';
@@ -177,7 +178,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
 
   private async build(): Promise<void> {
     const [THREE, { OrbitControls }, { Capsule }, { EffectComposer }, { SAOPass }, { SSAARenderPass }, css3d, {
-      addSunLighting, BoxGridCollider, CameraFly, centredBox, createSunLighting, createTronGrid, CUBE_GAP, CubeDresser, CubeFaceHosts, CubeField, CubeStage,
+      addSunLighting, BoxGridCollider, CameraFly, centredBox, createSunLighting, createTronGrid, CUBE_GAP, CUBE_QUALITY_PREFERENCE, CubeDresser, CubeFaceHosts, CubeField, CubeStage,
       extentNdc, fitDistance, FOV_WALK, ISO_DIR, isMobileLike, LADDER, lookAtCube, prefersReducedMotion, QualityDriver, skylineSpawnZ,
       startWalk, WORLD_UP,
     }] = await Promise.all([
@@ -286,7 +287,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
     undo.push(() => sun.dispose());
 
     // ---- quality: the ladder's look, and the governor that moves along it --
-    const quality = new QualityDriver(stage, sun, (next) => dresser.setLook(next));
+    const quality = new QualityDriver(stage, sun, CUBE_QUALITY_PREFERENCE.read(this.injector.get(StorageService)), (next) => dresser.setLook(next));
     undo.push(() => quality.dispose());
 
     const orange = new THREE.Color(bitmapBrandOrange());
