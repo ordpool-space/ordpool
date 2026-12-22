@@ -144,12 +144,13 @@ export class OrdpoolStatsComponent {
           color: 'white'
         },
       },
-      // The grid's left edge follows the widest y-axis label (containLabel),
+      // The grid's left edge follows the widest y-axis label (outerBounds),
       // so "800,000" is drawn whole at any width instead of past the canvas.
       grid: {
         left: 8,
         right: 16,
-        containLabel: true,
+        outerBoundsMode: 'same',
+        outerBoundsContain: 'axisLabel',
       },
       xAxis: {
         type: 'time',
