@@ -21,7 +21,7 @@ interface Hook {
   joy: { fwd: number; right: number };
   look: { x: number; y: number };
   camRot: [number, number, number];
-  quality: { rung: number; look: { pixelRatio: number; refined: boolean }; auto: boolean };
+  quality: { rung: number; look: { pixelRatio: number; refined: boolean; shadows: number }; auto: boolean };
   tick(frames?: number): void;
 }
 type Win = { __mempool3d?: Hook };
@@ -87,11 +87,28 @@ test.describe('the block cube field on a phone', () => {
   });
 
   test('starts on the low tier: one device pixel per CSS pixel, no refined frame', async ({ page }) => {
+    // The test browser draws in software; a phone names its GPU.
+    await page.addInitScript(() => {
+      const UNMASKED_RENDERER_WEBGL = 0x9246;
+      const real = WebGL2RenderingContext.prototype.getParameter;
+      WebGL2RenderingContext.prototype.getParameter = function (this: WebGL2RenderingContext, name: number) {
+        return name === UNMASKED_RENDERER_WEBGL ? 'Mali-G715' : real.call(this, name);
+      };
+    });
+    await page.reload();
+    await page.waitForFunction(() => (window as unknown as Win).__mempool3d?.layout != null, undefined, { polling: 100 });
     const { quality } = await debug(page);
     expect(quality.auto).toBe(true);
     expect(quality.rung).toBe(7);
     expect(quality.look.pixelRatio).toBe(1);
     expect(quality.look.refined).toBe(false);
+  });
+
+  test('without a GPU it starts one rung lower, where the shadows are off', async ({ page }) => {
+    const { quality } = await debug(page);
+    expect(quality.auto).toBe(true);
+    expect(quality.rung).toBe(8);
+    expect(quality.look.shadows).toBe(0);
   });
 
   test('a tap starts the walk and shows the sticks, the left stick walks forward and stops on release', async ({ page }) => {
