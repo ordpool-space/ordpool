@@ -1,4 +1,5 @@
 import type { AtlasRect } from './cube-image-atlas';
+import { addImageShader, AtlasUniform, createImageAttribute, writeImageRects } from './cube-image-shader';
 import { CubePose, CubeTarget, CubeTrack, MotionTiming, planMotion, poseAt, trackDone } from './cube-motion';
 
 type Three = typeof import('three');
@@ -51,7 +52,7 @@ export class CubeField {
   /** Per instance: the atlas rect (u, v, edge) and 1 when the cube shows an image. */
   private imageAttr: InstanceType<Three['InstancedBufferAttribute']>;
   /** The atlas the shader samples; set once images are wanted. */
-  private readonly atlasUniform: { value: InstanceType<Three['Texture']> | null } = { value: null };
+  private readonly atlasUniform: AtlasUniform = { value: null };
   private readonly matrix: InstanceType<Three['Matrix4']>;
   private readonly position: InstanceType<Three['Vector3']>;
   private readonly scale: InstanceType<Three['Vector3']>;
@@ -66,13 +67,13 @@ export class CubeField {
     // Matte: Phong's default shininess blows out the tops. Front faces only:
     // double-sided lighting bands along the edges at glancing angles.
     this.material = new THREE.MeshLambertMaterial();
-    this.addImageShader();
+    addImageShader(this.material, this.atlasUniform);
     this.matrix = new THREE.Matrix4();
     this.position = new THREE.Vector3();
     this.scale = new THREE.Vector3();
     this.rotation = new THREE.Quaternion();
     this.color = new THREE.Color();
-    this.imageAttr = this.createImageAttr(capacity);
+    this.imageAttr = createImageAttribute(THREE, this.geometry, capacity);
     this.mesh = this.createMesh(capacity);
   }
 
@@ -134,7 +135,7 @@ export class CubeField {
       this.group.remove(this.mesh);
       this.mesh.dispose();
       const capacity = Math.ceil(this.ids.length * 1.5);
-      this.imageAttr = this.createImageAttr(capacity);
+      this.imageAttr = createImageAttribute(this.THREE, this.geometry, capacity);
       this.mesh = this.createMesh(capacity);
     }
     this.mesh.count = this.ids.length;
@@ -262,43 +263,7 @@ export class CubeField {
   }
 
   private writeImages(): void {
-    const a = this.imageAttr.array as Float32Array;
-    for (let i = 0; i < this.ids.length; i++) {
-      const r = this.images.get(this.ids[i]);
-      a[i * 4] = r?.u ?? 0;
-      a[i * 4 + 1] = r?.v ?? 0;
-      a[i * 4 + 2] = r?.size ?? 0;
-      a[i * 4 + 3] = r ? 1 : 0;
-    }
-    this.imageAttr.needsUpdate = true;
-  }
-
-  private createImageAttr(capacity: number): InstanceType<Three['InstancedBufferAttribute']> {
-    const attr = new this.THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
-    attr.setUsage(this.THREE.DynamicDrawUsage);
-    this.geometry.setAttribute('aImg', attr);
-    return attr;
-  }
-
-  /**
-   * The cubes' material samples the image atlas on the artifact face (+Z,
-   * the face the walk starts looking at and the left face of the iso view)
-   * of every cube whose `aImg.w` is 1, under the same light as the cube, as
-   * the 2D drawing's shader puts an image on its square.
-   */
-  private addImageShader(): void {
-    const atlas = this.atlasUniform;
-    this.material.onBeforeCompile = (shader) => {
-      shader.uniforms['uAtlas'] = atlas;
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute vec4 aImg;\nvarying vec2 vImgUv;\nvarying float vImg;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvImg = aImg.w * step(0.5, normal.z);\nvImgUv = aImg.xy + uv * aImg.z;');
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform sampler2D uAtlas;\nvarying vec2 vImgUv;\nvarying float vImg;')
-        .replace('#include <color_fragment>', '#include <color_fragment>\nif (vImg > 0.5) { vec4 img = texture2D(uAtlas, vImgUv); diffuseColor.rgb = mix(diffuseColor.rgb, img.rgb, img.a); }');
-    };
-    // One program whether an atlas is set or not: the uniform starts empty and samples black at alpha 0 until it is.
-    this.material.customProgramCacheKey = () => 'cube-field-images';
+    writeImageRects(this.imageAttr, this.ids, this.images);
   }
 
   /**

@@ -1,5 +1,7 @@
 import { ChangeDetectionStrategy, Component, inject, NgZone } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { TransactionStripped } from '@interfaces/node-api.interface';
+import { Transaction } from '@interfaces/electrs.interface';
 
 /**
  * Playwright E2E mount point for the bitmap 3D renderer.
@@ -8,6 +10,10 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
  * `window.__bitmap3dFixture = { sizes: number[] }` via `addInitScript`
  * before navigation, this component picks the sizes up synchronously and
  * mounts the renderer with deterministic input.
+ *
+ * `window.__bitmap3dBlock = { height, transactions, full }` gives the cubes
+ * their transactions: the block summary's entries, one per size, and (txid
+ * to Esplora JSON) the full ones the nearest cubes ask for.
  *
  * Test-only buttons (data-testid attributes) drive the cinematic state
  * machine (iso -> PFP -> iso) without faking clicks on the real bitmap
@@ -29,6 +35,9 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
       <app-bitmap-3d-renderer
         *ngIf="sizes"
         [sizes]="sizes"
+        [transactions]="transactions"
+        [blockHeight]="blockHeight"
+        [loadTransaction]="loadTransaction"
         [pfp]="pfp"
         [exit]="exit"
         (exitDone)="onExitDone()"
@@ -74,6 +83,14 @@ export class Bitmap3dE2EComponent {
   // these setters don't need an explicit markForCheck.
   sizes: number[] | null = ((window as unknown as { __bitmap3dFixture?: { sizes: number[] } })
     .__bitmap3dFixture?.sizes) ?? null;
+  private block = (window as unknown as { __bitmap3dBlock?: { height: number; transactions: TransactionStripped[]; full: Record<string, Transaction> } }).__bitmap3dBlock;
+  transactions: TransactionStripped[] | null = this.block?.transactions ?? null;
+  blockHeight: number | null = this.block?.height ?? null;
+  loadTransaction = async (txid: string): Promise<Transaction> => {
+    const full = this.block?.full[txid];
+    if (!full) throw new Error(`the fixture has no full transaction ${txid}`);
+    return full;
+  };
   viewerHeight: number | null = ((window as unknown as { __bitmapViewerHeight?: number })
     .__bitmapViewerHeight) ?? null;
   pfp = false;

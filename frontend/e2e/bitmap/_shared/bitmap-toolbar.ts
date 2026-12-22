@@ -1,6 +1,6 @@
 import { expect, Locator, Page, test } from '@playwright/test';
 
-import { loadBitmapFixture } from './bitmap-3d-debug';
+import { loadBitmapFixture, madeUpTransactions } from './bitmap-3d-debug';
 
 /**
  * The bitmap viewer's toolbar: three 36 px buttons in the bottom-right
@@ -24,6 +24,9 @@ export const mountViewer = async (page: Page): Promise<void> => {
   const body = loadBitmapFixture(HEIGHT);
   await page.route(`**/api/v1/ordpool/bitmap/${HEIGHT}`, route =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) }));
+  // The 3D view asks for the block's transactions, one per square, for the cubes' faces.
+  await page.route(`**/api/v1/block/${body.hash}/summary`, route =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(madeUpTransactions(body.sizes)) }));
   await page.addInitScript(`window.__bitmapViewerHeight = ${HEIGHT};`);
   await page.goto('/e2e/bitmap-3d');
   await expect(page.getByTestId('bitmap-viewer-e2e-host')).toBeAttached();

@@ -1,7 +1,12 @@
-import { AfterViewInit, ChangeDetectionStrategy, Component, ElementRef, EventEmitter, inject, Input, NgZone, OnDestroy, Output, ViewChild } from '@angular/core';
+import { AfterViewInit, ChangeDetectionStrategy, Component, ElementRef, EventEmitter, inject, Injector, Input, NgZone, OnDestroy, Output, ViewChild } from '@angular/core';
 
 import { bitmapBrandOrange } from './bitmap-brand-color';
 import { environment } from '@environments/environment';
+import { TransactionStripped } from '@interfaces/node-api.interface';
+import { Transaction } from '@interfaces/electrs.interface';
+import type { CubeBoxNow } from '@components/_ordpool/cube-world/cube-field';
+import { addImageShader, AtlasUniform, createImageAttribute, writeImageRects } from '@components/_ordpool/cube-world/cube-image-shader';
+import { lookAtCube } from '@components/_ordpool/cube-world/look-at-cube';
 import { CubeStage, isMobileLike, prefersReducedMotion, WebGLUnavailableError } from '@components/_ordpool/cube-world/cube-stage';
 import { centredBox, fitDistance, ISO_DIR, TOP_DIR, TOP_UP, Vec3, WORLD_UP } from '@components/_ordpool/cube-world/iso-framing';
 import { addSunLighting, createSunLighting } from '@components/_ordpool/cube-world/sun-lighting';
@@ -60,6 +65,7 @@ const SCALE_MIN = 0.05;
 export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
 
   private zone = inject(NgZone);
+  private injector = inject(Injector);
 
   @ViewChild('host', { static: true }) host!: ElementRef<HTMLDivElement>;
   @ViewChild('overlay', { static: true }) overlay!: WalkOverlayComponent;
@@ -74,6 +80,23 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
     this._sizes = value;
     void this.rebuild();
   }
+
+  private _transactions: readonly TransactionStripped[] | null = null;
+  /**
+   * The block's transactions in block order, one per entry of `sizes`: what
+   * the cubes show up close. They may arrive after the scene is built, or
+   * never; the cubes then stay plain.
+   */
+  @Input()
+  public set transactions(txs: readonly TransactionStripped[] | null | undefined) {
+    this._transactions = txs ?? null;
+    this.dress?.();
+  }
+
+  /** The block's height: the cubes show only what can exist there. */
+  @Input() blockHeight: number | null = null;
+  /** Loads a transaction in full for the faces of the nearest cubes; null for the backend's. */
+  @Input() loadTransaction: ((txid: string) => Promise<Transaction>) | null = null;
 
   // pfp / exit Inputs trigger STATE TRANSITIONS, not rebuilds. The scene
   // stays alive (cubes, octree, capsule, listeners) and the animate loop's
@@ -122,6 +145,9 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
   // pfp/exit Inputs change. Lets the setters dispatch transitions without
   // having to wire through method args.
   private dispatch: (() => void) | null = null;
+
+  /** Hands the transactions to the cubes; set once the scene is built. */
+  private dress: (() => void) | null = null;
 
   /** Undoes everything the current build set up, newest first. */
   private cleanup: (() => void) | null = null;
@@ -199,7 +225,7 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
     // Dynamic imports: three.js + addons land in a separate webpack chunk.
     // Visitors who never open a .bitmap inscription pay zero bytes for this.
     const [THREE, { OrbitControls }, { Octree }, { Capsule }, { EffectComposer }, { SAOPass }, { SSAARenderPass },
-           parser] = await Promise.all([
+           parser, { CubeDresser }, { CubeFaceHosts }] = await Promise.all([
       import('three'),
       import('three/examples/jsm/controls/OrbitControls.js'),
       // FPS-demo pattern: Octree for the static world + Capsule for the player.
@@ -209,6 +235,9 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
       import('three/examples/jsm/postprocessing/SAOPass.js'),
       import('three/examples/jsm/postprocessing/SSAARenderPass.js'),
       import('ordpool-parser'),
+      // The faces and what they load, only for a reader who opens the 3D view.
+      import('@components/_ordpool/cube-world/cube-dresser'),
+      import('@components/_ordpool/cube-world/cube-face-host'),
     ]);
 
     // three's colour management turns brand orange into a muddy brown under
@@ -293,6 +322,9 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
     // tops during the grow phase. Front faces only: double-sided lighting
     // bands along the edges at glancing angles.
     const material = new THREE.MeshLambertMaterial();
+    const atlasUniform: AtlasUniform = { value: null };
+    addImageShader(material, atlasUniform);
+    const imageAttr = createImageAttribute(THREE, cubeGeometry, sizes.length);
     const instances = new THREE.InstancedMesh(cubeGeometry, material, sizes.length);
     instances.frustumCulled = false;
     instances.instanceMatrix.setUsage(THREE.StaticDrawUsage);
@@ -324,11 +356,54 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
     }
     container.position.set(-layoutSize.width / 2, 0, -layoutSize.height / 2);
 
+    // ---- what the cubes show: images everywhere, faces and cats up close ----
+    const byId = new Map<string, TransactionStripped>();
+    let cubeIds: string[] = [];
+    const boxes = new Map<string, CubeBoxNow>();
+    const orangeRgb = [orange.r, orange.g, orange.b] as const;
+    const dresser = new CubeDresser(THREE, {
+      group: container,
+      camera,
+      boxes: () => boxes,
+      boxOf: (id) => boxes.get(id) ?? null,
+      setImages: (rects) => {
+        writeImageRects(imageAttr, cubeIds, rects);
+        stage.requestRender();
+      },
+    }, this.injector.get(CubeFaceHosts).create({
+      summary: (id) => byId.get(id),
+      height: () => this.blockHeight,
+      color: () => orangeRgb,
+      loadTransaction: this.loadTransaction,
+      changed: () => stage.requestRender(),
+    }));
+    atlasUniform.value = dresser.atlas.texture;
+    undo.push(() => dresser.dispose());
+    this.dress = () => {
+      const txs = this._transactions;
+      byId.clear();
+      boxes.clear();
+      cubeIds = [];
+      // One transaction per cube, or none: a list of another length belongs to another block.
+      if (txs && txs.length === sizes.length) {
+        cubeIds = txs.map((t) => t.txid);
+        txs.forEach((t, i) => {
+          const slot = mondrian.slots[i];
+          byId.set(t.txid, t);
+          boxes.set(t.txid, { x: slot.position.x, y: 0, z: slot.position.y, edge: slot.size - 0.5 });
+        });
+      }
+      dresser.setImageCubes(cubeIds
+        .map((id, i) => ({ id, size: sizes[i], flags: BigInt(byId.get(id)?.flags ?? 0) }))
+        .sort((a, b) => b.size - a.size));
+    };
+    undo.push(() => { this.dress = null; });
+
     const sun = createSunLighting(THREE, maxSize, mobile);
     addSunLighting(THREE, scene, sun);
     undo.push(() => sun.dispose());
     // The quality ladder: pixel ratio, refined still frame and shadows by what the device keeps up with.
-    const quality = new QualityDriver(stage, sun);
+    const quality = new QualityDriver(stage, sun, (next) => dresser.setLook(next));
     undo.push(() => quality.dispose());
 
     const grid = createTronGrid(THREE, {
@@ -569,6 +644,8 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
     };
     undo.push(() => { this.dispatch = null; });
 
+    this.dress();
+
     // Pick up Inputs that were set during the async scene build. The setters
     // dispatch lazily (this.dispatch was null while we were awaiting the
     // dynamic imports), so we call it once here as a catch-up.
@@ -714,6 +791,14 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
         }
       }
 
+      // The faces belong to full-height cubes: not while they grow or shrink.
+      if (!heldByTest && container.scale.y === 1) {
+        const turnCats = state === 'pfp' && quality.look.cats && !stage.offScreen;
+        const { redraw, catsTurned } = dresser.frame(frameStart, Math.min(rawDt, 0.1), false, turnCats);
+        if (redraw) stage.requestRender();
+        if (catsTurned) sun.markShadowsDirty();
+      }
+
       // 'orbit' is a still scene drawn on demand; every other state is
       // mid-animation and draws every frame, straight to the screen.
       if (!heldByTest) quality.frame(rawDt, frameStart, stage.frame(state !== 'orbit'), state !== 'orbit');
@@ -798,6 +883,23 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
         /** The quality: the rung, its look, the pixel ratio drawn with, and whether the governor runs. */
         get quality() { return quality.state; },
         setRung(n: number) { quality.setRung(n); },
+        /** The cubes that carry faces, whether each loaded its full transaction, and the cats on top. */
+        get faces() { return { cubes: dresser.faces.state, cats: dresser.faces.catCount }; },
+        /** The images loaded and wanted, and the cubes whose instance is told to show one. */
+        get images() {
+          const a = imageAttr.array;
+          let shown = 0;
+          for (let i = 3; i < a.length; i += 4) shown += a[i];
+          return { ...dresser.images, shown };
+        },
+        /** In the orbit, looks at the cube of transaction `txid` from close by; false when there is none. */
+        viewCube(txid: string, dir: [number, number, number] = [1, 1, 1], k = 2.5, fov = FOV_ISO) {
+          const box = boxes.get(txid);
+          if (!box || state !== 'orbit') return false;
+          lookAtCube(THREE, camera, controls, box, container.position, dir, k, fov);
+          stage.changed();
+          return true;
+        },
         // Drive keyboard state without dispatching DOM events.
         setKey(code: string, down: boolean) { walk.setKey(code, down); },
         // Fire the one-shot jump (same path as the on-screen jump button).

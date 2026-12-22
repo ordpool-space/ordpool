@@ -144,7 +144,8 @@ interface Dressing {
  * transaction for the artifact, the flow and a minted cat. Faces are a box a
  * hair larger than the cube with one canvas texture per face, unlit, so the
  * drawing stays legible on every side; every face but the artifact is
- * transparent and lets the cube's colour show.
+ * transparent and lets the cube's colour show. A transaction without an
+ * artifact shows its flow on that side as well.
  *
  * Nothing renders an iframe or the DOM, only a bounded number of cubes is
  * dressed at once, and a cube keeps its faces and resolution until it is
@@ -170,12 +171,15 @@ export class CubeFaces {
     this.hidden = new THREE.MeshBasicMaterial({ visible: false });
   }
 
-  /** The dressed cubes, whether each loaded its full transaction, what its artifact face shows, and whether a cat stands on it; for tests. */
-  get state(): Array<{ id: string; detailed: boolean; artifact: string | null; cat: boolean }> {
+  /** The dressed cubes, whether each loaded its full transaction, its artifact, what the side for it is drawn with, and whether a cat stands on it; for tests. */
+  get state(): Array<{ id: string; detailed: boolean; artifact: string | null; front: 'artifact' | 'flow' | null; cat: boolean }> {
     return [...this.dressed.keys()].map((id) => {
       const art = this.details.get(id)?.artifact;
       const what = !art ? null : art.kind === 'image' ? `image ${art.width}x${art.height}` : art.kind === 'newspaper' ? `newspaper ${art.date}` : `${art.kind} ${art.title}`;
-      return { id, detailed: this.dressed.get(id)?.detailed ?? false, artifact: what, cat: this.cats.has(id) };
+      const dressing = this.dressed.get(id);
+      const side = dressing?.materials[FACE_ROLES.indexOf('artifact')];
+      const front = !side || side === this.hidden ? null : side.transparent ? 'flow' : 'artifact';
+      return { id, detailed: dressing?.detailed ?? false, artifact: what, front, cat: this.cats.has(id) };
     });
   }
 
@@ -298,14 +302,18 @@ export class CubeFaces {
         }
         continue;
       }
+      // Only an artifact covers the cube's colour; its side is repainted once the transaction is loaded.
+      const opaque = role === 'artifact' && !!this.details.get(id)?.artifact;
       const t = new this.THREE.CanvasTexture(canvas);
       t.anisotropy = 4;
       if (old !== this.hidden) {
         old.map?.dispose();
         old.map = t;
+        old.transparent = !opaque;
+        old.depthWrite = opaque;
         old.needsUpdate = true;
       } else {
-        d.materials[i] = new this.THREE.MeshBasicMaterial({ map: t, transparent: role !== 'artifact', depthWrite: role === 'artifact' });
+        d.materials[i] = new this.THREE.MeshBasicMaterial({ map: t, transparent: !opaque, depthWrite: opaque });
       }
     }
     d.mesh.material = d.materials;
@@ -329,7 +337,9 @@ export class CubeFaces {
         return paintQr(px, { size: qr.modules.size, get: (r, c) => !!qr.modules.get(r, c) }, color);
       }
       case 'artifact':
-        return detail?.artifact ? paintArtifact(px, font, detail.artifact) : null;
+        if (detail?.artifact) return paintArtifact(px, font, detail.artifact);
+        // Nothing to show: the walk looks at this side first, so it tells the flow too.
+        return detail ? paintFlow(px, font, flowSides(detail.flow.inputs, detail.flow.outputs)) : null;
     }
   }
 

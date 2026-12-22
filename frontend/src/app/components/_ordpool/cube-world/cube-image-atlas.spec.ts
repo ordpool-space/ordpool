@@ -1,6 +1,6 @@
 import { OrdpoolTransactionFlags } from 'ordpool-parser';
 import { slotRect } from './cube-image-atlas';
-import { cubeImageKind } from '../mempool-3d/mempool-3d.component';
+import { cubeImageKind } from './cube-dresser';
 
 describe('cube image atlas', () => {
   it('maps a slot inside its 1 px gutter to texture coordinates, v running up from the canvas bottom', () => {

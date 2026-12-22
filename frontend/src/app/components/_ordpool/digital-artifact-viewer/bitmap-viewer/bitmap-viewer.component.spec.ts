@@ -6,8 +6,9 @@ import { DomSanitizer } from '@angular/platform-browser';
 import { provideLocationMocks } from '@angular/common/testing';
 import { provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
-import { Observable, Subject, firstValueFrom, of, take, toArray } from 'rxjs';
+import { Observable, Subject, firstValueFrom, of, take, throwError, toArray } from 'rxjs';
 
+import { ApiService } from '@app/services/api.service';
 import { BitmapApiService, BitmapResponse, BitmapResult } from '@app/services/ordinals/bitmap-api.service';
 import { BitmapViewerComponent } from './bitmap-viewer.component';
 
@@ -36,6 +37,7 @@ describe('BitmapViewerComponent view states', () => {
       declarations: [BitmapViewerComponent],
       providers: [
         { provide: BitmapApiService, useValue: { getBitmap } },
+        { provide: ApiService, useValue: {} },
         // Hands the markup straight back, so a view model's SafeHtml is the
         // SVG string these tests read. Nothing here renders the template.
         { provide: DomSanitizer, useValue: { bypassSecurityTrustHtml: (h: string) => h } },
@@ -175,7 +177,7 @@ describe('BitmapViewerComponent view states', () => {
  */
 describe('BitmapViewerComponent 3D fallbacks', () => {
 
-  const setup = () => {
+  const setup = (getStrippedBlockTransactions$ = jest.fn((_hash: string): Observable<unknown> => of([]))) => {
     TestBed.configureTestingModule({
       declarations: [BitmapViewerComponent],
       // The walk button's template holds a reference to its tooltip, so
@@ -185,6 +187,7 @@ describe('BitmapViewerComponent 3D fallbacks', () => {
       schemas: [NO_ERRORS_SCHEMA],
       providers: [
         { provide: BitmapApiService, useValue: { getBitmap: () => of(ready()) } },
+        { provide: ApiService, useValue: { getStrippedBlockTransactions$ } },
         provideRouter([]),
         provideLocationMocks(),
       ],
@@ -234,6 +237,51 @@ describe('BitmapViewerComponent 3D fallbacks', () => {
 
     const note: HTMLElement | null = fixture.nativeElement.querySelector('[data-testid="bitmap-3d-note"]');
     expect(note?.textContent).toContain('WebGL');
+  });
+
+  describe('the transactions behind the cubes', () => {
+    const txs = [{ txid: 'a' }, { txid: 'b' }, { txid: 'c' }];
+    const handed = (fixture: { debugElement: { query(p: (d: { name: string }) => boolean): { properties: Record<string, unknown> } } }) =>
+      fixture.debugElement.query((d) => d.name === 'app-bitmap-3d-renderer').properties;
+
+    it('are asked for by the block\'s hash once 3D opens, and handed to the cubes with the height', () => {
+      const get = jest.fn((_hash: string): Observable<unknown> => of(txs));
+      const { component, fixture } = setup(get);
+      expect(get).toHaveBeenCalledTimes(0);
+
+      component.toggleView();
+      fixture.componentRef.setInput('artifactId', 'x');
+      fixture.detectChanges();
+      component.togglePfp();
+      fixture.componentRef.setInput('artifactId', 'y');
+      fixture.detectChanges();
+
+      expect(get.mock.calls).toEqual([['abc']]);
+      expect(handed(fixture)).toMatchObject({ transactions: txs, blockHeight: 800_000, sizes: [1, 2, 3] });
+    });
+
+    it('that could not be loaded leave plain cubes, are not asked for in a loop, and are asked for when 3D opens again', () => {
+      const logged = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      const get = jest.fn((_hash: string): Observable<unknown> => throwError(() => new Error('down')));
+      const { component, fixture } = setup(get);
+      component.toggleView();
+      for (let i = 0; i < 3; i++) {
+        fixture.componentRef.setInput('artifactId', `x${i}`);
+        fixture.detectChanges();
+      }
+      expect(get).toHaveBeenCalledTimes(1);
+      expect(handed(fixture)['transactions']).toBeNull();
+      expect(logged.mock.calls[0][0]).toContain('transactions of block abc');
+
+      component.onExitDone();
+      fixture.componentRef.setInput('artifactId', 'y');
+      fixture.detectChanges();
+      component.toggleView();
+      fixture.componentRef.setInput('artifactId', 'z');
+      fixture.detectChanges();
+      expect(get).toHaveBeenCalledTimes(2);
+      logged.mockRestore();
+    });
   });
 
   it('never locks the 3D button: the next press is a fresh attempt', () => {
@@ -418,12 +466,14 @@ describe('BitmapViewerComponent deep link', () => {
   class HostComponent {}
 
   const open = async (url: string) => {
+    const getStrippedBlockTransactions$ = () => of([]);
     TestBed.configureTestingModule({
       declarations: [BitmapViewerComponent, HostComponent],
       imports: [NgbTooltipModule],
       schemas: [NO_ERRORS_SCHEMA],
       providers: [
         { provide: BitmapApiService, useValue: { getBitmap: () => of(ready()) } },
+        { provide: ApiService, useValue: { getStrippedBlockTransactions$ } },
         provideRouter([{ path: 'tx/:id', component: HostComponent }]),
         provideLocationMocks(),
       ],

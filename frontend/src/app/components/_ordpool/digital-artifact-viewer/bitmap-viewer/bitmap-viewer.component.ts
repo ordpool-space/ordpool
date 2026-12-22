@@ -2,8 +2,10 @@ import { ChangeDetectionStrategy, ChangeDetectorRef, Component, DestroyRef, Elem
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { ActivatedRoute, Router } from '@angular/router';
 import { renderBitmapSvg } from 'ordpool-parser';
-import { map, Observable, of, startWith, Subject, switchMap } from 'rxjs';
+import { catchError, map, Observable, of, shareReplay, startWith, Subject, switchMap } from 'rxjs';
 
+import { TransactionStripped } from '@interfaces/node-api.interface';
+import { ApiService } from '@app/services/api.service';
 import { BitmapApiService, BitmapResponse, BitmapResult } from '../../../../services/ordinals/bitmap-api.service';
 import { bitmapBrandOrange } from './bitmap-brand-color';
 import { walkStartsWithTouchUi } from '@components/_ordpool/cube-world/walk-touch';
@@ -43,6 +45,7 @@ const deepLinkParam = 'bitmap3d';
 export class BitmapViewerComponent {
 
   private bitmapApi = inject(BitmapApiService);
+  private api = inject(ApiService);
   private sanitizer = inject(DomSanitizer);
   private cdr = inject(ChangeDetectorRef);
   private destroyRef = inject(DestroyRef);
@@ -263,6 +266,31 @@ export class BitmapViewerComponent {
     }
   }
 
+  private blockTxs: { hash: string; txs$: Observable<TransactionStripped[] | null> } | null = null;
+  private txsFailed = false;
+
+  /**
+   * The transactions of the block on screen, for the 3D cubes' faces; asked
+   * for only once the 3D view opens. Null when our server could not answer:
+   * the land is drawn from its sizes either way, the cubes stay plain.
+   */
+  transactionsOf(hash: string): Observable<TransactionStripped[] | null> {
+    if (this.blockTxs?.hash !== hash) {
+      const txs$ = this.api.getStrippedBlockTransactions$(hash).pipe(
+        catchError((err: unknown) => {
+          console.error(`transactions of block ${hash} could not be loaded for the 3D view`, err);
+          // Kept as failed, so the view on screen does not ask in a loop; opening 3D again does.
+          this.txsFailed = true;
+          return of(null);
+        }),
+        shareReplay({ refCount: false, bufferSize: 1 }),
+      );
+      this.txsFailed = false;
+      this.blockTxs = { hash, txs$ };
+    }
+    return this.blockTxs.txs$;
+  }
+
   /** Ask again after our server could not answer. */
   retry(): void {
     this.retry$.next();
@@ -281,6 +309,7 @@ export class BitmapViewerComponent {
       // A fresh mount is a fresh attempt, so the old reason no longer
       // describes what the reader is looking at.
       this.threeDNote = null;
+      if (this.txsFailed) this.blockTxs = null;
       this.writeDeepLink(true);
     } else if (!this.exiting) {
       this.exiting = true;

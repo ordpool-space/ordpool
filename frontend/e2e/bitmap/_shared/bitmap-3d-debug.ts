@@ -56,13 +56,23 @@ type Win = Window & { __bitmap3d?: Bitmap3dDebug };
  * any block sampled, and layout width is what the collision octree's cost
  * scales with. It is the worst case, not the biggest block.
  */
-export const loadBitmapFixture = (height = 800_000): { sizes: number[] } =>
+export const loadBitmapFixture = (height = 800_000): { height: number; hash: string; sizes: number[] } =>
   JSON.parse(
     fs.readFileSync(
       path.resolve(__dirname, `../fixtures/bitmap-${height}.json`),
       'utf8',
     ),
   );
+
+/** Plain payments, one per size, whose values draw at that size (the bitmap's log scale). Made-up txids, the same on every run. */
+export const madeUpTransactions = (sizes: number[]) => sizes.map((size, i) => ({
+  txid: (i + 1).toString(16).padStart(8, '0').repeat(8),
+  fee: 1_000 + i,
+  vsize: 141,
+  value: 10 ** (size + 5),
+  rate: 7,
+  flags: '0',
+}));
 
 export const readDebug = (page: Page) =>
   page.evaluate(() => (window as unknown as Win).__bitmap3d!);

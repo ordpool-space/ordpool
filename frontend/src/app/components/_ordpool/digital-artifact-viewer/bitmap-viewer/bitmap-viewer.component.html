@@ -32,6 +32,8 @@
     } @else {
       <app-bitmap-3d-renderer
         [sizes]="vm.data.sizes"
+        [transactions]="transactionsOf(vm.data.hash) | async"
+        [blockHeight]="vm.data.height"
         [pfp]="mode === 'pfp'"
         [exit]="exiting"
         (exitDone)="onExitDone()"

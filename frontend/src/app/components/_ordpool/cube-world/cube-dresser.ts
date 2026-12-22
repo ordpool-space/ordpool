@@ -1,0 +1,131 @@
+import { OrdpoolTransactionFlags } from 'ordpool-parser';
+import type { CubeBoxNow } from './cube-field';
+import { CubeFaces, FaceHost, FaceReach } from './cube-faces';
+import { AtlasRect, CubeImageAtlas, CubeImageKind } from './cube-image-atlas';
+import { Look } from './cube-quality';
+
+type Three = typeof import('three');
+
+/**
+ * How far the cubes' faces reach, by their size on screen: the walk and a
+ * zoomed-in overview dress the cubes that fill the view, the whole-block
+ * overview none.
+ */
+const FACE_REACH: FaceReach = { minShare: 0.08, max: 24, detailMax: 6, px: 128 };
+/** Frames between two choices of the cubes that carry faces. */
+const FACE_EVERY = 8;
+
+/** Which image route a transaction's image comes from, by its image flags (the 2D drawing's priority), or null. */
+export function cubeImageKind(flags: bigint): CubeImageKind | null {
+  if (flags & OrdpoolTransactionFlags.ordpool_inscription_image) return 'inscription';
+  if (flags & OrdpoolTransactionFlags.ordpool_stamp_image) return 'stamp';
+  if (flags & OrdpoolTransactionFlags.ordpool_atomical_image) return 'atomical';
+  return null;
+}
+
+/** The cubes a dresser works on. Boxes are in the coordinates of `group`. */
+export interface DressedWorld {
+  /** Holds the cubes; the faces go into it. It is moved, never turned. */
+  group: InstanceType<Three['Group']>;
+  camera: InstanceType<Three['PerspectiveCamera']>;
+  /** Every cube's drawn box at `now`. */
+  boxes(now: number): ReadonlyMap<string, CubeBoxNow>;
+  /** Cube `id`'s drawn box at `now`, or null. */
+  boxOf(id: string, now: number): CubeBoxNow | null;
+  /** Puts images on cubes: each id's rect in the atlas; a cube left out shows its colour. */
+  setImages(rects: ReadonlyMap<string, AtlasRect>): void;
+}
+
+/**
+ * Everything a cube shows beyond its colour, for any cube world: the image on
+ * every image-bearing cube, near or far, and up close the six faces and the
+ * minted cat (CubeFaces). Decides when the cubes to dress are chosen again.
+ */
+export class CubeDresser {
+  readonly faces: CubeFaces;
+  readonly atlas: CubeImageAtlas;
+  private imageIds: string[] = [];
+  private shownImages = 0;
+  private sinceChoice = 0;
+  /** The cubes to dress may have changed: the camera or the cubes moved, or other cubes came. */
+  private stale = true;
+  private readonly eye: InstanceType<Three['Vector3']>;
+  private readonly dir: InstanceType<Three['Vector3']>;
+  private readonly lastView: InstanceType<Three['Matrix4']>;
+
+  constructor(THREE: Three, private readonly world: DressedWorld, host: FaceHost) {
+    this.eye = new THREE.Vector3();
+    this.dir = new THREE.Vector3();
+    this.lastView = new THREE.Matrix4();
+    this.faces = new CubeFaces(THREE, host, FACE_REACH);
+    world.group.add(this.faces.group);
+    this.atlas = new CubeImageAtlas(THREE);
+    this.atlas.onChange = () => this.placeImages();
+  }
+
+  /** The quality ladder's look: how many cubes carry faces, and how finely drawn. */
+  setLook(look: Look): void {
+    this.faces.setReach({ ...FACE_REACH, max: look.faces, detailMax: look.details, px: look.facePx });
+  }
+
+  /** The cubes that carry an image, by their flags; the first ones fill the atlas first. */
+  setImageCubes(cubes: ReadonlyArray<{ id: string; flags: bigint }>): void {
+    const wanted = new Map<string, CubeImageKind>();
+    for (const { id, flags } of cubes) {
+      const kind = cubeImageKind(flags);
+      if (kind) wanted.set(id, kind);
+    }
+    this.imageIds = [...wanted.keys()];
+    this.atlas.sync(wanted);
+    this.placeImages();
+    this.stale = true;
+  }
+
+  /** Images loaded, the atlas's edge, and the cubes that show or want one; for tests. */
+  get images(): { loaded: number; edge: number; shown: number; wanted: number } {
+    return { loaded: this.atlas.loadedCount, edge: this.atlas.edge, shown: this.shownImages, wanted: this.imageIds.length };
+  }
+
+  /**
+   * The dressing's share of a frame: images that arrived go to the GPU, the
+   * faces follow moving cubes and are chosen again (at most every FACE_EVERY
+   * frames) when the view or the cubes changed, and the cats turn when
+   * `turnCats`. Returns whether something new needs drawing, and whether
+   * cats moved.
+   */
+  frame(now: number, dt: number, cubesMoving: boolean, turnCats: boolean): { redraw: boolean; catsTurned: boolean } {
+    const redraw = this.atlas.flush(now);
+    if (cubesMoving) {
+      this.faces.follow((id) => this.world.boxOf(id, now));
+      this.stale = true;
+    }
+    const { camera, group } = this.world;
+    if (!camera.matrixWorld.equals(this.lastView)) {
+      this.lastView.copy(camera.matrixWorld);
+      this.stale = true;
+    }
+    if (++this.sinceChoice >= FACE_EVERY && this.stale) {
+      this.sinceChoice = 0;
+      this.stale = false;
+      this.eye.copy(camera.position).sub(group.position);
+      camera.getWorldDirection(this.dir);
+      this.faces.update(this.world.boxes(now), { eye: this.eye, dir: this.dir, fov: camera.fov, aspect: camera.aspect });
+    }
+    return { redraw, catsTurned: turnCats && this.faces.animate(dt) };
+  }
+
+  dispose(): void {
+    this.faces.dispose();
+    this.atlas.dispose();
+  }
+
+  private placeImages(): void {
+    const rects = new Map<string, AtlasRect>();
+    for (const id of this.imageIds) {
+      const r = this.atlas.rect(id);
+      if (r) rects.set(id, r);
+    }
+    this.shownImages = rects.size;
+    this.world.setImages(rects);
+  }
+}
