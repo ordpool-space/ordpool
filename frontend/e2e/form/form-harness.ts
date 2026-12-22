@@ -1,4 +1,4 @@
-import { Page } from '@playwright/test';
+import { expect, Page } from '@playwright/test';
 import * as btc from '@scure/btc-signer';
 import { hex } from '@scure/base';
 import { secp256k1 } from '@noble/curves/secp256k1';
@@ -217,6 +217,12 @@ export async function visit(page: Page, path: string, { wallet, coins = 'clean',
     catInscriptionFixture(catIdOfCat21OrdKey(decodeURIComponent(r.request().url().split('/inscription/')[1])), 0),
   )));
   await page.goto(path, { waitUntil: 'domcontentloaded' });
+}
+
+export async function disconnect(page: Page): Promise<void> {
+  await page.getByTestId('connected-wallet-button').filter({ visible: true }).click();
+  await page.getByTitle('Disconnect your Wallet').filter({ visible: true }).click();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('LAST_CONNECTED_WALLET'))).toBeNull();
 }
 
 /**

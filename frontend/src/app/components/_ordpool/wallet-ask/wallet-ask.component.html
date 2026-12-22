@@ -1,0 +1,10 @@
+<ng-container *ngIf="running">
+  <div class="mint-attention" role="alert" *ngIf="leftOpen as sentence; else connected" data-testid="request-left-open">
+    <p>{{ sentence }}</p>
+    <p><button type="button" class="mint-link" data-testid="stop-waiting" (click)="stopWaiting.emit()">Stop waiting</button></p>
+  </div>
+  <ng-template #connected>
+    <p class="mint-hint" role="status" *ngIf="signed || !watchOnly" data-testid="wallet-asked">{{ signed ? 'Signed. Sending now, please wait.' : 'Waiting for your wallet. To cancel, reject the request in your wallet.' }}</p>
+    <p class="mint-attention" role="status" *ngIf="waiting() as late" data-testid="wallet-waiting">{{ late.text }}</p>
+  </ng-template>
+</ng-container>

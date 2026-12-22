@@ -46,6 +46,8 @@
       </ng-template>
       <ng-container *ngIf="keptReveal() as kept" [ngTemplateOutlet]="revealBox" [ngTemplateOutletContext]="{ $implicit: kept }"></ng-container>
 
+      <!-- From the click to the wallet's answer nothing here can be changed: the request in the wallet is fixed. Lists stay open to read. -->
+      <fieldset class="mint-lock" [disabled]="mintLoading()">
       <!-- What to inscribe: one file, several files in one commit, or a delegate
            to an existing inscription. The one switch above the inputs. -->
       <div class="mint-modes mint-toggle" role="group" aria-label="What to inscribe" data-testid="inscribe-mode" data-form-section="mode">
@@ -531,8 +533,10 @@
         </ng-container>
       </div>
 </details>
+      </fieldset>
 
       <form class="validated mint-form" [formGroup]="form" (ngSubmit)="x.connectedWallet && inscribe(x.connectedWallet)" *ngIf="!mintSuccess()">
+        <fieldset class="mint-lock" [disabled]="mintLoading()">
 
 
 
@@ -693,9 +697,11 @@
 
         </ng-container>
 
+        </fieldset>
         <!-- The button and, in the line directly above it, the reason it is
              disabled, a dropped pick, a failed click. -->
         <div class="mint-section" data-form-section="action">
+        <fieldset class="mint-lock" [disabled]="mintLoading()">
         <!-- What the inscription does with the assets on the coins it spends:
              information where they stay the wallet's own, one checkbox per
              request where something leaves. The button waits for every tick. -->
@@ -754,7 +760,9 @@
           <div class="mint-danger" role="alert" *ngIf="!mintError() && blockedReason() as reason" data-testid="inscribe-blocked-reason">{{ reason.text }}<app-asset-counts [counts]="reason.counts"></app-asset-counts><ng-container *ngIf="fundingRefused()">&ngsp;<button type="button" class="mint-link" data-testid="funding-refusal-choose-coin" (click)="openCoinList()">Choose another coin</button></ng-container></div>
           <div class="mint-danger" role="alert" *ngIf="utxoError() as err"><span data-testid="utxo-error">{{ err }}</span><app-asset-counts [counts]="errorCounts()"></app-asset-counts></div>
         </div>
+        </fieldset>
 
+        <app-wallet-ask [running]="mintLoading()" [signed]="isSigned()" [leftOpen]="requestLeftOpen()" [watchOnly]="x.connectedWallet?.type === watchOnly" (stopWaiting)="stopWaiting()"></app-wallet-ask>
         <button type="button" *ngIf="!x.connectedWallet" data-testid="connect-wallet-trigger" class="btn btn-primary text-white mint-button" (click)="walletService.requestWalletConnect()">Connect a wallet</button>
 
         <ng-container *ngIf="x.connectedWallet">

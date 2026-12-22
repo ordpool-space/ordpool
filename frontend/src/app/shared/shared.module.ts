@@ -194,6 +194,7 @@ import { PsbtExportPromptComponent } from '@components/_ordpool/psbt-export-prom
 import { InscribeMintComponent } from '@components/_ordpool/inscribe-mint/inscribe-mint.component';
 import { WalletHistoryListComponent } from '@components/_ordpool/wallet-history/wallet-history-list.component';
 import { OpenSendsListComponent } from '@components/_ordpool/open-sends/open-sends-list.component';
+import { WalletAskComponent } from '@components/_ordpool/wallet-ask/wallet-ask.component';
 import { SignedRevealNoticeComponent } from '@components/_ordpool/inscribe-mint/signed-reveal-notice.component';
 import { AssetConsentComponent } from '@components/_ordpool/asset-consent/asset-consent.component';
 import { AssetCountsComponent, AssetListComponent } from '@components/_ordpool/asset-list/asset-list.component';
@@ -378,6 +379,7 @@ import { ColouredCodeComponent } from '@components/_ordpool/digital-artifact-vie
     PsbtExportPromptComponent,
     InscribeMintComponent,
     WalletHistoryListComponent,
+    WalletAskComponent,
     OpenSendsListComponent,
     SignedRevealNoticeComponent,
     AssetConsentComponent,

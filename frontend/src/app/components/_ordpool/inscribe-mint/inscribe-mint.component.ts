@@ -6,7 +6,7 @@ import { AbstractControl, FormControl, FormGroup, Validators } from '@angular/fo
 import { BehaviorSubject, combineLatest, debounceTime, filter, firstValueFrom, map, shareReplay, Subject, take, tap } from 'rxjs';
 
 import { detectMimeType } from 'ordpool-parser';
-import { isSatAmount, AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, Cat21Service, CoinSentenceParts, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, AssetConsent, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, findRareSatsInOutputs, getMinimumUtxoSize, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeInputError, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, SatPickerRow, singleAddressCaveat, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, shortenOutpoint, FundingNoticePick, FundingNoticeView, expertRequiredListDetails, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE, isConsentRefusalCode, sentenceWithFiat, parseSatAmountInput, SAT_AMOUNT_INPUT_ERROR, LandingRefusal, ToldSentence, awaitsClick, failureOutlivesWallet, REPEAT_INSCRIBE } from 'ordpool-sdk';
+import { isSatAmount, AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, Cat21Service, CoinSentenceParts, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, AssetConsent, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, findRareSatsInOutputs, getMinimumUtxoSize, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeInputError, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, SatPickerRow, singleAddressCaveat, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, shortenOutpoint, FundingNoticePick, FundingNoticeView, expertRequiredListDetails, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE, isConsentRefusalCode, sentenceWithFiat, parseSatAmountInput, SAT_AMOUNT_INPUT_ERROR, LandingRefusal, ToldSentence, awaitsClick, failureOutlivesWallet, REPEAT_INSCRIBE, KnownOrdinalWalletType } from 'ordpool-sdk';
 import { shownFeeRate } from '../shown-fee-rate';
 import { FeeSeed } from '../fee-seed';
 import { CoinListState, coinCardOf, coinLineTestId, amountPieces, droppedLineOf, fiatOf, moneyOf, landingMarkOf, noticeFor, splitCaveat, trackAssetLine, trackCoin } from '../calm-form';
@@ -547,6 +547,17 @@ export class InscribeMintComponent implements OnInit {
       : '',
   );
   readonly mintLoading = computed(() => this.state() === 'minting');
+  readonly watchOnly = KnownOrdinalWalletType.xpub;
+  /** The wallet has signed and the result is on its way: it can no longer be cancelled there. */
+  readonly isSigned = computed(() => this.snap().isSigned);
+  /** The SDK's sentence while the wallet that was asked is gone and its answer still open. */
+  readonly requestLeftOpen = computed(() => this.snap().requestLeftOpen);
+
+  /** "Stop waiting": a signature that still arrives sends nothing. */
+  stopWaiting(): void {
+    this.orchestrator.abandonSignature();
+  }
+
   readonly mintSuccess = computed(() =>
     this.state() === 'success' ? this.snap().successResult : null,
   );
@@ -861,7 +872,8 @@ export class InscribeMintComponent implements OnInit {
     ev.preventDefault();
     this.isDragging = false;
     const file = ev.dataTransfer?.files?.[0];
-    if (file) {this.handleFile(file);}
+    // A disabled fieldset does not stop a drop.
+    if (file && !this.mintLoading()) {this.handleFile(file);}
   }
 
   onPick(ev: Event): void {
@@ -915,6 +927,7 @@ export class InscribeMintComponent implements OnInit {
   onBatchDrop(ev: DragEvent): void {
     ev.preventDefault();
     this.isDragging = false;
+    if (this.mintLoading()) { return; }
     const files = ev.dataTransfer?.files ? Array.from(ev.dataTransfer.files) : [];
     void this.addBatchFiles(files);
   }
@@ -1088,8 +1101,9 @@ export class InscribeMintComponent implements OnInit {
    * broadcast resolves, so this lights up on every wallet type.
    */
   readonly signingMessage = computed(() => {
+    if (this.isSigned()) { return 'Sending…'; }
     const s = this.snap().signing;
-    if (!s || s.of <= 1) { return 'Inscribing… please confirm in your wallet'; }
+    if (!s || s.of <= 1) { return 'Confirm in your wallet…'; }
     const what: Record<string, string> = {
       'commit': 'the funding',
       'parent-inputs': 'the parent inputs',

@@ -1980,11 +1980,11 @@ describe('InscribeMintComponent', () => {
     });
 
     it('signingMessage names the step for a two-signature batch, generic otherwise', () => {
-      expect(component.signingMessage()).toContain('confirm in your wallet'); // no signing yet
+      expect(component.signingMessage()).toBe('Confirm in your wallet…'); // no signing yet
       emit({ signing: { step: 2, of: 2, what: 'parent-inputs' } });
       expect(component.signingMessage()).toBe('Signature 2 of 2: approve the parent inputs in your wallet');
       emit({ signing: { step: 1, of: 1, what: 'commit' } });
-      expect(component.signingMessage()).toContain('confirm in your wallet'); // single-sig stays generic
+      expect(component.signingMessage()).toBe('Confirm in your wallet…'); // single-sig stays generic
     });
 
     // A coin too small for the inscription is the SDK's typed

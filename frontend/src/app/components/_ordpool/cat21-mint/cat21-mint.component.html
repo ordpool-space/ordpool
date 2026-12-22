@@ -32,6 +32,8 @@
         <!-- Before a wallet is connected the form shows the fee rate, the estimated
              price, and "Connect a wallet" in the button slot. -->
         <form *ngIf="!mintCat21Success()" class="validated mint-form" [formGroup]="form" (ngSubmit)="x.connectedWallet && mintCat21(x.connectedWallet)">
+          <!-- From the click to the wallet's answer nothing here can be changed: the request in the wallet is fixed. Lists stay open to read. -->
+          <fieldset class="mint-lock" [disabled]="mintCat21Loading()">
 
           <!-- Fee rate: the field and the mempool's recommended rates as one
                clickable bar; on a phone the bar sits above the field. -->
@@ -171,9 +173,11 @@
           </ng-container>
           </ng-container><!-- /connected -->
 
+          </fieldset>
           <!-- The button and, in the line directly above it, the reason it is
                disabled, a dropped pick, a failed click. -->
           <div class="mint-section" data-form-section="action">
+          <fieldset class="mint-lock" [disabled]="mintCat21Loading()">
           <!-- What the mint does with the assets on the new cat's sat:
                information where they stay the wallet's own, one checkbox per
                request where something leaves. The button waits for every tick. -->
@@ -231,7 +235,9 @@
             <div class="mint-danger" role="alert" *ngIf="utxoError() as err"><span data-testid="utxo-error">{{ err }}</span><app-asset-counts [counts]="errorCounts()"></app-asset-counts></div>
             <p class="mint-danger" role="alert" *ngIf="checkerError">{{ checkerError }}</p>
           </div>
+          </fieldset>
 
+          <app-wallet-ask [running]="mintCat21Loading()" [signed]="isSigned()" [leftOpen]="requestLeftOpen()" [watchOnly]="x.connectedWallet?.type === watchOnly" (stopWaiting)="stopWaiting()"></app-wallet-ask>
           <button type="button" *ngIf="!x.connectedWallet" data-testid="connect-wallet-trigger" class="btn btn-primary text-white mint-button" (click)="walletService.requestWalletConnect()">Connect a wallet</button>
           <ng-container *ngIf="x.connectedWallet">
 
@@ -241,7 +247,7 @@
               Mint<ng-container *ngIf="hasFundingSource() && totalMintSpendSats() as total"> for <span class="mint-nw">{{ sat(total) }}</span></ng-container>
             </ng-container>
             <ng-container *ngIf="mintCat21Loading()">
-              <i class="spinner-border spinner-border-sm text-light" aria-hidden="true"></i> Confirm in your wallet…
+              <i class="spinner-border spinner-border-sm text-light" aria-hidden="true"></i> {{ isSigned() ? 'Sending…' : 'Confirm in your wallet…' }}
             </ng-container>
           </button>
           <button type="button" disabled class="btn btn-primary text-white mint-button" *ngIf="utxoLoading()" data-testid="mint-loading">

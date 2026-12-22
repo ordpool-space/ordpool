@@ -51,6 +51,11 @@ main:has(.mint-page) {
   gap: var(--mint-gap);
 }
 
+// Locks its controls and takes no part in the layout.
+.mint-lock {
+  display: contents;
+}
+
 .mint-section {
   gap: var(--mint-gap-inner);
 

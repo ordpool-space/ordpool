@@ -411,6 +411,17 @@ export class Cat21MintComponent implements OnInit {
       : '',
   );
   readonly mintCat21Loading = computed(() => this.state() === 'minting');
+  readonly watchOnly = KnownOrdinalWalletType.xpub;
+  /** The wallet has signed and the result is on its way: it can no longer be cancelled there. */
+  readonly isSigned = computed(() => this.snap().isSigned);
+  /** The SDK's sentence while the wallet that was asked is gone and its answer still open. */
+  readonly requestLeftOpen = computed(() => this.snap().requestLeftOpen);
+
+  /** "Stop waiting": a signature that still arrives sends nothing. */
+  stopWaiting(): void {
+    this.orchestrator.abandonSignature();
+  }
+
   readonly mintCat21Success = computed(() => {
     const txId = this.snap().successTxId;
     return this.state() === 'success' && txId ? { txId } : undefined;

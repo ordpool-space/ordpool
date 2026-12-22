@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { base64, hex } from '@scure/base';
 import * as btc from '@scure/btc-signer';
 import { FEE_RAISED_KEEP_PAGE, KEEP_FIRST_FEE, ONLY_COPY_QUESTION, OPEN_INSCRIBE_REMADE, OPEN_SEND_REPLACED, OPEN_SEND_SENT, REPEAT_INSCRIBE } from 'ordpool-sdk';
-import { LEATHER, textFile, visit } from './form-harness';
+import { disconnect, LEATHER, textFile, visit } from './form-harness';
 
 /**
  * Real:   /cat21-mint and /inscribe on `ng serve -c ordpool-e2e`, the SDK's orchestrators, its list of open sends and its Leather signer; the transactions are really signed
@@ -144,12 +144,6 @@ async function toldByTheForm(page: Page, form: 'mint' | 'inscribe'): Promise<voi
   await look(page, `${form}-1-told-by-the-form`);
   await page.getByTestId('start-over').click();
   await expect(page.getByTestId('start-over')).toHaveCount(0);
-}
-
-async function disconnect(page: Page): Promise<void> {
-  await page.getByTestId('connected-wallet-button').filter({ visible: true }).click();
-  await page.getByTitle('Disconnect your Wallet').filter({ visible: true }).click();
-  await expect.poll(() => page.evaluate(() => localStorage.getItem('LAST_CONNECTED_WALLET'))).toBeNull();
 }
 
 test('mint: a send without an answer stays through a new form, another page and a disconnect, and goes when it is closed', async ({ page }) => {
