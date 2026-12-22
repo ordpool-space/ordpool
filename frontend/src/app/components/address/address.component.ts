@@ -557,10 +557,12 @@ export class AddressComponent implements OnInit, OnDestroy {
       if (!this.address) {
         return;
       }
+      // a row the page loaded with is in the loaded totals already
+      const loaded = this.transactions?.some((t) => t.txid === tx.txid);
       if (this.addTransaction(tx)) {
         this.processTransactionsInputs([tx], true);
       }
-      if (!this.countedLiveTxids.has(tx.txid)) {
+      if (!loaded && !this.countedLiveTxids.has(tx.txid)) {
         this.countedLiveTxids.add(tx.txid);
         this.mempoolStats.addTx(tx);
       }

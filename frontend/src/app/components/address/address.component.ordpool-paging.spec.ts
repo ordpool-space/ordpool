@@ -251,6 +251,18 @@ describe('AddressComponent history paging', () => {
       component.ngOnDestroy();
     });
 
+    it('an unconfirmed row the page loaded with is not counted again', () => {
+      const { component, mempoolTransactions$ } = setup({
+        paging: true, mempool: () => of([unconfirmed(777)]),
+        address: { ...ADDRESS_ANSWER, mempool_stats: { ...EMPTY_STATS, tx_count: 1 } },
+      });
+      component.ngOnInit();
+      expect(txids(component)[0]).toBe(id(777));
+      mempoolTransactions$.next(unconfirmed(777));
+      expect(component.mempoolStats.tx_count).toBe(1);
+      component.ngOnDestroy();
+    });
+
     it('the totals follow live transactions while a page loads', () => {
       const answer = new Subject<any>();
       const { component, mempoolTransactions$, blockTransactions$ } = setup({ paging: true, chain: () => answer });
