@@ -10,6 +10,8 @@ jest.mock('../../../shared/shared.module', () => ({ SharedModule: class {} }));
 jest.mock('../digital-artifact-viewer/inscription-viewer/mini-inscription-viewer.component', () => ({ MiniInscriptionViewerComponent: class {} }));
 
 import { IndexerProgressService } from '../../../services/ordinals/indexer-progress.service';
+import { Price } from '../../../services/price.service';
+import { StateService } from '../../../services/state.service';
 import { BlockOrdpoolStatsComponent, sectionActivity } from './block-ordpool-stats.component';
 
 @Pipe({ name: 'relativeUrl', standalone: true })
@@ -24,9 +26,9 @@ function statsWith(amounts: Partial<OrdpoolStats['amounts']>): OrdpoolStats {
   return stats;
 }
 
-function render(stats: OrdpoolStats, showSkeleton = true) {
+function render(stats: OrdpoolStats, showSkeleton = true, conversions: Record<string, number> | null = null, blockConversion?: Price) {
   TestBed.configureTestingModule({
-    providers: [{ provide: IndexerProgressService, useValue: { progress$: of(null) } }],
+    providers: [{ provide: IndexerProgressService, useValue: { progress$: of(null) } }, { provide: StateService, useValue: { conversions$: of(conversions), fiatCurrency$: of('EUR'), network: '' } }],
   });
   TestBed.overrideComponent(BlockOrdpoolStatsComponent, {
     set: { imports: [CommonModule, RelativeUrlStubPipe, BytesStubPipe], schemas: [NO_ERRORS_SCHEMA] },
@@ -35,6 +37,7 @@ function render(stats: OrdpoolStats, showSkeleton = true) {
   fixture.componentRef.setInput('ordpoolStats', stats);
   fixture.componentRef.setInput('blockId', 'a'.repeat(64));
   fixture.componentRef.setInput('showSkeleton', showSkeleton);
+  fixture.componentRef.setInput('blockConversion', blockConversion);
   fixture.detectChanges();
   const root = fixture.nativeElement as HTMLElement;
   const toggle = (key: string) => root.querySelector(`[data-testid="ordpool-section-toggle-${key}"]`) as HTMLButtonElement;
@@ -104,5 +107,24 @@ describe('BlockOrdpoolStatsComponent folding', () => {
     fixture.componentRef.setInput('ordpoolStats', statsWith({}));
     fixture.detectChanges();
     expect(toggle('cat21').getAttribute('aria-expanded')).toBe('false');
+  });
+});
+
+describe('the fiat half of the fee sums', () => {
+  const busy = statsWith({ cat21Mint: 1, inscriptionMint: 1, runeMint: 1, brc20Mint: 1, src20Mint: 1 });
+  const now = Math.floor(Date.now() / 1000);
+  const blockPrice = (EUR: number, USD: number, USDEUR: number): Price => ({ price: { EUR, USD }, exchangeRates: { USDEUR } } as unknown as Price);
+  const amounts = (root: HTMLElement): number[] => [root.querySelectorAll('app-amount').length, root.querySelectorAll('app-fiat').length];
+
+  it.each<[string, Record<string, number> | null, Price | undefined, number]>([
+    ['the live rate', { time: now, EUR: 45_000 }, undefined, 6],
+    ['no live rate', null, undefined, 0],
+    ['a live rate older than three hours', { time: now - 4 * 3600, EUR: 45_000 }, undefined, 0],
+    ["the block's price", null, blockPrice(30_000, 33_000, 0.9), 6],
+    ["the block's dollar price and an exchange rate", null, blockPrice(-1, 33_000, 0.9), 6],
+    ["a block price of 0, before bitcoin had one", null, blockPrice(0, 0, 0.9), 0],
+    ['a block price without the currency or an exchange rate', null, blockPrice(-1, 33_000, 0), 0],
+  ])('with %s', (_, conversions, price, shown) => {
+    expect(amounts(render(busy, true, conversions, price).root)).toEqual([6, shown]);
   });
 });

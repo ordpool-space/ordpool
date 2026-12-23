@@ -183,7 +183,7 @@ class WalletServiceStub {
 class StateServiceStub {
   readonly recommendedFeesSubject = new Subject<RecommendedFees>();
   readonly recommendedFees$ = this.recommendedFeesSubject.asObservable();
-  readonly conversions$ = of(null);
+  readonly conversions$ = new BehaviorSubject<Record<string, number> | null>(null);
   readonly fiatCurrency$ = of('USD');
 }
 
@@ -1432,6 +1432,9 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     component.mintStatus$ = of({ totalCats: 63_757, proofOfCatWork: 468_395_802 } as never);
     redraw();
     expect(textOf(fixture.nativeElement.querySelector('[data-testid="mint-footnote"]'))).toBe('63 757 cats revealed so far, 468 395 802 sats of proof of cat work. Every cat lives at cat21.space.');
+    (TestBed.inject(StateService) as unknown as { conversions$: BehaviorSubject<unknown> }).conversions$.next({ time: Math.floor(Date.now() / 1000), USD: 50_000 });
+    redraw();
+    expect(textOf(fixture.nativeElement.querySelector('[data-testid="mint-footnote"]'))).toBe('63 757 cats revealed so far, 468 395 802 sats ($234,197.90) of proof of cat work. Every cat lives at cat21.space.');
   });
 
   // The seed never lands under the cursor (cat21.space saw "100" become

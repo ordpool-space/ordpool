@@ -1,6 +1,6 @@
 import { TxnOutput } from 'ordpool-sdk';
 
-import { CoinRow, coinCardOf, fiatOf } from './calm-form';
+import { CoinRow, coinCardOf, fiatOf, moneyOf } from './calm-form';
 
 /**
  * The coin card's fee line carries the fee in the page's chosen fiat currency,
@@ -30,5 +30,13 @@ describe('coin card fee line and the chosen fiat currency', () => {
 
   it('stays in sats without a rate', () => {
     expect(coinCardOf(row, snap, fee, () => null, null)?.feeLine).toBe('Fee\u00a0954\u00a0sats');
+  });
+});
+
+describe('an amount inside a sentence', () => {
+  it('carries the fiat half in parentheses with a rate, and stays in sats without one', () => {
+    expect(moneyOf({ currency: 'USD', rate: 50_000 }, 21_000)).toBe('21\u00a0000\u00a0sats ($10.50)');
+    expect(moneyOf({ currency: 'EUR', rate: 50_000 }, 21_000)).toBe('21\u00a0000\u00a0sats (€10.50)');
+    expect(moneyOf(null, 21_000)).toBe('21\u00a0000\u00a0sats');
   });
 });

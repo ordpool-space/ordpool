@@ -28,6 +28,9 @@ import {
 
 import { environment } from '../../../../environments/environment';
 import { cat21Config } from '@app/services/ordinals/sdk-tokens';
+import { StateService } from '@app/services/state.service';
+import { moneyOf } from '../calm-form';
+import { fiatRate$ } from '../fiat-available';
 
 @Component({
   selector: 'app-wallet-connect',
@@ -59,6 +62,9 @@ export class WalletConnectComponent implements OnDestroy {
   /** The SDK config, for the content-scan setting the watch-only probe classifies coins with. */
   private readonly sdkConfig = inject(cat21Config);
   private cd = inject(ChangeDetectorRef);
+  readonly fiatRate$ = fiatRate$(inject(StateService));
+  /** An address balance in sats with the fiat half in parentheses. */
+  readonly money = moneyOf;
   private router = inject(Router);
 
   // Watch-only (xpub) connect flow, shown in place of the wallet list when

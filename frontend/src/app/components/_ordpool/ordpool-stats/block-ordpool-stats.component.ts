@@ -4,6 +4,8 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { Cat21ParserService, MinimalCat21Mint, OrdpoolStats } from 'ordpool-parser';
 
 import { Price } from '../../../services/price.service';
+import { StateService } from '../../../services/state.service';
+import { fiatRate$ } from '../fiat-available';
 import {
   BlockIndexingStatus,
   getBlockIndexingStatus,
@@ -86,6 +88,24 @@ export class BlockOrdpoolStatsComponent implements OnChanges {
   toggle(section: OrdpoolStatsSection): void {
     const open = this.isOpen(section);
     this.toggled.update((choices) => ({ ...choices, [section]: !open }));
+  }
+
+  private stateService = inject(StateService);
+  private liveRate = toSignal(fiatRate$(this.stateService), { initialValue: null });
+  private currency = toSignal(this.stateService.fiatCurrency$);
+
+  /**
+   * Whether there is a price to convert the fees with, found the way `app-fiat`
+   * finds it: the block's own price, else the live rate. Without one the fiat
+   * half stays out, where `app-fiat` alone would write 0.
+   */
+  hasPrice(): boolean {
+    const currency = this.currency() ?? 'USD';
+    if (!this.blockConversion) {
+      return this.liveRate() !== null;
+    }
+    const { price, exchangeRates } = this.blockConversion;
+    return (price[currency] > -1 ? price[currency] : price.USD * exchangeRates['USD' + currency]) > 0;
   }
 
   private indexerProgress = inject(IndexerProgressService);

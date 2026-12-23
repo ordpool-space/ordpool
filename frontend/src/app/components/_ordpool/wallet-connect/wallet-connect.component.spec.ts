@@ -53,6 +53,7 @@ import {
 
 import { WalletConnectComponent } from './wallet-connect.component';
 import { cat21Config } from '@app/services/ordinals/sdk-tokens';
+import { StateService } from '@app/services/state.service';
 
 /** The SDK config the app provides; the watch-only probe takes its content-scan setting from it. */
 const SDK_CONFIG = { mempoolApiUrl: 'http://m', cat21ApiUrl: 'http://c', ordApiUrl: 'http://o', cat21OrdApiUrl: 'http://co', contentScan: { network: 'mainnet' } };
@@ -110,6 +111,7 @@ describe('WalletConnectComponent watch-only (xpub) flow', () => {
         { provide: WalletService, useValue: walletService },
         { provide: Cat21Service, useValue: { pendingMints$: jest.fn(() => of([])) } },
         { provide: cat21Config, useValue: SDK_CONFIG },
+        { provide: StateService, useValue: { network: '', conversions$: of(null), fiatCurrency$: of('USD') } },
         { provide: NgbModal, useValue: { open: jest.fn(), hasOpenModals: jest.fn(() => false) } },
         { provide: HttpClient, useValue: http },
         { provide: ChangeDetectorRef, useValue: { markForCheck: jest.fn(), detectChanges: jest.fn() } },
@@ -261,6 +263,7 @@ describe('WalletConnectComponent picker: platform + install-state detection', ()
         },
         { provide: Cat21Service, useValue: { pendingMints$: jest.fn(() => of([])) } },
         { provide: cat21Config, useValue: SDK_CONFIG },
+        { provide: StateService, useValue: { network: '', conversions$: of(null), fiatCurrency$: of('USD') } },
         { provide: NgbModal, useValue: { open: jest.fn(), hasOpenModals: jest.fn(() => false) } },
         { provide: HttpClient, useValue: { get: jest.fn() } },
         { provide: ChangeDetectorRef, useValue: { markForCheck: jest.fn(), detectChanges: jest.fn() } },

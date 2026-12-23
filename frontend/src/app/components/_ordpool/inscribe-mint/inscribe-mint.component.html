@@ -203,7 +203,7 @@
             <div class="mint-rows" *ngIf="resolvedParents() as parents" data-testid="inscribe-batch-parents-resolved">
               <div class="mint-small text-success" *ngFor="let p of parents">
                 &#10003; parent <code>{{ p.id.slice(0, 12) }}…</code> at <code>{{ p.address.slice(0, 10) }}…</code>
-                (<span class="mint-nw">{{ sat(p.value) }}</span>), returns to itself
+                (<span class="mint-nw">{{ money(x.fiat, p.value) }}</span>), returns to itself
               </div>
             </div>
           </div>
@@ -274,7 +274,7 @@
               <div class="mint-hint" *ngIf="rareSatPadding() as pad" data-testid="inscribe-raresat-padding">
                 This sat sits <span class="mint-nw">{{ sat(pad.shortfallSats) }}</span> below its coin’s dust floor, so
                 it’s padded with coin <code class="text-nowrap" [title]="pad.utxo.txid + ':' + pad.utxo.vout">{{ shortOutpoint(pad.utxo.txid + ':' + pad.utxo.vout) }}</code>
-                (<span class="mint-nw">{{ sat(pad.utxo.value) }}</span>). No action needed.
+                (<span class="mint-nw">{{ money(x.fiat, pad.utxo.value) }}</span>). No action needed.
               </div>
 
               <!-- Empty + unknown notes -->
@@ -499,6 +499,8 @@
                data-testid="inscribe-postage-error">
             Postage must be between 546 and 1,000,000 sats.
           </div>
+          <div class="mint-small mint-muted" *ngIf="postageControl.valid && isSatAmount(postageControl.value) && fiat(x.fiat, postageControl.value) as amount"
+               data-testid="inscribe-postage-fiat">{{ amount }}</div>
           <div class="mint-hint">
             The sats the inscription output carries. 546 is the standard minimum;
             raise it for a chunkier inscription UTXO.
@@ -706,7 +708,7 @@
                 <ng-container *ngSwitchDefault>{{ droppedLine(dropped) }}</ng-container>
               </ng-container>
               <ng-container *ngIf="resolvedFundingCoin() as coin; else noFundingCoin">
-                The inscription now spends <span class="mint-nw" data-testid="funding-resolved-outpoint" [title]="coin.txid + ':' + coin.vout">{{ shortOutpoint(coin.txid + ':' + coin.vout) }}</span> (<span class="mint-nw">{{ sat(coin.value) }}</span>).
+                The inscription now spends <span class="mint-nw" data-testid="funding-resolved-outpoint" [title]="coin.txid + ':' + coin.vout">{{ shortOutpoint(coin.txid + ':' + coin.vout) }}</span> (<span class="mint-nw">{{ money(x.fiat, coin.value) }}</span>).
               </ng-container>
               <ng-template #noFundingCoin>&ngsp;<ng-container *ngIf="fundingCta().kind === 'warning'; else noCoinCovers">No plain coin covers the inscription right now. The warning above says why.</ng-container><ng-template #noCoinCovers>No other coin funds the inscription right now.</ng-template>&ngsp;</ng-template>
               <button type="button" class="mint-link" (click)="openCoinList()">Choose another coin</button>
