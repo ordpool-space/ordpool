@@ -13,6 +13,7 @@ import {
   sanitizeU64,
   sanitizeU8,
   traitsToCompactColors,
+  unescapeCompactField,
 } from 'ordpool-parser';
 
 import DB from '../database';
@@ -262,12 +263,39 @@ export const ORDPOOL_BLOCK_DB_FIELDS = `
 
 /**
  * A text column inside a compact list, whose separators `,` and `|` can also
- * be part of a ticker or a rune symbol. The same three characters as
+ * be part of a ticker, a rune symbol or an amount of a deploy, which is free
+ * text as well (`"max":"21,090,109.42069"`). The same three characters as
  * `escapeCompactField` in ordpool-parser, `%` first, so that its
  * `compactTo...` functions read the text back unchanged.
  */
 const compactText = (column: string): string =>
   `REPLACE(REPLACE(REPLACE(${column}, '%', '%25'), ',', '%2C'), '|', '%7C')`;
+
+/**
+ * Reads the amounts of a deploy as `compactText` wrote them. ordpool-parser's
+ * `compactTo...DeployAttempts` unescapes the ticker only.
+ */
+function unescapeDeployAmounts<T extends { maxSupply: string; mintLimit?: string; decimals?: string }>(deploy: T): T {
+  return {
+    ...deploy,
+    maxSupply: unescapeCompactField(deploy.maxSupply),
+    mintLimit: deploy.mintLimit === undefined ? undefined : unescapeCompactField(deploy.mintLimit),
+    decimals: deploy.decimals === undefined ? undefined : unescapeCompactField(deploy.decimals),
+  };
+}
+
+/**
+ * One activity list of a block. A list that cannot be read is logged and left
+ * empty: the block, and every other block of the same response, still comes.
+ */
+function readActivityList<T>(height: number, name: string, read: () => T[]): T[] {
+  try {
+    return read();
+  } catch (e) {
+    logger.warn(`Cannot read ${name} of block ${height}, the list stays empty. Reason: ` + (e instanceof Error ? e.message : e), 'Ordpool');
+    return [];
+  }
+}
 
 /**
  * A block's seven activity lists, read only where a block is shown: each is
@@ -317,9 +345,9 @@ export const ORDPOOL_ACTIVITY_DB_FIELDS = `
     DISTINCT CONCAT(
       COALESCE(brc20_deploy.txid, ''),       '|',
       COALESCE(${compactText('brc20_deploy.ticker')}, ''), '|',
-      COALESCE(brc20_deploy.max_supply, ''), '|',
-      COALESCE(brc20_deploy.mint_limit, ''), '|',
-      COALESCE(brc20_deploy.decimals, '')
+      COALESCE(${compactText('brc20_deploy.max_supply')}, ''), '|',
+      COALESCE(${compactText('brc20_deploy.mint_limit')}, ''), '|',
+      COALESCE(${compactText('brc20_deploy.decimals')}, '')
     ) ORDER BY brc20_deploy.id ASC
   ) FROM ordpool_stats_brc20_deploy brc20_deploy WHERE brc20_deploy.hash = blocks.hash) AS brc20DeployAttempts,
 
@@ -327,9 +355,9 @@ export const ORDPOOL_ACTIVITY_DB_FIELDS = `
     DISTINCT CONCAT(
       COALESCE(src20_deploy.txid, ''),       '|',
       COALESCE(${compactText('src20_deploy.ticker')}, ''), '|',
-      COALESCE(src20_deploy.max_supply, ''), '|',
-      COALESCE(src20_deploy.mint_limit, ''), '|',
-      COALESCE(src20_deploy.decimals, '')
+      COALESCE(${compactText('src20_deploy.max_supply')}, ''), '|',
+      COALESCE(${compactText('src20_deploy.mint_limit')}, ''), '|',
+      COALESCE(${compactText('src20_deploy.decimals')}, '')
     ) ORDER BY src20_deploy.id ASC
   ) FROM ordpool_stats_src20_deploy src20_deploy WHERE src20_deploy.hash = blocks.hash) AS src20DeployAttempts
 `;
@@ -546,13 +574,14 @@ class OrdpoolBlocksRepository {
     // Satellite GROUP_CONCAT'd fields aren't part of the per-column spec
     // (they aggregate JOIN'd rows from sibling tables). Wire them in
     // separately via the existing compactor helpers.
-    result.runes.runeMintActivity     = compactToMintActivity(dbBlk.runeMintActivity);
-    result.runes.runeEtchAttempts     = compactToRuneEtchAttempts(dbBlk.runeEtchAttempts);
-    result.brc20.brc20MintActivity    = compactToMintActivity(dbBlk.brc20MintActivity);
-    result.brc20.brc20DeployAttempts  = compactToBrc20DeployAttempts(dbBlk.brc20DeployAttempts);
-    result.src20.src20MintActivity    = compactToMintActivity(dbBlk.src20MintActivity);
-    result.src20.src20DeployAttempts  = compactToSrc20DeployAttempts(dbBlk.src20DeployAttempts);
-    result.cat21.minimalCat21MintActivity = compactToMinimalCat21Mints(dbBlk.cat21MintActivity);
+    const { height } = dbBlk;
+    result.runes.runeMintActivity     = readActivityList(height, 'runeMintActivity', () => compactToMintActivity(dbBlk.runeMintActivity));
+    result.runes.runeEtchAttempts     = readActivityList(height, 'runeEtchAttempts', () => compactToRuneEtchAttempts(dbBlk.runeEtchAttempts));
+    result.brc20.brc20MintActivity    = readActivityList(height, 'brc20MintActivity', () => compactToMintActivity(dbBlk.brc20MintActivity));
+    result.brc20.brc20DeployAttempts  = readActivityList(height, 'brc20DeployAttempts', () => compactToBrc20DeployAttempts(dbBlk.brc20DeployAttempts).map(unescapeDeployAmounts));
+    result.src20.src20MintActivity    = readActivityList(height, 'src20MintActivity', () => compactToMintActivity(dbBlk.src20MintActivity));
+    result.src20.src20DeployAttempts  = readActivityList(height, 'src20DeployAttempts', () => compactToSrc20DeployAttempts(dbBlk.src20DeployAttempts).map(unescapeDeployAmounts));
+    result.cat21.minimalCat21MintActivity = readActivityList(height, 'cat21MintActivity', () => compactToMinimalCat21Mints(dbBlk.cat21MintActivity));
 
     // atomicals.atomicalOps and counterparty.counterpartyMessages stay empty
     // here. Block-detail responses skip the per-row satellite arrays;
