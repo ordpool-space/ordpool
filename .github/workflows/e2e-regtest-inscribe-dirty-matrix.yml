@@ -430,6 +430,7 @@ jobs:
             -e "s|cat21BaseUrl: 'http://localhost:3333'|cat21BaseUrl: 'http://localhost:${E2E_FEES_STUB_PORT}'|" \
             -e "s|'https://ord.ordpool.space'|'http://localhost:${E2E_ORD_STOCK_HOST_PORT}'|" \
             -e "s|'https://ordinals.unisat.io'|'http://localhost:${E2E_ORD_STOCK_HOST_PORT}'|" \
+            -e "s|ordBaseUrlsTestnet: \[\]|ordBaseUrlsTestnet: ['http://localhost:${E2E_ORD_STOCK_HOST_PORT}']|" \
             -e "s|cat21OrdBaseUrl: 'https://ord.cat21.space'|cat21OrdBaseUrl: 'http://localhost:${E2E_ORD_HOST_PORT}'|" \
             src/environments/environment.ts
           # ordBaseUrls -> the STOCK ord (real inscriptions/runes/sat_ranges)

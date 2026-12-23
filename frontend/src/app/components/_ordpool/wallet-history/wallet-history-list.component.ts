@@ -1,10 +1,10 @@
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, effect, ElementRef, inject, input, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
-  DISCARD_EXPORT_CONFIRMATION, entryBelongsTo, formatDateTime, HISTORY_ACTION_LABELS, HistoryAction, HistoryFinding, historyEntryTxid,
+  cat21OrdFetchReader, DISCARD_EXPORT_CONFIRMATION, entryBelongsTo, formatDateTime, HISTORY_ACTION_LABELS, HistoryAction, HistoryFinding, historyEntryTxid,
   historySentence, lookupCatNumber, parseCatId, shortenIdentifier, WalletHistoryEntry, WalletInfo,
 } from 'ordpool-sdk';
-import { catchError, defer, EMPTY, forkJoin, from, map, mergeMap, Observable, of, Subject, switchMap, tap } from 'rxjs';
+import { catchError, defer, EMPTY, from, map, mergeMap, Observable, of, shareReplay, Subject, switchMap, tap } from 'rxjs';
 import { ElectrsApiService } from '../../../services/electrs-api.service';
 import { OrdApiService } from '../../../services/ordinals/ord-api.service';
 import { cat21Config } from '../../../services/ordinals/sdk-tokens';
@@ -108,8 +108,10 @@ export class WalletHistoryListComponent {
   private readonly details = signal<Readonly<Record<string, ConfirmedDetails>>>({});
   private readonly sleeping = sleepingCat();
   private readonly asked = new Set<string>();
-  /** The lookups that failed. They are repeated with the clock, never at once. */
-  private readonly failed = new Set<string>();
+  /** The lookups that failed or came before an index had the block. They are repeated with the clock, never at once. */
+  private readonly later = new Set<string>();
+  /** How far the index that numbers these entries has read, asked once for all of them and again with the clock. Null when it did not say. */
+  private indexed: Observable<number | null> | null = null;
   private readonly lookups = new Subject<WalletHistoryEntry>();
 
   /** The entry whose "Discard" was clicked and waits for the confirmation. */
@@ -137,8 +139,9 @@ export class WalletHistoryListComponent {
     // "today" is only true until midnight, also on a page that stays open.
     const clock = setInterval(() => {
       if (!document.hidden) {
-        this.failed.forEach((job) => this.asked.delete(job));
-        this.failed.clear();
+        this.later.forEach((job) => this.asked.delete(job));
+        this.later.clear();
+        this.indexed = null;
       }
       this.now.set(new Date());
     }, CLOCK_EVERY_MS);
@@ -248,26 +251,54 @@ export class WalletHistoryListComponent {
     const txid = historyEntryTxid(entry);
     const draw = (picture: ArtifactPicture): void => this.pictures.update((all) => ({ ...all, [txid]: picture }));
     return defer(() => {
-      if (entry.status === 'confirmed') {
-        return this.confirmedDetails(entry).pipe(tap(({ picture, ...found }) => {
-          draw(picture);
-          this.details.update((all) => ({ ...all, [txid]: found }));
-        }));
-      }
+      if (entry.status === 'confirmed') { return this.lookUpConfirmed(entry, draw); }
       return entry.kind === 'inscribe' && entry.reveal.hex !== null
         ? from(inscriptionPicture(parsedTransaction(entry.reveal.txid, entry.reveal.hex))).pipe(tap(draw)) : EMPTY;
     }).pipe(catchError((err: unknown) => {
-      this.failed.add(this.jobOf(entry));
+      this.later.add(this.jobOf(entry));
       console.error('[wallet history] an entry could not be looked up:', err);
       return EMPTY;
     }));
   }
 
-  private confirmedDetails(entry: WalletHistoryEntry): Observable<ConfirmedDetails & { picture: ArtifactPicture }> {
+  /** Picture and height first: they need no index of inscriptions or cats. */
+  private lookUpConfirmed(entry: WalletHistoryEntry, draw: (picture: ArtifactPicture) => void): Observable<unknown> {
     const cat = entry.kind === 'cat-mint';
-    return this.electrs.getTransaction$(cat ? entry.tx.txid : entry.reveal.txid).pipe(switchMap((tx) => forkJoin({
-      picture: cat ? of(catPicture(tx)) : from(inscriptionPicture(tx)),
-      number: cat ? from(lookupCatNumber(this.config.cat21OrdApiUrl, parseCatId(entry.tx.txid))) : this.ord.getInscriptionNumber(entry.inscriptionIds[0]),
-    }).pipe(map((found) => ({ ...found, height: tx.status.block_height ?? null })))));
+    const note = (found: ConfirmedDetails): void => this.details.update((all) => ({ ...all, [historyEntryTxid(entry)]: found }));
+    return this.electrs.getTransaction$(cat ? entry.tx.txid : entry.reveal.txid).pipe(switchMap((tx) => {
+      const height = tx.status.block_height ?? null;
+      return (cat ? of(catPicture(tx)) : from(inscriptionPicture(tx))).pipe(
+        tap((picture) => { draw(picture); note({ height, number: null }); }),
+        switchMap(() => this.numberOf(entry, height)),
+        tap((number) => note({ height, number })),
+      );
+    }));
+  }
+
+  /**
+   * The number the index gave the entry. An index reads a new block a moment
+   * after electrs and answers 404 until then, so its height is asked first.
+   */
+  private numberOf(entry: WalletHistoryEntry, height: number | null): Observable<number | null> {
+    this.indexed ??= this.indexedHeight().pipe(catchError((err: unknown) => {
+      console.error('[wallet history] the height of the index could not be read:', err);
+      return of(null);
+    }), shareReplay(1));
+    return this.indexed.pipe(switchMap((at) => {
+      if (height === null || at === null || at < height) {
+        this.later.add(this.jobOf(entry));
+        return of(null);
+      }
+      return entry.kind === 'cat-mint'
+        ? from(lookupCatNumber(this.config.cat21OrdApiUrl, parseCatId(entry.tx.txid))) : this.ord.getInscriptionNumber(entry.inscriptionIds[0]);
+    }));
+  }
+
+  private indexedHeight(): Observable<number> {
+    if (this.kind() !== 'cat-mint') { return this.ord.getIndexedHeight(); }
+    return from(cat21OrdFetchReader(this.config.cat21OrdApiUrl).getJson('/blockheight')).pipe(map((at) => {
+      if (typeof at !== 'number') { throw new Error('cat21-ord answered /blockheight without a number'); }
+      return at;
+    }));
   }
 }

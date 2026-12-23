@@ -2,7 +2,7 @@
  * @test-kind e2e
  * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, no extension: a watch-only tpub from makeWatchOnlyTestAccount (ordpool-sdk), its PSBT signed outside the browser with that account's key
  * Faked:  in the mint test the answer to the first send, so the node never hears of the mint; ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (/api/* proxied to electrs)
- * Proves: "Your past mints": a mint that got lost on its way is "Not found" after a reload, without a wallet too, a click on "Send again" sends exactly the kept transaction, and once in a block it is "Confirmed" with the number cat21-ord gives it; "Your past inscriptions": an exported inscribe outlives a reload without a wallet, "Keep it" keeps it, the commit sent from elsewhere makes the page send the reveal by itself, and once in a block it is "Confirmed" with the number and block stock ord gives it
+ * Proves: "Your past mints": a mint that got lost on its way is "Not found" after a reload, with the wallet still connected and without one, a click on "Send again" sends exactly the kept transaction, and once in a block it is "Confirmed" with the number cat21-ord gives it, which the page asks with the one Accept header ord.cat21.space answers; "Your past inscriptions": an exported inscribe outlives a reload without a wallet, "Keep it" keeps it, the commit sent from elsewhere makes the page send the reveal by itself, and once in a block it is "Confirmed" with the number and block stock ord gives it
  */
 import { test, expect, BrowserContext, Locator, Page } from '@playwright/test';
 import * as path from 'node:path';
@@ -11,7 +11,8 @@ import {
   fundCommonSats, getTx, installContextErrorGuard, launchOfflineContext, makeWatchOnlyTestAccount, mineBlocks, regtestServiceUrls, rpc,
   waitForElectrsSync, waitForOrdStockSync, waitForOrdSync, waitForTxConfirmed, waitForUtxoAt,
 } from 'ordpool-sdk/e2e';
-import { connectWatchOnly, WatchOnlyAccount } from './watch-only-page';
+import { connectWatchOnly, disconnectWallet, WatchOnlyAccount } from './watch-only-page';
+import { pathsNotFound } from './refused-mint';
 
 const FUND_AMOUNT_BTC = 0.001;
 const FIXTURE_PATH = path.resolve(__dirname, 'fixtures/inscribe-probe.svg');
@@ -19,12 +20,18 @@ const RESULTS_DIR = path.resolve(__dirname, '../../test-results');
 
 let context: BrowserContext;
 let errorGuard: ReturnType<typeof installContextErrorGuard>;
+/** What the page asked cat21-ord, with the Accept header it sent. */
+let askedCat21Ord: { path: string; accept: string | undefined }[];
 
 test.describe.configure({ mode: 'serial' });
 
 test.beforeEach(async () => {
   context = await launchOfflineContext({ name: 'xpub', headless: false, options: { viewport: { width: 1280, height: 900 } } });
   errorGuard = installContextErrorGuard(context);
+  askedCat21Ord = [];
+  context.on('request', (q) => {
+    if (q.url().startsWith(`${regtestServiceUrls().ord}/`)) { askedCat21Ord.push({ path: new URL(q.url()).pathname, accept: q.headers()['accept'] }); }
+  });
 });
 
 test.afterEach(async () => {
@@ -49,14 +56,15 @@ async function shots(page: Page, name: string): Promise<void> {
 }
 
 /** The page with a fresh account whose one coin holds common sats and is in a block. */
-async function openFunded(pagePath: string): Promise<{ page: Page; account: WatchOnlyAccount }> {
+async function openFunded(pagePath: string): Promise<{ page: Page; account: WatchOnlyAccount; notFound: string[] }> {
   const account = makeWatchOnlyTestAccount({ seed: new Uint8Array(randomBytes(32)) });
   await fundCommonSats(account.addressAt(0), FUND_AMOUNT_BTC);
   await waitForUtxoAt(account.addressAt(0), Math.round(FUND_AMOUNT_BTC * 1e8));
   const page = await context.newPage();
+  const notFound = pathsNotFound(page);
   await page.goto(`${regtestServiceUrls().app}${pagePath}`, { waitUntil: 'domcontentloaded' });
   await connectWatchOnly(page, account);
-  return { page, account };
+  return { page, account, notFound };
 }
 
 /** Clicks the button and signs the exported transaction outside the browser. */
@@ -85,7 +93,7 @@ async function numberAt(base: string, inscriptionPath: string): Promise<number> 
 }
 
 test('a mint that got lost on its way is found again: Not found, Send again, Confirmed', async () => {
-  const { page, account } = await openFunded('/cat21-mint');
+  const { page, account, notFound } = await openFunded('/cat21-mint');
   await page.getByTestId('cat21-fee-rate').fill('1');
   await page.getByTestId('cat21-fee-rate').press('Tab');
 
@@ -102,8 +110,13 @@ test('a mint that got lost on its way is found again: Not found, Send again, Con
   await expect(page.locator(`[data-testid="wallet-history"] [data-txid="${txid}"]`)).toBeVisible();
   await page.unrouteAll();
 
-  // A new page load, no wallet: the entry is there because only this browser has the transaction.
+  // A new page load, the wallet still connected.
   await page.reload();
+  await expect(page.getByTestId('connected-wallet-button')).toBeVisible();
+  await expect(card(page, 'missing')).toHaveAttribute('data-txid', txid);
+
+  // No wallet: the entry is there because only this browser has the transaction.
+  await disconnectWallet(page);
   await expect(card(page, 'missing')).toHaveAttribute('data-txid', txid);
   await expect(card(page, 'missing').getByTestId('history-state')).toHaveText('Not found');
   await expect(card(page, 'missing').getByTestId('history-txid')).toHaveAttribute('title', txid);
@@ -125,25 +138,31 @@ test('a mint that got lost on its way is found again: Not found, Send again, Con
   await shots(page, 'mint-waiting');
   const height = await mineAndIndex(txid);
   await page.reload();
-  await connectWatchOnly(page, account);
   const number = await numberAt(regtestServiceUrls().ord, `/inscription/${txid}i0`);
   await expect(tile(page, 'confirmed').getByTestId('history-title')).toHaveText(`Cat #${number}`);
   await expect(tile(page, 'confirmed').getByTestId('history-height')).toHaveText(`block ${height}`);
   await expect(tile(page, 'confirmed').getByTestId('history-image')).toHaveAttribute('src', /^data:image\/svg\+xml/);
   await expect(page.getByTestId('history-asleep')).toHaveCount(0);
   await shots(page, 'mint-confirmed');
+  expect([...new Set(notFound)]).toEqual([`/api/tx/${txid}`]);
+  // ord.cat21.space refuses every other header with 406 (--disable-html).
+  expect(askedCat21Ord.map((q) => q.path)).toContain('/blockheight');
+  expect(askedCat21Ord.filter((q) => q.accept !== 'application/json')).toEqual([]);
 });
 
 test('an exported inscribe outlives the page, and its reveal follows a commit sent from elsewhere: Exported, Confirmed', async () => {
-  const { page, account } = await openFunded('/inscribe');
+  const { page, account, notFound } = await openFunded('/inscribe');
   await page.getByTestId('inscribe-file-input').setInputFiles(FIXTURE_PATH);
   await page.getByTestId('inscribe-fee-rate').fill('1');
   await page.getByTestId('inscribe-fee-rate').press('Tab');
   const signed = await exportAndSign(page, account, 'inscribe-btn');
   errorGuard.expectBrowserError(/Failed to load resource: the server responded with a status of 404/, 'the lookups of the pair the node does not have yet');
 
-  // The page goes before the signed transaction came back.
+  // The page goes before the signed transaction came back, the wallet stays connected.
   await page.reload();
+  await expect(page.getByTestId('connected-wallet-button')).toBeVisible();
+  await expect(card(page, 'exported')).toBeVisible();
+  await disconnectWallet(page);
   const exported = card(page, 'exported');
   await expect(exported.getByTestId('history-state')).toHaveText('Exported');
   await expect(exported.getByTestId('history-title')).toHaveText('inscribe-probe.svg');
@@ -175,4 +194,5 @@ test('an exported inscribe outlives the page, and its reveal follows a commit se
   await expect(tile(page, 'confirmed').getByTestId('history-image')).toBeVisible();
   await expect(tile(page, 'confirmed').getByTestId('history-txid')).toHaveAttribute('href', new RegExp(`/tx/${revealTxId}$`));
   await shots(page, 'inscribe-confirmed');
+  expect(new Set(notFound)).toEqual(new Set([`/api/tx/${commitTxId}`, `/api/tx/${revealTxId}`]));
 });

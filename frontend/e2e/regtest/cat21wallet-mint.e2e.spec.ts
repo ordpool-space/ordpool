@@ -2,7 +2,7 @@
  * @test-kind e2e
  * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, cat21-wallet built from source (onboarded by onboardCat21Wallet)
  * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs); ord /output/* (context route) -> cleanOutputFixture (ordpool-sdk) for every outpoint; the asset-scanner test's page route lets the seeded cat coin's /output/* through to the real regtest cat21-ord and stock ord and hands every other outpoint to the context route; the broadcast-failure test's page route POST /api/tx -> a hand-written 400; Cat21 Wallet's vendor backends -> installLeatherOfflineRoutes (ordpool-sdk, captured); its cat21-ord reads (ord.cat21.space) -> the regtest cat21-ord through installCat21WalletOrdRoutes (ordpool-sdk); its coin, history, fee and price reads (api.ordpool.space) -> the regtest electrs and the fees stub through installCat21WalletApiRoutes (ordpool-sdk)
- * Proves: the /cat21-mint page connects cat21-wallet on a bcrt1q payment address and mints a CAT-21 (locktime 21, every input sequence 0xfffffffd, output 0 at 546 sat); a cat-flagged coin names the cat on its card and picking the card spends it; a typed rate is the on-chain rate; a denied sign and a rejected broadcast show an error and no success
+ * Proves: the /cat21-mint page connects cat21-wallet on a bcrt1q payment address and mints a CAT-21 (locktime 21, every input sequence 0xfffffffd, output 0 at 546 sat); a cat-flagged coin names the cat on its card and picking the card spends it; a typed rate is the on-chain rate; a denied sign and a rejected broadcast show an error and no success, and the refused mint is "Not found" in the list of past mints
  */
 /* eslint-disable no-console */
 import { test, expect, BrowserContext, Page } from '@playwright/test';
@@ -36,6 +36,7 @@ import {
 import { connectedWalletButton, readPaymentAddress } from './payment-address';
 import { coinCard, expectCatCoinRefusedThenPickAnother, openCoinList } from './coin-list';
 import { cleanOutputFixture } from 'ordpool-sdk/testing';
+import { pathsNotFound, refusedMintIsListed } from './refused-mint';
 
 /**
  * E2E (regtest mint) — ordpool /cat21-mint via CAT-21 wallet
@@ -666,6 +667,7 @@ test('broadcast failure surfaces as an error on CAT-21 wallet (not a fake succes
   await waitForElectrsSync(mineBlocks(1));
 
   const page = await context.newPage();
+  const notFound = pathsNotFound(page);
   await page.route('**/api/tx', async (route) => {
     if (route.request().method() === 'POST') {
       await route.fulfill({
@@ -690,26 +692,32 @@ test('broadcast failure surfaces as an error on CAT-21 wallet (not a fake succes
   await expect(mintBtn).toBeEnabled();
 
   const knownSign = new Set(context.pages());
-  await mintBtn.click();
-  const sign = await waitForApprovalPopup({
-    context,
-    knownPages: knownSign,
-    isApproval: cat21WalletSignApproval,
-  });
-  // Chromium logs the fulfilled 400 as a failed resource load on the app page.
-  errorGuard?.expectBrowserError(
-    /the server responded with a status of 400 \(Bad Request\)/,
-    'the spec fulfils POST /api/tx with 400 to prove the broadcast error path',
-  );
-  // The wallet closes the popup once it accepts the click; the close is the
-  // success signal, and a popup that stays open fails here, named.
-  await clickApprovalAndRequireClose(
-    sign.getByTestId('sign-psbt-confirm-button'),
-    sign,
-    { label: 'cat21-wallet sign popup' },
-  );
+  await refusedMintIsListed(page, notFound, async () => {
+    await mintBtn.click();
+    const sign = await waitForApprovalPopup({
+      context,
+      knownPages: knownSign,
+      isApproval: cat21WalletSignApproval,
+    });
+    // Chromium logs the fulfilled 400 as a failed resource load on the app page.
+    errorGuard?.expectBrowserError(
+      /the server responded with a status of 400 \(Bad Request\)/,
+      'the spec fulfils POST /api/tx with 400 to prove the broadcast error path',
+    );
+    errorGuard?.expectBrowserError(
+      /the server responded with a status of 404 \(Not Found\)/,
+      'the list of past mints asks the node for the refused mint, which it does not have',
+    );
+    // The wallet closes the popup once it accepts the click; the close is the
+    // success signal, and a popup that stays open fails here, named.
+    await clickApprovalAndRequireClose(
+      sign.getByTestId('sign-psbt-confirm-button'),
+      sign,
+      { label: 'cat21-wallet sign popup' },
+    );
 
-  const errorAlert = page.getByTestId('mint-error');
-  await expect(errorAlert).toBeVisible();
-  await expect(page.getByTestId('mint-success')).toHaveCount(0);
+    const errorAlert = page.getByTestId('mint-error');
+    await expect(errorAlert).toBeVisible();
+    await expect(page.getByTestId('mint-success')).toHaveCount(0);
+  });
 });

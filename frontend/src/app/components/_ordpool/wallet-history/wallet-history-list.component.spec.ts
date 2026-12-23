@@ -19,7 +19,7 @@ import { OrdApiService } from '../../../services/ordinals/ord-api.service';
 import { bitcoinNetwork, cat21Config } from '../../../services/ordinals/sdk-tokens';
 import { EMPTY, NEVER, of, Subject, throwError } from 'rxjs';
 import { FileNames, shownFileName } from './file-names';
-import { LOOKUPS_AT_ONCE, WalletHistoryListComponent } from './wallet-history-list.component';
+import { CLOCK_EVERY_MS, LOOKUPS_AT_ONCE, WalletHistoryListComponent } from './wallet-history-list.component';
 import { WATCH_EVERY_MS, WalletHistoryService } from './wallet-history.service';
 
 const NODE = 'http://node.test.invalid';
@@ -60,13 +60,21 @@ describe('WalletHistoryListComponent', () => {
   let http: HttpTestingController;
   let copied: string[];
   const electrs = { getTransaction$: jest.fn() };
-  const ord = { getInscriptionNumber: jest.fn() };
+  const ord = { getInscriptionNumber: jest.fn(), getIndexedHeight: jest.fn() };
+  const CAT21_ORD = 'http://cat.test.invalid';
+  /** What cat21-ord answers for a cat. */
+  let catNumber: number | null;
+  let catsAsked: string[];
+  /** How far cat21-ord has read, null when it does not answer. */
+  let catHeight: number | null;
+  let heightsAsked: number;
 
   beforeEach(() => {
     localStorage.clear();
-    where = new Map(); spentBy = null; refuse = false; sent = []; copied = []; lookupDown = false;
+    where = new Map(); spentBy = null; refuse = false; sent = []; copied = []; lookupDown = false; catNumber = null; catsAsked = []; catHeight = 900_000; heightsAsked = 0;
     electrs.getTransaction$.mockReset().mockReturnValue(NEVER);
     ord.getInscriptionNumber.mockReset().mockReturnValue(of(null));
+    ord.getIndexedHeight.mockReset().mockReturnValue(of(900_000));
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: (t: string) => { copied.push(t); return Promise.resolve(); } } });
     globalThis.fetch = jest.fn(async (url: string, init?: RequestInit) => {
       const path = String(url).replace(`${NODE}/api`, '');
@@ -74,6 +82,13 @@ describe('WalletHistoryListComponent', () => {
         const text = typeof body === 'string' ? body : JSON.stringify(body);
         return { ok: code === 200, status: code, text: async () => text, json: async () => JSON.parse(text) };
       };
+      // As ord.cat21.space (--disable-html): anything but exactly this header is refused.
+      if (path.startsWith(CAT21_ORD) && new Map(Object.entries(init?.headers ?? {})).get('Accept') !== 'application/json') { return answer(406, 'HTML disabled'); }
+      if (path === `${CAT21_ORD}/blockheight`) { heightsAsked++; return catHeight === null ? answer(503, 'busy') : answer(200, catHeight); }
+      if (path.startsWith(`${CAT21_ORD}/inscription/`)) {
+        const id = path.split('/').pop()!; catsAsked.push(id);
+        return catNumber === null ? answer(404, 'null') : answer(200, { id, number: catNumber });
+      }
       const [, txid, status] = /^\/tx\/([0-9a-f]{64})(\/status)?$/.exec(path) ?? [];
       if (txid) {
         if (lookupDown) { return answer(503, 'busy'); }
@@ -96,7 +111,7 @@ describe('WalletHistoryListComponent', () => {
       imports: [CommonModule, RouterModule],
       providers: [
         provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
-        { provide: bitcoinNetwork, useValue: 'regtest' }, { provide: cat21Config, useValue: { cat21OrdApiUrl: 'http://cat.test.invalid' } },
+        { provide: bitcoinNetwork, useValue: 'regtest' }, { provide: cat21Config, useValue: { cat21OrdApiUrl: CAT21_ORD } },
         { provide: Cat21Service, useValue: { mempoolApiUrl: NODE } },
         { provide: ElectrsApiService, useValue: electrs }, { provide: OrdApiService, useValue: ord },
       ],
@@ -305,6 +320,88 @@ describe('WalletHistoryListComponent', () => {
     expect(texts(f, 'history-text')).toEqual(['Hello Bitcoin.']);
     expect(electrs.getTransaction$).toHaveBeenCalledTimes(1);
     expect(ord.getInscriptionNumber).toHaveBeenCalledWith(`${e.reveal.txid}i0`);
+  });
+
+  describe('an index that does not have the block yet', () => {
+    const later = async (f: ComponentFixture<unknown>): Promise<void> => { jest.advanceTimersByTime(CLOCK_EVERY_MS); await settle(f); };
+    beforeEach(() => jest.useFakeTimers({ doNotFake: ['setTimeout', 'Date'] }));
+    afterEach(() => jest.useRealTimers());
+
+    const catTx = (txid: string): object => ({ txid, locktime: 21, fee: 200, weight: 400, size: 150, vin: [], vout: [], status: { confirmed: true, block_height: 100, block_hash: coin(5) } });
+    const confirmedCats = (count: number): void => {
+      store(...Array.from({ length: count }, (_, n) => catEntry(n + 1, { status: 'confirmed', tx: { txid: coin(n + 1), hex: null } })));
+      electrs.getTransaction$.mockImplementation((txid: string) => of(catTx(txid)));
+    };
+
+    it('a cat: picture and block are there, its number is asked for only once cat21-ord has the block', async () => {
+      confirmedCats(1); catNumber = 7; catHeight = 99;
+      const f = await show('cat-mint', MINE);
+      expect(catsAsked).toEqual([]);
+      expect(texts(f, 'history-title')).toEqual(['Your cat']);
+      expect(texts(f, 'history-height')).toEqual(['block 100']);
+      expect(all(f, 'history-image')).toHaveLength(1);
+      catHeight = 100;
+      await later(f);
+      expect(catsAsked).toEqual([`${coin(1)}i0`]);
+      expect(texts(f, 'history-title')).toEqual(['Cat #7']);
+      await later(f);
+      expect(heightsAsked).toBe(2);
+    });
+
+    it.each([['far enough', 900_000, 5], ['silent', null, 0]])('five cats ask for the height once, cat21-ord is %s', async (_, height, numbers) => {
+      const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      confirmedCats(5); catNumber = 7; catHeight = height;
+      const f = await show('cat-mint', MINE);
+      expect(heightsAsked).toBe(1);
+      expect(catsAsked).toHaveLength(numbers);
+      expect(error).toHaveBeenCalledTimes(height === null ? 1 : 0);
+      expect(texts(f, 'history-height')).toEqual(Array(5).fill('block 100'));
+      expect(all(f, 'history-image')).toHaveLength(5);
+      catHeight = 900_000;
+      await later(f);
+      expect(texts(f, 'history-title')).toEqual(Array(5).fill('Cat #7'));
+      expect(heightsAsked).toBe(height === null ? 2 : 1);
+      error.mockRestore();
+    });
+
+    it('an index that has the block and no number: not asked again on this page, asked again on the next, nothing stored', async () => {
+      confirmedCats(1);
+      const before = localStorage.getItem(KEY);
+      const f = await show('cat-mint', MINE);
+      await later(f);
+      expect(catsAsked).toHaveLength(1);
+      expect(localStorage.getItem(KEY)).toBe(before);
+      f.destroy();
+      catNumber = 7;
+      expect(texts(await show('cat-mint', MINE), 'history-title')).toEqual(['Cat #7']);
+    });
+
+    it('an inscription: the same, asked at ord', async () => {
+      const e = inscribeEntry(1); store({ ...e, status: 'confirmed', commit: { txid: e.commit.txid, hex: null }, reveal: { txid: e.reveal.txid, hex: null } });
+      electrs.getTransaction$.mockReturnValue(of({ txid: e.reveal.txid, vin: [], status: { block_height: 100 } }));
+      ord.getIndexedHeight.mockReturnValue(of(99)); ord.getInscriptionNumber.mockReturnValue(of(12));
+      const f = await show('inscribe', MINE);
+      expect(ord.getInscriptionNumber).not.toHaveBeenCalled();
+      expect(texts(f, 'history-title')).toEqual(['Your inscription']);
+      ord.getIndexedHeight.mockReturnValue(of(100));
+      await later(f);
+      expect(texts(f, 'history-title')).toEqual(['Inscription #12']);
+    });
+
+    it('a height that cannot be read: picture and block stay, and it is asked again', async () => {
+      const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      const e = inscribeEntry(1); store({ ...e, status: 'confirmed', commit: { txid: e.commit.txid, hex: null }, reveal: { txid: e.reveal.txid, hex: null } });
+      electrs.getTransaction$.mockReturnValue(of({ txid: e.reveal.txid, vin: [], status: { block_height: 100 } }));
+      ord.getIndexedHeight.mockReturnValue(throwError(() => new Error('503'))); ord.getInscriptionNumber.mockReturnValue(of(12));
+      const f = await show('inscribe', MINE);
+      expect(findings(f, 'history-tile')).toEqual(['confirmed']);
+      expect(texts(f, 'history-height')).toEqual(['block 100']);
+      expect(error).toHaveBeenCalledTimes(1);
+      ord.getIndexedHeight.mockReturnValue(of(100));
+      await later(f);
+      expect(texts(f, 'history-title')).toEqual(['Inscription #12']);
+      error.mockRestore();
+    });
   });
 
   it('shows two rows of confirmed ones until all are asked for, and looks up only what it shows', async () => {
