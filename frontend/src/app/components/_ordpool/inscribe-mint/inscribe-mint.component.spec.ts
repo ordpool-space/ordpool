@@ -1419,10 +1419,10 @@ describe('InscribeMintComponent', () => {
       emit({ padding: { utxo: { txid: 'd'.repeat(64), vout: 2, value: 21_000, status: { confirmed: true } } as TxnOutput, shortfallSats: 230, automatic: true } });
       const line = (): string => (fixture.nativeElement.querySelector('[data-testid="inscribe-raresat-padding"]')?.textContent ?? '').replace(/\s+/g, ' ');
       redraw();
-      expect(line()).toContain('(21 000 sats). No action needed.');
+      expect(line()).toContain(', 21 000 sats. No action needed.');
       conversions$.next(liveRate());
       redraw();
-      expect(line()).toContain('(21 000 sats ($10.50)). No action needed.');
+      expect(line()).toContain(', 21 000 sats ($10.50). No action needed.');
     });
 
     it('a scan failure sets an error and leaves no rows', async () => {
@@ -1618,10 +1618,10 @@ describe('InscribeMintComponent', () => {
     emit({ parents: [{ id: 'a'.repeat(64) + 'i0', address: ORDINALS_ADDRESS, value: 21_000 }] as unknown as InscribeSnapshot['parents'] });
     const line = (): string => (fixture.nativeElement.querySelector('[data-testid="inscribe-batch-parents-resolved"]')?.textContent ?? '').replace(/\s+/g, ' ').trim();
     redraw();
-    expect(line()).toMatch(/\(21 000 sats\), returns to itself$/);
+    expect(line()).toMatch(/…, 21 000 sats, returns to itself$/);
     conversions$.next(liveRate());
     redraw();
-    expect(line()).toMatch(/\(21 000 sats \(\$10\.50\)\), returns to itself$/);
+    expect(line()).toMatch(/…, 21 000 sats \(\$10\.50\), returns to itself$/);
   });
 
   describe('picking a coin', () => {
