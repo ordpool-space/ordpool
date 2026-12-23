@@ -1,6 +1,8 @@
-import { BehaviorSubject, ReplaySubject } from 'rxjs';
+import { BehaviorSubject, of, ReplaySubject, Subject, take } from 'rxjs';
+import { ApiService } from '../../services/api.service';
+import { PriceService } from '../../services/price.service';
 import { StateService } from '../../services/state.service';
-import { FiatRate, fiatRate$ } from './fiat-available';
+import { FiatRate, fiatRate$, minedRate$ } from './fiat-available';
 
 const NOW = Date.UTC(2026, 11, 23, 12, 0, 0);
 const HOUR = 3_600_000;
@@ -57,5 +59,36 @@ describe('fiatRate$', () => {
     const { conversions$, seen } = setup('regtest');
     conversions$.next({ time: seconds(NOW), USD: 50_000 });
     expect(seen).toEqual([{ currency: 'USD', rate: 50_000 }]);
+  });
+});
+
+/** With mempool's own PriceService, because it decides whether a block has a price at all. */
+describe('minedRate$', () => {
+  const BLOCK_TIME = 1_766_000_000;
+  function seen(module: string, prices: object[]): { rates: (FiatRate | null)[]; asked: jest.Mock } {
+    const asked = jest.fn(() => of({ prices, exchangeRates: { USDEUR: 0.94 } }));
+    const state = {
+      env: { BASE_MODULE: module, HISTORICAL_PRICE: true }, network: '', networkChanged$: new Subject(),
+      fiatCurrency$: of('USD'), conversions$: of({ time: seconds(Date.now()), USD: 50_000 }),
+    } as unknown as StateService;
+    const rates: (FiatRate | null)[] = [];
+    minedRate$(state, new PriceService({ getHistoricalPrice$: asked } as unknown as ApiService, state), BLOCK_TIME).pipe(take(1)).subscribe((r) => rates.push(r));
+    return { rates, asked };
+  }
+
+  it("is the live rate on ordpool.space, where mempool's rows show that one", () => {
+    const { rates, asked } = seen('ordpool', [{ USD: 86_210 }]);
+    expect(rates).toEqual([{ currency: 'USD', rate: 50_000 }]);
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("is the block's price where mempool's rows show that one", () => {
+    const { rates, asked } = seen('mempool', [{ USD: 86_210 }]);
+    expect(rates).toEqual([{ currency: 'USD', rate: 86_210 }]);
+    expect(asked).toHaveBeenCalledWith(BLOCK_TIME, 'USD');
+  });
+
+  it.each([['no price', []], ['a price of 0', [{ USD: 0 }]]])('is null for a block with %s', (_, prices) => {
+    expect(seen('mempool', prices).rates).toEqual([null]);
   });
 });

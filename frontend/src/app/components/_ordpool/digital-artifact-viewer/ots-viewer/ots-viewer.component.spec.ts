@@ -19,7 +19,7 @@ describe('OtsViewerComponent', () => {
       providers: [
         { provide: OrdpoolApiService, useValue: api },
         { provide: PriceService, useValue: {} },
-        { provide: StateService, useValue: { fiatCurrency$: of('USD'), conversions$: of(null) } },
+        { provide: StateService, useValue: { env: { BASE_MODULE: 'ordpool' }, fiatCurrency$: of('USD'), conversions$: of(null) } },
       ],
       schemas: [/* no template render needed for these tests */],
     }).overrideComponent(OtsViewerComponent, { set: { template: '' } });

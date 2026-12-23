@@ -44,11 +44,21 @@ export function blockRate(block: Price, currency: string): FiatRate | null {
 }
 
 /**
- * The rate for amounts of a transaction in the block of `blockTime` (seconds),
- * in the selected currency. A price that cannot be loaded is no rate: the
+ * Whether this site asks for the price a block had. mempool does so only as its
+ * own module (`PriceService.getBlockPrice$`); everywhere else, ordpool.space
+ * included, its rows show a confirmed amount at the live rate.
+ */
+export function hasBlockPrices(state: StateService): boolean {
+  return state.env.BASE_MODULE === 'mempool' && state.env.HISTORICAL_PRICE;
+}
+
+/**
+ * The rate mempool's own rows use for a transaction in the block of `blockTime`
+ * (seconds), so one amount never shows two fiat values on a page. A price that cannot be loaded is no rate: the
  * amounts stand in sats alone.
  */
 export function minedRate$(state: StateService, prices: PriceService, blockTime: number): Observable<FiatRate | null> {
+  if (!hasBlockPrices(state)) { return fiatRate$(state); }
   return state.fiatCurrency$.pipe(
     switchMap((currency) => prices.getBlockPrice$(blockTime, true, currency).pipe(
       map((price) => (price ? blockRate(price, currency) : null)),

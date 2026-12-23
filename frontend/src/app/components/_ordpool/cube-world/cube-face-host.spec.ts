@@ -11,13 +11,14 @@ const genesisCat = require('./fixtures/tx-genesis-cat.json');
 describe('the fiat half on a cube', () => {
   const { block_height: HEIGHT, block_time: TIME } = genesisCat.status;
   let height: number | null;
+  let env: { BASE_MODULE: string; HISTORICAL_PRICE: boolean };
   let transaction: typeof genesisCat;
   let getBlockPrice$: jest.Mock;
   let currency$: BehaviorSubject<string>;
 
   function host(): { fiat: (sats: number) => string | null; load: (txid?: string) => Promise<unknown>; changes: () => number; stop: () => void } {
     TestBed.configureTestingModule({ providers: [
-      { provide: StateService, useValue: { network: '', env: {}, rateUnits$: of('vb'), fiatCurrency$: currency$, conversions$: of({ time: Math.floor(Date.now() / 1000), USD: 100_000, EUR: 90_000 }) } },
+      { provide: StateService, useValue: { network: '', env, rateUnits$: of('vb'), fiatCurrency$: currency$, conversions$: of({ time: Math.floor(Date.now() / 1000), USD: 100_000, EUR: 90_000 }) } },
       { provide: ElectrsApiService, useValue: { getTransaction$: () => of(transaction) } },
       { provide: OrdApiService, useValue: {} },
       { provide: PriceService, useValue: { getBlockPrice$ } },
@@ -31,6 +32,7 @@ describe('the fiat half on a cube', () => {
 
   beforeEach(() => {
     height = HEIGHT;
+    env = { BASE_MODULE: 'mempool', HISTORICAL_PRICE: true };
     transaction = genesisCat;
     currency$ = new BehaviorSubject('USD');
     getBlockPrice$ = jest.fn(() => of({ price: { USD: 40_000, EUR: -1 }, exchangeRates: { USDEUR: 0.9 } }));
@@ -51,6 +53,15 @@ describe('the fiat half on a cube', () => {
     expect(h.changes()).toBe(before + 1);
     await h.load();
     expect(getBlockPrice$).toHaveBeenCalledTimes(1);
+  });
+
+  it("is the live rate for a mined block on ordpool.space, as in mempool's rows there, without waiting for a transaction", async () => {
+    env = { BASE_MODULE: 'ordpool', HISTORICAL_PRICE: true };
+    const h = host();
+    expect(h.fiat(10_000)).toBe('$10.00');
+    await h.load();
+    expect(h.fiat(10_000)).toBe('$10.00');
+    expect(getBlockPrice$).not.toHaveBeenCalled();
   });
 
   it('follows the chosen currency', async () => {
