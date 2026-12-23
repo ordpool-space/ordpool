@@ -12,10 +12,12 @@ import {
   sanitizeU128,
   sanitizeU64,
   sanitizeU8,
+  tickerKey,
   traitsToCompactColors,
 } from 'ordpool-parser';
 
-import DB, { GROUP_CONCAT_MAX_LEN } from '../database';
+import { RowDataPacket } from 'mysql2';
+import DB, { GROUP_CONCAT_MAX_LEN, TransactionQuery } from '../database';
 import logger from '../logger';
 import config from '../config';
 
@@ -503,13 +505,28 @@ export const ORDPOOL_STATS_COLUMNS: OrdpoolStatColumn[] = [
 const ORDPOOL_STATS_INSERT_SQL = (() => {
   const cols = ['hash', 'height', ...ORDPOOL_STATS_COLUMNS.map(c => c.col)];
   const phs  = ['?',    '?',     ...ORDPOOL_STATS_COLUMNS.map(c => c.placeholder ?? '?')];
-  return `INSERT INTO ordpool_stats(${cols.join(', ')}) VALUES (${phs.join(', ')})`;
+  const updates = cols.slice(1).map(c => `${c} = VALUES(${c})`);
+  return `INSERT INTO ordpool_stats(${cols.join(', ')}) VALUES (${phs.join(', ')}) ON DUPLICATE KEY UPDATE ${updates.join(', ')}`;
 })();
+
+/** The tables with several rows per block, all written together with its `ordpool_stats` row. */
+export const ORDPOOL_SATELLITE_TABLES = [
+  'ordpool_stats_rune_mint',
+  'ordpool_stats_brc20_mint',
+  'ordpool_stats_src20_mint',
+  'ordpool_stats_cat21_mint',
+  'ordpool_stats_rune_etch',
+  'ordpool_stats_brc20_deploy',
+  'ordpool_stats_src20_deploy',
+  'ordpool_stats_atomical_op',
+  'ordpool_stats_counterparty',
+] as const;
 
 
 class OrdpoolBlocksRepository {
   /**
-   * Save indexed block data in the database
+   * Save indexed block data in the database, all tables in one transaction.
+   * A block that is already stored is replaced as a whole.
    */
   public async saveBlockOrdpoolStatsInDatabase(block: {
     id: string,
@@ -525,24 +542,41 @@ class OrdpoolBlocksRepository {
 
     try {
 
-      await this.saveTokenActivity(block.id, block.height, block.extras.ordpoolStats);
-
       const stats = block.extras.ordpoolStats;
 
       // SQL is precomputed at module load; per-call work is just materialising
       // the param values. Positional alignment is preserved because both
       // the SQL and the params iterate ORDPOOL_STATS_COLUMNS in the same order.
       const params = [block.id, block.height, ...ORDPOOL_STATS_COLUMNS.map(c => c.val(stats))];
-      await DB.query(ORDPOOL_STATS_INSERT_SQL, params, 'silent');
+
+      await DB.$transaction(async (query) => {
+        // The row of ordpool_stats comes first: its lock lets a second writer
+        // of the same block wait until this one is through.
+        await query(ORDPOOL_STATS_INSERT_SQL, params);
+        await this.clearTokenActivity(query, block.id);
+        await this.saveTokenActivity(query, block.id, block.height, stats);
+      });
 
       logger.debug(`$saveBlockOrdpoolStatsInDatabase() - Block ${block.height} successfully stored!`, 'Ordpool');
 
     } catch (e: any) {
-      if (e.errno === 1062) {
-        logger.debug(`$saveBlockOrdpoolStatsInDatabase() - Block ${block.height} has already been indexed, ignoring`, 'Ordpool');
-      } else {
-        logger.err('Cannot save indexed block into ordpool_stats. Reason: ' + (e instanceof Error ? e.message : e), 'Ordpool');
-        throw e;
+      logger.err('Cannot save indexed block into ordpool_stats. Reason: ' + (e instanceof Error ? e.message : e), 'Ordpool');
+      throw e;
+    }
+  }
+
+  /**
+   * Removes what the satellite tables hold for a block, so that an entry the
+   * analyser no longer finds does not stay behind. Only tables that hold rows
+   * get a DELETE: for a hash without rows it would lock the gap between its
+   * neighbours, and two new blocks written at the same time could wait for
+   * each other.
+   */
+  private async clearTokenActivity(query: TransactionQuery, hash: string): Promise<void> {
+    for (const table of ORDPOOL_SATELLITE_TABLES) {
+      const rows = await query<RowDataPacket[]>(`SELECT 1 FROM ${table} WHERE hash = ? LIMIT 1`, [hash]);
+      if (rows.length) {
+        await query(`DELETE FROM ${table} WHERE hash = ?`, [hash]);
       }
     }
   }
@@ -609,23 +643,21 @@ class OrdpoolBlocksRepository {
    * @param batchSize - Number of rows to include in a single batch (default: 100).
    */
   async batchInsertMintActivity(
-    tableName: string,
+    query: TransactionQuery,
+    tableName: 'ordpool_stats_rune_mint' | 'ordpool_stats_brc20_mint' | 'ordpool_stats_src20_mint',
     data: { hash: string; height: number; identifier: string; count: number }[],
     batchSize = 100
   ): Promise<void> {
+    const withKey = tableName !== 'ordpool_stats_rune_mint';
     for (let i = 0; i < data.length; i += batchSize) {
       const batch = data.slice(i, i + batchSize);
-      const values = batch.map(() => `(?, ?, LEFT(?, 20), ?)`).join(', ');
+      // `ticker_key` is what makes two spellings the same token ("ordi" and
+      // "ORDI"); a second row for it is an error, never an overwrite.
+      const columns = ['hash', 'height', 'identifier', 'count', ...(withKey ? ['ticker_key'] : [])];
+      const values = batch.map(() => `(?, ?, LEFT(?, 20), ?${withKey ? ', ?' : ''})`).join(', ');
+      const params = batch.flatMap(row => [row.hash, row.height, row.identifier, row.count, ...(withKey ? [tickerKey(row.identifier)] : [])]);
 
-      const query = `
-        INSERT INTO ${tableName} (hash, height, identifier, count)
-        VALUES ${values}
-        ON DUPLICATE KEY UPDATE count = VALUES(count)
-      `;
-
-      const params = batch.flatMap(row => [row.hash, row.height, row.identifier, row.count]);
-
-      await DB.query(query, params);
+      await query(`INSERT INTO ${tableName} (${columns.join(', ')}) VALUES ${values}`, params);
     }
   }
 
@@ -640,6 +672,7 @@ class OrdpoolBlocksRepository {
    * @param batchSize - Number of rows to include in a single batch (default: 100).
    */
   async batchInsertCat21MintActivity(
+    query: TransactionQuery,
     mints: Cat21Mint[],
     batchSize: number = 100
   ): Promise<void> {
@@ -683,7 +716,7 @@ class OrdpoolBlocksRepository {
         ];
       });
 
-      const query = `
+      const sql = `
         INSERT INTO ordpool_stats_cat21_mint (
           hash, height, txid, tx_index, number, fee_rate, block_time,
           fee, size, weight, value, sat, first_owner,
@@ -718,20 +751,21 @@ class OrdpoolBlocksRepository {
           glasses_colors = VALUES(glasses_colors)
       `;
 
-      await DB.query(query, params);
+      await query(sql, params);
     }
   }
 
   /**
-   * Save mints, etchings and deployments into rdpool_stats_* tables.
+   * Save mints, etchings and deployments into ordpool_stats_* tables.
+   * @param query - Runs a statement in the transaction the block is stored in.
    * @param hash - The block hash.
    * @param height - The block height.
    * @param stats - The OrdpoolStats object containing the statistics to save.
    */
-  async saveTokenActivity(hash: string, height: number, stats: OrdpoolStats): Promise<void> {
+  async saveTokenActivity(query: TransactionQuery, hash: string, height: number, stats: OrdpoolStats): Promise<void> {
 
     // Store Rune Mint Activity in Batches
-    await this.batchInsertMintActivity('ordpool_stats_rune_mint',
+    await this.batchInsertMintActivity(query, 'ordpool_stats_rune_mint',
       stats.runes.runeMintActivity
         .map(([identifier, count]) => ({
           hash,
@@ -742,7 +776,7 @@ class OrdpoolBlocksRepository {
     );
 
     // Store BRC-20 Mint Activity in Batches
-    await this.batchInsertMintActivity('ordpool_stats_brc20_mint',
+    await this.batchInsertMintActivity(query, 'ordpool_stats_brc20_mint',
       stats.brc20.brc20MintActivity
         .map(([identifier, count]) => ({
           hash,
@@ -753,7 +787,7 @@ class OrdpoolBlocksRepository {
     );
 
     // Store SRC-20 Mint Activity in Batches
-    await this.batchInsertMintActivity('ordpool_stats_src20_mint',
+    await this.batchInsertMintActivity(query, 'ordpool_stats_src20_mint',
       stats.src20.src20MintActivity
         .map(([identifier, count]) => ({
           hash,
@@ -766,7 +800,7 @@ class OrdpoolBlocksRepository {
     // 😻 Store CAT-21 Mint Activity in Batches
     // should be always defined, for data from the analyser
     if (stats.cat21.cat21MintActivity) {
-      await this.batchInsertCat21MintActivity(stats.cat21.cat21MintActivity);
+      await this.batchInsertCat21MintActivity(query, stats.cat21.cat21MintActivity);
     }
 
     // Insert Rune Etch Attempts
@@ -785,7 +819,7 @@ class OrdpoolBlocksRepository {
       heightEnd,            // 12
       turbo                 // 13
     } of stats.runes.runeEtchAttempts) {
-      await DB.query(
+      await query(
         `INSERT INTO ordpool_stats_rune_etch (
             hash,
             height,
@@ -855,7 +889,7 @@ class OrdpoolBlocksRepository {
 
     // Insert BRC-20 Deploy Attempts
     for (const { txId, ticker, maxSupply, mintLimit, decimals } of stats.brc20.brc20DeployAttempts) {
-      await DB.query(
+      await query(
         `INSERT INTO ordpool_stats_brc20_deploy (
           hash,
           height,
@@ -893,7 +927,7 @@ class OrdpoolBlocksRepository {
 
     // Insert SRC-20 Deploy Attempts
     for (const { txId, ticker, maxSupply, mintLimit, decimals } of stats.src20.src20DeployAttempts) {
-      await DB.query(
+      await query(
         `INSERT INTO ordpool_stats_src20_deploy (
           hash,
           height,
@@ -935,7 +969,7 @@ class OrdpoolBlocksRepository {
     // opcodes from the witness envelope; the consumer maps to display labels
     // via ordpool-parser's ATOMICAL_OPERATION_LABELS.
     for (const { txId, operation, ticker } of stats.atomicals.atomicalOps) {
-      await DB.query(
+      await query(
         `INSERT INTO ordpool_stats_atomical_op (hash, height, txid, operation, ticker)
          VALUES (?, ?, ?, ?, LEFT(?, 40))
          ON DUPLICATE KEY UPDATE ticker = VALUES(ticker)`,
@@ -946,7 +980,7 @@ class OrdpoolBlocksRepository {
     // Insert Counterparty messages into the satellite table. One row per
     // counterparty tx, capturing message_type for per-message-type charts.
     for (const { txId, messageType, messageTypeId } of stats.counterparty.counterpartyMessages) {
-      await DB.query(
+      await query(
         `INSERT INTO ordpool_stats_counterparty (hash, height, txid, message_type, message_type_id)
          VALUES (?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
