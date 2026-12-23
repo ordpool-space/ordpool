@@ -1,5 +1,5 @@
-import { Observable, combineLatest, concat, map, of, switchMap, timer } from 'rxjs';
-import type { Price } from '../../services/price.service';
+import { Observable, catchError, combineLatest, concat, map, of, switchMap, timer } from 'rxjs';
+import type { Price, PriceService } from '../../services/price.service';
 import { StateService } from '../../services/state.service';
 
 /** The live rate of the selected fiat currency, per bitcoin. */
@@ -41,4 +41,21 @@ export function fiatRate$(state: StateService): Observable<FiatRate | null> {
 export function blockRate(block: Price, currency: string): FiatRate | null {
   const rate = block.price[currency] > -1 ? block.price[currency] : block.price.USD * block.exchangeRates['USD' + currency];
   return rate > 0 ? { currency, rate } : null;
+}
+
+/**
+ * The rate for amounts of a transaction in the block of `blockTime` (seconds),
+ * in the selected currency. A price that cannot be loaded is no rate: the
+ * amounts stand in sats alone.
+ */
+export function minedRate$(state: StateService, prices: PriceService, blockTime: number): Observable<FiatRate | null> {
+  return state.fiatCurrency$.pipe(
+    switchMap((currency) => prices.getBlockPrice$(blockTime, true, currency).pipe(
+      map((price) => (price ? blockRate(price, currency) : null)),
+      catchError((err: unknown) => {
+        console.error('[fiat] the price of a block could not be loaded:', err);
+        return of(null);
+      }),
+    )),
+  );
 }

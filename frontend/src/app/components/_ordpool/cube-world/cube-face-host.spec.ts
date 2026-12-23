@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { BehaviorSubject, of, Subject } from 'rxjs';
+import { BehaviorSubject, of, Subject, throwError } from 'rxjs';
 import { ElectrsApiService } from '@app/services/electrs-api.service';
 import { OrdApiService } from '@app/services/ordinals/ord-api.service';
 import { PriceService } from '@app/services/price.service';
@@ -72,6 +72,18 @@ describe('the fiat half on a cube', () => {
     const h = host();
     await h.load();
     expect(h.fiat(10_000)).toBeNull();
+  });
+
+  it('a price that cannot be loaded leaves the block without one and the live rate alone', async () => {
+    const said = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    getBlockPrice$.mockReturnValue(throwError(() => new Error('503')));
+    const h = host();
+    await h.load();
+    expect(h.fiat(10_000)).toBeNull();
+    height = null;
+    expect(h.fiat(10_000)).toBe('$10.00');
+    expect(said).toHaveBeenCalledTimes(1);
+    said.mockRestore();
   });
 
   it('appears when the price arrives after the faces were drawn', async () => {

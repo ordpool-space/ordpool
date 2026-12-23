@@ -137,7 +137,7 @@
           <th>Calendar</th>
           <th>Tx</th>
           <th>Merkle root</th>
-          <th class="text-right">Fee (sats)</th>
+          <th class="text-right">Fee</th>
           <th class="text-right">Fee rate</th>
         </tr>
       </thead>
@@ -158,7 +158,7 @@
               </a>
             </td>
             <td><code class="smaller-text">{{ row.merkleRoot | shortenString : 13 }}</code></td>
-            <td class="text-right">{{ row.fee }}</td>
+            <td class="text-right text-nowrap" data-testid="ots-recent-fee">{{ money(fiatRate$ | async, row.fee) }}</td>
             <td class="text-right">{{ row.feerate }}</td>
           </tr>
         }
