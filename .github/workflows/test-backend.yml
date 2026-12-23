@@ -2,7 +2,7 @@ name: Test Backend
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, 'ci/**' ]
     paths:
       - 'backend/**'
       - '.github/workflows/test-backend.yml'

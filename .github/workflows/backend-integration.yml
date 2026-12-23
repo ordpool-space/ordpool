@@ -8,6 +8,7 @@ on:
       - master  # upstream mempool default branch
       - main    # ordpool default branch (post-v2 rename)
       - stage_prod  # ordpool deploy branch — must be green before deploy
+      - 'ci/**'  # a range on trial, before it reaches main
 
 permissions:
   contents: read

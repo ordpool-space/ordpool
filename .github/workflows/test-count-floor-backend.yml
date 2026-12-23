@@ -16,7 +16,7 @@ on:
       - 'backend/**'
       - '.github/workflows/test-count-floor-backend.yml'
   push:
-    branches: [main, stage_prod, stage_test]
+    branches: [main, stage_prod, stage_test, 'ci/**']
     paths:
       - 'backend/**'
       - '.github/workflows/test-count-floor-backend.yml'
