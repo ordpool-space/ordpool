@@ -1,4 +1,11 @@
-import { getEmptyStats, OrdpoolStats } from 'ordpool-parser';
+import {
+  brc20DeployAttemptsToCompact,
+  getEmptyStats,
+  mintActivityToCompact,
+  OrdpoolStats,
+  runeEtchAttemptsToCompact,
+  src20DeployAttemptsToCompact,
+} from 'ordpool-parser';
 import DB from '../database';
 import OrdpoolBlocksRepository, {
   ORDPOOL_ACTIVITY_DB_FIELDS,
@@ -187,6 +194,45 @@ describe('OrdpoolBlocksRepository — real-DB round-trip', () => {
     expect(formatted.cat21.avgFeeRate).toBeNull();
     expect(formatted.cat21.minFeeRate).toBeNull();
     expect(formatted.cat21.maxFeeRate).toBeNull();
+  });
+
+  test('compact lists read back with separators in a ticker or a rune symbol', async () => {
+    await insertTestBlock({ height: TEST_HEIGHT, hash: TEST_HASH, poolId: defaultPoolId });
+
+    const texts = [',', '|', '%', '%2C', '🐱', 'a,b|c%d', 'ordi'];
+    const txId = (i: number): string => (i + 1).toString(16).padStart(64, '0');
+
+    const stats = getEmptyStats();
+    stats.version = 1;
+    // Counts fall, so the order of the lists is the order of the texts.
+    stats.brc20.brc20MintActivity = texts.map((text, i) => [text, 100 - i]);
+    stats.src20.src20MintActivity = texts.map((text, i) => [text, 50 - i]);
+    stats.brc20.brc20DeployAttempts = texts.map((ticker, i) => ({ txId: txId(i), ticker, maxSupply: '21000000', mintLimit: '1000', decimals: '18' }));
+    stats.src20.src20DeployAttempts = texts.map((ticker, i) => ({ txId: txId(i), ticker, maxSupply: '100000', mintLimit: '10', decimals: '8' }));
+    stats.runes.runeEtchAttempts = texts.map((symbol, i) => ({
+      txId: txId(i), runeId: `870000:${i + 1}`, runeName: `RUNE${i}`, divisibility: 2, premine: '1', symbol,
+      cap: '5', amount: '6', offsetStart: '7', offsetEnd: '8', heightStart: '9', heightEnd: '10', turbo: true,
+    }));
+
+    await OrdpoolBlocksRepository.saveBlockOrdpoolStatsInDatabase({
+      id: TEST_HASH,
+      height: TEST_HEIGHT,
+      extras: { ordpoolStats: stats },
+    });
+
+    const dbBlk = await readBack();
+    expect(dbBlk.brc20MintActivity).toBe(mintActivityToCompact(stats.brc20.brc20MintActivity));
+    expect(dbBlk.src20MintActivity).toBe(mintActivityToCompact(stats.src20.src20MintActivity));
+    expect(dbBlk.brc20DeployAttempts).toBe(brc20DeployAttemptsToCompact(stats.brc20.brc20DeployAttempts));
+    expect(dbBlk.src20DeployAttempts).toBe(src20DeployAttemptsToCompact(stats.src20.src20DeployAttempts));
+    expect(dbBlk.runeEtchAttempts).toBe(runeEtchAttemptsToCompact(stats.runes.runeEtchAttempts));
+
+    const formatted = OrdpoolBlocksRepository.formatDbBlockIntoOrdpoolStats(dbBlk)!;
+    expect(formatted.brc20.brc20MintActivity).toEqual(stats.brc20.brc20MintActivity);
+    expect(formatted.src20.src20MintActivity).toEqual(stats.src20.src20MintActivity);
+    expect(formatted.brc20.brc20DeployAttempts).toEqual(stats.brc20.brc20DeployAttempts);
+    expect(formatted.src20.src20DeployAttempts).toEqual(stats.src20.src20DeployAttempts);
+    expect(formatted.runes.runeEtchAttempts).toEqual(stats.runes.runeEtchAttempts);
   });
 
   test('ORDPOOL_BLOCK_DB_FIELDS exists (sanity — used by BlocksRepository production query)', () => {

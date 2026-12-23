@@ -261,6 +261,15 @@ export const ORDPOOL_BLOCK_DB_FIELDS = `
 `;
 
 /**
+ * A text column inside a compact list, whose separators `,` and `|` can also
+ * be part of a ticker or a rune symbol. The same three characters as
+ * `escapeCompactField` in ordpool-parser, `%` first, so that its
+ * `compactTo...` functions read the text back unchanged.
+ */
+const compactText = (column: string): string =>
+  `REPLACE(REPLACE(REPLACE(${column}, '%', '%25'), ',', '%2C'), '|', '%7C')`;
+
+/**
  * A block's seven activity lists, read only where a block is shown: each is
  * aggregated on its own table, correlated on `blocks.hash`. A row selected
  * without them carries no ordpool stats (`formatDbBlockIntoOrdpoolStats`).
@@ -273,9 +282,9 @@ export const ORDPOOL_ACTIVITY_DB_FIELDS = `
   -- Ties are ordered by identifier, rows without a count by insertion order.
   (SELECT GROUP_CONCAT(DISTINCT CONCAT(rune_mint.identifier, ',',  rune_mint.count)  ORDER BY rune_mint.count DESC, rune_mint.identifier ASC)
      FROM ordpool_stats_rune_mint rune_mint WHERE rune_mint.hash = blocks.hash) AS runeMintActivity,
-  (SELECT GROUP_CONCAT(DISTINCT CONCAT(brc20_mint.identifier, ',', brc20_mint.count) ORDER BY brc20_mint.count DESC, brc20_mint.identifier ASC)
+  (SELECT GROUP_CONCAT(DISTINCT CONCAT(${compactText('brc20_mint.identifier')}, ',', brc20_mint.count) ORDER BY brc20_mint.count DESC, brc20_mint.identifier ASC)
      FROM ordpool_stats_brc20_mint brc20_mint WHERE brc20_mint.hash = blocks.hash) AS brc20MintActivity,
-  (SELECT GROUP_CONCAT(DISTINCT CONCAT(src20_mint.identifier, ',', src20_mint.count) ORDER BY src20_mint.count DESC, src20_mint.identifier ASC)
+  (SELECT GROUP_CONCAT(DISTINCT CONCAT(${compactText('src20_mint.identifier')}, ',', src20_mint.count) ORDER BY src20_mint.count DESC, src20_mint.identifier ASC)
      FROM ordpool_stats_src20_mint src20_mint WHERE src20_mint.hash = blocks.hash) AS src20MintActivity,
 
   (SELECT GROUP_CONCAT(
@@ -293,7 +302,7 @@ export const ORDPOOL_ACTIVITY_DB_FIELDS = `
       COALESCE(rune_etch.rune_name, ''),    '|', --  3
       COALESCE(rune_etch.divisibility, ''), '|', --  4
       COALESCE(rune_etch.premine, ''),      '|', --  5
-      COALESCE(rune_etch.symbol, ''),       '|', --  6
+      COALESCE(${compactText('rune_etch.symbol')}, ''), '|', --  6
       COALESCE(rune_etch.cap, ''),          '|', --  7
       COALESCE(rune_etch.amount, ''),       '|', --  8
       COALESCE(rune_etch.offset_start, ''), '|', --  9
@@ -307,7 +316,7 @@ export const ORDPOOL_ACTIVITY_DB_FIELDS = `
   (SELECT GROUP_CONCAT(
     DISTINCT CONCAT(
       COALESCE(brc20_deploy.txid, ''),       '|',
-      COALESCE(brc20_deploy.ticker, ''),     '|',
+      COALESCE(${compactText('brc20_deploy.ticker')}, ''), '|',
       COALESCE(brc20_deploy.max_supply, ''), '|',
       COALESCE(brc20_deploy.mint_limit, ''), '|',
       COALESCE(brc20_deploy.decimals, '')
@@ -317,7 +326,7 @@ export const ORDPOOL_ACTIVITY_DB_FIELDS = `
   (SELECT GROUP_CONCAT(
     DISTINCT CONCAT(
       COALESCE(src20_deploy.txid, ''),       '|',
-      COALESCE(src20_deploy.ticker, ''),     '|',
+      COALESCE(${compactText('src20_deploy.ticker')}, ''), '|',
       COALESCE(src20_deploy.max_supply, ''), '|',
       COALESCE(src20_deploy.mint_limit, ''), '|',
       COALESCE(src20_deploy.decimals, '')
