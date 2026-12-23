@@ -1,7 +1,7 @@
 import { getEmptyStats, OrdpoolStats } from 'ordpool-parser';
 import { GROUP_CONCAT_MAX_LEN } from '../database';
 import logger from '../logger';
-import repository, { ORDPOOL_ACTIVITY_DB_FIELDS, ORDPOOL_STATS_COLUMNS, OrdpoolDatabaseBlock } from './OrdpoolBlocksRepository';
+import repository, { ORDPOOL_ACTIVITY_DB_FIELDS, ORDPOOL_STATS_COLUMNS, OrdpoolBlockStats, OrdpoolDatabaseBlock } from './OrdpoolBlocksRepository';
 
 const LISTS = {
   runeMintActivity: '840000:1,2',
@@ -24,7 +24,7 @@ const readers: Record<keyof typeof LISTS, (s: OrdpoolStats) => unknown[] | undef
 };
 const names = Object.keys(LISTS) as (keyof typeof LISTS)[];
 
-function read(lists: Record<string, unknown>): OrdpoolStats {
+function read(lists: Record<string, unknown>): OrdpoolBlockStats {
   const empty = getEmptyStats();
   const columns = Object.fromEntries(ORDPOOL_STATS_COLUMNS.map((c) => [c.alias, c.val(empty)]));
   return repository.formatDbBlockIntoOrdpoolStats({ height: 820638, ...columns, analyserVersion: 1, ...lists } as unknown as OrdpoolDatabaseBlock)!;
@@ -41,6 +41,7 @@ describe('the activity lists of a block read from the database', () => {
     const deploys = kind === 'brc20' ? stats.brc20.brc20DeployAttempts : stats.src20.src20DeployAttempts;
     expect(deploys[0]).toEqual({ txId: 'tx1', ticker: 'ORBI', maxSupply: '21,090,109.42069', mintLimit: '1|0', decimals: '1%' });
     expect(deploys[1].maxSupply).toBe('1%2C0');
+    expect('incompleteLists' in stats).toBe(false);
     expect(warn).not.toHaveBeenCalled();
   });
 
@@ -48,6 +49,7 @@ describe('the activity lists of a block read from the database', () => {
     const cut = LISTS[name].includes('|') ? LISTS[name].split('|')[0] : LISTS[name].split(',')[0];
     const stats = read({ ...LISTS, [name]: `${LISTS[name]},${cut}` });
     expect(readers[name](stats)).toHaveLength(1);
+    expect(stats.incompleteLists).toEqual([name]);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0][0]).toContain(`Cannot read ${name} of block 820638 completely: 1 of `);
   });
@@ -61,13 +63,16 @@ describe('the activity lists of a block read from the database', () => {
     const odd = bytes % 2 === 0 ? '' : 'x';
     const compact = 'ü'.repeat((bytes - 2 - odd.length) / 2) + odd + ',1';
     expect(Buffer.byteLength(compact)).toBe(bytes);
-    expect(read({ ...LISTS, brc20MintActivity: compact }).brc20.brc20MintActivity).toHaveLength(1);
+    const stats = read({ ...LISTS, brc20MintActivity: compact });
+    expect(stats.brc20.brc20MintActivity).toHaveLength(1);
+    expect(stats.incompleteLists).toEqual(warnings ? ['brc20MintActivity'] : undefined);
     expect(warn).toHaveBeenCalledTimes(warnings);
   });
 
   it('a block without any activity is read without a warning', () => {
     const stats = read(Object.fromEntries(names.map((name) => [name, null])));
     expect(names.map((name) => readers[name](stats))).toEqual(names.map(() => []));
+    expect('incompleteLists' in stats).toBe(false);
     expect(warn).not.toHaveBeenCalled();
   });
 
@@ -78,6 +83,7 @@ describe('the activity lists of a block read from the database', () => {
     }
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0][0]).toContain(`Cannot read ${broken} of block 820638`);
+    expect(stats.incompleteLists).toEqual([broken]);
   });
 
   it('every free text of a deploy is escaped in SQL', () => {

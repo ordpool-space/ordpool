@@ -87,6 +87,7 @@ describe('the amounts of a deploy, read back from MariaDB', () => {
     const stats = deployBlock(await read()).extras.ordpoolStats!;
     expect(stats.brc20.brc20DeployAttempts).toEqual(DEPLOYS);
     expect(stats.src20.src20DeployAttempts).toEqual(DEPLOYS);
+    expect('incompleteLists' in stats).toBe(false);
   });
 
   test.each(READ_PATHS)('%s still comes when an entry cannot be read, with the other entries', async (_name, read) => {
@@ -101,6 +102,7 @@ describe('the amounts of a deploy, read back from MariaDB', () => {
     const stats = deployBlock(all).extras.ordpoolStats!;
     expect(stats.brc20.brc20DeployAttempts).toEqual([{ ...DEPLOYS[4], txId: 'id' }, DEPLOYS[0]]);
     expect(stats.src20.src20DeployAttempts).toEqual([DEPLOYS[4]]);
+    expect(stats.incompleteLists).toEqual(['brc20DeployAttempts']);
     expect(all.every((b) => b.extras.ordpoolStats !== undefined)).toBe(true);
     expect(warnings).toContain(`Cannot read brc20DeployAttempts of block ${DEPLOY_HEIGHT} completely: 2 of 3 entries are readable`);
   });
