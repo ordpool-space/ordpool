@@ -153,11 +153,15 @@ export const COOLDOWN_SECONDS = 3;
 export const BACKOFF_SECONDS = 30;
 /** A rung held this long (s) without stepping down is the device's. */
 export const STABLE_SECONDS = 20;
-/** A frame longer than this (s) is a stall (a shader compiled, the tab came back), not the frame rate. */
+/** A frame longer than this (s) is a stall (a shader compiled, the tab came back), not the frame rate ... */
 const STALL = 0.25;
+/** ... unless this many come in a row: that is the frame rate of a device far too slow for the rung. */
+export const SLOW_RUN = 3;
 /** A screen capped below TARGET_FPS (a battery saver's 30 Hz) is told apart after this many cheaper rungs that gain less than CAP_GAIN with headroom. */
 export const CAP_STEPS = 2;
 const CAP_GAIN = 1.05;
+/** No screen refreshes a moving picture more slowly than this (Hz): below it the device is slow, however idle its script. */
+export const MIN_SCREEN_HZ = 24;
 const CAP_SLACK = 0.9;
 
 /**
@@ -173,6 +177,8 @@ export class Governor {
   private cooldown = COOLDOWN_SECONDS;
   private held = 0;
   private clock = 0;
+  /** Frames longer than STALL since the last shorter one. */
+  private longRun = 0;
   private readonly barred = new Map<number, { until: number; times: number }>();
   private probe: { from: number; fps: number; steps: number } | null = null;
   /** The frame rate the screen is capped at, or 0. */
@@ -194,7 +200,9 @@ export class Governor {
 
   /** One frame: `dt` seconds since the last, `busy` seconds of it the frame's own work. Returns the rung to switch to, or null. */
   sample(dt: number, busy = 0): number | null {
-    if (dt <= 0 || dt > STALL) return null;
+    if (dt <= 0) return null;
+    this.longRun = dt > STALL ? this.longRun + 1 : 0;
+    if (this.longRun > 0 && this.longRun < SLOW_RUN) return null;
     this.clock += dt;
     if (this.cooldown > 0) {
       this.cooldown -= dt;
@@ -218,7 +226,7 @@ export class Governor {
       this.smooth = 0;
       return null;
     }
-    if (fps < TARGET_FPS && this.rung < this.last) return this.slow(fps, spare);
+    if (fps < TARGET_FPS && this.rung < this.last) return this.slow(fps, spare && fps >= MIN_SCREEN_HZ);
     this.probe = null;
     this.smooth = fps >= UP_FPS && spare ? this.smooth + stretch : 0;
     const up = this.rung - 1;
@@ -226,6 +234,7 @@ export class Governor {
     return null;
   }
 
+  /** `spare`: the frame's own work leaves room, so the screen's cap may be what holds the frame rate. */
   private slow(fps: number, spare: boolean): number {
     this.cap = 0;
     const probe = this.probe;

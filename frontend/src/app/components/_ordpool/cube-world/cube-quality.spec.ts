@@ -1,4 +1,4 @@
-import { BACKOFF_SECONDS, CAP_STEPS, COOLDOWN_SECONDS, DeviceHints, DOWN_SECONDS, Governor, guessTier, LADDER, SOFTWARE_RUNG, STABLE_SECONDS, startRung, tierOf, TIER_RUNGS, UP_SECONDS, CUBE_QUALITY_PREFERENCE, holdRung } from './cube-quality';
+import { BACKOFF_SECONDS, CAP_STEPS, COOLDOWN_SECONDS, DeviceHints, DOWN_SECONDS, Governor, guessTier, LADDER, MIN_SCREEN_HZ, SLOW_RUN, SOFTWARE_RUNG, STABLE_SECONDS, startRung, tierOf, TIER_RUNGS, UP_SECONDS, CUBE_QUALITY_PREFERENCE, holdRung } from './cube-quality';
 
 /** Feeds the governor `seconds` of frames at `fps`, each with `busy` (share of the frame) of own work; returns the rungs it switched to. */
 function run(governor: Governor, seconds: number, fps: number | ((rung: number) => number), busy = 0.2): number[] {
@@ -113,11 +113,32 @@ describe('cube quality governor', () => {
     expect(busy.rung).toBe(LADDER.length - 1);
   });
 
-  it('ignores stalls longer than a quarter second', () => {
+  it('ignores single stalls longer than a quarter second, even two at once', () => {
     const governor = new Governor(0);
     run(governor, COOLDOWN_SECONDS, 60);
-    expect(run(governor, 30, 2)).toEqual([]);
+    for (let i = 0; i < 30; i++) {
+      for (let stall = 1; stall < SLOW_RUN; stall++) expect(governor.sample(0.5, 0.1)).toBeNull();
+      expect(run(governor, 0.5, 60)).toEqual([]);
+    }
     expect(governor.rung).toBe(0);
+  });
+
+  it('steps a device that draws two frames a second down, rung by rung to the last', () => {
+    const governor = new Governor(0);
+    const down = Array.from({ length: LADDER.length - 1 }, (_, i) => i + 1);
+    // Its script is idle: the GPU, or the software renderer, is what takes the time.
+    expect(run(governor, 120, 2, 0.01)).toEqual(down);
+    expect(governor.cap).toBe(0);
+  });
+
+  it('takes no frame rate below what a screen shows for the screen, though cheaper rungs gain nothing', () => {
+    const slow = new Governor(0);
+    run(slow, 600, MIN_SCREEN_HZ - 1, 0.01);
+    expect([slow.rung, slow.cap]).toEqual([LADDER.length - 1, 0]);
+    const capped = new Governor(0);
+    run(capped, 600, MIN_SCREEN_HZ + 1, 0.01);
+    expect(capped.rung).toBe(0);
+    expect(capped.cap).toBeCloseTo(MIN_SCREEN_HZ + 1, 0);
   });
 
   it('takes a screen capped at 30 Hz for the screen, not for a slow device', () => {
