@@ -75,7 +75,7 @@ import { RelativeUrlPipe } from '@app/shared/pipes/relative-url/relative-url.pip
 import { SafeResourceUrlPipe } from '../safe-url.pipe';
 import { SeoService } from '../../../services/seo.service';
 import { StateService } from '../../../services/state.service';
-import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
+import { ORDPOOL_FORMAT_PIPES } from '../formats.pipe';
 
 // Real keys, so the real gate, simulator and taproot derivation accept them.
 const PAYMENT_PRIV = new Uint8Array(32).fill(1);
@@ -235,8 +235,8 @@ describe('InscribeMintComponent', () => {
     const seo = { setTitle: jest.fn(), setDescription: jest.fn() };
 
     await TestBed.configureTestingModule({
-      declarations: [InscribeMintComponent, AssetConsentComponent, AssetCountsComponent, AssetListComponent, RelativeUrlPipe, ShortenStringPipe],
-      imports: [SafeResourceUrlPipe],
+      declarations: [InscribeMintComponent, AssetConsentComponent, AssetCountsComponent, AssetListComponent, RelativeUrlPipe],
+      imports: [...ORDPOOL_FORMAT_PIPES, SafeResourceUrlPipe],
       providers: [
         { provide: Cat21Service, useValue: cat21 },
         { provide: UtxoContentScanner, useValue: scanner },
@@ -1618,10 +1618,14 @@ describe('InscribeMintComponent', () => {
     emit({ parents: [{ id: 'a'.repeat(64) + 'i0', address: ORDINALS_ADDRESS, value: 21_000 }] as unknown as InscribeSnapshot['parents'] });
     const line = (): string => (fixture.nativeElement.querySelector('[data-testid="inscribe-batch-parents-resolved"]')?.textContent ?? '').replace(/\s+/g, ' ').trim();
     redraw();
-    expect(line()).toMatch(/…, 21 000 sats, returns to itself$/);
+    expect(line()).toBe(`✓ parent aaaaaaaa…aaaaaai0 at ${ORDINALS_ADDRESS.slice(0, 8)}…${ORDINALS_ADDRESS.slice(-8)}, 21 000 sats, returns to itself`);
+    // Both are shortened: the whole value is in the tooltip, and one tap away in a new tab, so the form stays.
+    const link = (id: string): HTMLAnchorElement => fixture.nativeElement.querySelector(`[data-testid="inscribe-batch-parent-${id}"]`);
+    expect([link('id').title, link('id').target]).toEqual(['a'.repeat(64) + 'i0', '_blank']);
+    expect([link('address').title, link('address').target]).toEqual([ORDINALS_ADDRESS, '_blank']);
     conversions$.next(liveRate());
     redraw();
-    expect(line()).toMatch(/…, 21 000 sats \(\$10\.50\), returns to itself$/);
+    expect(line()).toMatch(/, 21 000 sats \(\$10\.50\), returns to itself$/);
   });
 
   describe('picking a coin', () => {
@@ -1922,9 +1926,9 @@ describe('InscribeMintComponent', () => {
       expect(component.revealPending()).toBe(pending);
       expect(el('inscribe-reveal-pending')).not.toBeNull();
       // Shortened in the middle, the full txid one hover away (FAMILY_UX).
-      expect(el('inscribe-reveal-pending-commit')?.textContent?.trim()).toBe('cccccccc...cccccccc');
+      expect(el('inscribe-reveal-pending-commit')?.textContent?.trim()).toBe('cccccccc…cccccccc');
       expect(el('inscribe-reveal-pending-commit')?.getAttribute('title')).toBe('c'.repeat(64));
-      expect(el('inscribe-reveal-pending-reveal')?.textContent?.trim()).toBe('eeeeeeee...eeeeeeee');
+      expect(el('inscribe-reveal-pending-reveal')?.textContent?.trim()).toBe('eeeeeeee…eeeeeeee');
       expect(el('inscribe-reveal-pending-reveal')?.getAttribute('title')).toBe('e'.repeat(64));
       expect(resendButton().disabled).toBe(false);
       expect(sendSpy).not.toHaveBeenCalled();

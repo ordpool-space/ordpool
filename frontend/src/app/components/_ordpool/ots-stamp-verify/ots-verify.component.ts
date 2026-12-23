@@ -267,7 +267,7 @@ export class OtsVerifyComponent {
       const a = bitcoinAtts[i];
       this.status = {
         kind: 'busy',
-        message: `Looking up Bitcoin block ${a.blockheight.toLocaleString()}…`,
+        message: `Looking up Bitcoin block ${a.blockheight}…`,
       };
       this.cdr.markForCheck();
       const att = await this.checkAttestation(a.blockheight, a.expectedMerkleRoot);

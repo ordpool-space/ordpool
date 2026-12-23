@@ -201,6 +201,8 @@ import { Src721ViewerComponent } from '@components/_ordpool/digital-artifact-vie
 import { Src101ViewerComponent } from '@components/_ordpool/digital-artifact-viewer/src101-viewer/src101-viewer.component';
 import { LabitbuViewerComponent } from '@components/_ordpool/digital-artifact-viewer/labitbu-viewer/labitbu-viewer.component';
 import { MiniInscriptionViewerComponent } from '@components/_ordpool/digital-artifact-viewer/inscription-viewer/mini-inscription-viewer.component';
+import { OrdpoolCountPipe, OrdpoolFeeRatePipe, OrdpoolShortIdPipe } from '@components/_ordpool/formats.pipe';
+import { OrdpoolMomentComponent } from '@components/_ordpool/moment.component';
 import { IsoCubeComponent } from '@components/_ordpool/iso-cube/iso-cube.component';
 import { OrdpoolFeesBoxClickableComponent } from '@components/_ordpool/ordpool-fees-box-clickable/ordpool-fees-box-clickable.component';
 import { HighlightModule } from 'ngx-highlightjs';
@@ -377,6 +379,10 @@ import { HighlightModule } from 'ngx-highlightjs';
     LabitbuViewerComponent,
   ],
   imports: [
+    OrdpoolCountPipe,
+    OrdpoolFeeRatePipe,
+    OrdpoolShortIdPipe,
+    OrdpoolMomentComponent,
     CommonModule,
     RouterModule,
     FormsModule,
@@ -417,6 +423,10 @@ import { HighlightModule } from 'ngx-highlightjs';
     FeeRoundingPipe,
   ],
   exports: [
+    OrdpoolCountPipe,
+    OrdpoolFeeRatePipe,
+    OrdpoolShortIdPipe,
+    OrdpoolMomentComponent,
     SignedRevealNoticeComponent,
     MenuComponent,
     IsoCubeComponent,

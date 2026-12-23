@@ -12,6 +12,7 @@ jest.mock('../digital-artifact-viewer/inscription-viewer/mini-inscription-viewer
 import { IndexerProgressService } from '../../../services/ordinals/indexer-progress.service';
 import { Price } from '../../../services/price.service';
 import { StateService } from '../../../services/state.service';
+import { ORDPOOL_FORMAT_PIPES } from '../formats.pipe';
 import { BlockOrdpoolStatsComponent, sectionActivity } from './block-ordpool-stats.component';
 
 @Pipe({ name: 'relativeUrl', standalone: true })
@@ -31,7 +32,7 @@ function render(stats: OrdpoolStats, showSkeleton = true, conversions: Record<st
     providers: [{ provide: IndexerProgressService, useValue: { progress$: of(null) } }, { provide: StateService, useValue: { conversions$: of(conversions), fiatCurrency$: of('EUR'), network: '' } }],
   });
   TestBed.overrideComponent(BlockOrdpoolStatsComponent, {
-    set: { imports: [CommonModule, RelativeUrlStubPipe, BytesStubPipe], schemas: [NO_ERRORS_SCHEMA] },
+    set: { imports: [...ORDPOOL_FORMAT_PIPES, CommonModule, RelativeUrlStubPipe, BytesStubPipe], schemas: [NO_ERRORS_SCHEMA] },
   });
   const fixture = TestBed.createComponent(BlockOrdpoolStatsComponent);
   fixture.componentRef.setInput('ordpoolStats', stats);
@@ -110,21 +111,36 @@ describe('BlockOrdpoolStatsComponent folding', () => {
   });
 });
 
-describe('the fiat half of the fee sums', () => {
+describe('the fee sums', () => {
   const busy = statsWith({ cat21Mint: 1, inscriptionMint: 1, runeMint: 1, brc20Mint: 1, src20Mint: 1 });
+  busy.fees = { ...busy.fees, cat21Mints: 1000, inscriptionMints: 21_257, runeMints: 1430, nonUncommonRuneMints: 0, brc20Mints: 1_234_567, src20Mints: 1 };
   const now = Math.floor(Date.now() / 1000);
   const blockPrice = (EUR: number, USD: number, USDEUR: number): Price => ({ price: { EUR, USD }, exchangeRates: { USDEUR } } as unknown as Price);
-  const amounts = (root: HTMLElement): number[] => [root.querySelectorAll('app-amount').length, root.querySelectorAll('app-fiat').length];
+  const shownIn = (root: HTMLElement): string[] => Array.from(root.querySelectorAll('[data-testid="ordpool-mint-fees"]')).map((e) => (e.textContent ?? '').replace(/\u00a0/g, ' '));
+  const SATS = ['1 000 sats', '21 257 sats', '1 430 sats', '0 sats', '1 234 567 sats', '1 sats'];
+  const AT_45K = ['€0.45', '€9.57', '€0.64', '€0.00', '€555.56', '<€0.01'];
+  const AT_30K = ['€0.30', '€6.38', '€0.43', '€0.00', '€370.37', '<€0.01'];
+  const AT_29K7 = ['€0.30', '€6.31', '€0.42', '€0.00', '€366.67', '<€0.01'];
 
-  it.each<[string, Record<string, number> | null, Price | undefined, number]>([
-    ['the live rate', { time: now, EUR: 45_000 }, undefined, 6],
-    ['no live rate', null, undefined, 0],
-    ['a live rate older than three hours', { time: now - 4 * 3600, EUR: 45_000 }, undefined, 0],
-    ["the block's price", null, blockPrice(30_000, 33_000, 0.9), 6],
-    ["the block's dollar price and an exchange rate", null, blockPrice(-1, 33_000, 0.9), 6],
-    ["a block price of 0, before bitcoin had one", null, blockPrice(0, 0, 0.9), 0],
-    ['a block price without the currency or an exchange rate', null, blockPrice(-1, 33_000, 0), 0],
-  ])('with %s', (_, conversions, price, shown) => {
-    expect(amounts(render(busy, true, conversions, price).root)).toEqual([6, shown]);
+  it.each<[string, Record<string, number> | null, Price | undefined, string[] | null]>([
+    ['the live rate', { time: now, EUR: 45_000 }, undefined, AT_45K],
+    ['no live rate', null, undefined, null],
+    ['a live rate older than three hours', { time: now - 4 * 3600, EUR: 45_000 }, undefined, null],
+    ["the block's price", null, blockPrice(30_000, 33_000, 0.9), AT_30K],
+    ["the block's dollar price and an exchange rate", null, blockPrice(-1, 33_000, 0.9), AT_29K7],
+    ["a block price of 0, before bitcoin had one", null, blockPrice(0, 0, 0.9), null],
+    ['a block price without the currency or an exchange rate', null, blockPrice(-1, 33_000, 0), null],
+  ])('are sats with the fiat half at %s', (_, conversions, price, fiat) => {
+    expect(shownIn(render(busy, true, conversions, price).root)).toEqual(SATS.map((sats, i) => fiat ? `${sats} (${fiat[i]})` : sats));
+  });
+
+  it('shorten the id of the largest envelope and keep the whole one in the tooltip and the copy button', () => {
+    const id = `${'9d9a40f84d6d9ef6'.repeat(4)}i0`;
+    const stats = statsWith({ inscriptionMint: 1 });
+    stats.inscriptions = { ...stats.inscriptions, largestEnvelopeInscriptionId: id };
+    const { root } = render(stats);
+    const shown = root.querySelector('[data-testid="largest-envelope-id"]') as HTMLElement;
+    expect([shown.textContent, shown.title]).toEqual(['9d9a40f8…6d9ef6i0', id]);
+    expect((root.querySelector('app-clipboard') as HTMLElement & { text: string }).text).toBe(id);
   });
 });

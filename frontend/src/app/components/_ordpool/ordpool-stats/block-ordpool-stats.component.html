@@ -18,10 +18,7 @@
         <tr>
           <td>Total Mint Fees</td>
           <td>
-            <app-amount [satoshis]="ordpoolStats.fees.cat21Mints" digitsInfo="1.2-3" [noFiat]="true"></app-amount>
-            <span class="fiat" *ngIf="hasPrice()">
-              <app-fiat [blockConversion]="blockConversion" [value]="ordpoolStats.fees.cat21Mints" digitsInfo="1.0-0"></app-fiat>
-            </span>
+            <span data-testid="ordpool-mint-fees">{{ money(ordpoolStats.fees.cat21Mints) }}</span>
           </td>
         </tr>
         <tr *ngIf="ordpoolStats.cat21?.minimalCat21MintActivity?.length">
@@ -72,10 +69,7 @@
         <tr>
           <td>Total Mint Fees</td>
           <td>
-            <app-amount [satoshis]="ordpoolStats.fees.inscriptionMints" digitsInfo="1.2-3" [noFiat]="true"></app-amount>
-            <span class="fiat" *ngIf="hasPrice()">
-              <app-fiat [blockConversion]="blockConversion" [value]="ordpoolStats.fees.inscriptionMints" digitsInfo="1.0-0"></app-fiat>
-            </span>
+            <span data-testid="ordpool-mint-fees">{{ money(ordpoolStats.fees.inscriptionMints) }}</span>
           </td>
         </tr>
         <tr>
@@ -94,14 +88,9 @@
           <td class="pt-0" *ngIf="ordpoolStats.inscriptions.largestEnvelopeInscriptionId as largestEnvelopeInscriptionId">
             <app-mini-inscription-viewer [inscriptionId]="largestEnvelopeInscriptionId" />
             <a [routerLink]="['/tx/' | relativeUrl, largestEnvelopeInscriptionId.split('i')[0]]">
-              <app-truncate
-                [text]="largestEnvelopeInscriptionId"
-                [lastChars]="5"
-                [link]="['/tx/' | relativeUrl, largestEnvelopeInscriptionId.split('i')[0]]"
-                [maxWidth]="250"
-                ><app-clipboard [text]="largestEnvelopeInscriptionId" />
-              </app-truncate>
+              <span class="text-nowrap" [title]="largestEnvelopeInscriptionId" data-testid="largest-envelope-id">{{ largestEnvelopeInscriptionId | ordpoolShortId }}</span>
             </a>
+            <app-clipboard [text]="largestEnvelopeInscriptionId" />
           </td>
         </tr>
       </ng-container>
@@ -144,19 +133,13 @@
         <tr>
           <td>Total Mint Fees</td>
           <td>
-            <app-amount [satoshis]="ordpoolStats.fees.runeMints" digitsInfo="1.2-3" [noFiat]="true"></app-amount>
-            <span class="fiat" *ngIf="hasPrice()">
-              <app-fiat [blockConversion]="blockConversion" [value]="ordpoolStats.fees.runeMints" digitsInfo="1.0-0"></app-fiat>
-            </span>
+            <span data-testid="ordpool-mint-fees">{{ money(ordpoolStats.fees.runeMints) }}</span>
           </td>
         </tr>
         <tr>
           <td>Total Mint Fees<br><small class="text-small">(excluding ⧉ UNCOMMON•GOODS)</small></td>
           <td>
-            <app-amount [satoshis]="ordpoolStats.fees.nonUncommonRuneMints" digitsInfo="1.2-3" [noFiat]="true"></app-amount>
-            <span class="fiat" *ngIf="hasPrice()">
-              <app-fiat [blockConversion]="blockConversion" [value]="ordpoolStats.fees.nonUncommonRuneMints" digitsInfo="1.0-0"></app-fiat>
-            </span>
+            <span data-testid="ordpool-mint-fees">{{ money(ordpoolStats.fees.nonUncommonRuneMints) }}</span>
           </td>
         </tr>
         <tr>
@@ -194,7 +177,7 @@
           <td>
             <div class="table">
               <div class="table-row" *ngFor="let runeMint of ordpoolStats.runes.runeMintActivity">
-                <div class="table-cell value small">{{ runeMint[1] | number }} <span class="text-muted">x</span> </div>
+                <div class="table-cell value small">{{ runeMint[1] | ordpoolCount }} <span class="text-muted">x</span> </div>
                 <div class="table-cell text small"><app-runestone-id-to-link [runeId]="runeMint[0]"/></div>
               </div>
             </div>
@@ -239,10 +222,7 @@
         <tr>
           <td>Total Mint Fees</td>
           <td>
-            <app-amount [satoshis]="ordpoolStats.fees.brc20Mints" digitsInfo="1.2-3" [noFiat]="true"></app-amount>
-            <span class="fiat" *ngIf="hasPrice()">
-              <app-fiat [blockConversion]="blockConversion" [value]="ordpoolStats.fees.brc20Mints" digitsInfo="1.0-0"></app-fiat>
-            </span>
+            <span data-testid="ordpool-mint-fees">{{ money(ordpoolStats.fees.brc20Mints) }}</span>
           </td>
         </tr>
         <tr>
@@ -271,7 +251,7 @@
           <td>
             <div class="table">
               <div class="table-row" *ngFor="let brc20Mint of ordpoolStats.brc20.brc20MintActivity">
-                <div class="table-cell value small">{{ brc20Mint[1] | number }} <span class="text-muted">x</span> </div>
+                <div class="table-cell value small">{{ brc20Mint[1] | ordpoolCount }} <span class="text-muted">x</span> </div>
                 <div class="table-cell text small">{{ brc20Mint[0] }}</div>
               </div>
             </div>
@@ -316,10 +296,7 @@
         <tr>
           <td>Total Mint Fees</td>
           <td>
-            <app-amount [satoshis]="ordpoolStats.fees.src20Mints" digitsInfo="1.2-3" [noFiat]="true"></app-amount>
-            <span class="fiat" *ngIf="hasPrice()">
-              <app-fiat [blockConversion]="blockConversion" [value]="ordpoolStats.fees.src20Mints" digitsInfo="1.0-0"></app-fiat>
-            </span>
+            <span data-testid="ordpool-mint-fees">{{ money(ordpoolStats.fees.src20Mints) }}</span>
           </td>
         </tr>
         <tr>
@@ -348,7 +325,7 @@
           <td>
             <div class="table">
               <div class="table-row" *ngFor="let src20Mint of ordpoolStats.src20.src20MintActivity">
-                <div class="table-cell value small">{{ src20Mint[1] | number }} <span class="text-muted">x</span> </div>
+                <div class="table-cell value small">{{ src20Mint[1] | ordpoolCount }} <span class="text-muted">x</span> </div>
                 <div class="table-cell text small">{{ src20Mint[0] }}</div>
               </div>
             </div>
@@ -387,7 +364,7 @@
           <td colspan="2" class="ordpool-status-cell">
             <span class="status-label">Outside the indexing range</span><br>
             <span class="status-detail">Block-level stats start at the height of the first inscription@if (firstStatsHeight() !== null) {
-              (block #{{ firstStatsHeight() | number }})}.
+              (block #{{ firstStatsHeight() }})}.
               Older Bitcoin assets such as Counterparty are still parsed when you
               open an individual transaction.</span>
           </td>
@@ -404,10 +381,10 @@
         <tr>
           <td>Position in queue</td>
           <td>
-            <strong>{{ queuePosition() | number }}</strong> blocks ahead
+            <strong>{{ queuePosition() | ordpoolCount }}</strong> blocks ahead
             @if (frontierHeight() !== null) {
               <span class="status-detail">
-                (frontier at #{{ frontierHeight() | number }})
+                (frontier at #{{ frontierHeight() }})
               </span>
             }
           </td>
@@ -416,7 +393,7 @@
           <tr>
             <td>Estimated time</td>
             <td>
-              ~{{ etaRange.lo | number }} to {{ etaRange.hi | number }} minutes
+              ~{{ etaRange.lo | ordpoolCount }} to {{ etaRange.hi | ordpoolCount }} minutes
               @if (blocksPerMinute(); as rate) {
                 <span class="status-detail">
                   (current rate {{ rate }} blocks / min)

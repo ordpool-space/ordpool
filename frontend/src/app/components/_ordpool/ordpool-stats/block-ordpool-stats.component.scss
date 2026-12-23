@@ -2,6 +2,16 @@ small {
   font-size: 0.5rem;
 }
 
+// The table is as wide as the page: a long rune name breaks instead of pushing
+// every other row out of a phone's screen (the site keeps rows on one line).
+td {
+  white-space: normal;
+
+  &:last-child {
+    overflow-wrap: anywhere;
+  }
+}
+
 .bg-neutral {
   background-color: #29293c;
 }
@@ -32,6 +42,7 @@ small {
 
 .text {
   text-align: left;
+  white-space: normal;
 }
 
 .cat21-thumbnails {

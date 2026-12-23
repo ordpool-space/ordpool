@@ -10,9 +10,9 @@ import { BehaviorSubject, of } from 'rxjs';
 import { OrdpoolApiService } from '@app/services/ordinals/ordpool-api.service';
 import { SeoService } from '@app/services/seo.service';
 import { StateService } from '@app/services/state.service';
-import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
 import { OtsStoreService } from '../ots-stamp-verify/ots-store.service';
 import { OpenTimestampsComponent } from './open-timestamps.component';
+import { ORDPOOL_FORMAT_PIPES } from '../formats.pipe';
 
 @Pipe({ name: 'relativeUrl', standalone: false })
 class RelativeUrlStub implements PipeTransform { transform(v: string): string { return v; } }
@@ -22,7 +22,8 @@ it('the recent commits show each fee with its fiat half once there is a rate', (
   const row = (n: number, fee: number) => ({ txid: String(n).repeat(64), calendar: 'alice', merkleRoot: 'b'.repeat(64), blockheight: 948_192, fee, feerate: '0.68' });
   const nothing = { setTitle: jest.fn(), resetTitle: jest.fn(), setDescription: jest.fn(), resetDescription: jest.fn() };
   TestBed.configureTestingModule({
-    declarations: [OpenTimestampsComponent, RelativeUrlStub, ShortenStringPipe],
+      imports: [...ORDPOOL_FORMAT_PIPES],
+    declarations: [OpenTimestampsComponent, RelativeUrlStub],
     providers: [
       { provide: OrdpoolApiService, useValue: { getOtsCalendars$: () => of([]), getOtsRecent$: () => of([row(1, 159), row(2, 15_900)]) } },
       { provide: SeoService, useValue: nothing },

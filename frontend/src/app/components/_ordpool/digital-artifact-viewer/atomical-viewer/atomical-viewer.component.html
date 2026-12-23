@@ -39,7 +39,7 @@
               <tr>
                 <td><code>{{ file.name }}</code></td>
                 <td>{{ file.contentType }}</td>
-                <td class="text-end">{{ file.data.length | number }} bytes</td>
+                <td class="text-end">{{ file.data.length | ordpoolCount }} bytes</td>
               </tr>
             }
           </tbody>
@@ -51,7 +51,7 @@
       <tbody>
         <tr>
           <td>CBOR payload size</td>
-          <td>{{ payloadSize | number }} bytes</td>
+          <td>{{ payloadSize | ordpoolCount }} bytes</td>
         </tr>
       </tbody>
     </table>

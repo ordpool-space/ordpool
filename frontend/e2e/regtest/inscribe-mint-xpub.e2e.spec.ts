@@ -203,7 +203,7 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + watch-only
   // against itself: a bug in it corrupts both sides and they agree. Against a
   // typed literal the page's derivation has an independent oracle. (If the
   // helper's seed/path ever changes the address, this fails loudly and a human
-  // re-verifies and updates the literal.) shortenString:14 renders first7...last7,
+  // re-verifies and updates the literal.) The page shows the first and last eight characters,
   // so both halves are on screen: the HEAD (bcrt1p vs bcrt1q) is the family
   // discriminator a wrong script type would flip; the TAIL pins the exact
   // identity. Surfaces a mis-selection on THIS line, not as a downstream timeout.

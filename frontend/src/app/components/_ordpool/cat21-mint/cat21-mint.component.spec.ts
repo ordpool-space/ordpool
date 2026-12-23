@@ -78,7 +78,7 @@ import { AssetConsentComponent } from '../asset-consent/asset-consent.component'
 import { AssetCountsComponent, AssetListComponent } from '../asset-list/asset-list.component';
 import { SeoService } from '../../../services/seo.service';
 import { StateService } from '../../../services/state.service';
-import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
+import { ORDPOOL_FORMAT_PIPES } from '../formats.pipe';
 
 /** An element's text, whitespace collapsed. */
 const textOf = (el: Element | null): string => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
@@ -261,7 +261,8 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
     cat21 = new Cat21ServiceStub();
     cat21Api = new Cat21ApiServiceStub();
     await TestBed.configureTestingModule({
-      declarations: [Cat21MintComponent, AssetConsentComponent, AssetCountsComponent, AssetListComponent, ShortenStringPipe],
+      imports: [...ORDPOOL_FORMAT_PIPES],
+      declarations: [Cat21MintComponent, AssetConsentComponent, AssetCountsComponent, AssetListComponent],
       providers: [
         { provide: Cat21Service, useValue: cat21 },
         { provide: bitcoinNetwork, useValue: 'mainnet' },
@@ -1259,8 +1260,8 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     stateSvc = new StateServiceStub();
     cat21 = new Cat21ServiceStub();
     await TestBed.configureTestingModule({
-      declarations: [Cat21MintComponent, AssetConsentComponent, AssetCountsComponent, AssetListComponent, ShortenStringPipe],
-      imports: [CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
+      declarations: [Cat21MintComponent, AssetConsentComponent, AssetCountsComponent, AssetListComponent],
+      imports: [...ORDPOOL_FORMAT_PIPES, CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
       schemas: [NO_ERRORS_SCHEMA],
       providers: [
         { provide: Cat21Service, useValue: cat21 },

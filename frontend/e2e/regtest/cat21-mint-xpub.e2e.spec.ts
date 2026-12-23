@@ -153,8 +153,8 @@ test('cat21-mint round-trip on regtest via the Angular /cat21-mint page + watch-
   // comparing the page's SDK-derived address against the SDK's own addressAt(0)
   // is the derivation checked against itself, and a bug in it agrees on both
   // sides. Against a typed literal the page's derivation has an independent
-  // oracle (drifts loudly if the helper's seed/path changes). shortenString:14
-  // renders first7...last7 - assert the HEAD (bcrt1p vs bcrt1q, the family
+  // oracle (drifts loudly if the helper's seed/path changes). The page
+  // shows the first and last eight characters - assert the HEAD (bcrt1p vs bcrt1q, the family
   // discriminator a wrong script type flips) and the TAIL (exact identity).
   const EXPECTED_ORDINALS_ADDRESS = 'bcrt1pkh944sywa9czctjzzet5f29v97p4pgrr2p0sp6xcktf3k5ryxxwq9an3c0';
   const shownOrdinals = (await page.getByTestId('xpub-ordinals-address').textContent()) ?? '';

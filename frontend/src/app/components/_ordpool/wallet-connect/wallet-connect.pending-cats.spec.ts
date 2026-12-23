@@ -15,9 +15,10 @@ import { BehaviorSubject, of, Subject } from 'rxjs';
 import { cat21Config } from '@app/services/ordinals/sdk-tokens';
 import { RelativeUrlPipe } from '@app/shared/pipes/relative-url/relative-url.pipe';
 import { StateService } from '@app/services/state.service';
-import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
 import { WalletHistoryService } from '../wallet-history/wallet-history.service';
 import { WalletConnectComponent } from './wallet-connect.component';
+import { ORDPOOL_FORMAT_PIPES } from '../formats.pipe';
+import { OrdpoolMomentComponent } from '../moment.component';
 
 const MINT = { txid: 'ab'.repeat(32), seenAt: 1_700_000_000_000 } as unknown as PendingMintsReading['mints'][number];
 
@@ -36,8 +37,8 @@ describe('the waiting cats in the wallet menu', () => {
     findings.set({});
     asked = jest.fn(() => feed);
     TestBed.configureTestingModule({
-      declarations: [WalletConnectComponent, RelativeUrlPipe, ShortenStringPipe],
-      imports: [NgbPopoverModule, RouterTestingModule],
+      declarations: [WalletConnectComponent, RelativeUrlPipe],
+      imports: [...ORDPOOL_FORMAT_PIPES, OrdpoolMomentComponent, NgbPopoverModule, RouterTestingModule],
       providers: [
         { provide: WalletService, useValue: {
           wallets$: of({ installedWallets: [], notInstalledWallets: [] }),

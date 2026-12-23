@@ -23,8 +23,8 @@ import {
   oneAddressWallet, separateAddressLeatherWallet, settle, shortOutpointOf, textOf,
 } from '../funding-panel.spec-harness';
 import { InscribeMintComponent } from './inscribe-mint.component';
-import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
 import { cleanOutputFixture, inscribedOutputFixture, recommendedFeesFixture } from 'ordpool-sdk/testing';
+import { ORDPOOL_FORMAT_PIPES } from '../formats.pipe';
 
 /** mempool's router-prefix pipe; identity here, the funding panel only reads the link target. */
 @Pipe({ name: 'relativeUrl' })
@@ -73,8 +73,8 @@ describe('InscribeMintComponent dropped selection (real ordpool-sdk)', () => {
     for (const c of coins) { net.scans.set(outpointOf(c), cleanOutputFixture()); }
     net.install();
     TestBed.configureTestingModule({
-      declarations: [InscribeMintComponent, AssetConsentComponent, AssetCountsComponent, AssetListComponent, ShortenStringPipe],
-      imports: [CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
+      declarations: [InscribeMintComponent, AssetConsentComponent, AssetCountsComponent, AssetListComponent],
+      imports: [...ORDPOOL_FORMAT_PIPES, CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
       schemas: [NO_ERRORS_SCHEMA],
       providers: [
         ...sdkProviders(wallet),

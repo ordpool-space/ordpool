@@ -1,4 +1,4 @@
-import { AsyncPipe, DecimalPipe, TitleCasePipe, UpperCasePipe } from '@angular/common';
+import { AsyncPipe, TitleCasePipe, UpperCasePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { EChartsOption } from 'echarts';
@@ -37,7 +37,6 @@ import {
     UpperCasePipe,
     TitleCasePipe,
     AsyncPipe,
-    DecimalPipe,
     RouterLink,
     SharedModule,
     GraphsModule
@@ -46,6 +45,7 @@ import {
 export class OrdpoolStatsComponent {
   
   loading = false;
+  readonly round = Math.round;
 
   /** The interval selector's options. */
   readonly intervalOptions = STATS_INTERVAL_OPTIONS;

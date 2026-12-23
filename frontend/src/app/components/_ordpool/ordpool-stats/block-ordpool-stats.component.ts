@@ -5,6 +5,7 @@ import { Cat21ParserService, MinimalCat21Mint, OrdpoolStats } from 'ordpool-pars
 
 import { Price } from '../../../services/price.service';
 import { StateService } from '../../../services/state.service';
+import { moneyOf } from '../calm-form';
 import { blockRate, fiatRate$ } from '../fiat-available';
 import {
   BlockIndexingStatus,
@@ -95,12 +96,11 @@ export class BlockOrdpoolStatsComponent implements OnChanges {
   private currency = toSignal(this.stateService.fiatCurrency$);
 
   /**
-   * Whether there is a price to convert the fees with, found the way `app-fiat`
-   * finds it: the block's own price, else the live rate. Without one the fiat
-   * half stays out, where `app-fiat` alone would write 0.
+   * The fees of one protocol in sats with their fiat half, at the rate mempool's
+   * own rows of this table use: the block's price, else the live rate.
    */
-  hasPrice(): boolean {
-    return (this.blockConversion ? blockRate(this.blockConversion, this.currency() ?? 'USD') : this.liveRate()) !== null;
+  money(sats: number): string {
+    return moneyOf(this.blockConversion ? blockRate(this.blockConversion, this.currency() ?? 'USD') : this.liveRate(), sats);
   }
 
   private indexerProgress = inject(IndexerProgressService);

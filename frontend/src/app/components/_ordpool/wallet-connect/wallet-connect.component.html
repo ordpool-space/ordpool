@@ -126,7 +126,7 @@
      <!-- ordinals identity (where a minted cat lands) -->
      <div class="xpub-pick mb-2">
        <div class="label small text-muted">Cat address (ordinals)</div>
-       <div class="address" data-testid="xpub-ordinals-address">{{ scan.ordinals.address | shortenString : 14 }}</div>
+       <div class="address" data-testid="xpub-ordinals-address" [title]="scan.ordinals.address">{{ scan.ordinals.address | ordpoolShortId }}</div>
        <div class="small text-muted">
          {{ scan.ordinalsReason === 'cat' ? 'Holds a CAT-21 cat' : 'Receive address #0 (default)' }}
        </div>
@@ -136,8 +136,8 @@
      <div class="xpub-pick mb-2">
        <label class="label small text-muted" for="xpubPayment">Funding address (pays the mint)</label>
        <select id="xpubPayment" class="form-select form-select-sm" [(ngModel)]="xpubPaymentIndex">
-         <option *ngFor="let s of scan.scanned; let i = index" [ngValue]="i">
-           #{{ s.address.index }}, {{ s.address.address | shortenString : 12 }}, {{ money(fiatRate$ | async, s.probe.fundedSats || 0) }}{{ s.probe.hasCat ? ', cat' : '' }}
+         <option *ngFor="let s of scan.scanned; let i = index" [ngValue]="i" [title]="s.address.address">
+           #{{ s.address.index }}, {{ s.address.address | ordpoolShortId }}, {{ money(fiatRate$ | async, s.probe.fundedSats || 0) }}{{ s.probe.hasCat ? ', cat' : '' }}
          </option>
        </select>
        <div class="small text-muted mt-1">
@@ -212,13 +212,13 @@
       <ul class="list-unstyled my-flex-container">
         <li data-testid="connected-ordinals-address" title="{{ x.connectedWallet.ordinalsAddress || 'None'}}">
           <span class="label">Ordinals Address:</span>
-          <span class="address">{{ (x.connectedWallet.ordinalsAddress | shortenString) || 'None' }}</span>
+          <span class="address">{{ (x.connectedWallet.ordinalsAddress | ordpoolShortId) || 'None' }}</span>
           <app-clipboard [button]="true" [text]="x.connectedWallet.ordinalsAddress"
             [class]="'btn btn-secondary mb-2'"></app-clipboard>
         </li>
         <li data-testid="connected-payment-address" title="{{ x.connectedWallet.paymentAddress || 'None' }}">
           <span class="label">Payment Address:</span>
-          <span class="address">{{ (x.connectedWallet.paymentAddress | shortenString) || 'None' }}</span>
+          <span class="address">{{ (x.connectedWallet.paymentAddress | ordpoolShortId) || 'None' }}</span>
           <app-clipboard [button]="true" [text]="x.connectedWallet.paymentAddress"
             [class]="'btn btn-secondary mb-2'"></app-clipboard>
         </li>
@@ -240,7 +240,7 @@
           <tr *ngFor="let pendingMint of pending.reading.mints" data-testid="pending-cat">
 
             <td>
-              {{ pendingMint.seenAt | date:'HH:mm' }}
+              <app-ordpool-moment [at]="pendingMint.seenAt" />
             </td>
 
             <td>

@@ -27,8 +27,8 @@ import {
   electrsUtxo, FakeNetwork, installLeatherSigner, outpointOf, sdkProviders, separateAddressLeatherWallet, settle,
 } from '../funding-panel.spec-harness';
 import { Cat21MintComponent } from './cat21-mint.component';
-import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
 import { cleanOutputFixture, rareSatOutputFixture, recommendedFeesFixture } from 'ordpool-sdk/testing';
+import { ORDPOOL_FORMAT_PIPES } from '../formats.pipe';
 
 /** mempool's router-prefix pipe; identity here, the funding panel only reads the link target. */
 @Pipe({ name: 'relativeUrl' })
@@ -74,8 +74,8 @@ describe('Cat21MintComponent, a coin of many sat ranges (real ordpool-sdk)', () 
     net.scans.set(outpointOf(coin), coinWithRanges(ranges, last));
     net.install();
     TestBed.configureTestingModule({
-      declarations: [Cat21MintComponent, AssetConsentComponent, AssetCountsComponent, AssetListComponent, ShortenStringPipe],
-      imports: [CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
+      declarations: [Cat21MintComponent, AssetConsentComponent, AssetCountsComponent, AssetListComponent],
+      imports: [...ORDPOOL_FORMAT_PIPES, CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
       schemas: [NO_ERRORS_SCHEMA],
       providers: [
         ...sdkProviders(wallet),

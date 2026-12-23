@@ -23,7 +23,7 @@
           <p class="mint-success-title">&#10003; Your CAT-21 transaction has now been submitted to the mempool.</p>
           <p *ngIf="success.txId">
             Transaction
-            <a class="text-nowrap" [routerLink]="['/tx/' | relativeUrl, success.txId]" [title]="success.txId">{{ success.txId | shortenString:16 }}</a>
+            <a class="text-nowrap" [routerLink]="['/tx/' | relativeUrl, success.txId]" [title]="success.txId">{{ success.txId | ordpoolShortId }}</a>
           </p>
           <p>Your cat appears in your gallery on <a href="https://cat21.space/dashboard/cats" target="_blank" rel="noopener">cat21.space</a> once the block confirms.</p>
           <button type="button" (click)="mintAnother()" class="btn btn-primary text-white mint-button">Mint another cat</button>

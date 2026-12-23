@@ -413,6 +413,6 @@ export class BitmapViewerComponent {
   }
 
   formatHeight(h: number): string {
-    return h.toLocaleString('en-US');
+    return String(h);
   }
 }

@@ -4,6 +4,7 @@ jest.mock('ordpool-sdk', () => ({
   formatRunePile: jest.requireActual('ordpool-sdk/rune').formatRunePile,
   parseOrdJson: jest.requireActual('ordpool-sdk/rune').parseOrdJson,
   formatRuneAmount: jest.requireActual('ordpool-sdk/rune').formatRuneAmount,
+  formatCount: jest.requireActual('ordpool-sdk/format').formatCount,
 }));
 
 import { NO_ERRORS_SCHEMA, Pipe, PipeTransform } from '@angular/core';
@@ -13,10 +14,10 @@ import { NEVER, Observable, of, throwError } from 'rxjs';
 import { DigitalArtifactType, ParsedRunestone } from 'ordpool-parser';
 
 import { COMPACT_EDICT_ROWS, RunestoneViewerComponent } from './runestone-viewer.component';
-import { BigIntFormatterPipe } from './big-int-formatter.pipe';
 import { RunestoneIdToLinkComponent } from './runestone-id-to-link.component';
 import { OrdApiService, OrdApiRune, RuneLookup } from '../../../../services/ordinals/ord-api.service';
 import { ElectrsApiService } from '../../../../services/electrs-api.service';
+import { ORDPOOL_FORMAT_PIPES } from '../../formats.pipe';
 
 @Pipe({ name: 'relativeUrl', standalone: false })
 class RelativeUrlStubPipe implements PipeTransform { transform(v: string): string { return v; } }
@@ -75,7 +76,8 @@ function render(runestone: ParsedRunestone['runestone'], cenotaph: ParsedRunesto
     }),
   };
   TestBed.configureTestingModule({
-    declarations: [RunestoneViewerComponent, RunestoneIdToLinkComponent, BigIntFormatterPipe, RelativeUrlStubPipe, NumberSuffixStubPipe],
+      imports: [...ORDPOOL_FORMAT_PIPES],
+    declarations: [RunestoneViewerComponent, RunestoneIdToLinkComponent, RelativeUrlStubPipe, NumberSuffixStubPipe],
     providers: [
       { provide: OrdApiService, useValue: ordApi },
       { provide: ElectrsApiService, useValue: electrs },
@@ -217,10 +219,10 @@ describe('RunestoneViewerComponent: the UNCOMMON•GOODS mint, decided by height
   const goods = { mint: { block: 1n, tx: 0 } } as never;
   const effect = (world: World): string => text(render(goods, null, world), 'rune-mint-effect');
 
-  it('unconfirmed: will mint 1 once it confirms before block 1,050,000, said once', () => {
+  it('unconfirmed: will mint 1 once it confirms before block 1050000, said once', () => {
     const root = render(goods, null, { height: 'unconfirmed' });
     expect(text(root, 'rune-mint-effect'))
-      .toBe('This runestone will mint 1 ⧉ UNCOMMON•GOODS once the transaction confirms in a block before 1,050,000.');
+      .toBe('This runestone will mint 1 ⧉ UNCOMMON•GOODS once the transaction confirms in a block before 1050000.');
     const section = root.querySelector('[data-testid="rune-mint-effect"]')?.parentElement?.textContent ?? '';
     expect(section.split('UNCOMMON•GOODS').length - 1).toBe(1);
   });
@@ -243,7 +245,7 @@ describe('RunestoneViewerComponent: the UNCOMMON•GOODS mint, decided by height
       .toBe('Its mint of ⧉ UNCOMMON•GOODS counted against the cap, and the 1 it minted was burned.');
   });
 
-  it('confirmed at block 1,050,000 or later: no effect, the mint had closed', () => {
+  it('confirmed at block 1050000 or later: no effect, the mint had closed', () => {
     expect(effect({ height: 1050000 })).toBe('No effect: the mint of ⧉ UNCOMMON•GOODS had already closed at block 1050000.');
   });
 });

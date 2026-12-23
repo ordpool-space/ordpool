@@ -85,7 +85,7 @@
                           ngbTooltip="Cap: The number of times a rune may be minted is its cap. A mint is closed once the cap is reached."></fa-icon>
                         Max mints
                       </td>
-                      <td data-testid="rune-etching-cap">{{ effects.capOrZero(terms.cap) | bigIntFormatter }}</td>
+                      <td data-testid="rune-etching-cap">{{ effects.capOrZero(terms.cap) | ordpoolCount }}</td>
                     </tr>
 
                     <tr>
@@ -200,7 +200,7 @@
           }
           @case ('will-credit') {
             This runestone will mint {{ effect.amountText }}
-            <strong><app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/></strong> once the transaction confirms in a block before {{ effect.end | number }}.
+            <strong><app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/></strong> once the transaction confirms in a block before {{ effect.end }}.
           }
           @case ('no-such-rune') { No effect: there was no rune with the id {{ mint.block }}:{{ mint.tx }}. }
           @case ('not-mintable') { No effect: <strong><app-runestone-id-to-link [runeId]="{ block: mint.block, tx: mint.tx }"/></strong> had no open mint. }
