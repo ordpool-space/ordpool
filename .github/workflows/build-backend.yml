@@ -79,6 +79,21 @@ jobs:
         ls -lh deploy
         du -sh deploy
 
+    - name: The native module runs on the server's glibc
+      working-directory: backend
+      # Node on the server runs with glibc 2.39. A module that needs a newer
+      # one does not load there, and the backend does not start.
+      run: |
+        max=2.39
+        mods=$(find deploy -name '*.node')
+        [ -n "$mods" ] || { echo "no .node file in the artifact"; exit 1; }
+        for m in $mods; do
+          need=$(objdump -T "$m" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -Vu | tail -1)
+          [ -n "$need" ] || { echo "$m: no GLIBC version found"; exit 1; }
+          echo "$m needs GLIBC $need, the server has $max"
+          [ "$(printf '%s\n' "$need" "$max" | sort -V | tail -1)" = "$max" ] || exit 1
+        done
+
     - name: Deploy to ordpool-space/ordpool-backend-build
       env:
         GH_TOKEN: ${{ secrets.GH_TOKEN }}
