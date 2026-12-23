@@ -51,6 +51,7 @@ import {
   walletPickerView,
 } from 'ordpool-sdk';
 
+import { WalletHistoryService } from '../wallet-history/wallet-history.service';
 import { WalletConnectComponent } from './wallet-connect.component';
 import { cat21Config } from '@app/services/ordinals/sdk-tokens';
 import { StateService } from '@app/services/state.service';
@@ -113,6 +114,7 @@ describe('WalletConnectComponent watch-only (xpub) flow', () => {
         { provide: cat21Config, useValue: SDK_CONFIG },
         { provide: StateService, useValue: { network: '', conversions$: of(null), fiatCurrency$: of('USD') } },
         { provide: NgbModal, useValue: { open: jest.fn(), hasOpenModals: jest.fn(() => false) } },
+        { provide: WalletHistoryService, useValue: { entries: () => [], findings: () => ({}) } },
         { provide: HttpClient, useValue: http },
         { provide: ChangeDetectorRef, useValue: { markForCheck: jest.fn(), detectChanges: jest.fn() } },
         { provide: Router, useValue: { url: '/cat21-mint' } },
@@ -265,6 +267,7 @@ describe('WalletConnectComponent picker: platform + install-state detection', ()
         { provide: cat21Config, useValue: SDK_CONFIG },
         { provide: StateService, useValue: { network: '', conversions$: of(null), fiatCurrency$: of('USD') } },
         { provide: NgbModal, useValue: { open: jest.fn(), hasOpenModals: jest.fn(() => false) } },
+        { provide: WalletHistoryService, useValue: { entries: () => [], findings: () => ({}) } },
         { provide: HttpClient, useValue: { get: jest.fn() } },
         { provide: ChangeDetectorRef, useValue: { markForCheck: jest.fn(), detectChanges: jest.fn() } },
         { provide: Router, useValue: router },

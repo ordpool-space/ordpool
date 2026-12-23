@@ -1,21 +1,22 @@
 /**
  * @test-kind component
  * Real:   the wallet menu with its popover, the SDK's sentence for an incomplete reading
- * Faked:  WalletService (a connected wallet) and the SDK's feed of waiting mints
- * Proves: the menu says that nothing waits only after a complete answer, and says so when the answer is not complete
+ * Faked:  WalletService (a connected wallet), the SDK's feed of waiting mints, what WalletHistoryService holds, the xpub scan
+ * Proves: the menu says that nothing waits only after a complete answer and when this browser knows of no waiting mint either, and says so when the answer is not complete; an address balance carries its fiat half
  */
 import { HttpClient } from '@angular/common/http';
-import { NO_ERRORS_SCHEMA } from '@angular/core';
+import { NO_ERRORS_SCHEMA, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { RouterTestingModule } from '@angular/router/testing';
 import { By } from '@angular/platform-browser';
 import { NgbPopover, NgbPopoverModule } from '@ng-bootstrap/ng-bootstrap';
 import { Cat21Service, PENDING_MINTS_INCOMPLETE_SENTENCE, PendingMintsReading, WalletService } from 'ordpool-sdk';
-import { of, Subject } from 'rxjs';
+import { BehaviorSubject, of, Subject } from 'rxjs';
 import { cat21Config } from '@app/services/ordinals/sdk-tokens';
 import { RelativeUrlPipe } from '@app/shared/pipes/relative-url/relative-url.pipe';
 import { StateService } from '@app/services/state.service';
 import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
+import { WalletHistoryService } from '../wallet-history/wallet-history.service';
 import { WalletConnectComponent } from './wallet-connect.component';
 
 const MINT = { txid: 'ab'.repeat(32), seenAt: 1_700_000_000_000 } as unknown as PendingMintsReading['mints'][number];
@@ -24,9 +25,15 @@ describe('the waiting cats in the wallet menu', () => {
   let fixture: ComponentFixture<WalletConnectComponent>;
   let feed: Subject<PendingMintsReading>;
   let asked: jest.Mock;
+  let conversions$: BehaviorSubject<Record<string, number> | null>;
+  const entries = signal<readonly unknown[]>([]);
+  const findings = signal<Record<string, string>>({});
 
   beforeEach(() => {
     feed = new Subject();
+    conversions$ = new BehaviorSubject<Record<string, number> | null>(null);
+    entries.set([]);
+    findings.set({});
     asked = jest.fn(() => feed);
     TestBed.configureTestingModule({
       declarations: [WalletConnectComponent, RelativeUrlPipe, ShortenStringPipe],
@@ -41,7 +48,8 @@ describe('the waiting cats in the wallet menu', () => {
         { provide: Cat21Service, useValue: { pendingMints$: asked } },
         { provide: cat21Config, useValue: { mempoolApiUrl: 'http://m', contentScan: { network: 'mainnet' } } },
         { provide: HttpClient, useValue: { get: jest.fn() } },
-        { provide: StateService, useValue: { network: '', conversions$: of(null), fiatCurrency$: of('USD'), env: { ROOT_NETWORK: '', BASE_MODULE: 'ordpool' } } },
+        { provide: WalletHistoryService, useValue: { entries, findings } },
+        { provide: StateService, useValue: { network: '', conversions$, fiatCurrency$: of('USD'), env: { ROOT_NETWORK: '', BASE_MODULE: 'ordpool' } } },
       ],
       schemas: [NO_ERRORS_SCHEMA],
     });
@@ -66,6 +74,63 @@ describe('the waiting cats in the wallet menu', () => {
     expect(all('pending-cats-none')).toHaveLength(1);
     expect(all('pending-cats-none')[0]).toMatch(/^No pending CAT-21 mints right now\./);
     expect(all('pending-cats-incomplete')).toEqual([]);
+  });
+
+  describe('a mint this browser sent and the feed does not show yet', () => {
+    const TXID = 'cd'.repeat(32);
+    const sent = (over: object = {}): object => ({ kind: 'cat-mint', status: 'pending', tx: { txid: TXID, hex: '' }, recipients: ['bc1pordinals'], payer: 'bc1qpayment', ...over });
+    const saysNone = (): boolean => { answer({ mints: [], complete: true }); return all('pending-cats-none').length === 1; };
+
+    it('waits, so the menu does not say that nothing does', () => {
+      entries.set([sent()]);
+      expect(saysNone()).toBe(false);
+    });
+
+    it.each([
+      ['is in a block', { status: 'confirmed' }],
+      ['went to another wallet', { recipients: ['bc1pother'], payer: 'bc1qother' }],
+      ['is an inscribe', { kind: 'inscribe', commit: { txid: TXID } }],
+    ])('does not count when it %s', (_, over) => {
+      entries.set([sent(over)]);
+      expect(saysNone()).toBe(true);
+    });
+
+    it('counts while the node does not answer', () => {
+      entries.set([sent()]);
+      findings.set({ [TXID]: 'unavailable' });
+      expect(saysNone()).toBe(false);
+    });
+
+    it('an exported one counts once the node has it, not before', () => {
+      entries.set([sent({ status: 'exported' })]);
+      expect(saysNone()).toBe(true);
+      findings.set({ [TXID]: 'waiting' });
+      fixture.detectChanges();
+      expect(all('pending-cats-none')).toEqual([]);
+    });
+
+    it.each(['not-sent', 'missing', 'confirmed', 'replaced-confirmed'])('does not count once the node said %s', (finding) => {
+      entries.set([sent()]);
+      findings.set({ [TXID]: finding });
+      expect(saysNone()).toBe(true);
+    });
+  });
+
+  it('the funding addresses of an xpub show their balance with the fiat half, and in sats without a rate', () => {
+    const address = (index: number) => ({ address: `bc1qaddress${index}`, publicKeyHex: '', path: `0/${index}`, chain: 0, index });
+    const component = fixture.componentInstance;
+    (WalletConnectComponent as unknown as { connectModalOpen: boolean }).connectModalOpen = false;
+    component.open();
+    component.xpubMode = true;
+    component.xpubScanResult = {
+      scanned: [{ address: address(0), probe: { funded: false, fundedSats: 0 } }, { address: address(1), probe: { funded: true, fundedSats: 21_000, hasCat: true } }],
+      ordinals: address(0), payment: address(1), ordinalsReason: 'default', paymentReason: 'funds',
+    } as unknown as typeof component.xpubScanResult;
+    const options = (): string[] => { fixture.detectChanges(); component.modalRef?.update({}); return Array.from(document.querySelectorAll('#xpubPayment option'), (o) => (o.textContent ?? '').replace(/\s+/g, ' ').trim().split(', ').slice(2).join(', ')); };
+    expect(options()).toEqual(['0 sats', '21 000 sats, cat']);
+    conversions$.next({ time: Math.floor(Date.now() / 1000), USD: 50_000 });
+    expect(options()).toEqual(['0 sats ($0.00)', '21 000 sats ($10.50), cat']);
+    component.modalRef?.dismiss();
   });
 
   it('an incomplete empty answer does not say that nothing waits', () => {
