@@ -1,10 +1,11 @@
-@if (isUncommonGoods) {⧉ UNCOMMON•GOODS} @else {
+<!-- A long name breaks after a spacer (<wbr>), not inside a word. -->
+@if (isUncommonGoods) {⧉ UNCOMMON•<wbr>GOODS} @else {
 
   @if (runeLookup$ | async; as lookup) {
 
     @if (lookup.rune; as runeDetails) {
       <a [routerLink]="['/tx/' | relativeUrl, runeDetails.entry.etching]">
-        <strong>{{ runeDetails.entry.symbol }} {{ runeDetails.entry.spaced_rune }}</strong>
+        <strong>{{ runeDetails.entry.symbol }} @for (word of runeDetails.entry.spaced_rune.split('•'); track $index) {@if (!$first) {•<wbr>}{{ word }}}</strong>
       </a>
     } @else if (lookup.rune === null) {
       <span data-testid="unknown-rune-id">{{ _block }}:{{ _tx }} (no such rune)</span>

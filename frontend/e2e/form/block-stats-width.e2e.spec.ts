@@ -17,12 +17,12 @@ const BLOCK = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'block
 const LONGEST_RUNE = 'BCGDENLQRQWDSLRUGSNLBTMFIJAV'.split('').join('•');
 const SECTIONS = ['cat21', 'inscriptions', 'runes', 'brc20', 'src20'];
 
-async function openBlock(page: Page): Promise<void> {
+async function openBlock(page: Page, runes: object = {}): Promise<void> {
   const stats = BLOCK.extras.ordpoolStats;
   const block = { ...BLOCK, extras: { ...BLOCK.extras, ordpoolStats: { ...stats,
     fees: { ...stats.fees, cat21Mints: 123_456_789, inscriptionMints: 123_456_789, runeMints: 123_456_789, nonUncommonRuneMints: 123_456_789, brc20Mints: 123_456_789, src20Mints: 123_456_789 },
     runes: { ...stats.runes, mostActiveMint: '840000:3', mostActiveNonUncommonMint: '840000:3', runeMintActivity: [['840000:3', 12_345]],
-      runeEtchAttempts: [{ txId: 'ab'.repeat(32), runeId: '840000:3', runeName: LONGEST_RUNE, symbol: '⧉' }] } } } };
+      runeEtchAttempts: [{ txId: 'ab'.repeat(32), runeId: '840000:3', runeName: LONGEST_RUNE, symbol: '⧉' }], ...runes } } } };
   await visit(page, '/about', { wallet: false });
   const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   await page.route(/\/api\/(v1\/)?block\//, (r) => r.fulfill(json(/\/block\/[0-9a-f]{64}$/.test(r.request().url()) ? block : [])));
@@ -33,7 +33,7 @@ async function openBlock(page: Page): Promise<void> {
     if (await toggle.getAttribute('aria-expanded') !== 'true') { await toggle.click(); }
   }
   await expect(page.getByTestId('ordpool-mint-fees')).toHaveCount(6);
-  await expect(page.locator('app-runestone-id-to-link', { hasText: LONGEST_RUNE })).toHaveCount(3);
+  await expect(page.locator('app-runestone-id-to-link', { hasText: LONGEST_RUNE }).first()).toBeVisible();
 }
 
 for (const width of [390, 360]) {
@@ -51,3 +51,19 @@ for (const width of [390, 360]) {
     expect(table, 'the table fits its box').toBeLessThanOrEqual(room);
   });
 }
+
+test('UNCOMMON•GOODS breaks after its spacer, never inside a word', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await openBlock(page, { runeMintActivity: [['1:0', 4]] });
+  const name = page.locator('.table-row app-runestone-id-to-link');
+  await expect(name).toHaveText('⧉ UNCOMMON•GOODS');
+  const lines = await name.evaluate((el) => ['UNCOMMON•', 'GOODS'].map((word) => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const at = (node.textContent ?? '').indexOf(word);
+      if (at >= 0) { const r = document.createRange(); r.setStart(node, at); r.setEnd(node, at + word.length); return r.getClientRects().length; }
+    }
+    return 0;
+  }));
+  expect(lines, 'each word stands on one line').toEqual([1, 1]);
+});
