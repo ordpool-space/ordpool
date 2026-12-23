@@ -1,9 +1,11 @@
 import { computed, DestroyRef, inject, Injectable, signal } from '@angular/core';
 import {
-  browserInscribeHistory, Cat21Service, esploraHistoryNode, esploraInscribeTransport, HistoryFinding, HistoryNodePorts,
-  InscribeBroadcastTransport, InscribeInputError, loadWalletHistory, refreshWalletHistory, WalletHistoryEntry, WalletHistoryStores,
+  browserInscribeHistory, Cat21Service, esploraHistoryNode, esploraInscribeTransport, HistoryFinding, historyEntryTxid, HistoryNodePorts,
+  InscribeBroadcastTransport, InscribeInputError, loadWalletHistory, refreshWalletHistory, removeFromWalletHistory, resendFromWalletHistory,
+  TxFailureFieldsSet, WalletHistoryEntry, WalletHistoryRefresh, WalletHistoryStores,
 } from 'ordpool-sdk';
 import { bitcoinNetwork } from '../../../services/ordinals/sdk-tokens';
+import { FileNames, shownFileName } from './file-names';
 
 /**
  * Waits between the lookups after a page load. A page reloaded while its pair
@@ -41,9 +43,13 @@ export class WalletHistoryService {
   private readonly endpoints = [`${inject(Cat21Service).mempoolApiUrl}/api`];
   private started = false;
 
+  /** The files of the inscribe that is being signed, as the list names them. */
+  private inscribing: string | null = null;
+  private readonly names = new FileNames(() => localStorage, `ordpool-file-names-${this.network}`);
+
   /** `earlier` holds records of inscribes only. An open one is read and sent from there, a confirmed one moves over. */
   readonly stores: WalletHistoryStores = {
-    storage: browserInscribeHistory(() => localStorage, `ordpool-wallet-history-${this.network}`),
+    storage: this.names.naming(browserInscribeHistory(() => localStorage, `ordpool-wallet-history-${this.network}`), () => this.inscribing),
     earlier: browserInscribeHistory(() => localStorage, `ordpool-signed-reveals-${this.network}`),
   };
 
@@ -67,10 +73,26 @@ export class WalletHistoryService {
   /** The reveals this browser holds, by txid: closing the page does not lose them. */
   readonly held = signal<ReadonlySet<string>>(new Set());
 
+  /** Every inscribe and mint this browser keeps, newest first. */
+  readonly entries = signal<readonly WalletHistoryEntry[]>([]);
+
+  /** Exported entries the last lookups dropped because they can never be sent. The list says so for the rest of the visit. */
+  readonly gone = signal<readonly WalletHistoryEntry[]>([]);
+
+  /** What the node last said about an entry, by `historyEntryTxid`. */
+  readonly findings = signal<Readonly<Record<string, HistoryFinding>>>({});
+
+  /** The file name of an inscribe, by the txid of its commit. */
+  readonly fileNames = signal<Readonly<Record<string, string>>>({});
+
   constructor() {
     // The browser asks before it closes or reloads a page that holds the only copy of a reveal.
     const ask = (event: BeforeUnloadEvent): void => {
-      if (this.onlyHere().length || this.stranded().some((s) => !this.held().has(s.revealTxId))) { event.preventDefault(); }
+      if (this.onlyHere().length || this.stranded().some((s) => !this.held().has(s.revealTxId))) {
+        event.preventDefault();
+        // Older Chromium asks only when this is set.
+        event.returnValue = true;
+      }
     };
     window.addEventListener('beforeunload', ask);
     inject(DestroyRef).onDestroy(() => window.removeEventListener('beforeunload', ask));
@@ -105,10 +127,11 @@ export class WalletHistoryService {
   async sendMissing(): Promise<boolean> {
     const before = await this.load();
     if (before.every((e) => e.status === 'confirmed')) { return true; }
-    const { entries, checked, saveError } = await refreshWalletHistory(this.stores, this.node);
+    const refreshed = await refreshWalletHistory(this.stores, this.node);
+    const { entries, checked, saveError } = refreshed;
     // The signed transactions are stored already; what the lookup found holds either way.
     if (saveError !== null) { console.error('[wallet history] the status of an entry could not be stored:', saveError); }
-    this.noteHeld(entries);
+    this.show(refreshed);
     this.stranded.update((list) => [
       // A reveal nothing new is known about stays in the list.
       ...list.filter((s) => { const f = checked[s.commitTxId]?.finding; return f === undefined || f === 'unavailable'; }),
@@ -141,8 +164,49 @@ export class WalletHistoryService {
 
   private async load(): Promise<WalletHistoryEntry[]> {
     const { entries } = await loadWalletHistory(this.stores);
-    this.noteHeld(entries);
+    this.show({ entries, checked: {} });
     return entries;
+  }
+
+  /** Read the stored list again, after this page added to it. */
+  async reload(): Promise<void> {
+    await this.load();
+  }
+
+  /** The files the next signed inscribe carries. Null after the attempt, whatever came of it. */
+  nameNext(files: readonly string[] | null): void {
+    const [first, ...more] = (files ?? []).map(shownFileName).filter(Boolean);
+    this.inscribing = first ? (more.length ? `${first} and ${more.length} more` : first) : null;
+  }
+
+  /** Send a kept entry again because the person asked for it. Answers why it did not go out, null when it did. */
+  async resend(txid: string): Promise<TxFailureFieldsSet | null> {
+    const result = await resendFromWalletHistory(this.stores, txid, this.node, this.transport);
+    this.show(result);
+    if (result.failure === null) { this.stranded.update((list) => list.filter((s) => s.commitTxId !== txid)); }
+    return result.failure;
+  }
+
+  /** Take an entry off the list because the person asked for it. */
+  async remove(txid: string): Promise<void> {
+    await removeFromWalletHistory(this.stores, txid);
+    this.stranded.update((list) => list.filter((s) => s.commitTxId !== txid));
+    await this.load();
+  }
+
+  private show({ entries, checked }: Pick<WalletHistoryRefresh, 'entries' | 'checked'>): void {
+    this.noteHeld(entries);
+    const dropped = this.entries().filter((e) => checked[historyEntryTxid(e)]?.finding === 'exported-obsolete');
+    const stored = new Set(entries.map(historyEntryTxid));
+    this.gone.update((before) => [...dropped, ...before].filter((e) => !stored.has(historyEntryTxid(e))));
+    this.entries.set(entries);
+    const kept = new Set([...stored, ...this.gone().map(historyEntryTxid)]);
+    this.fileNames.update((before) => ({
+      ...Object.fromEntries(Object.entries(before).filter(([txid]) => kept.has(txid) && !stored.has(txid))), ...this.names.read(),
+    }));
+    this.findings.update((before) => Object.fromEntries([
+      ...Object.entries(before), ...Object.entries(checked).map(([txid, { finding }]): [string, HistoryFinding] => [txid, finding]),
+    ].filter(([txid]) => kept.has(txid))));
   }
 
   private noteHeld(entries: readonly WalletHistoryEntry[]): void {

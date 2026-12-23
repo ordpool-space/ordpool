@@ -51,6 +51,7 @@ jest.mock('ordpool-sdk', () => {
 });
 
 
+import { WalletHistoryService } from '../wallet-history/wallet-history.service';
 import type { WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { BehaviorSubject, of } from 'rxjs';
@@ -61,6 +62,7 @@ import * as btc from '@scure/btc-signer';
 import {
   Cat21Service, InscribeRevealPendingError, UtxoContentScanner, WalletService, assessCompression, revealWeightVerdict, encodeCborDeterministic, simulateInscribeFees, singleAddressCaveat, validateInscribeOperation, formatSats, getDummyKeypair, prepareInscribeFundingInput, toScureNetwork, InscribeInputError, inscribeUserMessage, assetConsentRequest, consentGiven, Network,
   type AssetConsent, type AssetConsentRequest, type CompressionAssessment, type InscribeBroadcastTransport, type InscribeMintOrchestrator, type InscribeSnapshot, type SimulateInscribeFeesResult, type TxnOutput, type UtxoClassification, type WalletInfo,
+  readWalletHistory,
 } from 'ordpool-sdk';
 import { PsbtExportPromptService } from '../psbt-export-prompt/psbt-export-prompt.service';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
@@ -298,6 +300,48 @@ describe('InscribeMintComponent', () => {
     expect(validateSpy.mock.results[0].value).toEqual(expect.objectContaining({ ok: true }));
     expect(mintSpy).toHaveBeenCalled();
     expect(component.mintGateError).toBe('');
+  });
+
+  describe('what an attempt leaves for the list below the form', () => {
+    /** What `mint` leaves in the storage. A confirmed entry, because that one needs no transaction bytes. */
+    const signs = (history: WalletHistoryService, commit: string): void => {
+      mintSpy.mockImplementationOnce(async () => {
+        const kept = readWalletHistory(await history.stores.storage.load());
+        await history.stores.storage.save([{
+          v: 2, kind: 'inscribe', createdAt: 1, recipients: [ORDINALS_ADDRESS], payer: PAYMENT_ADDRESS, status: 'confirmed', commitInputs: null,
+          commit: { txid: commit, hex: null }, reveal: { txid: 'e'.repeat(64), hex: null }, inscriptionIds: [`${'e'.repeat(64)}i0`],
+        }, ...kept]);
+      });
+    };
+    let history: WalletHistoryService;
+    beforeEach(() => { localStorage.clear(); history = TestBed.inject(WalletHistoryService); });
+    afterEach(() => localStorage.clear());
+    const over = (): Promise<void> => new Promise((r) => setTimeout(r, 20));
+
+    it('one file: the entry is listed with its name', async () => {
+      await (component as any).handleFile(pngFile(8, 'one.png'));
+      await priced();
+      signs(history, 'a'.repeat(64));
+      component.inscribe(wallet());
+      await over();
+      expect(history.entries().map((e) => e.kind)).toEqual(['inscribe']);
+      expect(history.fileNames()).toEqual({ ['a'.repeat(64)]: 'one.png' });
+    });
+
+    it('a batch: the first name and how many more; the next attempt does not inherit it', async () => {
+      component.toggleBatchMode(true);
+      await (component as any).addBatchFiles([pngFile(8, 'a.png'), pngFile(8, 'b.png'), pngFile(8, 'c.png')]);
+      await priced();
+      signs(history, 'a'.repeat(64));
+      component.inscribe(wallet());
+      await over();
+      expect(history.fileNames()).toEqual({ ['a'.repeat(64)]: 'a.png and 2 more' });
+      signs(history, 'b'.repeat(64));
+      await orchestrator.mint();
+      await history.reload();
+      expect(history.entries()).toHaveLength(2);
+      expect(history.fileNames()).toEqual({ ['a'.repeat(64)]: 'a.png and 2 more' });
+    });
   });
 
   it('gate rejection → mintGateError set, mint NOT called', async () => {

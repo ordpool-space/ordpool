@@ -1974,9 +1974,11 @@ export class InscribeMintComponent implements OnInit {
       // wallets ignore the callback, so it is passed unconditionally.
       const prompt = (unsigned: { base64: string; hex: string }) =>
         firstValueFrom(this.psbtExportPrompt.promptForSignedPsbt(unsigned, this.snap().signing?.what === 'commit' ? 'inscription' : 'inscription-reveal'));
+      this.history.nameNext(this.inscribeMode === 'delegate' || !this.pickedFile ? null : [this.pickedFile.name]);
       this.orchestrator.mint(prompt)
         .then(() => this.cd.markForCheck())
-        .catch((err: unknown) => this.onMintFailed(err));
+        .catch((err: unknown) => this.onMintFailed(err))
+        .finally(() => this.listInscribe());
       return;
     }
 
@@ -2031,9 +2033,17 @@ export class InscribeMintComponent implements OnInit {
     }
     const prompt = (unsigned: { base64: string; hex: string }) =>
       firstValueFrom(this.psbtExportPrompt.promptForSignedPsbt(unsigned, this.snap().signing?.what === 'commit' ? 'inscription' : 'inscription-reveal'));
+    this.history.nameNext(this.batchFiles.map((f) => f.name));
     this.orchestrator.mint(prompt)
       .then(() => this.cd.markForCheck())
-      .catch((err: unknown) => this.onMintFailed(err));
+      .catch((err: unknown) => this.onMintFailed(err))
+      .finally(() => this.listInscribe());
+  }
+
+  /** The attempt is over: whatever it left in the history is in the list below the form. */
+  private listInscribe(): void {
+    this.history.nameNext(null);
+    this.history.reload().catch((err: unknown) => console.error('[inscribe] the past inscriptions cannot be read:', err));
   }
 
   /**

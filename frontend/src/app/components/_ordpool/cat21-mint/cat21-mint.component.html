@@ -244,6 +244,8 @@
 
     </ng-container>
 
+    <app-wallet-history-list kind="cat-mint" [wallet]="connectedWallet$ | async"></app-wallet-history-list>
+
     <!-- The latest cats and the mint count, below the form. -->
     <ng-container *ngIf="latestCatNumbers$ | async as latest">
       <div *ngIf="latest.length" class="cat-grid">

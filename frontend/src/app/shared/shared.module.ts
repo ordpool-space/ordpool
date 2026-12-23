@@ -187,6 +187,7 @@ import { WalletConnectComponent } from '@components/_ordpool/wallet-connect/wall
 import { Cat21MintComponent } from '@components/_ordpool/cat21-mint/cat21-mint.component';
 import { PsbtExportPromptComponent } from '@components/_ordpool/psbt-export-prompt/psbt-export-prompt.component';
 import { InscribeMintComponent } from '@components/_ordpool/inscribe-mint/inscribe-mint.component';
+import { WalletHistoryListComponent } from '@components/_ordpool/wallet-history/wallet-history-list.component';
 import { SignedRevealNoticeComponent } from '@components/_ordpool/inscribe-mint/signed-reveal-notice.component';
 import { AssetConsentComponent } from '@components/_ordpool/asset-consent/asset-consent.component';
 import { AssetCountsComponent, AssetListComponent } from '@components/_ordpool/asset-list/asset-list.component';
@@ -363,6 +364,7 @@ import { HighlightModule } from 'ngx-highlightjs';
     Cat21MintComponent,
     PsbtExportPromptComponent,
     InscribeMintComponent,
+    WalletHistoryListComponent,
     SignedRevealNoticeComponent,
     AssetConsentComponent,
     AssetCountsComponent,

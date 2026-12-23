@@ -784,5 +784,7 @@
       <ng-container *ngIf="revealPending() as pending" [ngTemplateOutlet]="revealBox" [ngTemplateOutletContext]="{ $implicit: pending }"></ng-container>
 
     </ng-container>
+
+    <app-wallet-history-list kind="inscribe" [wallet]="connectedWallet$ | async"></app-wallet-history-list>
   </div>
 </div>

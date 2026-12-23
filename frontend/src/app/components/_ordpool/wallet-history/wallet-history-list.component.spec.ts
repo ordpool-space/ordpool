@@ -1,0 +1,284 @@
+/**
+ * @test-kind unit
+ * Real:   the list with WalletHistoryService, the SDK's history, sentences and formats, the parser's pictures; the kept transactions are real bytes
+ * Faked:  the node (fetch), electrs and ord (HttpClient), the clipboard
+ * Proves: whose entries are shown, which ones as a card with the SDK's sentence and button; "Send again" sends the kept bytes, nothing is sent without a click; "Discard" asks first and keeps on Escape; the full txid is at every shortened one; file names stay in the browser and are plain text
+ * Not:    the look, and the order in which a wallet writes an entry
+ */
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { Pipe, PipeTransform } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { provideRouter, RouterModule } from '@angular/router';
+import { hex, utf8 } from '@scure/base';
+import { Transaction } from '@scure/btc-signer';
+import { Cat21Service, CatMintHistoryEntry, DISCARD_EXPORT_CONFIRMATION, historySentence, InscribeHistoryEntry, readWalletHistory, WalletHistoryEntry, WalletInfo } from 'ordpool-sdk';
+import { ElectrsApiService } from '../../../services/electrs-api.service';
+import { OrdApiService } from '../../../services/ordinals/ord-api.service';
+import { bitcoinNetwork, cat21Config } from '../../../services/ordinals/sdk-tokens';
+import { NEVER, of } from 'rxjs';
+import { shownFileName } from './file-names';
+import { TILES_PER_PAGE, WalletHistoryListComponent } from './wallet-history-list.component';
+import { WalletHistoryService } from './wallet-history.service';
+
+const NODE = 'http://node.test.invalid';
+const KEY = 'ordpool-wallet-history-regtest';
+const NAMES = 'ordpool-file-names-regtest';
+const MINE = { paymentAddress: 'bcrt1qmine', ordinalsAddress: 'bcrt1pmine' } as WalletInfo;
+const OTHER = { paymentAddress: 'bcrt1qother', ordinalsAddress: 'bcrt1pother' } as WalletInfo;
+
+@Pipe({ name: 'relativeUrl', standalone: false })
+class RelativeUrlStub implements PipeTransform { transform(v: string): string { return v; } }
+
+const push = (b: Uint8Array): string => (b.length < 76 ? b.length.toString(16).padStart(2, '0') : `4c${b.length.toString(16).padStart(2, '0')}`) + hex.encode(b);
+const envelope = (type: string, body: string): Uint8Array => hex.decode(`20${'33'.repeat(32)}ac0063036f72640101${push(utf8.decode(type))}00${push(utf8.decode(body))}68`);
+
+/** A real transaction; `n` makes it unique. */
+function txOf(input: string, script?: Uint8Array): { txid: string; hex: string } {
+  const tx = new Transaction({ allowUnknownOutputs: true, allowUnknownInputs: true, disableScriptCheck: true, lockTime: 21 });
+  tx.addOutput({ script: hex.decode(`0014${'11'.repeat(20)}`), amount: BigInt(1_000) });
+  const sig = new Uint8Array(64).fill(1);
+  tx.addInput({ txid: input, index: 0, witnessUtxo: { script: hex.decode(`5120${'22'.repeat(32)}`), amount: BigInt(2_000) },
+    finalScriptWitness: script ? [sig, script, new Uint8Array(33).fill(0xc0)] : [sig] });
+  return { txid: tx.id, hex: hex.encode(tx.extract()) };
+}
+const coin = (n: number): string => n.toString(16).padStart(64, '0');
+const base = { v: 2 as const, createdAt: Date.now() - 60_000, recipients: ['bcrt1pmine'], payer: 'bcrt1qmine' };
+const catEntry = (n: number, over: Partial<CatMintHistoryEntry> = {}): CatMintHistoryEntry => ({ ...base, kind: 'cat-mint', tx: txOf(coin(n)), status: 'pending', ...over });
+function inscribeEntry(n: number, over: Partial<InscribeHistoryEntry> = {}, type = 'text/plain;charset=utf-8', body = 'Hello Bitcoin.'): InscribeHistoryEntry {
+  const commit = txOf(coin(n)); const reveal = txOf(commit.txid, envelope(type, body));
+  return { ...base, kind: 'inscribe', commit, reveal, inscriptionIds: [`${reveal.txid}i0`], commitInputs: [`${coin(n)}:0`], status: 'pending', ...over };
+}
+
+describe('WalletHistoryListComponent', () => {
+  let where: Map<string, 'mempool' | 'confirmed'>;
+  let spentBy: { txid: string; height: number } | null;
+  let sent: string[];
+  let lookupDown: boolean;
+  let http: HttpTestingController;
+  let copied: string[];
+  const electrs = { getTransaction$: jest.fn() };
+  const ord = { getInscriptionNumber: jest.fn() };
+
+  beforeEach(() => {
+    localStorage.clear();
+    where = new Map(); spentBy = null; sent = []; copied = []; lookupDown = false;
+    electrs.getTransaction$.mockReset().mockReturnValue(NEVER);
+    ord.getInscriptionNumber.mockReset().mockReturnValue(of(null));
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: (t: string) => { copied.push(t); return Promise.resolve(); } } });
+    globalThis.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+      const path = String(url).replace(`${NODE}/api`, '');
+      const answer = (code: number, body: unknown): object => {
+        const text = typeof body === 'string' ? body : JSON.stringify(body);
+        return { ok: code === 200, status: code, text: async () => text, json: async () => JSON.parse(text) };
+      };
+      const [, txid, status] = /^\/tx\/([0-9a-f]{64})(\/status)?$/.exec(path) ?? [];
+      if (txid) {
+        if (lookupDown) { return answer(503, 'busy'); }
+        const at = where.get(txid);
+        return status ? answer(200, { confirmed: at === 'confirmed' }) : at ? answer(200, { txid, status: { confirmed: at === 'confirmed' } }) : answer(404, 'Transaction not found');
+      }
+      if (/\/outspend\//.test(path)) { return lookupDown ? answer(503, 'busy')
+        : answer(200, spentBy ? { spent: true, txid: spentBy.txid, vin: 0, status: { confirmed: true, block_height: spentBy.height } } : { spent: false }); }
+      if (path === '/blocks/tip/height') { return answer(200, '100'); }
+      if (path === '/tx') {
+        const raw = String(init?.body); const id = Transaction.fromRaw(hex.decode(raw), { allowUnknownInputs: true, allowUnknownOutputs: true, disableScriptCheck: true }).id;
+        sent.push(raw); where.set(id, 'mempool'); return answer(200, id);
+      }
+      return answer(404, `no answer for ${path}`);
+    }) as unknown as typeof fetch;
+    TestBed.configureTestingModule({
+      declarations: [WalletHistoryListComponent, RelativeUrlStub],
+      imports: [CommonModule, RouterModule],
+      providers: [
+        provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
+        { provide: bitcoinNetwork, useValue: 'regtest' }, { provide: cat21Config, useValue: { cat21OrdApiUrl: 'http://cat.test.invalid' } },
+        { provide: Cat21Service, useValue: { mempoolApiUrl: NODE } },
+        { provide: ElectrsApiService, useValue: electrs }, { provide: OrdApiService, useValue: ord },
+      ],
+    });
+    http = TestBed.inject(HttpTestingController);
+  });
+  afterEach(() => http.verify());
+
+  const store = (...entries: WalletHistoryEntry[]): void => localStorage.setItem(KEY, JSON.stringify(entries));
+  const settle = async (f: ComponentFixture<unknown>): Promise<void> => { for (let i = 0; i < 6; i++) { await new Promise((r) => setTimeout(r, 5)); f.detectChanges(); } };
+  async function show(kind: WalletHistoryEntry['kind'], wallet: WalletInfo | null, ask = true): Promise<ComponentFixture<WalletHistoryListComponent>> {
+    const f = TestBed.createComponent(WalletHistoryListComponent);
+    f.componentRef.setInput('kind', kind); f.componentRef.setInput('wallet', wallet); f.detectChanges();
+    if (ask) { await TestBed.inject(WalletHistoryService).sendMissing(); }
+    await settle(f);
+    return f;
+  }
+  const all = (f: ComponentFixture<unknown>, id: string): HTMLElement[] => [...(f.nativeElement as HTMLElement).querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
+  const texts = (f: ComponentFixture<unknown>, id: string): string[] => all(f, id).map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim());
+  const findings = (f: ComponentFixture<unknown>, id: string): (string | null)[] => all(f, id).map((e) => e.getAttribute('data-finding'));
+
+  it('is not there without an entry', async () => {
+    expect((await show('cat-mint', MINE)).nativeElement.textContent.trim()).toBe('');
+  });
+
+  it('a waiting mint is a tile with the sleeping cat, only for the wallet it belongs to', async () => {
+    const e = catEntry(1); store(e); where.set(e.tx.txid, 'mempool');
+    const f = await show('cat-mint', MINE);
+    expect(findings(f, 'history-tile')).toEqual(['waiting']);
+    expect(texts(f, 'history-state')).toEqual(['Waiting for a block']);
+    expect(all(f, 'history-image')[0].getAttribute('src')).toMatch(/^data:image\/svg\+xml/);
+    f.componentRef.setInput('wallet', OTHER); f.detectChanges();
+    expect(all(f, 'history-tile')).toHaveLength(0);
+    f.componentRef.setInput('wallet', null); f.detectChanges();
+    expect(all(f, 'history-tile')).toHaveLength(0);
+  });
+
+  it('each page lists its own kind', async () => {
+    const [c, i] = [catEntry(1), inscribeEntry(2)]; store(c, i);
+    where.set(c.tx.txid, 'mempool'); where.set(i.commit.txid, 'mempool'); where.set(i.reveal.txid, 'mempool');
+    expect(all(await show('cat-mint', MINE), 'history-tile').map((e) => e.dataset['txid'])).toEqual([c.tx.txid]);
+    expect(all(await show('inscribe', MINE), 'history-tile').map((e) => e.dataset['txid'])).toEqual([i.commit.txid]);
+  });
+
+  it('a mint the node does not know is a card whoever is connected; the click sends the same bytes, nothing before it', async () => {
+    const e = catEntry(1); store(e);
+    const f = await show('cat-mint', null);
+    expect(findings(f, 'history-card')).toEqual(['missing']);
+    const told = historySentence(e, 'missing');
+    expect(texts(f, 'history-sentence')).toEqual([told.sentence]);
+    expect(texts(f, 'history-action')).toEqual(['Send again']);
+    expect(sent).toEqual([]);
+    all(f, 'history-action')[0].click(); await settle(f);
+    expect(sent).toEqual([e.tx.hex]);
+    expect(all(f, 'history-card')).toHaveLength(0);
+    f.componentRef.setInput('wallet', MINE); f.detectChanges();
+    expect(findings(f, 'history-tile')).toEqual(['waiting']);
+  });
+
+  it('before the node answered, a card has no button', async () => {
+    store(catEntry(1, { status: 'missing' }));
+    const f = await show('cat-mint', MINE, false);
+    expect(findings(f, 'history-card')).toEqual(['missing']);
+    expect(all(f, 'history-action')).toHaveLength(0);
+  });
+
+  it('a node that does not answer is "Not checked", never "Not found"', async () => {
+    store(catEntry(1)); lookupDown = true;
+    const f = await show('cat-mint', MINE);
+    expect(findings(f, 'history-card')).toEqual(['unavailable']);
+    expect(texts(f, 'history-state')).toEqual(['Not checked']);
+    expect(all(f, 'history-action')).toHaveLength(0);
+  });
+
+  it('"Discard" asks first: "Keep it" has the focus, Escape keeps the entry, only "Yes" removes it', async () => {
+    const e = inscribeEntry(1, { status: 'exported' }); store({ ...e, commit: { txid: e.commit.txid, hex: null } });
+    const f = await show('inscribe', null);
+    document.body.append(f.nativeElement);
+    expect(findings(f, 'history-card')).toEqual(['exported']);
+    all(f, 'history-action')[0].click(); f.detectChanges(); await settle(f);
+    expect(texts(f, 'history-discard-confirmation')).toEqual([DISCARD_EXPORT_CONFIRMATION]);
+    expect(document.activeElement).toBe(all(f, 'history-keep')[0]);
+    all(f, 'history-keep')[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); f.detectChanges();
+    expect(all(f, 'history-discard-confirmation')).toHaveLength(0);
+    expect(readWalletHistory(JSON.parse(localStorage.getItem(KEY)!))).toHaveLength(1);
+    all(f, 'history-action')[0].click(); f.detectChanges();
+    all(f, 'history-discard-yes')[0].click(); await settle(f);
+    expect(readWalletHistory(JSON.parse(localStorage.getItem(KEY)!))).toHaveLength(0);
+    expect(all(f, 'history-card')).toHaveLength(0);
+  });
+
+  it('an exported inscribe that can never be sent is gone from the storage, and the list says so for the rest of the visit', async () => {
+    const e = inscribeEntry(1, { status: 'exported' }); const entry = { ...e, commit: { txid: e.commit.txid, hex: null } };
+    localStorage.setItem(NAMES, JSON.stringify({ [e.commit.txid]: 'note.txt' }));
+    store(entry); spentBy = { txid: coin(777), height: 90 };
+    const f = await show('inscribe', null);
+    expect(readWalletHistory(JSON.parse(localStorage.getItem(KEY)!))).toHaveLength(0);
+    await TestBed.inject(WalletHistoryService).sendMissing(); await settle(f);
+    expect(findings(f, 'history-card')).toEqual(['exported-obsolete']);
+    expect(texts(f, 'history-title')).toEqual(['note.txt']);
+    expect(texts(f, 'history-card')[0]).toMatch(/exported (today|\d{4}-)/);
+    expect(texts(f, 'history-sentence')).toEqual([historySentence(entry, 'exported-obsolete').sentence]);
+    expect(all(f, 'history-action')).toHaveLength(0);
+  });
+
+  it('an export that cannot be checked is not called sent', async () => {
+    const e = inscribeEntry(1, { status: 'exported' }); store({ ...e, commit: { txid: e.commit.txid, hex: null } }); lookupDown = true;
+    const f = await show('inscribe', MINE);
+    expect(findings(f, 'history-card')).toEqual(['unavailable']);
+    expect(texts(f, 'history-card')[0]).toMatch(/exported (today|\d{4}-)/);
+  });
+
+  it('a card names both transactions; each shortened id carries the full one, leads to it and is copied whole', async () => {
+    const e = inscribeEntry(1); store(e);
+    const f = await show('inscribe', MINE);
+    const links = all(f, 'history-txid') as HTMLAnchorElement[];
+    expect(links.map((a) => a.title)).toEqual([e.commit.txid, e.reveal.txid]);
+    expect(links.map((a) => a.getAttribute('href'))).toEqual([`/tx/${e.commit.txid}`, `/tx/${e.reveal.txid}`]);
+    expect(links[0].textContent).toBe(`${e.commit.txid.slice(0, 8)}…${e.commit.txid.slice(-8)}`);
+    all(f, 'history-copy').forEach((b) => b.click());
+    expect(copied).toEqual([e.commit.txid, e.reveal.txid]);
+  });
+
+  it('text is shown as text, an image through <img>, a page not at all', async () => {
+    const list = [inscribeEntry(1, {}, 'text/plain', '<b>x</b>'), inscribeEntry(2, {}, 'image/svg+xml', '<svg onload="alert(1)"/>'), inscribeEntry(3, {}, 'text/html', '<script>1</script>')];
+    store(...list); list.forEach((e) => { where.set(e.commit.txid, 'mempool'); where.set(e.reveal.txid, 'mempool'); });
+    const f = await show('inscribe', MINE);
+    expect(texts(f, 'history-text')).toEqual(['<b>x</b>']);
+    expect(all(f, 'history-image').map((i) => i.tagName)).toEqual(['IMG']);
+    expect(all(f, 'history-tile')[2].textContent).toContain('No preview');
+    expect((f.nativeElement as HTMLElement).querySelectorAll('iframe, script, b, [onload]')).toHaveLength(0);
+  });
+
+  it('a confirmed inscription shows its number and block, and is looked up once', async () => {
+    const e = inscribeEntry(1); const reveal = Transaction.fromRaw(hex.decode(e.reveal.hex!), { allowUnknownInputs: true, allowUnknownOutputs: true, disableScriptCheck: true });
+    store({ ...e, status: 'confirmed', commit: { txid: e.commit.txid, hex: null }, reveal: { txid: e.reveal.txid, hex: null } });
+    electrs.getTransaction$.mockReturnValue(of({ txid: e.reveal.txid, vin: [{ witness: reveal.getInput(0).finalScriptWitness!.map((w) => hex.encode(w)) }], status: { block_height: 767430 } }));
+    ord.getInscriptionNumber.mockReturnValue(of(12));
+    const f = await show('inscribe', MINE);
+    expect(texts(f, 'history-title')).toEqual(['Inscription #12']);
+    expect(texts(f, 'history-height')).toEqual(['block 767430']);
+    expect(texts(f, 'history-text')).toEqual(['Hello Bitcoin.']);
+    expect(electrs.getTransaction$).toHaveBeenCalledTimes(1);
+    expect(ord.getInscriptionNumber).toHaveBeenCalledWith(`${e.reveal.txid}i0`);
+  });
+
+  it('looks up only the tiles it shows', async () => {
+    store(...Array.from({ length: TILES_PER_PAGE + 2 }, (_, n) => catEntry(n + 1, { status: 'confirmed', tx: { txid: coin(n + 1), hex: null } })));
+    const f = await show('cat-mint', MINE);
+    expect(all(f, 'history-tile')).toHaveLength(TILES_PER_PAGE);
+    expect(electrs.getTransaction$).toHaveBeenCalledTimes(TILES_PER_PAGE);
+    expect(texts(f, 'history-more')).toEqual(['Show more (2)']);
+    all(f, 'history-more')[0].click(); await settle(f);
+    expect(all(f, 'history-tile')).toHaveLength(TILES_PER_PAGE + 2);
+    expect(all(f, 'history-more')).toHaveLength(0);
+  });
+
+  it('names an inscribe by its file, only the one that is signed next, as plain text, and sends the name nowhere', async () => {
+    const service = TestBed.inject(WalletHistoryService);
+    const [before, named, after] = [inscribeEntry(1), inscribeEntry(2), inscribeEntry(3)];
+    for (const e of [before, named, after]) { where.set(e.commit.txid, 'mempool'); where.set(e.reveal.txid, 'mempool'); }
+    await service.stores.storage.save([before]);
+    service.nameNext(['C:\\secret\\<b>note</b>.txt']);
+    await service.stores.storage.save([named, before]);
+    service.nameNext(null);
+    await service.stores.storage.save([after, named, before]);
+    const f = await show('inscribe', MINE);
+    expect(texts(f, 'history-title')).toEqual(['Your inscription', 'b>.txt', 'Your inscription']);
+    expect(JSON.parse(localStorage.getItem(NAMES)!)).toEqual({ [named.commit.txid]: 'b>.txt' });
+    expect(JSON.stringify((globalThis.fetch as jest.Mock).mock.calls)).not.toContain('.txt');
+    await service.stores.storage.save([after]);
+    expect(JSON.parse(localStorage.getItem(NAMES)!)).toEqual({});
+  });
+
+  it.each([['/home/me/a.png', 'a.png'], ['a\u202Egnp.exe', 'agnp.exe'], [`${'x'.repeat(60)}.png`, `${'x'.repeat(24)}…${'x'.repeat(11)}.png`], ['', '']])(
+    'the file name %j is shown as %j', (name, shown) => { expect(shownFileName(name)).toBe(shown); });
+
+  it('"today" becomes a date after midnight on a page that stays open', async () => {
+    jest.useFakeTimers({ now: new Date(2026, 11, 23, 23, 59, 30), doNotFake: ['setTimeout'] });
+    try {
+      const e = catEntry(1, { createdAt: new Date(2026, 11, 23, 14, 32).getTime() }); store(e); where.set(e.tx.txid, 'mempool');
+      const f = await show('cat-mint', MINE);
+      expect(texts(f, 'history-tile')[0]).toContain('sent today 14:32');
+      jest.advanceTimersByTime(60_000); f.detectChanges();
+      expect(texts(f, 'history-tile')[0]).toContain('sent 2026-12-23 14:32');
+    } finally { jest.useRealTimers(); }
+  });
+});

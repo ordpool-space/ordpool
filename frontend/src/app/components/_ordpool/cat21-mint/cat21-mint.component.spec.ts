@@ -50,6 +50,7 @@ jest.mock('ordpool-sdk', () => {
 // jsdom has no fetch, and the SDK takes it when the page's node ports are made; no case here asks the node.
 globalThis.fetch ??= jest.fn(() => Promise.reject(new Error('unexpected request in spec')));
 
+import { WalletHistoryService } from '../wallet-history/wallet-history.service';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { WritableSignal } from '@angular/core';
@@ -851,6 +852,21 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
     it('K1: mintCat21() invokes orchestrator.mint', () => {
       component.mintCat21(wallet());
       expect(mintSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([['sent', true], ['failed', false]])('K1b: a mint that %s is in the list below the form right after', async (_, ok) => {
+      const history = TestBed.inject(WalletHistoryService);
+      localStorage.clear();
+      mintSpy.mockImplementationOnce(async () => {
+        await history.stores.storage.save([{
+          v: 2, kind: 'cat-mint', createdAt: 1, recipients: ['bc1p'], payer: 'bc1q', status: 'confirmed', tx: { txid: 'a'.repeat(64), hex: null },
+        }]);
+        if (!ok) { throw new Error('no answer'); }
+      });
+      component.mintCat21(wallet());
+      await new Promise((r) => setTimeout(r, 20));
+      expect(history.entries().map((e) => e.kind)).toEqual(['cat-mint']);
+      localStorage.clear();
     });
 
     it('K2: mintCat21() error is swallowed (no throw)', () => {

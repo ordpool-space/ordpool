@@ -655,7 +655,9 @@ export class Cat21MintComponent implements OnInit {
       firstValueFrom(this.psbtExportPrompt.promptForSignedPsbt(unsigned, 'cat21-mint'));
     this.orchestrator.mint(prompt)
       .then(() => this.cd.markForCheck())
-      .catch((err: unknown) => this.onMintFailed(err));
+      .catch((err: unknown) => this.onMintFailed(err))
+      // Whatever the attempt left in the history is in the list below the form.
+      .finally(() => { this.history.reload().catch((err: unknown) => console.error('[cat21-mint] the past mints cannot be read:', err)); });
   }
 
   /**
