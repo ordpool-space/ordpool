@@ -13,7 +13,7 @@
       <ng-container *ngIf="showSkeleton; else skeletonRowsCat21">
         <tr>
           <td class="td-width">Mints</td>
-          <td>{{ ordpoolStats.amounts.cat21Mint }}</td>
+          <td>{{ ordpoolStats.amounts.cat21Mint | ordpoolCount }}</td>
         </tr>
         <tr>
           <td>Total Mint Fees</td>
@@ -64,7 +64,7 @@
       <ng-container *ngIf="showSkeleton; else skeletonRowsInscriptions">
         <tr>
           <td>Mints</td>
-          <td>{{ ordpoolStats.amounts.inscriptionMint }}</td>
+          <td>{{ ordpoolStats.amounts.inscriptionMint | ordpoolCount }}</td>
         </tr>
         <tr>
           <td>Total Mint Fees</td>
@@ -120,15 +120,15 @@
       <ng-container *ngIf="showSkeleton; else skeletonRowsInscriptions">
         <tr>
           <td>Etchings</td>
-          <td>{{ ordpoolStats.amounts.runeEtch }}</td>
+          <td>{{ ordpoolStats.amounts.runeEtch | ordpoolCount }}</td>
         </tr>
         <tr>
           <td>Mints</td>
-          <td>{{ ordpoolStats.amounts.runeMint }}</td>
+          <td>{{ ordpoolStats.amounts.runeMint | ordpoolCount }}</td>
         </tr>
         <tr>
           <td>Cenotaphs</td>
-          <td>{{ ordpoolStats.amounts.runeCenotaph }}</td>
+          <td>{{ ordpoolStats.amounts.runeCenotaph | ordpoolCount }}</td>
         </tr>
         <tr>
           <td>Total Mint Fees</td>
@@ -166,8 +166,9 @@
           <td class="small">
             <ul class="list-unstyled">
               <li *ngFor="let runeEtchAttempt of ordpoolStats.runes.runeEtchAttempts">
-                <a [routerLink]="['/tx/' | relativeUrl, runeEtchAttempt.txId]">
-                  <strong>{{ runeEtchAttempt.symbol }} {{ runeEtchAttempt.runeName }}</strong>
+                <!-- An etching may leave the name out; ord then gives the rune a reserved one, which only its index knows. -->
+                <a [routerLink]="['/tx/' | relativeUrl, runeEtchAttempt.txId]" data-testid="ordpool-etching">
+                  <strong>{{ runeEtchAttempt.symbol }} {{ runeEtchAttempt.runeName || (runeEtchAttempt.runeId ? 'Unnamed (' + runeEtchAttempt.runeId + ')' : 'Unnamed') }}</strong>
                 </a>
               </li>
             </ul>
@@ -209,15 +210,15 @@
       <ng-container *ngIf="showSkeleton; else skeletonRowsInscriptions">
         <tr>
           <td>Deployments</td>
-          <td>{{ ordpoolStats.amounts.brc20Deploy }}</td>
+          <td>{{ ordpoolStats.amounts.brc20Deploy | ordpoolCount }}</td>
         </tr>
         <tr>
           <td>Mints</td>
-          <td>{{ ordpoolStats.amounts.brc20Mint }}</td>
+          <td>{{ ordpoolStats.amounts.brc20Mint | ordpoolCount }}</td>
         </tr>
         <tr>
           <td>Transfers</td>
-          <td>{{ ordpoolStats.amounts.brc20Transfer }}</td>
+          <td>{{ ordpoolStats.amounts.brc20Transfer | ordpoolCount }}</td>
         </tr>
         <tr>
           <td>Total Mint Fees</td>
@@ -283,15 +284,15 @@
       <ng-container *ngIf="showSkeleton; else skeletonRowsInscriptions">
         <tr>
           <td>Deployments</td>
-          <td>{{ ordpoolStats.amounts.src20Deploy }}</td>
+          <td>{{ ordpoolStats.amounts.src20Deploy | ordpoolCount }}</td>
         </tr>
         <tr>
           <td>Mints</td>
-          <td>{{ ordpoolStats.amounts.src20Mint }}</td>
+          <td>{{ ordpoolStats.amounts.src20Mint | ordpoolCount }}</td>
         </tr>
         <tr>
           <td>Transfers</td>
-          <td>{{ ordpoolStats.amounts.src20Transfer }}</td>
+          <td>{{ ordpoolStats.amounts.src20Transfer | ordpoolCount }}</td>
         </tr>
         <tr>
           <td>Total Mint Fees</td>

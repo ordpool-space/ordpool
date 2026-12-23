@@ -134,6 +134,17 @@ describe('the waiting cats in the wallet menu', () => {
     component.modalRef?.dismiss();
   });
 
+  it('the list has a frame only while it holds a mint', () => {
+    const frames = (): number => document.querySelectorAll('[data-testid="pending-cats-list"]').length;
+    expect(frames()).toBe(0);
+    answer({ mints: [], complete: true });
+    expect(frames()).toBe(0);
+    answer({ mints: [], complete: false });
+    expect(frames()).toBe(0);
+    answer({ mints: [MINT], complete: true });
+    expect(frames()).toBe(1);
+  });
+
   it('an incomplete empty answer does not say that nothing waits', () => {
     answer({ mints: [], complete: false });
     expect(all('pending-cats-none')).toEqual([]);

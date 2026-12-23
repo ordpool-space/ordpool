@@ -234,8 +234,8 @@
       <small style="color: orange">CAT-21 mints in the mempool, addressed to this wallet</small>
       <ng-container *ngIf="{ reading: pendingCats$ | async } as pending">
       <small class="text-muted d-block" *ngIf="pending.reading?.mints.length && !pending.reading.complete" data-testid="pending-cats-incomplete">{{ pendingIncomplete }}</small>
-      <div style="border: 1px solid orange; height: 200px; overflow: scroll">
-      <table class="table table-borderless table-striped" *ngIf="pending.reading?.mints.length">
+      <div class="pending-cats" *ngIf="pending.reading?.mints.length" data-testid="pending-cats-list">
+      <table class="table table-borderless table-striped">
         <tbody>
           <tr *ngFor="let pendingMint of pending.reading.mints" data-testid="pending-cat">
 

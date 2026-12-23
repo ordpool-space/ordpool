@@ -144,3 +144,29 @@ describe('the fee sums', () => {
     expect((root.querySelector('app-clipboard') as HTMLElement & { text: string }).text).toBe(id);
   });
 });
+
+describe('BlockOrdpoolStatsComponent values', () => {
+  const SECTIONS = ['cat21', 'inscriptions', 'runes', 'brc20', 'src20'];
+
+  it('groups every count, so no row shows four digits in a row', () => {
+    const stats = getEmptyStats();
+    for (const key of Object.keys(stats.amounts) as (keyof OrdpoolStats['amounts'])[]) { stats.amounts[key] = 12_345; }
+    const { root } = render(stats);
+    const cells = SECTIONS.flatMap((key) => Array.from(root.querySelectorAll(`#ordpool-stats-${key} td:last-child`), (td) => (td.textContent ?? '').trim()));
+    expect(cells.filter((text) => /\d{4}/.test(text))).toEqual([]);
+    expect(cells.filter((text) => text === '12\u00a0345')).toHaveLength(11);
+  });
+
+  it('an etching without a name says so and names its rune id', () => {
+    const stats = statsWith({ runeEtch: 3 });
+    // The first two as api.ordpool.space gives them for block 981332 (2026-12-23), the third without the id.
+    stats.runes.runeEtchAttempts = [
+      { txId: 'a1'.repeat(32), runeId: '981332:47', runeName: 'YANG', symbol: '\u{1f31e}' },
+      { txId: 'b2'.repeat(32), runeId: '981332:1131', symbol: '\u{1f71a}' },
+      { txId: 'c3'.repeat(32) },
+    ] as OrdpoolStats['runes']['runeEtchAttempts'];
+    const { root } = render(stats);
+    const links = Array.from(root.querySelectorAll('[data-testid="ordpool-etching"]'));
+    expect(links.map((a) => (a.textContent ?? '').replace(/\s+/g, ' ').trim())).toEqual(['\u{1f31e} YANG', '\u{1f71a} Unnamed (981332:1131)', 'Unnamed']);
+  });
+});

@@ -301,7 +301,7 @@
           </tbody>
         </table>
         @if (!showDetails && edicts.length > compactEdictRows) {
-          <div class="smaller-text" data-testid="rune-edicts-more">+ {{ edicts.length - compactEdictRows }} more edicts</div>
+          <div class="smaller-text" data-testid="rune-edicts-more">+ {{ edicts.length - compactEdictRows | ordpoolCount }} more edicts</div>
         }
 
         @if (showDetails) {

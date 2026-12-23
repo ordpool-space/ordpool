@@ -12,6 +12,7 @@ const BY_HAND: [string, RegExp][] = [
   ['the date pipe', /\|\s*date\b/],
   ['the shortenString pipe', /\|\s*shortenString\b/],
   ['an identifier cut by hand', /\.(slice|substring)\(0, ?\d+\)\s*\}\}/],
+  ['a count without grouping', /\{\{\s*[\w.?]*\.amounts\.\w+\s*\}\}/],
   ['a number in the reader\'s locale', /\btoLocale(Date|Time)?String\(/],
 ];
 
@@ -32,7 +33,7 @@ function sources(dir: string): string[] {
 
 // In code `| number` is a type; a pipe stands between double braces or in a binding of a template.
 const byHand = (text: string, isTemplate = true): string[] => BY_HAND
-  .filter(([name, pattern]) => (isTemplate || !/ pipe$/.test(name)) && pattern.test(text)).map(([name]) => name);
+  .filter(([name, pattern]) => (isTemplate || !/ pipe$| without grouping$/.test(name)) && pattern.test(text)).map(([name]) => name);
 
 describe('one format per kind of value', () => {
   it.each([
@@ -41,6 +42,7 @@ describe('one format per kind of value', () => {
     ["{{ at | date:'medium' }}", 'the date pipe'],
     ['{{ id | shortenString : 13 }}', 'the shortenString pipe'],
     ['{{ p.id.slice(0, 12) }}…', 'an identifier cut by hand'],
+    ['{{ ordpoolStats.amounts.runeMint }}', 'a count without grouping'],
     ["return h.toLocaleString('en-US');", 'a number in the reader\'s locale'],
   ])('recognises %s', (text, name) => {
     expect(byHand(text)).toEqual([name]);
