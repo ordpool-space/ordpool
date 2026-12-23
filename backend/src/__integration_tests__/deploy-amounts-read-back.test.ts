@@ -13,6 +13,7 @@ jest.mock('../api/bitcoin/bitcoin-api-factory', () => ({
 jest.mock('../api/bitcoin/bitcoin-client', () => ({ __esModule: true, default: {} }));
 
 import DB from '../database';
+import logger from '../logger';
 import blocks from '../api/blocks';
 import BlocksRepository from '../repositories/BlocksRepository';
 import { BlockExtended } from '../mempool.interfaces';
@@ -46,7 +47,7 @@ async function insertDeploy(table: string, d: typeof DEPLOYS[number]): Promise<v
   );
 }
 
-/** The three ways a block with its activity lists leaves the database. */
+/** The four ways a block with its activity lists leaves the database. */
 const READ_PATHS: [string, () => Promise<BlockExtended[]>][] = [
   ['a single block by hash', async () => [(await BlocksRepository.$getBlockByHash(hashOf(DEPLOY_HEIGHT)))!]],
   ['a single block by height', async () => [(await BlocksRepository.$getBlockByHeight(DEPLOY_HEIGHT))!]],
@@ -88,15 +89,20 @@ describe('the amounts of a deploy, read back from MariaDB', () => {
     expect(stats.src20.src20DeployAttempts).toEqual(DEPLOYS);
   });
 
-  test.each(READ_PATHS)('%s still comes when one list cannot be read, with that list empty', async (_name, read) => {
-    // The transaction id is not escaped, so a comma in it leaves an entry without a ticker.
+  test.each(READ_PATHS)('%s still comes when an entry cannot be read, with the other entries', async (_name, read) => {
+    // The transaction id is not escaped, so a comma in it splits the entry: the first half has no ticker.
     await insertDeploy('ordpool_stats_brc20_deploy', { ...DEPLOYS[4], txId: 'broken,id' });
+    await insertDeploy('ordpool_stats_brc20_deploy', DEPLOYS[0]);
     await insertDeploy('ordpool_stats_src20_deploy', DEPLOYS[4]);
+    const warn = jest.spyOn(logger, 'warn');
     const all = await read();
+    const warnings = warn.mock.calls.map(([message]) => message);
+    warn.mockRestore();
     const stats = deployBlock(all).extras.ordpoolStats!;
-    expect(stats.brc20.brc20DeployAttempts).toEqual([]);
+    expect(stats.brc20.brc20DeployAttempts).toEqual([{ ...DEPLOYS[4], txId: 'id' }, DEPLOYS[0]]);
     expect(stats.src20.src20DeployAttempts).toEqual([DEPLOYS[4]]);
     expect(all.every((b) => b.extras.ordpoolStats !== undefined)).toBe(true);
+    expect(warnings).toContain(`Cannot read brc20DeployAttempts of block ${DEPLOY_HEIGHT} completely: 2 of 3 entries are readable`);
   });
 
   test('the block list and the pool page return every block', async () => {
@@ -104,5 +110,25 @@ describe('the amounts of a deploy, read back from MariaDB', () => {
     const newestFirst = [...HEIGHTS].reverse();
     expect((await blocks.$getBlocks(TIP_HEIGHT, HEIGHTS.length)).map((b) => b.height)).toEqual(newestFirst);
     expect((await BlocksRepository.$getBlocksByPool('unknown')).map((b) => b.height)).toEqual(newestFirst);
+  });
+
+  // readActivityList recognises a cut list by its length: at most three bytes
+  // below the limit, because MariaDB does not split a character.
+  test('MariaDB cuts a list at group_concat_max_len, on a whole character', async () => {
+    const connection = await (await DB.getPool()).getConnection();
+    try {
+      await connection.query('SET SESSION group_concat_max_len = 1024');
+      for (const [character, bytes] of [['a', 1], ['ü', 2], ['€', 3], ['🏩', 4]] as const) {
+        for (const shift of [0, 1, 2, 3]) {
+          const text = 'x'.repeat(shift) + character.repeat(1024);
+          const [rows] = await connection.query('SELECT GROUP_CONCAT(CONVERT(? USING utf8mb4)) AS list', [text]);
+          const list = (rows as { list: string }[])[0].list;
+          expect(text.startsWith(list)).toBe(true);
+          expect(Buffer.byteLength(list)).toBe(shift + Math.floor((1024 - shift) / bytes) * bytes);
+        }
+      }
+    } finally {
+      connection.destroy();
+    }
   });
 });

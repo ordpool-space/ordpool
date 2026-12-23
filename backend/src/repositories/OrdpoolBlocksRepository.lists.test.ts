@@ -1,4 +1,5 @@
-import { compactToBrc20DeployAttempts, compactToSrc20DeployAttempts, getEmptyStats, OrdpoolStats } from 'ordpool-parser';
+import { getEmptyStats, OrdpoolStats } from 'ordpool-parser';
+import { GROUP_CONCAT_MAX_LEN } from '../database';
 import logger from '../logger';
 import repository, { ORDPOOL_ACTIVITY_DB_FIELDS, ORDPOOL_STATS_COLUMNS, OrdpoolDatabaseBlock } from './OrdpoolBlocksRepository';
 
@@ -43,14 +44,31 @@ describe('the activity lists of a block read from the database', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  // The day this turns red, ordpool-parser unescapes the amounts itself:
-  // unescapeDeployAmounts has to go in the same commit as the pin.
-  it('ordpool-parser leaves the amounts of a deploy escaped', () => {
-    const [brc20] = compactToBrc20DeployAttempts('tx|t|1%2C0|2%2C0|3%2C0');
-    const [src20] = compactToSrc20DeployAttempts('tx|t|1%2C0|2%2C0|3%2C0');
-    for (const deploy of [brc20, src20]) {
-      expect([deploy.maxSupply, deploy.mintLimit, deploy.decimals]).toEqual(['1%2C0', '2%2C0', '3%2C0']);
-    }
+  it.each(names)('%s: an entry cut off at the end is left out and logged, the entries before it stay', (name) => {
+    const cut = LISTS[name].includes('|') ? LISTS[name].split('|')[0] : LISTS[name].split(',')[0];
+    const stats = read({ ...LISTS, [name]: `${LISTS[name]},${cut}` });
+    expect(readers[name](stats)).toHaveLength(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain(`Cannot read ${name} of block 820638 completely: 1 of `);
+  });
+
+  it.each([
+    ['exactly at the limit', GROUP_CONCAT_MAX_LEN, 1],
+    ['three bytes below, where a cut before a four-byte character ends', GROUP_CONCAT_MAX_LEN - 3, 1],
+    ['four bytes below, which no cut leaves', GROUP_CONCAT_MAX_LEN - 4, 0],
+  ])('a list %s is told apart by its length alone', (_name, bytes, warnings) => {
+    // Two bytes per character, so counting characters instead of bytes fails here.
+    const odd = bytes % 2 === 0 ? '' : 'x';
+    const compact = 'ü'.repeat((bytes - 2 - odd.length) / 2) + odd + ',1';
+    expect(Buffer.byteLength(compact)).toBe(bytes);
+    expect(read({ ...LISTS, brc20MintActivity: compact }).brc20.brc20MintActivity).toHaveLength(1);
+    expect(warn).toHaveBeenCalledTimes(warnings);
+  });
+
+  it('a block without any activity is read without a warning', () => {
+    const stats = read(Object.fromEntries(names.map((name) => [name, null])));
+    expect(names.map((name) => readers[name](stats))).toEqual(names.map(() => []));
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it.each(names)('an unreadable %s stays empty, is logged, and leaves the other six lists alone', (broken) => {
