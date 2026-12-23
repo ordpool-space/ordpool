@@ -10,7 +10,7 @@ import { StateService } from '@app/services/state.service';
 import { FeeRoundingPipe } from '@app/shared/pipes/fee-rounding/fee-rounding.pipe';
 import { isCoinbasePlaceholder } from '@components/_ordpool/block-layout/coinbase-placeholder';
 import { fiatOf } from '../calm-form';
-import { FiatRate, fiatRate$, minedRate$ } from '../fiat-available';
+import { FiatRate, fiatRate$, hasBlockPrices, minedRate$ } from '../fiat-available';
 import { CubeFaceDetailLoader } from './cube-face-detail';
 import { FaceTx } from './cube-face-content';
 import { FaceHost } from './cube-faces';
@@ -79,8 +79,9 @@ export class CubeFaceHosts {
       num: (n) => formatNumber(n, this.locale, '1.0-0'),
       fiat: (sats) => {
         const height = world.height();
-        // A mined block's cubes never borrow the live rate or another block's.
-        return fiatOf(height === null ? live : mined?.height === height ? mined.rate : null, sats);
+        if (height === null || !hasBlockPrices(this.stateService)) { return fiatOf(live, sats); }
+        // Where blocks have a price, their cubes never borrow the live rate or another block's.
+        return fiatOf(mined?.height === height ? mined.rate : null, sats);
       },
       watchFiat: (changed) => {
         const watching = combineLatest([fiatRate$(this.stateService), blockRate$]).pipe(
