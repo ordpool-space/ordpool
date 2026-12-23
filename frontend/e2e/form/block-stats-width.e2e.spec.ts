@@ -57,13 +57,25 @@ test('UNCOMMON•GOODS breaks after its spacer, never inside a word', async ({ p
   await openBlock(page, { runeMintActivity: [['1:0', 4]] });
   const name = page.locator('.table-row app-runestone-id-to-link');
   await expect(name).toHaveText('⧉ UNCOMMON•GOODS');
-  const lines = await name.evaluate((el) => ['UNCOMMON•', 'GOODS'].map((word) => {
-    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const at = (node.textContent ?? '').indexOf(word);
-      if (at >= 0) { const r = document.createRange(); r.setStart(node, at); r.setEnd(node, at + word.length); return r.getClientRects().length; }
-    }
-    return 0;
-  }));
-  expect(lines, 'each word stands on one line').toEqual([1, 1]);
+  // The column narrows with the window: the name has to break at one of these widths.
+  const breaks: boolean[] = [];
+  for (const width of [390, 375, 360, 340, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    const words = await name.evaluate((el) => ['UNCOMMON', 'GOODS'].map((word) => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const at = (node.textContent ?? '').indexOf(word);
+        if (at >= 0) {
+          const range = document.createRange();
+          range.setStart(node, at);
+          range.setEnd(node, at + word.length);
+          return Array.from(range.getClientRects()).map((rect) => Math.round(rect.top));
+        }
+      }
+      return [];
+    }));
+    expect(words.map((tops) => tops.length), `each word stands on one line at ${width} px`).toEqual([1, 1]);
+    breaks.push(words[1][0] > words[0][0]);
+  }
+  expect(breaks, 'the name breaks at the narrowest width').toContain(true);
 });
