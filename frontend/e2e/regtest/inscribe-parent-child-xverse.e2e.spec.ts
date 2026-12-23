@@ -111,7 +111,11 @@ test('batch with a parent: the parent returns to its address with its value, sto
   await page.getByTestId('inscribe-batch-parent-add').click();
   await page.getByTestId('inscribe-batch-parent-id-0').fill(parentId);
   const resolved = page.getByTestId('inscribe-batch-parents-resolved');
-  await expect(resolved).toContainText(`parent ${parentId.slice(0, 12)}`);
+  // The id is shortened in the middle, the tooltip and the link carry the whole one.
+  const shownParent = resolved.getByTestId('inscribe-batch-parent-id');
+  await expect(shownParent).toHaveText(`${parentId.slice(0, 8)}\u2026${parentId.slice(-8)}`);
+  await expect(shownParent).toHaveAttribute('title', parentId);
+  await expect(shownParent).toHaveAttribute('href', new RegExp(`/tx/${parentId.split('i')[0]}$`));
   await expect(resolved).toContainText('returns to itself');
   const fee = page.locator('[data-testid="inscribe-fee-rate"]');
   await fee.fill('1');
