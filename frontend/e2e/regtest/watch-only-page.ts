@@ -1,5 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import type { makeWatchOnlyTestAccount } from 'ordpool-sdk/e2e';
+import { connectedWalletButton } from './payment-address';
 
 export type WatchOnlyAccount = ReturnType<typeof makeWatchOnlyTestAccount>;
 
@@ -15,7 +16,7 @@ export async function connectWatchOnly(page: Page, account: WatchOnlyAccount): P
 }
 
 export async function disconnectWallet(page: Page): Promise<void> {
-  await page.getByTestId('connected-wallet-button').click();
+  await connectedWalletButton(page).click();
   await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
   await expect(page.getByTestId('connect-wallet-trigger')).toBeVisible();
 }

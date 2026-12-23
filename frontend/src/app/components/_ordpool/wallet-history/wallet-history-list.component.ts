@@ -4,6 +4,7 @@ import {
   cat21OrdFetchReader, DISCARD_EXPORT_CONFIRMATION, entryBelongsTo, formatDateTime, HISTORY_ACTION_LABELS, HistoryAction, HistoryFinding, historyEntryTxid,
   historySentence, lookupCatNumber, parseCatId, shortenIdentifier, WalletHistoryEntry, WalletInfo,
 } from 'ordpool-sdk';
+import { CopyText } from '../copy-text';
 import { catchError, defer, EMPTY, from, map, mergeMap, Observable, of, shareReplay, Subject, switchMap, tap } from 'rxjs';
 import { ElectrsApiService } from '../../../services/electrs-api.service';
 import { OrdApiService } from '../../../services/ordinals/ord-api.service';
@@ -93,6 +94,8 @@ interface ShownEntry extends Look {
 export class WalletHistoryListComponent {
   readonly kind = input.required<WalletHistoryEntry['kind']>();
   readonly wallet = input<WalletInfo | null>(null);
+  /** The commit of the inscribe whose box, with its button, stands on the same page. */
+  readonly boxed = input<string | null>(null);
 
   private readonly history = inject(WalletHistoryService);
   private readonly electrs = inject(ElectrsApiService);
@@ -118,13 +121,12 @@ export class WalletHistoryListComponent {
   readonly discarding = signal<string | null>(null);
   readonly busy = signal<string | null>(null);
   readonly failure = signal<{ txid: string; text: string } | null>(null);
-  readonly copied = signal<string | null>(null);
-  /** The transaction id the clipboard did not take. */
-  readonly notCopied = signal<string | null>(null);
+  /** The transaction ids the person copies. */
+  readonly clip = new CopyText();
   private readonly keepButton = viewChild<ElementRef<HTMLButtonElement>>('keep');
 
   private readonly shown = computed(() => [...this.history.gone(), ...this.history.entries()]
-    .filter((e) => e.kind === this.kind() && this.mayBeSeen(e)).flatMap((e) => this.view(e) ?? []));
+    .filter((e) => e.kind === this.kind() && !this.isSpokenFor(e) && this.mayBeSeen(e)).flatMap((e) => this.view(e) ?? []));
   readonly cards = computed(() => this.shown().filter((v) => v.shape === 'card'));
   private readonly waiting = computed(() => this.shown().filter((v) => v.finding === 'waiting'));
   private readonly confirmed = computed(() => this.shown().filter((v) => v.finding === 'confirmed'));
@@ -166,16 +168,6 @@ export class WalletHistoryListComponent {
     this.run(txid, this.history.remove(txid).then(() => null));
   }
 
-  copy(txid: string): void {
-    const failed = (): void => { this.copied.set(null); this.notCopied.set(txid); };
-    try {
-      navigator.clipboard.writeText(txid).then(() => { this.notCopied.set(null); this.copied.set(txid); }, failed);
-    } catch {
-      // A browser without a clipboard (a page that is not secure) throws before there is a promise.
-      failed();
-    }
-  }
-
   private run(txid: string, work: Promise<string | null>): void {
     this.busy.set(txid);
     this.failure.set(null);
@@ -193,16 +185,23 @@ export class WalletHistoryListComponent {
     return entry.status === 'confirmed' ? 'confirmed' : this.history.findings()[historyEntryTxid(entry)] ?? FINDING_OF_STATUS[entry.status];
   }
 
+  /** The box says more about it than "Not checked", as long as no lookup has an answer. */
+  private isSpokenFor(entry: WalletHistoryEntry): boolean {
+    return historyEntryTxid(entry) === this.boxed() && this.findingOf(entry) === 'unavailable';
+  }
+
   /**
    * The connected wallet's entries, and whoever is connected those that have
    * something to read or to do: only this browser holds their transactions. A
    * node that does not answer changes nothing about that, so then the stored
-   * status decides.
+   * status decides. An inscribe is seen then: its second transaction may be
+   * missing on the network, and the stored status does not say so.
    */
   private mayBeSeen(entry: WalletHistoryEntry): boolean {
     const wallet = this.wallet();
     if (entry.payer === null || (wallet !== null && entryBelongsTo(entry, wallet))) { return true; }
     const found = this.findingOf(entry);
+    if (found === 'unavailable' && entry.kind === 'inscribe' && entry.reveal.hex !== null) { return true; }
     const finding = found === 'unavailable' ? FINDING_OF_STATUS[entry.status] : found;
     return finding !== 'not-sent' && LOOKS[finding].shape === 'card';
   }

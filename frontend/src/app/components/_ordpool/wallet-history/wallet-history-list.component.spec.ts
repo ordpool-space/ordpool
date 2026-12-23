@@ -177,6 +177,40 @@ describe('WalletHistoryListComponent', () => {
     expect(findings(f, 'history-tile')).toEqual(['waiting']);
   });
 
+  describe('an inscribe whose second transaction may be missing is never nowhere', () => {
+    const strand = async (...open: InscribeHistoryEntry[]): Promise<WalletHistoryService> => {
+      const history = TestBed.inject(WalletHistoryService);
+      open.forEach((e) => history.strand({ commitTxId: e.commit.txid, revealTxId: e.reveal.txid, revealHex: e.reveal.hex! }));
+      await history.attemptFailed();
+      return history;
+    };
+    const cards = (f: ComponentFixture<unknown>): (string | undefined)[] => all(f, 'history-card').map((e) => e.dataset['txid']);
+
+    it.each([['no wallet', null], ['its wallet', MINE], ['another wallet', OTHER]])('after a reload, %s, the node answers 503: "Not checked", with its ids to copy', async (_, wallet) => {
+      const e = inscribeEntry(1); store(e); lookupDown = true;
+      const f = await show('inscribe', wallet);
+      expect(findings(f, 'history-card')).toEqual(['unavailable']);
+      expect(texts(f, 'history-state')).toEqual(['Not checked']);
+      expect(sent).toEqual([]);
+      all(f, 'history-copy').forEach((b) => b.click());
+      expect(copied).toEqual([e.commit.txid, e.reveal.txid]);
+    });
+
+    it('the box on the page speaks for its own entry only, and only until it is gone or the node has answered', async () => {
+      const [a, b] = [inscribeEntry(1), inscribeEntry(2)]; store(a, b); lookupDown = true;
+      const history = await strand(a, b);
+      const f = await show('inscribe', MINE, false);
+      f.componentRef.setInput('boxed', b.commit.txid); f.detectChanges();
+      expect(cards(f)).toEqual([a.commit.txid]);
+      f.componentRef.setInput('boxed', null); f.detectChanges();
+      expect(cards(f).sort()).toEqual([a.commit.txid, b.commit.txid].sort());
+      f.componentRef.setInput('boxed', b.commit.txid);
+      lookupDown = false; refuse = true; where.set(b.commit.txid, 'mempool');
+      await history.sendMissing(); await settle(f);
+      expect(all(f, 'history-card').find((e) => e.dataset['txid'] === b.commit.txid)?.dataset['finding']).toBe('commit-only');
+    });
+  });
+
   it('before the node answered, a card has no button', async () => {
     store(catEntry(1, { status: 'missing' }));
     const f = await show('cat-mint', MINE, false);
@@ -193,11 +227,20 @@ describe('WalletHistoryListComponent', () => {
     expect(all(f, 'history-action')).toHaveLength(0);
   });
 
-  it.each([['exported', 1], ['commit-missing', 1], ['commit-only', 1], ['pending', 0]] as const)(
-    'without a wallet and without an answer the stored status decides: %s stays in the list %i times', async (status, times) => {
+  it.each(['exported', 'commit-missing', 'commit-only', 'pending'] as const)(
+    'without its wallet and without an answer an inscribe stored as %s stays in the list: this browser holds its second transaction', async (status) => {
       const e = inscribeEntry(1, { status }); store(status === 'exported' ? { ...e, commit: { txid: e.commit.txid, hex: null } } : e); lookupDown = true;
       for (const wallet of [null, OTHER]) {
         const f = await show('inscribe', wallet);
+        expect(texts(f, 'history-state')).toEqual(['Not checked']);
+      }
+    });
+
+  it.each([['missing', 1], ['pending', 0]] as const)(
+    'without its wallet and without an answer the stored status decides about a mint: %s is listed %i times', async (status, times) => {
+      store(catEntry(1, { status })); lookupDown = true;
+      for (const wallet of [null, OTHER]) {
+        const f = await show('cat-mint', wallet);
         expect(texts(f, 'history-state')).toEqual(Array(times).fill('Not checked'));
       }
     });

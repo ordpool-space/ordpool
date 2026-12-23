@@ -311,12 +311,22 @@ describe('InscribeMintComponent', () => {
           v: 2, kind: 'inscribe', createdAt: 1, recipients: [ORDINALS_ADDRESS], payer: PAYMENT_ADDRESS, status: 'confirmed', commitInputs: null,
           commit: { txid: commit, hex: null }, reveal: { txid: 'e'.repeat(64), hex: null }, inscriptionIds: [`${'e'.repeat(64)}i0`],
         }, ...kept]);
+        return { commitTxId: commit, revealTxId: 'e'.repeat(64) };
       });
     };
     let history: WalletHistoryService;
     beforeEach(() => { localStorage.clear(); history = TestBed.inject(WalletHistoryService); });
     afterEach(() => localStorage.clear());
     const over = (): Promise<void> => new Promise((r) => setTimeout(r, 20));
+
+    it('an inscribe that went out is noted as sent, by its commit', async () => {
+      const noted = jest.spyOn(history, 'attemptSucceeded');
+      await (component as any).handleFile(pngFile());
+      await priced();
+      component.inscribe(wallet());
+      await over();
+      expect(noted.mock.calls).toEqual([['c'.repeat(64)]]);
+    });
 
     it('one file: the entry is listed with its name', async () => {
       await (component as any).handleFile(pngFile(8, 'one.png'));
@@ -326,6 +336,23 @@ describe('InscribeMintComponent', () => {
       await over();
       expect(history.entries().map((e) => e.kind)).toEqual(['inscribe']);
       expect(history.fileNames()).toEqual({ ['a'.repeat(64)]: 'one.png' });
+    });
+
+    it.each<[string, () => Error, string[]]>([
+      ['nobody knows whether the first transaction is out', () => new InscribeInputError('commit-outcome-unknown', 'why', 'told'), []],
+      ['the second transaction is left to the button, noted before the list is read', () => new InscribeRevealPendingError({
+        commitTxId: 'a'.repeat(64), revealTxId: 'e'.repeat(64), commitAddress: 'bc1pcommit', commitHex: '02', revealHex: '02',
+        ephemeral: { privKey: new Uint8Array(32), pubkeyXonly: new Uint8Array(32) }, reason: 'no answer',
+      }), ['a'.repeat(64)]],
+    ])('a failed attempt is handed over as failed: %s', async (_, failure, stranded) => {
+      const seen: string[][] = [];
+      jest.spyOn(history, 'attemptFailed').mockImplementation(async () => { seen.push(history.stranded().map((r) => r.commitTxId)); });
+      await (component as any).handleFile(pngFile());
+      await priced();
+      mintSpy.mockImplementationOnce(async () => { throw failure(); });
+      component.inscribe(wallet());
+      await over();
+      expect(seen).toEqual([stranded]);
     });
 
     it('a batch: the first name and how many more; the next attempt does not inherit it', async () => {
@@ -1815,6 +1842,14 @@ describe('InscribeMintComponent', () => {
       expect(el('inscribe-reveal-pending-reveal')?.getAttribute('title')).toBe('e'.repeat(64));
       expect(resendButton().disabled).toBe(false);
       expect(sendSpy).not.toHaveBeenCalled();
+    });
+
+    it('tells the list below which entry the box speaks for, also when the box came with the page', () => {
+      expect(component.boxedReveal()?.commitTxId).toBe('c'.repeat(64));
+      component.revealPending.set(null);
+      expect(component.boxedReveal()?.commitTxId).toBe('c'.repeat(64));
+      TestBed.inject(WalletHistoryService).stranded.set([]);
+      expect(component.boxedReveal()).toBeNull();
     });
 
     it('resend sends that exact signed reveal through our transport, once, and reports it in the mempool', async () => {

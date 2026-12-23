@@ -370,7 +370,8 @@ jobs:
         run: |
           xvfb-run --auto-servernum --server-args='-screen 0 1280x900x24' \
             npx playwright test e2e/regtest/cat21wallet-mint.e2e.spec.ts \
-            --config=playwright.regtest.config.ts
+            --config=playwright.regtest.config.ts \
+            --output=test-results/cat21wallet-mint
 
       # inscribe via cat21-wallet: the /inscribe half of the wallet's matrix.
       # Mock-free against the real ords (this workflow now brings them up).
@@ -383,7 +384,8 @@ jobs:
         run: |
           xvfb-run --auto-servernum --server-args='-screen 0 1280x900x24' \
             npx playwright test e2e/regtest/inscribe-mint-cat21wallet.e2e.spec.ts \
-            --config=playwright.regtest.config.ts
+            --config=playwright.regtest.config.ts \
+            --output=test-results/inscribe-mint-cat21wallet
 
       # Nothing a spec's browser did may leave the runner: every launch was
       # offline (launchWalletContext), and the net logs prove it.

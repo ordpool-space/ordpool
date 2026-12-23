@@ -785,6 +785,6 @@
 
     </ng-container>
 
-    <app-wallet-history-list kind="inscribe" [wallet]="connectedWallet$ | async"></app-wallet-history-list>
+    <app-wallet-history-list kind="inscribe" [wallet]="connectedWallet$ | async" [boxed]="boxedReveal()?.commitTxId ?? null"></app-wallet-history-list>
   </div>
 </div>

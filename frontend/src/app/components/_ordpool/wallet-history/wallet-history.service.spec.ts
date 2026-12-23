@@ -9,7 +9,7 @@ import { hex } from '@scure/base';
 import { Transaction } from '@scure/btc-signer';
 import { broadcastCommitAndReveal, Cat21Service, InscribeInputError, inscribeHistoryRecord, InscribeRevealPendingError, KnownOrdinalWalletType, Network, SignedCommitAndReveal, WalletHistoryEntry } from 'ordpool-sdk';
 import { bitcoinNetwork } from '../../../services/ordinals/sdk-tokens';
-import { RECHECK_AFTER_MS, WATCH_EVERY_MS, WalletHistoryService } from './wallet-history.service';
+import { NOT_CHECKED_AFTER_MS, RECHECK_AFTER_MS, WATCH_EVERY_MS, WalletHistoryService } from './wallet-history.service';
 
 const NODE = 'http://node.test.invalid';
 const KEY = 'ordpool-wallet-history-regtest';
@@ -50,6 +50,8 @@ function stubNode() {
     /** What `/outspend` answers per coin; an unspent coin otherwise. */
     spenders: new Map<string, Answer>(),
     beforeLookup: (): void => undefined,
+    /** Every answer waits for this. */
+    held: Promise.resolve(),
   };
   const answer = (path: string, body: string): Answer => {
     const [, txid, status] = /^\/tx\/([0-9a-f]{64})(\/status)?$/.exec(path) ?? [];
@@ -71,6 +73,7 @@ function stubNode() {
     return node.single;
   };
   globalThis.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+    await node.held;
     const a = answer(url.replace(`${NODE}/api`, ''), String(init?.body));
     return { ok: a.status === 200, status: a.status, text: async () => a.body, json: async () => JSON.parse(a.body) };
   }) as unknown as typeof fetch;
@@ -533,6 +536,142 @@ describe('WalletHistoryService: the signed reveal is kept until it confirms', ()
     expect(page.stranded()).toEqual([]);
     expect(Object.values(page.findings())).toEqual(['waiting']);
     expect(await page.resend(pair.commitTxId)).toBeNull();
+  });
+
+  describe('an attempt that failed', () => {
+    const finding = async (page: WalletHistoryService, wanted: string): Promise<void> => {
+      for (let i = 0; i < 50 && Object.values(page.findings())[0] !== wanted; i++) { await new Promise((r) => setTimeout(r)); }
+      expect(Object.values(page.findings())).toEqual([wanted]);
+    };
+
+    it('is not told as sent: not checked as long as the node takes to answer, then what it says', async () => {
+      const node = stubNode();
+      const page = load();
+      await send(page, pairOf(1));
+      let answer = (): void => undefined;
+      node.held = new Promise<void>((r) => { answer = r; });
+      const asked = jest.mocked(globalThis.fetch).mock.calls.length;
+      await page.attemptFailed();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(jest.mocked(globalThis.fetch).mock.calls.length).toBe(asked + 1);
+      expect(page.entries()).toHaveLength(1);
+      expect(Object.values(page.findings())).toEqual(['unavailable']);
+      answer();
+      await finding(page, 'missing');
+    });
+
+    it('is asked for also when a round that never saw it is on its way', async () => {
+      const node = stubNode();
+      const page = load();
+      await send(page, pairOf(1));
+      const one = localStorage.getItem(KEY)!;
+      await send(page, pairOf(2));
+      const both = localStorage.getItem(KEY)!;
+      localStorage.setItem(KEY, one);
+      let answer = (): void => undefined;
+      node.held = new Promise<void>((r) => { answer = r; });
+      const round = page.sendMissing();
+      await new Promise((r) => setTimeout(r, 20));
+      localStorage.setItem(KEY, both);
+      await page.attemptFailed();
+      expect(Object.values(page.findings())).toEqual(['unavailable', 'unavailable']);
+      answer();
+      await round;
+      for (let i = 0; i < 50 && Object.values(page.findings()).includes('unavailable'); i++) { await new Promise((r) => setTimeout(r)); }
+      expect(Object.values(page.findings())).toEqual(['missing', 'missing']);
+    });
+
+    it('a reveal the button offers to send: nothing is looked up or sent, and it waits once it is out', async () => {
+      const node = stubNode();
+      const pair = pairOf(1);
+      const page = load();
+      await send(page, pair);
+      node.where.set(pair.commitTxId, 'mempool');
+      node.sent.length = 0;
+      let lookups = 0;
+      node.beforeLookup = () => { lookups++; };
+      page.strand(toSend(pair));
+      await page.attemptFailed();
+      await new Promise((r) => setTimeout(r, 20));
+      expect([lookups, node.sent, page.findings()]).toEqual([0, [], { [pair.commitTxId]: 'unavailable' }]);
+      page.sent(toSend(pair));
+      expect(page.findings()).toEqual({ [pair.commitTxId]: 'waiting' });
+    });
+
+    it('what the node said before stays', async () => {
+      const node = stubNode();
+      const pair = pairOf(1);
+      const page = load();
+      await send(page, pair);
+      node.where.set(pair.commitTxId, 'mempool');
+      node.where.set(pair.revealTxId, 'mempool');
+      await page.sendMissing();
+      await page.attemptFailed();
+      expect(page.findings()).toEqual({ [pair.commitTxId]: 'waiting' });
+    });
+  });
+
+  describe('a node that takes its time', () => {
+    afterEach(() => { jest.useRealTimers(); });
+
+    /** From here on the node answers only when told to. */
+    function holdAnswers(node: ReturnType<typeof stubNode>): () => Promise<void> {
+      let release = (): void => undefined;
+      node.held = new Promise<void>((done) => { release = done; });
+      return async () => { release(); await jest.advanceTimersByTimeAsync(0); };
+    }
+
+    it.each<['mempool' | null, string]>([['mempool', 'waiting'], [null, 'missing']])('after a page load: nothing changes for two seconds, then "not checked", then the late answer (%s: %s)', async (at, said) => {
+      const node = stubNode();
+      const pair = pairOf(1);
+      await send(load(), pair);
+      if (at) { node.where.set(pair.commitTxId, at); node.where.set(pair.revealTxId, at); }
+      jest.useFakeTimers();
+      const answer = holdAnswers(node);
+      const page = load();
+      void page.start();
+      await jest.advanceTimersByTimeAsync(NOT_CHECKED_AFTER_MS - 1);
+      expect(page.entries()).toHaveLength(1);
+      expect(page.findings()).toEqual({});
+      await jest.advanceTimersByTimeAsync(1);
+      expect(page.findings()).toEqual({ [pair.commitTxId]: 'unavailable' });
+      await answer();
+      expect(page.findings()).toEqual({ [pair.commitTxId]: said });
+    });
+
+    it('a quick answer never shows "not checked", and a later slow lookup takes nothing back', async () => {
+      const node = stubNode();
+      const pair = pairOf(1);
+      await send(load(), pair);
+      node.where.set(pair.commitTxId, 'mempool');
+      node.where.set(pair.revealTxId, 'mempool');
+      jest.useFakeTimers();
+      const page = load();
+      await page.sendMissing();
+      await jest.advanceTimersByTimeAsync(NOT_CHECKED_AFTER_MS);
+      expect(page.findings()).toEqual({ [pair.commitTxId]: 'waiting' });
+      const answer = holdAnswers(node);
+      const later = page.sendMissing();
+      await jest.advanceTimersByTimeAsync(NOT_CHECKED_AFTER_MS * 2);
+      expect(page.findings()).toEqual({ [pair.commitTxId]: 'waiting' });
+      await answer();
+      await later;
+    });
+
+    it('what this page sent itself stays sent', async () => {
+      const node = stubNode();
+      const pair = pairOf(1);
+      const page = load();
+      await send(page, pair);
+      await page.attemptSucceeded(pair.commitTxId);
+      jest.useFakeTimers();
+      const answer = holdAnswers(node);
+      const round = page.sendMissing();
+      await jest.advanceTimersByTimeAsync(NOT_CHECKED_AFTER_MS * 2);
+      expect(page.findings()).toEqual({ [pair.commitTxId]: 'waiting' });
+      await answer();
+      await round;
+    });
   });
 
   describe('a list on the screen', () => {

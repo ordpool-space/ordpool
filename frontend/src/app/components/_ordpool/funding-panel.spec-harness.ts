@@ -242,6 +242,8 @@ export class FakeNetwork {
    * `sendrawtransaction RPC error: {"code":-26,"message":"..."}`).
    */
   broadcastReject: string | null = null;
+  /** The status of that refusal. A 5xx leaves open whether the node took the transaction. */
+  broadcastRejectStatus = 400;
   /** When set, electrs answers the UTXO read of every address with this status (a failed coin read). */
   utxoReadStatus: number | null = null;
 
@@ -279,7 +281,7 @@ export class FakeNetwork {
 
     if (url === 'http://electrs.test/api/tx' && init?.method === 'POST' && typeof init.body === 'string') {
       this.broadcasts.push(init.body);
-      if (this.broadcastReject !== null) { return fail(400, this.broadcastReject); }
+      if (this.broadcastReject !== null) { return fail(this.broadcastRejectStatus, this.broadcastReject); }
       const txid = btc.Transaction.fromRaw(hex.decode(init.body)).id;
       return { ok: true, status: 200, text: async () => txid } as unknown as Response;
     }

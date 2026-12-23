@@ -261,6 +261,14 @@ main:has(.mint-page) {
   color: #ffd34d;
 }
 
+/* A value to select and copy by hand: whole, on lines of its own. */
+.mint-by-hand {
+  display: block;
+  color: #fff;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
 .mint-danger {
   color: var(--red);
 }

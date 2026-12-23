@@ -59,9 +59,9 @@
                 } @else {
                   <span [title]="id.txid" data-testid="history-txid">{{ id.short }}</span>
                 }
-                <button type="button" data-testid="history-copy" [attr.aria-label]="'Copy ' + id.txid" (click)="copy(id.txid)">{{ copied() === id.txid ? 'Copied' : 'Copy' }}</button>
+                <button type="button" data-testid="history-copy" [attr.aria-label]="'Copy ' + id.txid" (click)="clip.copy(id.txid)">{{ clip.copied() === id.txid ? 'Copied' : 'Copy' }}</button>
               </span>
-              @if (notCopied() === id.txid) {
+              @if (clip.notCopied() === id.txid) {
                 <span class="pm-by-hand" role="alert" data-testid="history-copy-failed">Copying did not work. Select the text here and copy it yourself. <code>{{ id.txid }}</code></span>
               }
             }

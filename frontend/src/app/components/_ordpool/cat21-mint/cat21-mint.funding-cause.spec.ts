@@ -16,7 +16,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { of } from 'rxjs';
 
-import { MintSnapshot, namedAssetLines, ContentScanPort, coinsUnavailableFailure, describeTxFailure, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatFiatAmount, formatSatAmount, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate, parseCatId } from 'ordpool-sdk';
+import { MintSnapshot, namedAssetLines, ContentScanPort, coinsUnavailableFailure, describeTxFailure, singleAddressCaveat, TxnOutput, WalletInfo, WalletService, shortenIdentifier, formatFiatAmount, formatSatAmount, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate, parseCatId } from 'ordpool-sdk';
+import { WalletHistoryService } from '../wallet-history/wallet-history.service';
 /** cat21.space's page for a sat and for a cat, where the SDK's card and notice link them. */
 const cat21SatUrl = (sat: number | string): string => `https://cat21.space/sat/${sat}`;
 const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${catNumber}`;
@@ -614,6 +615,90 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       await settle(() => fixture.detectChanges(), () => component.mintCat21Success() !== undefined);
       expect(component.mintCat21Success()).toEqual({ txId: minted.id });
       expect(textOf(q('[data-testid="mint-success"]'))).toContain('Your CAT-21 transaction has now been submitted to the mempool.');
+    });
+  });
+  describe('a mint whose sending failed names its txid when the list below cannot', () => {
+    let leather: ReturnType<typeof installLeatherSigner>;
+    beforeEach(() => { localStorage.clear(); leather = installLeatherSigner(); });
+    afterEach(() => { jest.restoreAllMocks(); leather.uninstall(); localStorage.clear(); });
+
+    const UNSURE = 'The transaction may have been sent. Check your wallet activity before you try again.';
+    const REFUSED = 'sendrawtransaction RPC error: {"code":-26,"message":"min relay fee not met, 100 < 141"}';
+
+    it.each<[string, { full: boolean; status: number; body: string }, { sentence: string; named: boolean; listed: number }]>([
+      ['no clear answer, the browser has no room', { full: true, status: 502, body: 'no answer' }, { sentence: UNSURE, named: true, listed: 0 }],
+      ['no clear answer, kept: the list names it', { full: false, status: 502, body: 'no answer' }, { sentence: UNSURE, named: false, listed: 1 }],
+      ['refused for sure, the browser has no room', { full: true, status: 400, body: REFUSED }, { sentence: describeTxFailure(REFUSED).userMessage, named: false, listed: 0 }],
+    ])('%s', async (_, { full, status, body }, { sentence, named, listed }) => {
+      await boot(separateAddressLeatherWallet(), electrsUtxo('f', COVERING_SCANNED), cleanOutputFixture());
+      net.broadcastReject = body;
+      net.broadcastRejectStatus = status;
+      if (full) {
+        const setItem = Storage.prototype.setItem;
+        jest.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+          if (key.startsWith('ordpool-wallet-history-')) { throw new DOMException('full', 'QuotaExceededError'); }
+          setItem.call(this, key, value);
+        });
+      }
+      const reload = jest.spyOn(TestBed.inject(WalletHistoryService), 'attemptFailed');
+
+      mintButton().click();
+      await settle(() => fixture.detectChanges(), () => reload.mock.calls.length > 0 && component.mintCat21Error() !== '');
+      await reload.mock.results[0].value;
+      await settle(() => fixture.detectChanges(), () => (q('[data-testid="mint-error-txid"]') !== null) === named);
+
+      const { id } = btc.Transaction.fromRaw(hex.decode(net.broadcasts[0]));
+      expect(textOf(q('[data-testid="mint-error"]'))).toBe(sentence);
+      expect(q('[data-testid="mint-error-txid"] [title]')?.getAttribute('title') ?? null).toBe(named ? id : null);
+      expect(textOf(q('[data-testid="mint-error-txid"]'))).toBe(named ? `Transaction ${shortenIdentifier(id)} Copy` : '');
+      expect(TestBed.inject(WalletHistoryService).entries()).toHaveLength(listed);
+      // The lookup that follows asks and sends nothing.
+      await TestBed.inject(WalletHistoryService).sendMissing();
+      expect(TestBed.inject(WalletHistoryService).findings()[id]).not.toBe('waiting');
+      expect(net.broadcasts).toHaveLength(1);
+      expect(q('[data-testid="mint-error-txid"] a')).toBeNull();
+    });
+
+    it('is copied whole, is there to copy by hand when the clipboard refuses, and goes with the next click and another wallet', async () => {
+      const wallet = separateAddressLeatherWallet();
+      await boot(wallet, electrsUtxo('f', COVERING_SCANNED), cleanOutputFixture());
+      net.broadcastReject = 'no answer';
+      net.broadcastRejectStatus = 502;
+      // Read-only storage: the mint is on no list.
+      jest.spyOn(TestBed.inject(WalletHistoryService).stores.storage, 'save').mockRejectedValue(new Error('full'));
+      const named = (): boolean => q('[data-testid="mint-error-txid"]') !== null;
+      const fail = async (): Promise<string> => {
+        mintButton().click();
+        fixture.detectChanges();
+        expect(named()).toBe(false);
+        await settle(() => fixture.detectChanges(), named);
+        return btc.Transaction.fromRaw(hex.decode(net.broadcasts[net.broadcasts.length - 1])).id;
+      };
+      const id = await fail();
+
+      const writeText = jest.fn<Promise<void>, [string]>().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('denied'));
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+      const copy = (): HTMLElement | null => q('[data-testid="mint-error-copy"]');
+      copy()?.click();
+      await settle(() => fixture.detectChanges(), () => textOf(copy()) === 'Copied');
+      expect(q('[data-testid="mint-error-copy-failed"]')).toBeNull();
+      copy()?.click();
+      await settle(() => fixture.detectChanges(), () => q('[data-testid="mint-error-copy-failed"]') !== null);
+      expect(textOf(q('[data-testid="mint-error-copy-failed"]'))).toBe(`Copying did not work. Select the text here and copy it yourself. ${id}`);
+      expect(writeText.mock.calls).toEqual([[id], [id]]);
+      Reflect.deleteProperty(navigator, 'clipboard');
+
+      await fail();
+      expect(q('[data-testid="mint-error-copy-failed"]')).toBeNull();
+      expect(component.unlistedTxid()).not.toBeNull();
+      TestBed.inject(WalletService).disconnectWallet();
+      fixture.detectChanges();
+      expect(named()).toBe(false);
+      // The error of another wallet never names it.
+      const page = component as unknown as { snap: WritableSignal<MintSnapshot> };
+      page.snap.set({ ...page.snap(), state: 'error', ...describeTxFailure('Failed to fetch'), failureCode: 'broadcast-outcome-unknown' });
+      expect(component.mintCat21Error()).not.toBe('');
+      expect(component.unlistedTxid()).toBeNull();
     });
   });
   // mint() reads the rate at the click but the pick from the last finished

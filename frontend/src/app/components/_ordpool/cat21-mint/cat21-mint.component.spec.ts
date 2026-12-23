@@ -862,11 +862,32 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
           v: 2, kind: 'cat-mint', createdAt: 1, recipients: ['bc1p'], payer: 'bc1q', status: 'confirmed', tx: { txid: 'a'.repeat(64), hex: null },
         }]);
         if (!ok) { throw new Error('no answer'); }
+        return { txId: 'a'.repeat(64) };
       });
       component.mintCat21(wallet());
       await new Promise((r) => setTimeout(r, 20));
       expect(history.entries().map((e) => e.kind)).toEqual(['cat-mint']);
       localStorage.clear();
+    });
+
+    it.each([['xpub', true], ['leather', false]])('K1c: a refused mint that is on no list, signed with %s: its txid is named: %s', async (type, named) => {
+      localStorage.clear();
+      const txid = 'b'.repeat(64);
+      mintSpy.mockImplementationOnce(async () => {
+        (component as unknown as { attempt: { txid: string | null } }).attempt.txid = txid;
+        throw new Error('min relay fee not met');
+      });
+      component.mintCat21({ ...wallet(), type: type as WalletInfo['type'] });
+      emit({ state: 'error', errorMessage: 'min relay fee not met', ...txFailureFields('min relay fee not met') });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(component.unlistedTxid()).toBe(named ? txid : null);
+    });
+
+    it('K1d: a mint that went out is noted as sent', async () => {
+      const noted = jest.spyOn((component as unknown as { history: WalletHistoryService }).history, 'attemptSucceeded');
+      component.mintCat21(wallet());
+      await new Promise((r) => setTimeout(r, 20));
+      expect(noted.mock.calls).toEqual([['t'.repeat(64)]]);
     });
 
     it('K2: mintCat21() error is swallowed (no throw)', () => {

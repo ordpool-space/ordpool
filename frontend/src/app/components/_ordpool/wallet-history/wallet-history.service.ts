@@ -16,6 +16,9 @@ export const RECHECK_AFTER_MS = [10_000, 30_000, 60_000];
 /** How often an open page asks for a pair whose first transaction can still arrive, or has arrived alone. */
 export const WATCH_EVERY_MS = 60_000;
 
+/** How long a node may take before an entry it never answered for is shown as not checked. */
+export const NOT_CHECKED_AFTER_MS = 2_000;
+
 /** A signed reveal the network does not have although its commit may be out. */
 export interface RevealToSend {
   commitTxId: string;
@@ -171,7 +174,8 @@ export class WalletHistoryService {
   private async checkAll(): Promise<boolean> {
     const before = await this.load();
     if (before.every((e) => e.status === 'confirmed')) { return true; }
-    const refreshed = await refreshWalletHistory(this.stores, this.node);
+    const slow = setTimeout(() => this.notChecked(before), NOT_CHECKED_AFTER_MS);
+    const refreshed = await refreshWalletHistory(this.stores, this.node).finally(() => clearTimeout(slow));
     const { entries, checked, saveError } = refreshed;
     // The signed transactions are stored already; what the lookup found holds either way.
     if (saveError !== null) { console.error('[wallet history] the status of an entry could not be stored:', saveError); }
@@ -204,6 +208,7 @@ export class WalletHistoryService {
   /** The reveal is with the network. The stored pair stays until a lookup finds it confirmed. */
   sent(reveal: RevealToSend): void {
     this.stranded.update((list) => list.filter((s) => s.commitTxId !== reveal.commitTxId));
+    this.findings.update((all) => (reveal.commitTxId in all ? { ...all, [reveal.commitTxId]: 'waiting' } : all));
   }
 
   private async load(): Promise<WalletHistoryEntry[]> {
@@ -215,6 +220,34 @@ export class WalletHistoryService {
   /** Read the stored list again, after this page added to it. */
   async reload(): Promise<void> {
     await this.load();
+  }
+
+  /**
+   * An attempt of this page failed. What it left is stored as sent, which
+   * nobody knows, so the list says that it could not be checked until the node
+   * has answered, which is asked at once. A stranded reveal is not asked for: a
+   * lookup would send it beside the button that offers to. Resolves when the
+   * list is read, not when the node has answered.
+   */
+  async attemptFailed(): Promise<void> {
+    const unasked = this.notChecked(await this.load());
+    if (unasked.some((txid) => !this.stranded().some((s) => s.commitTxId === txid))) {
+      // A round on its way read the list before this entry was in it.
+      this.turn.then(() => this.sendMissing()).catch((err: unknown) => console.error('[wallet history] an open entry could not be checked:', err));
+    }
+  }
+
+  /** An attempt of this page went out, so a slow node takes nothing back. `txid` is the mint's or the commit's. */
+  async attemptSucceeded(txid: string): Promise<void> {
+    const { entries } = await loadWalletHistory(this.stores);
+    this.show({ entries, checked: { [txid]: { finding: 'waiting' } } });
+  }
+
+  /** Says of every entry that is stored as sent and that no lookup has answered for: not checked. Answers which. */
+  private notChecked(entries: readonly WalletHistoryEntry[]): string[] {
+    const unasked = entries.filter((e) => e.status === 'pending' && !(historyEntryTxid(e) in this.findings())).map(historyEntryTxid);
+    this.findings.update((all) => ({ ...all, ...Object.fromEntries(unasked.map((txid) => [txid, 'unavailable' as const])) }));
+    return unasked;
   }
 
   /** The files the next signed inscribe carries. Null after the attempt, whatever came of it. */

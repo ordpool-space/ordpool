@@ -216,7 +216,11 @@
               {{ notice.before }}<span class="mint-nw" data-testid="funding-reconfirm-outpoint" [title]="notice.outpoint.txid + ':' + notice.outpoint.vout">{{ shortOutpoint(notice.outpoint.txid + ':' + notice.outpoint.vout) }}</span>{{ notice.after }} The coin list now shows the coin the next click spends.
             </p>
 
-            <div class="mint-danger" role="alert" *ngIf="mintCat21Error() as err"><span data-testid="mint-error">{{ err }}</span><app-asset-counts [counts]="errorCounts()"></app-asset-counts></div>
+            <div class="mint-danger" role="alert" *ngIf="mintCat21Error() as err"><span data-testid="mint-error">{{ err }}</span><app-asset-counts [counts]="errorCounts()"></app-asset-counts>
+              <div *ngIf="unlistedTxid() as txid" data-testid="mint-error-txid">Transaction <span class="mint-nw" [title]="txid">{{ shortId(txid) }}</span>&ngsp;<button type="button" class="mint-link" data-testid="mint-error-copy" [attr.aria-label]="'Copy ' + txid" (click)="clip.copy(txid)">{{ clip.copied() === txid ? 'Copied' : 'Copy' }}</button>
+                <div *ngIf="clip.notCopied() === txid" role="alert" data-testid="mint-error-copy-failed">Copying did not work. Select the text here and copy it yourself. <code class="mint-by-hand">{{ txid }}</code></div>
+              </div>
+            </div>
             <div class="mint-danger" role="alert" *ngIf="blockedReason() as reason" data-testid="mint-blocked-reason">{{ reason.text }}<app-asset-counts [counts]="reason.counts"></app-asset-counts><ng-container *ngIf="fundingRefused()">&ngsp;<button type="button" class="mint-link" data-testid="funding-refusal-choose-coin" (click)="openCoinList()">Choose another coin</button></ng-container></div>
             <div class="mint-danger" role="alert" *ngIf="utxoError() as err"><span data-testid="utxo-error">{{ err }}</span><app-asset-counts [counts]="errorCounts()"></app-asset-counts></div>
           </ng-container>

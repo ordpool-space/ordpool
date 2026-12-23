@@ -548,9 +548,11 @@ export class InscribeMintComponent implements OnInit {
   private readonly takenUp = signal<RevealToSend | null>(null);
   /** A reveal kept from an earlier visit; one that failed on this page has its box at the button. */
   readonly keptReveal = computed(() => this.revealPending() ? null : this.takenUp() ?? this.history.stranded()[0] ?? null);
+  /** The reveal in the box, wherever on the page that stands. */
+  readonly boxedReveal = computed((): RevealToSend | null => this.revealPending() ?? this.keptReveal());
   /** Whether this browser holds the shown reveal. */
   readonly revealIsHeld = computed(() => {
-    const shown = this.revealPending() ?? this.keptReveal();
+    const shown = this.boxedReveal();
     return shown !== null && this.history.held().has(shown.revealTxId);
   });
   readonly revealResendState = signal<'idle' | 'sending' | 'sent' | 'failed'>('idle');
@@ -1975,10 +1977,7 @@ export class InscribeMintComponent implements OnInit {
       const prompt = (unsigned: { base64: string; hex: string }) =>
         firstValueFrom(this.psbtExportPrompt.promptForSignedPsbt(unsigned, this.snap().signing?.what === 'commit' ? 'inscription' : 'inscription-reveal'));
       this.history.nameNext(this.inscribeMode === 'delegate' || !this.pickedFile ? null : [this.pickedFile.name]);
-      this.orchestrator.mint(prompt)
-        .then(() => this.cd.markForCheck())
-        .catch((err: unknown) => this.onMintFailed(err))
-        .finally(() => this.listInscribe());
+      this.listWhenOver(this.orchestrator.mint(prompt));
       return;
     }
 
@@ -2034,16 +2033,15 @@ export class InscribeMintComponent implements OnInit {
     const prompt = (unsigned: { base64: string; hex: string }) =>
       firstValueFrom(this.psbtExportPrompt.promptForSignedPsbt(unsigned, this.snap().signing?.what === 'commit' ? 'inscription' : 'inscription-reveal'));
     this.history.nameNext(this.batchFiles.map((f) => f.name));
-    this.orchestrator.mint(prompt)
-      .then(() => this.cd.markForCheck())
-      .catch((err: unknown) => this.onMintFailed(err))
-      .finally(() => this.listInscribe());
+    this.listWhenOver(this.orchestrator.mint(prompt));
   }
 
-  /** The attempt is over: whatever it left in the history is in the list below the form. */
-  private listInscribe(): void {
-    this.history.nameNext(null);
-    this.history.reload().catch((err: unknown) => console.error('[inscribe] the past inscriptions cannot be read:', err));
+  /** Whatever the attempt left in the history is in the list below the form once it is over. */
+  private listWhenOver(attempt: Promise<{ commitTxId: string }>): void {
+    attempt.finally(() => this.history.nameNext(null)).then(
+      ({ commitTxId }) => { this.cd.markForCheck(); return this.history.attemptSucceeded(commitTxId); },
+      (err: unknown) => { this.onMintFailed(err); return this.history.attemptFailed(); },
+    ).catch((err: unknown) => console.error('[inscribe] the past inscriptions cannot be read:', err));
   }
 
   /**
@@ -2093,7 +2091,7 @@ export class InscribeMintComponent implements OnInit {
    * is caught.
    */
   resendReveal(): Promise<void> {
-    const pending = this.revealPending() ?? this.keptReveal();
+    const pending = this.boxedReveal();
     if (!pending || this.revealResendState() === 'sending' || this.revealResendState() === 'sent') { return Promise.resolve(); }
     if (!this.revealPending()) { this.takenUp.set(pending); }
     this.revealResendState.set('sending');

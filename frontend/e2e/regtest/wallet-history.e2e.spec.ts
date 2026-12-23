@@ -12,6 +12,7 @@ import {
   waitForElectrsSync, waitForOrdStockSync, waitForOrdSync, waitForTxConfirmed, waitForUtxoAt,
 } from 'ordpool-sdk/e2e';
 import { connectWatchOnly, disconnectWallet, WatchOnlyAccount } from './watch-only-page';
+import { connectedWalletButton } from './payment-address';
 import { pathsNotFound } from './refused-mint';
 
 const FUND_AMOUNT_BTC = 0.001;
@@ -107,12 +108,13 @@ test('a mint that got lost on its way is found again: Not found, Send again, Con
   await page.getByTestId('psbt-export-submit').click();
   await expect.poll(() => lost).not.toBe('');
   const { txid } = JSON.parse(rpc('decoderawtransaction', lost)) as { txid: string };
-  await expect(page.locator(`[data-testid="wallet-history"] [data-txid="${txid}"]`)).toBeVisible();
+  // The page asks the node at once: a mint it does not have is never told as sent.
+  await expect(card(page, 'missing')).toHaveAttribute('data-txid', txid);
   await page.unrouteAll();
 
   // A new page load, the wallet still connected.
   await page.reload();
-  await expect(page.getByTestId('connected-wallet-button')).toBeVisible();
+  await expect(connectedWalletButton(page)).toBeVisible();
   await expect(card(page, 'missing')).toHaveAttribute('data-txid', txid);
 
   // No wallet: the entry is there because only this browser has the transaction.
@@ -160,7 +162,7 @@ test('an exported inscribe outlives the page, and its reveal follows a commit se
 
   // The page goes before the signed transaction came back, the wallet stays connected.
   await page.reload();
-  await expect(page.getByTestId('connected-wallet-button')).toBeVisible();
+  await expect(connectedWalletButton(page)).toBeVisible();
   await expect(card(page, 'exported')).toBeVisible();
   await disconnectWallet(page);
   const exported = card(page, 'exported');
