@@ -15,7 +15,7 @@ import {
   hexEncode,
 } from './ots-store.service';
 import { OtsCalendarPickerService } from './ots-calendar-picker.service';
-import { environment } from 'src/environments/environment';
+import { environment } from '@environments/environment';
 
 /*
 Test cases:

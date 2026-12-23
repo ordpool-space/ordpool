@@ -4,7 +4,7 @@ import { defaultCoinLink, lookupCatNumber, parseCatId } from 'ordpool-sdk';
 import { from, Observable, of, startWith } from 'rxjs';
 
 import { cat21Config } from '../../../../services/ordinals/sdk-tokens';
-import { environment } from 'src/environments/environment';
+import { environment } from '@environments/environment';
 
 /**
  * Test cases:
