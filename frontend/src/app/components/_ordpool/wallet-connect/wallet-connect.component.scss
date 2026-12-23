@@ -23,6 +23,12 @@
     border-bottom: 1px solid #f8f9fa; // $light
   }
 
+  // Quieter than the text, from the text's own colour: --transparent-fg and
+  // --grey stay under 4.5:1 in some of the colour schemes.
+  .pending-note {
+    color: color-mix(in srgb, var(--fg) 75%, transparent);
+  }
+
   .pending-cats {
     max-height: 200px;
     overflow: auto;

@@ -134,6 +134,13 @@ describe('the waiting cats in the wallet menu', () => {
     component.modalRef?.dismiss();
   });
 
+  it('a waiting mint shows its shortened txid, with the whole one behind it', () => {
+    answer({ mints: [MINT], complete: true });
+    const id = document.querySelector('[data-testid="pending-cat-txid"]');
+    expect(id?.textContent?.trim()).toBe('abababab\u2026abababab');
+    expect(id?.getAttribute('title')).toBe(MINT.txid);
+  });
+
   it('the list has a frame only while it holds a mint', () => {
     const frames = (): number => document.querySelectorAll('[data-testid="pending-cats-list"]').length;
     expect(frames()).toBe(0);

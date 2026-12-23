@@ -233,7 +233,7 @@
       <strong style="color: orange">Your pending cats:</strong><br>
       <small style="color: orange">CAT-21 mints in the mempool, addressed to this wallet</small>
       <ng-container *ngIf="{ reading: pendingCats$ | async } as pending">
-      <small class="text-muted d-block" *ngIf="pending.reading?.mints.length && !pending.reading.complete" data-testid="pending-cats-incomplete">{{ pendingIncomplete }}</small>
+      <small class="pending-note d-block" *ngIf="pending.reading?.mints.length && !pending.reading.complete" data-testid="pending-cats-incomplete">{{ pendingIncomplete }}</small>
       <div class="pending-cats" *ngIf="pending.reading?.mints.length" data-testid="pending-cats-list">
       <table class="table table-borderless table-striped">
         <tbody>
@@ -245,17 +245,8 @@
 
             <td>
 
-              <span class="tx-link">
-                <span class="txid">
-                  <app-truncate
-                    [text]="pendingMint.txid"
-                    [lastChars]="5"
-                    [link]="['/tx/' | relativeUrl, pendingMint.txid]"
-                    [maxWidth]="220"
-                    ><app-clipboard [text]="pendingMint.txid" />
-                  </app-truncate>
-                </span>
-              </span>
+              <a [routerLink]="['/tx/' | relativeUrl, pendingMint.txid]" [title]="pendingMint.txid" data-testid="pending-cat-txid">{{ pendingMint.txid | ordpoolShortId }}</a>
+              <app-clipboard [text]="pendingMint.txid" />
             </td>
 
           </tr>
@@ -264,8 +255,8 @@
       </div>
       <!-- Nothing is said before the first answer: an empty list is no answer yet. -->
       <div *ngIf="pending.reading && !pending.reading.mints.length">
-        <small class="text-muted" *ngIf="!pending.reading.complete" data-testid="pending-cats-incomplete">{{ pendingIncomplete }}</small>
-        <small class="text-muted" *ngIf="pending.reading.complete && !ownMintWaits(x.connectedWallet)" data-testid="pending-cats-none">
+        <small class="pending-note" *ngIf="!pending.reading.complete" data-testid="pending-cats-incomplete">{{ pendingIncomplete }}</small>
+        <small class="pending-note" *ngIf="pending.reading.complete && !ownMintWaits(x.connectedWallet)" data-testid="pending-cats-none">
           No pending CAT-21 mints right now. Once you broadcast a mint
           it appears here until it lands in a block; after that, find
           it on <a href="https://cat21.space" target="_blank" rel="noopener">cat21.space</a>.

@@ -12,6 +12,8 @@ for (const theme of ['default', 'contrast', 'softsimon', 'nymkappa']) {
       await page.setViewportSize({ width, height: 900 });
       await page.addInitScript((t) => { localStorage.setItem('theme-preference', t); }, theme);
       await visit(page, '/about', { wallet: true });
+      // Nothing waits for this wallet: electrs answers an address without unconfirmed transactions with an empty list.
+      await page.route(/\/api\/address\/[^/]+\/txs/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
       // A scheme other than the default one arrives as its own stylesheet.
       const scheme = page.locator(`head link[rel="stylesheet"][media="all"][href*="${theme}."]`);
       await expect(scheme).toHaveCount(theme === 'default' ? 0 : 1);
@@ -21,6 +23,7 @@ for (const theme of ['default', 'contrast', 'softsimon', 'nymkappa']) {
         ['title', menu.locator('.popover-header h4')],
         ['label', menu.locator('.label').first()],
         ['address', menu.locator('.address').first()],
+        ['nothing waits', menu.getByTestId('pending-cats-none')],
       ] as const) {
         const pair = await settledPair(el);
         expect.soft(contrast(pair.fg, pair.bg), `${name} ${JSON.stringify(pair)}`).toBeGreaterThanOrEqual(4.5);
