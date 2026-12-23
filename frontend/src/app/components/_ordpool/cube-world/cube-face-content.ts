@@ -1,3 +1,4 @@
+import { formatSatAmount } from 'ordpool-sdk';
 import { DigitalArtifactType, isOrdpoolFlagShownAt, OrdpoolFlagKey, OrdpoolTransactionFlags } from 'ordpool-parser';
 
 /**
@@ -123,14 +124,16 @@ export function btc(sats: number): string {
 export interface FactRow {
   label: string;
   value: string;
+  /** An amount's value in the reader's currency; null without a rate, absent where the row is no amount. */
+  fiat?: string | null;
 }
 
-/** The facts face's rows, from the summary alone. `num` formats a number for the reader's locale. */
-export function factRows(tx: FaceTx, height: number | null | undefined, network: string, num: (n: number) => string): FactRow[] {
+/** The facts face's rows, from the summary alone. `num` formats a number for the reader's locale, `fiat` a sat amount in the reader's currency, null without a rate. */
+export function factRows(tx: FaceTx, height: number | null | undefined, network: string, num: (n: number) => string, fiat: (sats: number) => string | null): FactRow[] {
   const rows: FactRow[] = [
-    { label: 'Fee', value: `${num(tx.fee)} sats` },
+    { label: 'Fee', value: formatSatAmount(tx.fee), fiat: fiat(tx.fee) },
     { label: 'Size', value: `${num(tx.vsize)} vB` },
-    { label: 'Value', value: btc(tx.value) },
+    { label: 'Value', value: btc(tx.value), fiat: fiat(tx.value) },
   ];
   const protocols = protocolsOf(tx.flags, height, network);
   if (protocols.length) rows.push({ label: 'Carries', value: protocols.join(', ') });

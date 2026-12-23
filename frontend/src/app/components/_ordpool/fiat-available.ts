@@ -1,4 +1,5 @@
 import { Observable, combineLatest, concat, map, of, switchMap, timer } from 'rxjs';
+import type { Price } from '../../services/price.service';
 import { StateService } from '../../services/state.service';
 
 /** The live rate of the selected fiat currency, per bitcoin. */
@@ -29,4 +30,15 @@ export function fiatRate$(state: StateService): Observable<FiatRate | null> {
       return concat(of({ currency, rate }), timer(msLeft + 1).pipe(map(() => null)));
     }),
   );
+}
+
+/**
+ * The rate mempool shows a confirmed amount at: its block's price in the
+ * currency, else the dollar price times the exchange rate, as `app-fiat` reads
+ * it. Null without one (the block is older than bitcoin's first price, or the
+ * feed does not know the currency).
+ */
+export function blockRate(block: Price, currency: string): FiatRate | null {
+  const rate = block.price[currency] > -1 ? block.price[currency] : block.price.USD * block.exchangeRates['USD' + currency];
+  return rate > 0 ? { currency, rate } : null;
 }

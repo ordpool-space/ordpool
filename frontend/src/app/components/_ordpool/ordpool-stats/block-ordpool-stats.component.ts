@@ -5,7 +5,7 @@ import { Cat21ParserService, MinimalCat21Mint, OrdpoolStats } from 'ordpool-pars
 
 import { Price } from '../../../services/price.service';
 import { StateService } from '../../../services/state.service';
-import { fiatRate$ } from '../fiat-available';
+import { blockRate, fiatRate$ } from '../fiat-available';
 import {
   BlockIndexingStatus,
   getBlockIndexingStatus,
@@ -100,12 +100,7 @@ export class BlockOrdpoolStatsComponent implements OnChanges {
    * half stays out, where `app-fiat` alone would write 0.
    */
   hasPrice(): boolean {
-    const currency = this.currency() ?? 'USD';
-    if (!this.blockConversion) {
-      return this.liveRate() !== null;
-    }
-    const { price, exchangeRates } = this.blockConversion;
-    return (price[currency] > -1 ? price[currency] : price.USD * exchangeRates['USD' + currency]) > 0;
+    return (this.blockConversion ? blockRate(this.blockConversion, this.currency() ?? 'USD') : this.liveRate()) !== null;
   }
 
   private indexerProgress = inject(IndexerProgressService);
