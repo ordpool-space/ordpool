@@ -49,7 +49,7 @@
         @if (row.fee) {
           <tr>
             <td>Calendar fee</td>
-            <td>{{ row.fee }} sats &middot; {{ row.feerate }} sat/vB</td>
+            <td data-testid="ots-fee"><span style="white-space: nowrap;">{{ money(rate$ | async, row.fee) }}</span>, <span style="white-space: nowrap;">{{ row.feerate }} sat/vB</span></td>
           </tr>
         }
         <tr>

@@ -1,4 +1,6 @@
 import { TestBed } from '@angular/core/testing';
+import { StateService } from '@app/services/state.service';
+import { PriceService } from '@app/services/price.service';
 import { of, throwError } from 'rxjs';
 
 import { OrdpoolApiService, OrdpoolOtsRow } from '../../../../services/ordinals/ordpool-api.service';
@@ -14,7 +16,11 @@ describe('OtsViewerComponent', () => {
 
     TestBed.configureTestingModule({
       declarations: [OtsViewerComponent],
-      providers: [{ provide: OrdpoolApiService, useValue: api }],
+      providers: [
+        { provide: OrdpoolApiService, useValue: api },
+        { provide: PriceService, useValue: {} },
+        { provide: StateService, useValue: { fiatCurrency$: of('USD'), conversions$: of(null) } },
+      ],
       schemas: [/* no template render needed for these tests */],
     }).overrideComponent(OtsViewerComponent, { set: { template: '' } });
   });

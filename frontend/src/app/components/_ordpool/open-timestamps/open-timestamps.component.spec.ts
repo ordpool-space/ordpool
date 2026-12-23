@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import { StateService } from '@app/services/state.service';
 import { of, throwError } from 'rxjs';
 
 import {
@@ -48,6 +49,7 @@ describe('OpenTimestampsComponent', () => {
         { provide: OrdpoolApiService, useValue: api },
         { provide: SeoService, useValue: seoStub },
         { provide: OtsStoreService, useValue: storeStub },
+        { provide: StateService, useValue: { fiatCurrency$: of('USD'), conversions$: of(null) } },
       ],
     }).overrideComponent(OpenTimestampsComponent, { set: { template: '' } });
   }

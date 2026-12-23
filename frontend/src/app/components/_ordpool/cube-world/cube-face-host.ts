@@ -10,7 +10,7 @@ import { StateService } from '@app/services/state.service';
 import { FeeRoundingPipe } from '@app/shared/pipes/fee-rounding/fee-rounding.pipe';
 import { isCoinbasePlaceholder } from '@components/_ordpool/block-layout/coinbase-placeholder';
 import { fiatOf } from '../calm-form';
-import { blockRate, FiatRate, fiatRate$ } from '../fiat-available';
+import { FiatRate, fiatRate$, minedRate$ } from '../fiat-available';
 import { CubeFaceDetailLoader } from './cube-face-detail';
 import { FaceTx } from './cube-face-content';
 import { FaceHost } from './cube-faces';
@@ -47,9 +47,9 @@ export class CubeFaceHosts {
     // Every cube of a mined block shares its block's time, so the first loaded
     // transaction tells the price of all of them.
     const block$ = new BehaviorSubject<{ height: number; time: number } | null>(null);
-    const blockRate$ = combineLatest([block$, this.stateService.fiatCurrency$]).pipe(
-      switchMap(([block, currency]) => (block
-        ? this.priceService.getBlockPrice$(block.time, true, currency).pipe(map((price) => ({ height: block.height, rate: price ? blockRate(price, currency) : null })))
+    const blockRate$ = block$.pipe(
+      switchMap((block) => (block
+        ? minedRate$(this.stateService, this.priceService, block.time).pipe(map((rate) => ({ height: block.height, rate })))
         : of(null))),
     );
     let live: FiatRate | null = null;
