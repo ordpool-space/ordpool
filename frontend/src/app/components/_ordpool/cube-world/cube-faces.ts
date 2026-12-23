@@ -65,8 +65,6 @@ export interface FaceHost {
   color(id: string): readonly [number, number, number] | undefined;
   /** A fee rate in sat/vB, as the reader's rate unit shows it: [number, unit]. */
   rate(satPerVb: number): [string, string];
-  /** A count or amount for the reader's locale. */
-  num(n: number): string;
   /** A sat amount in the reader's currency, at the rate the page around the cubes uses; null without one. */
   fiat(sats: number): string | null;
   /** Calls `changed` whenever `fiat` answers differently; returns the way to stop. */
@@ -358,7 +356,7 @@ export class CubeFaces {
         return paintFee(px, font, rate, unit);
       }
       case 'facts':
-        return paintFacts(px, font, factRows(tx, this.host.height(), this.host.network(), (n) => this.host.num(n), (sats) => this.host.fiat(sats)));
+        return paintFacts(px, font, factRows(tx, this.host.height(), this.host.network(), (sats) => this.host.fiat(sats)));
       case 'flow':
         return paintFlow(px, font, detail ? flowSides(detail.flow.inputs, detail.flow.outputs) : null);
       case 'qr': {

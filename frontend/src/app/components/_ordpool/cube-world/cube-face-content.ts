@@ -1,4 +1,4 @@
-import { formatSatAmount } from 'ordpool-sdk';
+import { formatSatAmount, formatSats } from 'ordpool-sdk';
 import { DigitalArtifactType, isOrdpoolFlagShownAt, OrdpoolFlagKey, OrdpoolTransactionFlags } from 'ordpool-parser';
 
 /**
@@ -128,11 +128,12 @@ export interface FactRow {
   fiat?: string | null;
 }
 
-/** The facts face's rows, from the summary alone. `num` formats a number for the reader's locale, `fiat` a sat amount in the reader's currency, null without a rate. */
-export function factRows(tx: FaceTx, height: number | null | undefined, network: string, num: (n: number) => string, fiat: (sats: number) => string | null): FactRow[] {
+/** The facts face's rows, from the summary alone. `fiat` gives a sat amount in the reader's currency, null without a rate. */
+export function factRows(tx: FaceTx, height: number | null | undefined, network: string, fiat: (sats: number) => string | null): FactRow[] {
   const rows: FactRow[] = [
     { label: 'Fee', value: formatSatAmount(tx.fee), fiat: fiat(tx.fee) },
-    { label: 'Size', value: `${num(tx.vsize)} vB` },
+    // The backend's vsize is a quarter of the weight, so it can end in .25, .5 or .75.
+    { label: 'Size', value: `${formatSats(Math.round(tx.vsize))}\u00a0vB` },
     { label: 'Value', value: btc(tx.value), fiat: fiat(tx.value) },
   ];
   const protocols = protocolsOf(tx.flags, height, network);
