@@ -272,19 +272,33 @@ export const ORDPOOL_BLOCK_DB_FIELDS = `
 const compactText = (column: string): string =>
   `REPLACE(REPLACE(REPLACE(${column}, '%', '%25'), ',', '%2C'), '|', '%7C')`;
 
+/** The activity lists of a block, by the name each has in the database row. */
+export type OrdpoolActivityList = 'runeMintActivity' | 'runeEtchAttempts' | 'brc20MintActivity' | 'brc20DeployAttempts'
+  | 'src20MintActivity' | 'src20DeployAttempts' | 'cat21MintActivity';
+
+/** A block's stats as the API returns them. */
+export interface OrdpoolBlockStats extends OrdpoolStats {
+  /** The lists that hold less than the block does because entries could not be read. Absent when every list is complete. */
+  incompleteLists?: OrdpoolActivityList[];
+}
+
 /**
  * One activity list of a block, read back from its compact text. Every free
  * text in it is escaped, so a comma only ever separates: entries, and in the
  * mint lists (`identifier,count`) also the two halves of an entry.
  *
- * What cannot be read is logged and left out, and the block still comes: an
+ * What cannot be read is logged, left out and named in `incomplete`, so that a
+ * page can say it, and the block still comes: an
  * entry the parser drops shows as a shorter list, and a list MariaDB cut at
  * `group_concat_max_len` shows by its length, even where the cut falls between
  * two entries. The cut keeps whole characters, so it can end up to three bytes
  * below the limit.
  */
-export function readActivityList<T>(height: number, name: string, compact: string | null, commasPerEntry: 1 | 2, parse: (compact: string) => T[]): T[] {
-  const warn = (reason: string): void => logger.warn(`Cannot read ${name} of block ${height} completely: ${reason}`, 'Ordpool');
+export function readActivityList<T>(height: number, name: OrdpoolActivityList, compact: string | null, commasPerEntry: 1 | 2, parse: (compact: string) => T[], incomplete: Set<OrdpoolActivityList>): T[] {
+  const warn = (reason: string): void => {
+    incomplete.add(name);
+    logger.warn(`Cannot read ${name} of block ${height} completely: ${reason}`, 'Ordpool');
+  };
   if (!compact) {
     return [];
   }
@@ -591,7 +605,7 @@ class OrdpoolBlocksRepository {
    * @param dbBlk - One row from BlocksRepository's ordpool-aware SELECT.
    * @returns Populated OrdpoolStats, or undefined for unindexed blocks.
    */
-  public formatDbBlockIntoOrdpoolStats(dbBlk: OrdpoolDatabaseBlock): OrdpoolStats | undefined {
+  public formatDbBlockIntoOrdpoolStats(dbBlk: OrdpoolDatabaseBlock): OrdpoolBlockStats | undefined {
 
     if (!dbBlk.analyserVersion) {
       return undefined;
@@ -604,7 +618,7 @@ class OrdpoolBlocksRepository {
 
     // Apply the spec: every ordpool_stats column → corresponding OrdpoolStats
     // field via the column's `set` function. Same source of truth as INSERT.
-    const result = getEmptyStats();
+    const result: OrdpoolBlockStats = getEmptyStats();
     const dbBlkAny = dbBlk as unknown as Record<string, unknown>;
     for (const c of ORDPOOL_STATS_COLUMNS) {
       c.set(result, dbBlkAny[c.alias]);
@@ -614,13 +628,18 @@ class OrdpoolBlocksRepository {
     // (they aggregate JOIN'd rows from sibling tables). Wire them in
     // separately via the existing compactor helpers.
     const { height } = dbBlk;
-    result.runes.runeMintActivity     = readActivityList(height, 'runeMintActivity', dbBlk.runeMintActivity, 2, compactToMintActivity);
-    result.runes.runeEtchAttempts     = readActivityList(height, 'runeEtchAttempts', dbBlk.runeEtchAttempts, 1, compactToRuneEtchAttempts);
-    result.brc20.brc20MintActivity    = readActivityList(height, 'brc20MintActivity', dbBlk.brc20MintActivity, 2, compactToMintActivity);
-    result.brc20.brc20DeployAttempts  = readActivityList(height, 'brc20DeployAttempts', dbBlk.brc20DeployAttempts, 1, compactToBrc20DeployAttempts);
-    result.src20.src20MintActivity    = readActivityList(height, 'src20MintActivity', dbBlk.src20MintActivity, 2, compactToMintActivity);
-    result.src20.src20DeployAttempts  = readActivityList(height, 'src20DeployAttempts', dbBlk.src20DeployAttempts, 1, compactToSrc20DeployAttempts);
-    result.cat21.minimalCat21MintActivity = readActivityList(height, 'cat21MintActivity', dbBlk.cat21MintActivity, 1, compactToMinimalCat21Mints);
+    const incomplete = new Set<OrdpoolActivityList>();
+    result.runes.runeMintActivity     = readActivityList(height, 'runeMintActivity', dbBlk.runeMintActivity, 2, compactToMintActivity, incomplete);
+    result.runes.runeEtchAttempts     = readActivityList(height, 'runeEtchAttempts', dbBlk.runeEtchAttempts, 1, compactToRuneEtchAttempts, incomplete);
+    result.brc20.brc20MintActivity    = readActivityList(height, 'brc20MintActivity', dbBlk.brc20MintActivity, 2, compactToMintActivity, incomplete);
+    result.brc20.brc20DeployAttempts  = readActivityList(height, 'brc20DeployAttempts', dbBlk.brc20DeployAttempts, 1, compactToBrc20DeployAttempts, incomplete);
+    result.src20.src20MintActivity    = readActivityList(height, 'src20MintActivity', dbBlk.src20MintActivity, 2, compactToMintActivity, incomplete);
+    result.src20.src20DeployAttempts  = readActivityList(height, 'src20DeployAttempts', dbBlk.src20DeployAttempts, 1, compactToSrc20DeployAttempts, incomplete);
+    result.cat21.minimalCat21MintActivity = readActivityList(height, 'cat21MintActivity', dbBlk.cat21MintActivity, 1, compactToMinimalCat21Mints, incomplete);
+
+    if (incomplete.size) {
+      result.incompleteLists = [...incomplete];
+    }
 
     // atomicals.atomicalOps and counterparty.counterpartyMessages stay empty
     // here. Block-detail responses skip the per-row satellite arrays;

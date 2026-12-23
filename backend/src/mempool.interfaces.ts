@@ -1,4 +1,5 @@
-import { OrdpoolStats, OrdpoolTransactionFlags } from 'ordpool-parser';
+import { OrdpoolTransactionFlags } from 'ordpool-parser';
+import type { OrdpoolBlockStats } from './repositories/OrdpoolBlocksRepository';
 import { IEsploraApi } from './api/bitcoin/esplora-api.interface';
 import { OrphanedBlock } from './api/chain-tips';
 import { HeapNode } from './utils/pairing-heap';
@@ -346,7 +347,7 @@ export interface BlockExtension {
   definitionHash: string | undefined;
 
   // HACK -- Ordpool stats
-  ordpoolStats: OrdpoolStats;
+  ordpoolStats: OrdpoolBlockStats;
 }
 
 /**

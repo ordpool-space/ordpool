@@ -170,3 +170,41 @@ describe('BlockOrdpoolStatsComponent values', () => {
     expect(links.map((a) => (a.textContent ?? '').replace(/\s+/g, ' ').trim())).toEqual(['\u{1f31e} YANG', '\u{1f71a} Unnamed (981332:1131)', 'Unnamed']);
   });
 });
+
+describe('BlockOrdpoolStatsComponent with a list the backend could not read completely', () => {
+  const MISSING = 'Some entries are missing here because they could not be read. The numbers above include them.';
+  const UNREADABLE = 'The entries could not be read. The numbers above include them.';
+  const LISTS = [
+    ['cat21MintActivity', 'cat21', 'All Mints'],
+    ['runeEtchAttempts', 'runes', 'All Etchings'],
+    ['runeMintActivity', 'runes', 'All Mints'],
+    ['brc20DeployAttempts', 'brc20', 'All Deployments'],
+    ['brc20MintActivity', 'brc20', 'All Mints'],
+    ['src20DeployAttempts', 'src20', 'All Deployments'],
+    ['src20MintActivity', 'src20', 'All Mints'],
+  ] as const;
+  const text = (el: Element | null | undefined): string => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
+  const busy = (): OrdpoolStats => statsWith({ cat21Mint: 1, runeEtch: 1, runeMint: 1, brc20Deploy: 1, brc20Mint: 1, src20Deploy: 1, src20Mint: 1 });
+  const notes = (root: HTMLElement): string[] => Array.from(root.querySelectorAll('[data-testid="ordpool-list-incomplete"]'), text);
+
+  it.each(LISTS)('%s without any readable entry keeps its row and says so', (list, section, label) => {
+    const { root } = render({ ...busy(), incompleteLists: [list] } as OrdpoolStats);
+    const rows = Array.from(root.querySelectorAll(`#ordpool-stats-${section} tr`)).filter((tr) => text(tr.querySelector('td')) === label);
+    expect(rows.map((tr) => text(tr.querySelector('td:last-child')))).toEqual([UNREADABLE]);
+    expect(notes(root)).toEqual([UNREADABLE]);
+  });
+
+  it('a list with some readable entries shows them and says that others are missing', () => {
+    const stats = busy();
+    stats.brc20.brc20MintActivity = [['ordi', 3]];
+    const { root } = render({ ...stats, incompleteLists: ['brc20MintActivity'] } as OrdpoolStats);
+    expect(notes(root)).toEqual([MISSING]);
+    expect(Array.from(root.querySelectorAll('#ordpool-stats-brc20 .table-cell'), text)).toEqual(['3 x', 'ordi']);
+  });
+
+  it('complete lists carry no such sentence, and an empty one has no row', () => {
+    const { root } = render(busy());
+    expect(notes(root)).toEqual([]);
+    expect(text(root)).not.toContain('All Mints');
+  });
+});

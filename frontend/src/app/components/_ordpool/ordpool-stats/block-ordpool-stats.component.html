@@ -1,3 +1,10 @@
+<!-- A list the backend could not read completely says so: an empty one must not read as "there was nothing". -->
+<ng-template #listNote let-list let-length="length">
+  @if (isIncomplete(list)) {
+    <span class="status-detail" data-testid="ordpool-list-incomplete">{{ length ? 'Some entries are missing here because they' : 'The entries' }} could not be read. The numbers above include them.</span>
+  }
+</ng-template>
+
 @if (ordpoolStats) {
   <thead class="text-primary">
     <tr><th colspan="2">
@@ -21,7 +28,7 @@
             <span data-testid="ordpool-mint-fees">{{ money(ordpoolStats.fees.cat21Mints) }}</span>
           </td>
         </tr>
-        <tr *ngIf="ordpoolStats.cat21?.minimalCat21MintActivity?.length">
+        <tr *ngIf="ordpoolStats.cat21?.minimalCat21MintActivity?.length || isIncomplete('cat21MintActivity')">
           <td>All Mints</td>
           <td>        
             <div *ngFor="let minimalCat21Mint of ordpoolStats.cat21?.minimalCat21MintActivity"
@@ -35,6 +42,7 @@
               </a>
 
             </div>
+            <ng-container *ngTemplateOutlet="listNote; context: { $implicit: 'cat21MintActivity', length: ordpoolStats.cat21?.minimalCat21MintActivity?.length }" />
           </td>
         </tr>
       </ng-container>
@@ -161,7 +169,7 @@
               <strong class="text-secondary">None</strong>
             }
         </tr>
-        <tr *ngIf="ordpoolStats.runes.runeEtchAttempts.length">
+        <tr *ngIf="ordpoolStats.runes.runeEtchAttempts.length || isIncomplete('runeEtchAttempts')">
           <td>All Etchings</td>
           <td class="small">
             <ul class="list-unstyled">
@@ -172,8 +180,10 @@
                 </a>
               </li>
             </ul>
+            <ng-container *ngTemplateOutlet="listNote; context: { $implicit: 'runeEtchAttempts', length: ordpoolStats.runes.runeEtchAttempts.length }" />
+          </td>
         </tr>
-        <tr *ngIf="ordpoolStats.runes.runeMintActivity.length">
+        <tr *ngIf="ordpoolStats.runes.runeMintActivity.length || isIncomplete('runeMintActivity')">
           <td>All Mints</td>
           <td>
             <div class="table">
@@ -182,6 +192,8 @@
                 <div class="table-cell text small"><app-runestone-id-to-link [runeId]="runeMint[0]"/></div>
               </div>
             </div>
+            <ng-container *ngTemplateOutlet="listNote; context: { $implicit: 'runeMintActivity', length: ordpoolStats.runes.runeMintActivity.length }" />
+          </td>
         </tr>
       </ng-container>
       <ng-template #skeletonRowsInscriptions>
@@ -236,7 +248,7 @@
             }
           </td>
         </tr>
-        <tr *ngIf="ordpoolStats.brc20.brc20DeployAttempts.length">
+        <tr *ngIf="ordpoolStats.brc20.brc20DeployAttempts.length || isIncomplete('brc20DeployAttempts')">
           <td>All Deployments</td>
           <td class="small">
             <ul class="list-unstyled">
@@ -246,8 +258,10 @@
                 </a>
               </li>
             </ul>
+            <ng-container *ngTemplateOutlet="listNote; context: { $implicit: 'brc20DeployAttempts', length: ordpoolStats.brc20.brc20DeployAttempts.length }" />
+          </td>
         </tr>
-        <tr *ngIf="ordpoolStats.brc20.brc20MintActivity.length">
+        <tr *ngIf="ordpoolStats.brc20.brc20MintActivity.length || isIncomplete('brc20MintActivity')">
           <td>All Mints</td>
           <td>
             <div class="table">
@@ -256,6 +270,8 @@
                 <div class="table-cell text small">{{ brc20Mint[0] }}</div>
               </div>
             </div>
+            <ng-container *ngTemplateOutlet="listNote; context: { $implicit: 'brc20MintActivity', length: ordpoolStats.brc20.brc20MintActivity.length }" />
+          </td>
         </tr>
       </ng-container>
       <ng-template #skeletonRowsInscriptions>
@@ -310,7 +326,7 @@
             }
             </td>
         </tr>
-        <tr *ngIf="ordpoolStats.src20.src20DeployAttempts.length">
+        <tr *ngIf="ordpoolStats.src20.src20DeployAttempts.length || isIncomplete('src20DeployAttempts')">
           <td>All Deployments</td>
           <td class="small">
             <ul class="list-unstyled">
@@ -320,8 +336,10 @@
                 </a>
               </li>
             </ul>
+            <ng-container *ngTemplateOutlet="listNote; context: { $implicit: 'src20DeployAttempts', length: ordpoolStats.src20.src20DeployAttempts.length }" />
+          </td>
         </tr>
-        <tr *ngIf="ordpoolStats.src20.src20MintActivity.length">
+        <tr *ngIf="ordpoolStats.src20.src20MintActivity.length || isIncomplete('src20MintActivity')">
           <td>All Mints</td>
           <td>
             <div class="table">
@@ -330,6 +348,8 @@
                 <div class="table-cell text small">{{ src20Mint[0] }}</div>
               </div>
             </div>
+            <ng-container *ngTemplateOutlet="listNote; context: { $implicit: 'src20MintActivity', length: ordpoolStats.src20.src20MintActivity.length }" />
+          </td>
         </tr>
       </ng-container>
       <ng-template #skeletonRowsInscriptions>
