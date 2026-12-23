@@ -43,6 +43,13 @@ export class WalletHistoryService {
   private readonly endpoints = [`${inject(Cat21Service).mempoolApiUrl}/api`];
   private started = false;
 
+  /** The round of `sendMissing` that is on its way. Whoever asks meanwhile gets its answer. */
+  private round: Promise<boolean> | null = null;
+  /** The end of the last round or resend: the next one starts after it, so one page never sends the same thing twice at once. */
+  private turn: Promise<unknown> = Promise.resolve();
+  /** The lists on the screen that show an entry which can still change. */
+  private readonly followers = new Set<object>();
+
   /** The files of the inscribe that is being signed, as the list names them. */
   private inscribing: string | null = null;
   private readonly names = new FileNames(() => localStorage, `ordpool-file-names-${this.network}`);
@@ -94,8 +101,18 @@ export class WalletHistoryService {
         event.returnValue = true;
       }
     };
+    // A list rests while its tab is hidden and is brought up to date when the person comes back.
+    const back = (): void => {
+      if (!document.hidden && this.followers.size) {
+        this.sendMissing().catch((err: unknown) => console.error('[wallet history] an open entry could not be checked:', err));
+      }
+    };
     window.addEventListener('beforeunload', ask);
-    inject(DestroyRef).onDestroy(() => window.removeEventListener('beforeunload', ask));
+    document.addEventListener('visibilitychange', back);
+    inject(DestroyRef).onDestroy(() => {
+      window.removeEventListener('beforeunload', ask);
+      document.removeEventListener('visibilitychange', back);
+    });
   }
 
   /**
@@ -115,16 +132,43 @@ export class WalletHistoryService {
     }
   }
 
+  /**
+   * A list rests in a hidden tab, an entry that `needsWatching` does not: the
+   * person sends its first transaction from another window, and without the
+   * second one the inscription is lost.
+   */
   private async watch(): Promise<void> {
-    if ((await loadWalletHistory(this.stores)).entries.some(needsWatching)) { await this.sendMissing(); }
+    const listed = this.followers.size > 0 && !document.hidden;
+    if (listed || (await loadWalletHistory(this.stores)).entries.some(needsWatching)) { await this.sendMissing(); }
+  }
+
+  /** A list says whether it shows an entry that can still change. As long as one does, `watch` asks for it. */
+  follow(list: object, open: boolean): void {
+    if (open) { this.followers.add(list); } else { this.followers.delete(list); }
+  }
+
+  /** `work` once everything before it is done. */
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const mine = this.turn.then(work);
+    this.turn = mine.then(() => undefined, () => undefined);
+    return mine;
   }
 
   /**
    * Look up every entry that is not in a block and send the reveals the network
    * is missing. Those it could not send land in `stranded`. Answers whether
-   * every entry is settled.
+   * every entry is settled. One round at a time.
    */
-  async sendMissing(): Promise<boolean> {
+  sendMissing(): Promise<boolean> {
+    if (this.round) { return this.round; }
+    const over = (): void => { this.round = null; };
+    const round = this.inTurn(() => this.checkAll());
+    this.round = round;
+    round.then(over, over);
+    return round;
+  }
+
+  private async checkAll(): Promise<boolean> {
     const before = await this.load();
     if (before.every((e) => e.status === 'confirmed')) { return true; }
     const refreshed = await refreshWalletHistory(this.stores, this.node);
@@ -181,7 +225,7 @@ export class WalletHistoryService {
 
   /** Send a kept entry again because the person asked for it. Answers why it did not go out, null when it did. */
   async resend(txid: string): Promise<TxFailureFieldsSet | null> {
-    const result = await resendFromWalletHistory(this.stores, txid, this.node, this.transport);
+    const result = await this.inTurn(() => resendFromWalletHistory(this.stores, txid, this.node, this.transport));
     this.show(result);
     if (result.failure === null) { this.stranded.update((list) => list.filter((s) => s.commitTxId !== txid)); }
     return result.failure;

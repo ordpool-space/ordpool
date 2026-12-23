@@ -1,6 +1,6 @@
-<ng-template #pic let-picture let-title="title">
+<ng-template #pic let-picture let-alt="alt">
   @if (picture?.kind === 'image') {
-    <div class="pm-pic"><img [src]="picture.src" [alt]="title" data-testid="history-image"></div>
+    <div class="pm-pic"><img [src]="picture.src" [alt]="alt" data-testid="history-image"></div>
   } @else if (picture?.kind === 'text') {
     <div class="pm-pic"><pre data-testid="history-text">{{ picture.text }}</pre></div>
   } @else {
@@ -22,15 +22,15 @@
 
     @for (v of cards(); track v.txid) {
       <div class="pm-card" [class.act]="v.act" data-testid="history-card" [attr.data-finding]="v.finding" [attr.data-txid]="v.txid">
-        <ng-container [ngTemplateOutlet]="pic" [ngTemplateOutletContext]="{ $implicit: v.picture, title: v.title }"></ng-container>
+        <ng-container [ngTemplateOutlet]="pic" [ngTemplateOutletContext]="{ $implicit: v.picture, alt: v.alt }"></ng-container>
         <div class="pm-body">
           <div class="pm-head">
             <ng-container [ngTemplateOutlet]="title" [ngTemplateOutletContext]="{ $implicit: v }"></ng-container>
             <span class="pm-state" data-testid="history-state">
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-                @if (v.act) { <path d="M8 1.8 15 14H1zM8 6v4M8 11.4v1.2"/> } @else { <circle cx="8" cy="8" r="6.5"/><path d="M5 8h6"/> }
+                @if (v.act) { <path d="M8 1.8 15 14H1zM8 6v4M8 11.4v1.2"/> } @else if (v.finding === 'commit-only') { <path d="M8 1.7A6.3 6.3 0 1 0 14.3 8"/> } @else { <circle cx="8" cy="8" r="6.5"/><path d="M5 8h6"/> }
               </svg>
-              {{ v.state }}
+              {{ v.word }}
             </span>
             @if (v.when; as when) { <span class="pm-small" [title]="when.title">{{ when.text }}</span> }
           </div>
@@ -54,9 +54,16 @@
           <div class="pm-small pm-ids">
             @for (id of v.ids; track id.txid) {
               <span class="pm-id">{{ id.label }}
-                <a [routerLink]="['/tx/' | relativeUrl, id.txid]" [title]="id.txid" data-testid="history-txid">{{ id.short }}</a>
+                @if (id.linked) {
+                  <a [routerLink]="['/tx/' | relativeUrl, id.txid]" [title]="id.txid" data-testid="history-txid">{{ id.short }}</a>
+                } @else {
+                  <span [title]="id.txid" data-testid="history-txid">{{ id.short }}</span>
+                }
                 <button type="button" data-testid="history-copy" [attr.aria-label]="'Copy ' + id.txid" (click)="copy(id.txid)">{{ copied() === id.txid ? 'Copied' : 'Copy' }}</button>
               </span>
+              @if (notCopied() === id.txid) {
+                <span class="pm-by-hand" role="alert" data-testid="history-copy-failed">Copying did not work. Select the text here and copy it yourself. <code>{{ id.txid }}</code></span>
+              }
             }
           </div>
         </div>
@@ -64,17 +71,20 @@
     }
 
     @if (tiles().length) {
+      @if (catAsleep()) {
+        <p class="pm-note" data-testid="history-asleep">Your cat is asleep until its transaction is in a block. Then you see what it looks like.</p>
+      }
       <div class="pm-grid">
         @for (v of tiles(); track v.txid) {
           <div class="pm-tile" data-testid="history-tile" [attr.data-finding]="v.finding" [attr.data-txid]="v.txid">
-            <ng-container [ngTemplateOutlet]="pic" [ngTemplateOutletContext]="{ $implicit: v.picture, title: v.title }"></ng-container>
+            <ng-container [ngTemplateOutlet]="pic" [ngTemplateOutletContext]="{ $implicit: v.picture, alt: v.alt }"></ng-container>
             <div class="pm-tile-body">
               <ng-container [ngTemplateOutlet]="title" [ngTemplateOutletContext]="{ $implicit: v }"></ng-container>
               <span class="pm-state" data-testid="history-state">
                 <svg [class.pm-ok]="v.finding === 'confirmed'" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                   <path [attr.d]="v.finding === 'confirmed' ? 'm2 8.5 4 4 8-9' : 'M8 1.7A6.3 6.3 0 1 0 14.3 8'"/>
                 </svg>
-                {{ v.state }}
+                {{ v.word }}
               </span>
               @if (v.when; as when) { <span class="pm-small" [title]="when.title">{{ when.text }}</span> }
               @if (v.height !== null) { <span class="pm-small" data-testid="history-height">block {{ v.height }}</span> }
@@ -84,8 +94,8 @@
         }
       </div>
     }
-    @if (hiddenTiles()) {
-      <button type="button" class="btn btn-sm btn-outline-light pm-btn" data-testid="history-more" (click)="showMore()">Show more ({{ hiddenTiles() }})</button>
+    @if (more()) {
+      <button type="button" class="btn btn-sm btn-outline-light pm-btn" data-testid="history-more" (click)="showEverything()">Show all {{ total() }}</button>
     }
   </section>
 }

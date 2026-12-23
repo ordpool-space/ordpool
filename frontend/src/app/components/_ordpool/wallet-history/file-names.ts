@@ -38,16 +38,22 @@ export class FileNames {
     return {
       ...storage,
       save: async (history) => {
-        const known = new Set(readWalletHistory(await storage.load()).map(historyEntryTxid));
-        await storage.save(history);
-        const entries = readWalletHistory(history).filter((e) => e.kind === 'inscribe').map(historyEntryTxid);
-        const name = current();
-        const names = this.read();
-        const next = Object.fromEntries(entries.flatMap((txid): [string, string][] => {
-          const shown = names[txid] ?? (known.has(txid) ? undefined : name);
-          return shown ? [[txid, shown]] : [];
-        }));
+        // The history is saved whatever happens to a name: it holds signed transactions.
+        let known: Set<string> | null = null;
         try {
+          known = new Set(readWalletHistory(await storage.load()).map(historyEntryTxid));
+        } catch (err) {
+          console.error('[wallet history] the new inscription gets no file name, the history cannot be read:', err);
+        }
+        await storage.save(history);
+        try {
+          const entries = readWalletHistory(history).filter((e) => e.kind === 'inscribe').map(historyEntryTxid);
+          const name = current();
+          const names = this.read();
+          const next = Object.fromEntries(entries.flatMap((txid): [string, string][] => {
+            const shown = names[txid] ?? (known === null || known.has(txid) ? undefined : name);
+            return shown ? [[txid, shown]] : [];
+          }));
           this.open().setItem(this.key, JSON.stringify(next));
         } catch (err) {
           console.error('[wallet history] the file name cannot be stored:', err);

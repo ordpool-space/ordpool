@@ -30,6 +30,7 @@ import {
   waitForOrdStockSync,
   waitForOrdSync,
 } from 'ordpool-sdk/e2e';
+import { connectWatchOnly } from './watch-only-page';
 
 /**
  * E2E (regtest inscribe) - ordpool /inscribe with a WATCH-ONLY (xpub) wallet.
@@ -308,13 +309,7 @@ async function connectFundedAccount(): Promise<{ page: Page; account: ReturnType
 
   const page = await context.newPage();
   await page.goto(`${FRONTEND_URL}${MINT_PATH}`, { waitUntil: 'domcontentloaded' });
-  await page.getByTestId('connect-wallet-trigger').first().click();
-  await page.getByTestId('wallet-connect-xpub').click();
-  await page.getByTestId('xpub-connect-input').fill(account.accountExtendedPublicKey);
-  await page.getByTestId('xpub-connect-scan').click();
-  await page.getByTestId('xpub-script-type').selectOption({ label: 'Taproot (P2TR), recommended for cats' });
-  await page.getByTestId('xpub-connect-scan').click();
-  await page.getByTestId('xpub-connect-confirm').click();
+  await connectWatchOnly(page, account);
   return { page, account };
 }
 

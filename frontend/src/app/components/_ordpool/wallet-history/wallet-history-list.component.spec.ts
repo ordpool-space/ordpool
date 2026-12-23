@@ -2,7 +2,7 @@
  * @test-kind unit
  * Real:   the list with WalletHistoryService, the SDK's history, sentences and formats, the parser's pictures; the kept transactions are real bytes
  * Faked:  the node (fetch), electrs and ord (HttpClient), the clipboard
- * Proves: whose entries are shown, which ones as a card with the SDK's sentence and button; "Send again" sends the kept bytes, nothing is sent without a click; "Discard" asks first and keeps on Escape; the full txid is at every shortened one; file names stay in the browser and are plain text
+ * Proves: whose entries are shown, which ones as a card with the SDK's sentence and button; "Send again" sends the kept bytes, nothing is sent without a click; "Discard" asks first and keeps on Escape; the full txid is at every shortened one, a link only where the network has it; a name never blocks saving; file names stay in the browser and are plain text
  * Not:    the look, and the order in which a wallet writes an entry
  */
 import { provideHttpClient } from '@angular/common/http';
@@ -13,14 +13,14 @@ import { CommonModule } from '@angular/common';
 import { provideRouter, RouterModule } from '@angular/router';
 import { hex, utf8 } from '@scure/base';
 import { Transaction } from '@scure/btc-signer';
-import { Cat21Service, CatMintHistoryEntry, DISCARD_EXPORT_CONFIRMATION, historySentence, InscribeHistoryEntry, readWalletHistory, WalletHistoryEntry, WalletInfo } from 'ordpool-sdk';
+import { Cat21Service, CatMintHistoryEntry, DISCARD_EXPORT_CONFIRMATION, historySentence, InscribeHistoryEntry, readWalletHistory, WalletHistoryEntry, WalletHistoryStorage, WalletInfo } from 'ordpool-sdk';
 import { ElectrsApiService } from '../../../services/electrs-api.service';
 import { OrdApiService } from '../../../services/ordinals/ord-api.service';
 import { bitcoinNetwork, cat21Config } from '../../../services/ordinals/sdk-tokens';
-import { NEVER, of } from 'rxjs';
-import { shownFileName } from './file-names';
-import { TILES_PER_PAGE, WalletHistoryListComponent } from './wallet-history-list.component';
-import { WalletHistoryService } from './wallet-history.service';
+import { EMPTY, NEVER, of, Subject, throwError } from 'rxjs';
+import { FileNames, shownFileName } from './file-names';
+import { LOOKUPS_AT_ONCE, WalletHistoryListComponent } from './wallet-history-list.component';
+import { WATCH_EVERY_MS, WalletHistoryService } from './wallet-history.service';
 
 const NODE = 'http://node.test.invalid';
 const KEY = 'ordpool-wallet-history-regtest';
@@ -53,8 +53,9 @@ function inscribeEntry(n: number, over: Partial<InscribeHistoryEntry> = {}, type
 
 describe('WalletHistoryListComponent', () => {
   let where: Map<string, 'mempool' | 'confirmed'>;
-  let spentBy: { txid: string; height: number } | null;
+  let spentBy: { txid: string; height: number | null } | null;
   let sent: string[];
+  let refuse: boolean;
   let lookupDown: boolean;
   let http: HttpTestingController;
   let copied: string[];
@@ -63,7 +64,7 @@ describe('WalletHistoryListComponent', () => {
 
   beforeEach(() => {
     localStorage.clear();
-    where = new Map(); spentBy = null; sent = []; copied = []; lookupDown = false;
+    where = new Map(); spentBy = null; refuse = false; sent = []; copied = []; lookupDown = false;
     electrs.getTransaction$.mockReset().mockReturnValue(NEVER);
     ord.getInscriptionNumber.mockReset().mockReturnValue(of(null));
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: (t: string) => { copied.push(t); return Promise.resolve(); } } });
@@ -80,8 +81,10 @@ describe('WalletHistoryListComponent', () => {
         return status ? answer(200, { confirmed: at === 'confirmed' }) : at ? answer(200, { txid, status: { confirmed: at === 'confirmed' } }) : answer(404, 'Transaction not found');
       }
       if (/\/outspend\//.test(path)) { return lookupDown ? answer(503, 'busy')
-        : answer(200, spentBy ? { spent: true, txid: spentBy.txid, vin: 0, status: { confirmed: true, block_height: spentBy.height } } : { spent: false }); }
+        : answer(200, spentBy ? { spent: true, txid: spentBy.txid, vin: 0, status: spentBy.height === null ? { confirmed: false } : { confirmed: true, block_height: spentBy.height } } : { spent: false }); }
+      if (path === '/txs/test') { return answer(200, (JSON.parse(String(init?.body)) as string[]).map(() => ({ allowed: true }))); }
       if (path === '/blocks/tip/height') { return answer(200, '100'); }
+      if (path === '/tx' && refuse) { return answer(400, 'sendrawtransaction RPC error: {"code":-26,"message":"min relay fee not met"}'); }
       if (path === '/tx') {
         const raw = String(init?.body); const id = Transaction.fromRaw(hex.decode(raw), { allowUnknownInputs: true, allowUnknownOutputs: true, disableScriptCheck: true }).id;
         sent.push(raw); where.set(id, 'mempool'); return answer(200, id);
@@ -125,6 +128,9 @@ describe('WalletHistoryListComponent', () => {
     expect(findings(f, 'history-tile')).toEqual(['waiting']);
     expect(texts(f, 'history-state')).toEqual(['Waiting for a block']);
     expect(all(f, 'history-image')[0].getAttribute('src')).toMatch(/^data:image\/svg\+xml/);
+    expect(all(f, 'history-image')[0].getAttribute('alt')).toBe('Sleeping cat, the mint is not confirmed yet');
+    expect(texts(f, 'history-asleep')).toEqual(['Your cat is asleep until its transaction is in a block. Then you see what it looks like.']);
+    expect(all(f, 'history-txid')[0].getAttribute('href')).toBe(`/tx/${e.tx.txid}`);
     f.componentRef.setInput('wallet', OTHER); f.detectChanges();
     expect(all(f, 'history-tile')).toHaveLength(0);
     f.componentRef.setInput('wallet', null); f.detectChanges();
@@ -145,6 +151,9 @@ describe('WalletHistoryListComponent', () => {
     const told = historySentence(e, 'missing');
     expect(texts(f, 'history-sentence')).toEqual([told.sentence]);
     expect(texts(f, 'history-action')).toEqual(['Send again']);
+    expect(texts(f, 'history-state')).toEqual(['Not found']);
+    expect(all(f, 'history-image')).toHaveLength(0);
+    expect(texts(f, 'history-card')[0]).toContain('No preview');
     expect(sent).toEqual([]);
     all(f, 'history-action')[0].click(); await settle(f);
     expect(sent).toEqual([e.tx.hex]);
@@ -165,7 +174,43 @@ describe('WalletHistoryListComponent', () => {
     const f = await show('cat-mint', MINE);
     expect(findings(f, 'history-card')).toEqual(['unavailable']);
     expect(texts(f, 'history-state')).toEqual(['Not checked']);
+    expect(all(f, 'history-image')).toHaveLength(1);
     expect(all(f, 'history-action')).toHaveLength(0);
+  });
+
+  it.each([['exported', 1], ['commit-missing', 1], ['commit-only', 1], ['pending', 0]] as const)(
+    'without a wallet and without an answer the stored status decides: %s stays in the list %i times', async (status, times) => {
+      const e = inscribeEntry(1, { status }); store(status === 'exported' ? { ...e, commit: { txid: e.commit.txid, hex: null } } : e); lookupDown = true;
+      for (const wallet of [null, OTHER]) {
+        const f = await show('inscribe', wallet);
+        expect(texts(f, 'history-state')).toEqual(Array(times).fill('Not checked'));
+      }
+    });
+
+  it('an entry that does not say who paid is shown without a wallet', async () => {
+    const e = catEntry(1, { payer: null }); store(e); where.set(e.tx.txid, 'mempool');
+    expect(findings(await show('cat-mint', null), 'history-tile')).toEqual(['waiting']);
+  });
+
+  it('a mint the network refused is not listed', async () => {
+    store(catEntry(1, { status: 'not-sent' }));
+    expect(all(await show('cat-mint', MINE), 'history-card')).toHaveLength(0);
+  });
+
+  it('the first transaction alone: it waits, its id leads to the explorer, that of the second is text', async () => {
+    const e = inscribeEntry(1); store(e); where.set(e.commit.txid, 'mempool'); refuse = true;
+    const f = await show('inscribe', MINE);
+    expect(findings(f, 'history-card')).toEqual(['commit-only']);
+    expect(texts(f, 'history-state')).toEqual(['Waiting for a block']);
+    expect(all(f, 'history-txid').map((a) => a.getAttribute('href'))).toEqual([`/tx/${e.commit.txid}`, null]);
+    expect(all(f, 'history-txid').map((a) => a.title)).toEqual([e.commit.txid, e.reveal.txid]);
+  });
+
+  it.each([['confirmed', 'Cannot be confirmed'], ['mempool', 'Coin used twice']])('a coin spent by another transaction (%s) is told as "%s", without a cat', async (at, word) => {
+    store(catEntry(1)); spentBy = { txid: coin(777), height: at === 'confirmed' ? 90 : null };
+    const f = await show('cat-mint', MINE);
+    expect(texts(f, 'history-state')).toEqual([word]);
+    expect(all(f, 'history-image')).toHaveLength(0);
   });
 
   it('"Discard" asks first: "Keep it" has the focus, Escape keeps the entry, only "Yes" removes it', async () => {
@@ -206,15 +251,37 @@ describe('WalletHistoryListComponent', () => {
     expect(texts(f, 'history-card')[0]).toMatch(/exported (today|\d{4}-)/);
   });
 
-  it('a card names both transactions; each shortened id carries the full one, leads to it and is copied whole', async () => {
+  it('a card names both transactions; the network has neither, so they are text with the full id, copied whole', async () => {
     const e = inscribeEntry(1); store(e);
     const f = await show('inscribe', MINE);
-    const links = all(f, 'history-txid') as HTMLAnchorElement[];
-    expect(links.map((a) => a.title)).toEqual([e.commit.txid, e.reveal.txid]);
-    expect(links.map((a) => a.getAttribute('href'))).toEqual([`/tx/${e.commit.txid}`, `/tx/${e.reveal.txid}`]);
-    expect(links[0].textContent).toBe(`${e.commit.txid.slice(0, 8)}…${e.commit.txid.slice(-8)}`);
-    all(f, 'history-copy').forEach((b) => b.click());
+    const ids = all(f, 'history-txid');
+    expect(ids.map((a) => a.title)).toEqual([e.commit.txid, e.reveal.txid]);
+    expect(ids.map((a) => a.tagName)).toEqual(['SPAN', 'SPAN']);
+    expect(ids[0].textContent).toBe(`${e.commit.txid.slice(0, 8)}…${e.commit.txid.slice(-8)}`);
+    all(f, 'history-copy').forEach((b) => b.click()); await settle(f);
     expect(copied).toEqual([e.commit.txid, e.reveal.txid]);
+    expect(all(f, 'history-copy-failed')).toHaveLength(0);
+  });
+
+  it.each([['refuses', () => Promise.reject(new Error('denied'))], ['is missing', () => { throw new TypeError('undefined'); }]])(
+    'when the clipboard %s, the whole id stands there to be selected', async (_, writeText) => {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+      const e = catEntry(1); store(e);
+      const f = await show('cat-mint', MINE);
+      all(f, 'history-copy')[0].click(); await settle(f);
+      expect(texts(f, 'history-copy-failed')).toEqual([`Copying did not work. Select the text here and copy it yourself. ${e.tx.txid}`]);
+    });
+
+  it('an action that breaks says so in words, the cause goes to the console', async () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    store(catEntry(1));
+    const f = await show('cat-mint', MINE);
+    const cause = new Error('QuotaExceededError: raw');
+    jest.spyOn(TestBed.inject(WalletHistoryService), 'resend').mockRejectedValueOnce(cause);
+    all(f, 'history-action')[0].click(); await settle(f);
+    expect(texts(f, 'history-failure')).toEqual(['This did not work just now. Try again in a moment.']);
+    expect(error.mock.calls.flat()).toContain(cause);
+    error.mockRestore();
   });
 
   it('text is shown as text, an image through <img>, a page not at all', async () => {
@@ -240,15 +307,164 @@ describe('WalletHistoryListComponent', () => {
     expect(ord.getInscriptionNumber).toHaveBeenCalledWith(`${e.reveal.txid}i0`);
   });
 
-  it('looks up only the tiles it shows', async () => {
-    store(...Array.from({ length: TILES_PER_PAGE + 2 }, (_, n) => catEntry(n + 1, { status: 'confirmed', tx: { txid: coin(n + 1), hex: null } })));
+  it('shows two rows of confirmed ones until all are asked for, and looks up only what it shows', async () => {
+    store(...Array.from({ length: 8 }, (_, n) => catEntry(n + 1, { status: 'confirmed', tx: { txid: coin(n + 1), hex: null } })));
+    electrs.getTransaction$.mockImplementation(() => EMPTY);
     const f = await show('cat-mint', MINE);
-    expect(all(f, 'history-tile')).toHaveLength(TILES_PER_PAGE);
-    expect(electrs.getTransaction$).toHaveBeenCalledTimes(TILES_PER_PAGE);
-    expect(texts(f, 'history-more')).toEqual(['Show more (2)']);
+    expect(all(f, 'history-tile')).toHaveLength(6);
+    expect(electrs.getTransaction$).toHaveBeenCalledTimes(6);
+    expect(texts(f, 'history-more')).toEqual(['Show all 8']);
     all(f, 'history-more')[0].click(); await settle(f);
-    expect(all(f, 'history-tile')).toHaveLength(TILES_PER_PAGE + 2);
+    expect(all(f, 'history-tile')).toHaveLength(8);
+    expect(electrs.getTransaction$).toHaveBeenCalledTimes(8);
     expect(all(f, 'history-more')).toHaveLength(0);
+  });
+
+  it('"Show all" names exactly what is there after the click, cards and tiles, and hides only confirmed ones', async () => {
+    const [lost, waits] = [catEntry(21), catEntry(22)]; where.set(waits.tx.txid, 'mempool');
+    store(...Array.from({ length: 8 }, (_, n) => catEntry(n + 1, { status: 'confirmed', tx: { txid: coin(n + 1), hex: null } })), lost, waits);
+    electrs.getTransaction$.mockImplementation(() => EMPTY);
+    const f = await show('cat-mint', MINE);
+    expect(findings(f, 'history-card')).toEqual(['missing']);
+    expect(findings(f, 'history-tile')).toEqual(['waiting', ...Array(6).fill('confirmed')]);
+    expect(texts(f, 'history-more')).toEqual(['Show all 10']);
+    all(f, 'history-more')[0].click(); await settle(f);
+    expect(all(f, 'history-card').length + all(f, 'history-tile').length).toBe(10);
+  });
+
+  it('an entry found in a block is stored as confirmed, and the next page load does not ask for its status again', async () => {
+    const e = catEntry(1, { payer: null }); store(e); where.set(e.tx.txid, 'confirmed');
+    await show('cat-mint', null);
+    expect(readWalletHistory(JSON.parse(localStorage.getItem(KEY)!)).map((s) => s.status)).toEqual(['confirmed']);
+    const calls = (globalThis.fetch as jest.Mock).mock.calls; calls.length = 0;
+    const f = await show('cat-mint', null);
+    expect(calls).toHaveLength(0);
+    expect(findings(f, 'history-tile')).toEqual(['confirmed']);
+  });
+
+  it.each([
+    ['cat-mint', 'mempool', 'waiting', 'Waiting for a block'], ['cat-mint', 'confirmed', 'confirmed', 'Confirmed'],
+    ['inscribe', 'mempool', 'waiting', 'Waiting for a block'], ['inscribe', 'confirmed', 'confirmed', 'Confirmed'],
+  ] as const)('%s that could not be confirmed, and the network has it after all (%s): %s', async (kind, at, finding, words) => {
+    const e = kind === 'cat-mint' ? catEntry(1) : inscribeEntry(1);
+    store(e); spentBy = { txid: coin(777), height: 90 };
+    const f = await show(kind, MINE);
+    expect(findings(f, 'history-card')).toEqual(['replaced-confirmed']);
+    spentBy = null;
+    for (const { txid } of e.kind === 'cat-mint' ? [e.tx] : [e.commit, e.reveal]) { where.set(txid, at); }
+    await TestBed.inject(WalletHistoryService).sendMissing(); await settle(f);
+    expect(findings(f, 'history-card')).toEqual([]);
+    expect(findings(f, 'history-tile')).toEqual([finding]);
+    expect(texts(f, 'history-state')).toEqual([words]);
+    expect(readWalletHistory(JSON.parse(localStorage.getItem(KEY) ?? '[]')).map((s) => s.status)).toEqual([at === 'mempool' ? 'pending' : 'confirmed']);
+  });
+
+  describe('a page that stays open', () => {
+    const asks = (): number => (globalThis.fetch as jest.Mock).mock.calls.length;
+    beforeEach(() => jest.useFakeTimers({ doNotFake: ['setTimeout', 'Date'] }));
+    afterEach(() => jest.useRealTimers());
+    /** The list on a page whose service runs, as the page shell starts it. */
+    async function open(): Promise<ComponentFixture<WalletHistoryListComponent>> {
+      const f = await show('cat-mint', MINE, false);
+      void TestBed.inject(WalletHistoryService).start();
+      await settle(f);
+      return f;
+    }
+    const minute = async (f: ComponentFixture<unknown>): Promise<number> => {
+      const before = asks();
+      jest.advanceTimersByTime(WATCH_EVERY_MS); await settle(f);
+      return asks() - before;
+    };
+
+    it('shows the block of a waiting mint, and asks no more once all are confirmed', async () => {
+      const e = catEntry(1); store(e); where.set(e.tx.txid, 'mempool');
+      const f = await open();
+      expect(findings(f, 'history-tile')).toEqual(['waiting']);
+      where.set(e.tx.txid, 'confirmed');
+      expect(await minute(f)).toBeGreaterThan(0);
+      expect(findings(f, 'history-tile')).toEqual(['confirmed']);
+      expect(await minute(f)).toBe(0);
+    });
+
+    it('stops asking when the list is left', async () => {
+      const e = catEntry(1); store(e); where.set(e.tx.txid, 'mempool');
+      const f = await open();
+      expect(await minute(f)).toBeGreaterThan(0);
+      f.destroy();
+      const before = asks();
+      jest.advanceTimersByTime(WATCH_EVERY_MS * 3);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(asks()).toBe(before);
+    });
+
+    it.each([['cannot be confirmed any more', 90, false], ['has a competitor', null, true]])('a mint that %s: asked for again is %s', async (_, height, again) => {
+      store(catEntry(1)); spentBy = { txid: coin(777), height };
+      const f = await open();
+      expect(await minute(f) > 0).toBe(again);
+    });
+
+    it('a mint the node does not know is asked for, never sent', async () => {
+      store(catEntry(1));
+      const f = await open();
+      for (let i = 0; i < 3; i++) { expect(await minute(f)).toBeGreaterThan(0); }
+      expect(sent).toEqual([]);
+      expect(texts(f, 'history-action')).toEqual(['Send again']);
+    });
+
+    it('details that cannot be read: the entry stays confirmed with its id, and they are asked for once a minute, not when another lookup ends', async () => {
+      const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      store(...[1, 2, 3].map((n) => catEntry(n, { status: 'confirmed', tx: { txid: coin(n), hex: null } })));
+      const others: Subject<never>[] = [];
+      let tries = 0;
+      electrs.getTransaction$.mockImplementation((txid: string) => {
+        if (txid === coin(1)) { tries++; return throwError(() => new Error('503')); }
+        const s = new Subject<never>(); others.push(s); return s;
+      });
+      const f = await open();
+      others.forEach((s) => s.error(new Error('503'))); await settle(f);
+      TestBed.inject(WalletHistoryService).fileNames.set({}); await settle(f);
+      expect(tries).toBe(1);
+      expect(findings(f, 'history-tile')).toEqual(['confirmed', 'confirmed', 'confirmed']);
+      expect(all(f, 'history-txid').map((a) => a.title)).toContain(coin(1));
+      await minute(f);
+      expect(tries).toBe(2);
+      error.mockRestore();
+    });
+  });
+
+  it('every waiting mint is shown, however many', async () => {
+    const list = Array.from({ length: 11 }, (_, n) => catEntry(n + 1)); store(...list);
+    list.forEach((e) => where.set(e.tx.txid, 'mempool'));
+    const f = await show('cat-mint', MINE);
+    expect(all(f, 'history-tile')).toHaveLength(11);
+    expect(all(f, 'history-more')).toHaveLength(0);
+  });
+
+  it('looks up a few at a time, the next when one is done', async () => {
+    store(...Array.from({ length: 6 }, (_, n) => catEntry(n + 1, { status: 'confirmed', tx: { txid: coin(n + 1), hex: null } })));
+    const open: Subject<never>[] = [];
+    electrs.getTransaction$.mockImplementation(() => { const s = new Subject<never>(); open.push(s); return s; });
+    const f = await show('cat-mint', MINE);
+    expect(open).toHaveLength(LOOKUPS_AT_ONCE);
+    open[0].complete(); await settle(f);
+    expect(open).toHaveLength(LOOKUPS_AT_ONCE + 1);
+  });
+
+  it('a name that cannot be read or stored never keeps an entry from being saved', async () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const kept: unknown[] = [];
+    const storage: WalletHistoryStorage = {
+      load: () => Promise.reject(new Error('unreadable')),
+      save: async (h) => { kept.push(...(h as unknown[])); },
+      exclusive: (work) => work(),
+    };
+    const e = inscribeEntry(1);
+    await new FileNames(() => { throw new Error('no storage'); }, NAMES).naming(storage, () => 'note.txt').save([e]);
+    expect(kept).toEqual([e]);
+    const quota = { getItem: () => null, setItem: () => { throw new Error('full'); } } as unknown as Storage;
+    await new FileNames(() => quota, NAMES).naming({ ...storage, load: async () => [] }, () => 'note.txt').save([e]);
+    expect(kept).toEqual([e, e]);
+    error.mockRestore();
   });
 
   it('names an inscribe by its file, only the one that is signed next, as plain text, and sends the name nowhere', async () => {

@@ -445,4 +445,152 @@ describe('WalletHistoryService: the signed reveal is kept until it confirms', ()
     await jest.advanceTimersByTimeAsync(WATCH_EVERY_MS);
     expect(node.sent).toEqual([pair.revealHex]);
   });
+
+  it('in a hidden tab an export is still watched, in one round with a list, and no longer once its reveal is out', async () => {
+    const node = stubNode();
+    const pair = pairOf(1);
+    localStorage.setItem(KEY, JSON.stringify([{
+      v: 2, kind: 'inscribe', createdAt: 1_000, recipients: [], payer: null, status: 'exported', commitInputs: [`${'1'.repeat(64)}:0`],
+      commit: { txid: pair.commitTxId, hex: null }, reveal: { txid: pair.revealTxId, hex: pair.revealHex }, inscriptionIds: [`${pair.revealTxId}i0`],
+    }]));
+    node.single = ok(pair.revealTxId);
+    let lookups = 0;
+    node.beforeLookup = () => { lookups++; };
+    const asked = (): number => { const n = lookups; lookups = 0; return n; };
+    const answer = globalThis.fetch;
+    // The node hands out the commit that was signed elsewhere.
+    globalThis.fetch = jest.fn(async (url: string, init?: RequestInit) => String(url).endsWith(`/tx/${pair.commitTxId}/hex`)
+      ? { ok: true, status: 200, text: async () => pair.commitHex } : answer(url, init)) as unknown as typeof fetch;
+    let hidden = false;
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+    try {
+      jest.useFakeTimers();
+      const page = load();
+      const list = {};
+      page.follow(list, true);
+      void page.start();
+      await jest.advanceTimersByTimeAsync(WATCH_EVERY_MS * 5);
+      asked();
+      await jest.advanceTimersByTimeAsync(WATCH_EVERY_MS);
+      expect(asked()).toBe(2); // the reveal, then its commit: one round for the list and the export
+      hidden = true;
+      await jest.advanceTimersByTimeAsync(WATCH_EVERY_MS);
+      expect(asked()).toBe(2);
+      node.where.set(pair.commitTxId, 'mempool');
+      await jest.advanceTimersByTimeAsync(WATCH_EVERY_MS);
+      expect(node.sent).toEqual([pair.revealHex]);
+      expect(stored().map((r) => r.status)).toEqual(['pending']);
+      asked();
+      await jest.advanceTimersByTimeAsync(WATCH_EVERY_MS * 5);
+      expect(asked()).toBe(0);
+      expect(node.sent).toHaveLength(1);
+    } finally { delete (document as unknown as Record<string, unknown>)['hidden']; }
+  });
+
+  it('one round at a time: whoever asks meanwhile gets its answer, and a resend waits for its end', async () => {
+    const node = stubNode();
+    const pair = pairOf(1);
+    await send(load(), pair);
+    node.where.set(pair.commitTxId, 'mempool');
+    node.single = ok(pair.revealTxId);
+    node.sent.length = 0;
+    const page = load();
+    const order: string[] = [];
+    const [a, b] = [page.sendMissing(), page.sendMissing()];
+    const again = page.resend(pair.commitTxId).then(() => order.push('resend'));
+    void a.then(() => order.push('round'));
+    expect(await Promise.all([a, b])).toEqual([true, true]);
+    expect(node.sent).toEqual([pair.revealHex]);
+    await again;
+    expect(order).toEqual(['round', 'resend']);
+    // The next round is a new one.
+    let lookups = 0;
+    node.beforeLookup = () => { lookups++; };
+    await page.sendMissing();
+    expect(lookups).toBeGreaterThan(0);
+  });
+
+  it('a round that breaks does not block the next one', async () => {
+    stubNode();
+    const page = load();
+    const broken = jest.spyOn(page.stores.storage, 'load').mockImplementationOnce(() => { throw new Error('locked'); });
+    await expect(page.sendMissing()).rejects.toThrow('locked');
+    broken.mockRestore();
+    expect(await page.sendMissing()).toBe(true);
+  });
+
+  it.each([
+    'sendrawtransaction RPC error: {"code":-27,"message":"Transaction outputs already in utxo set"}',
+    'sendrawtransaction RPC error: {"code":-26,"message":"txn-already-in-mempool"}',
+  ])('another tab was faster with the reveal (%s): that is no failure, and nothing is offered', async (body) => {
+    const node = stubNode();
+    const pair = pairOf(1);
+    await send(load(), pair);
+    node.where.set(pair.commitTxId, 'mempool');
+    node.single = { status: 400, body };
+    const page = load();
+    expect(await page.sendMissing()).toBe(true);
+    expect(page.stranded()).toEqual([]);
+    expect(Object.values(page.findings())).toEqual(['waiting']);
+    expect(await page.resend(pair.commitTxId)).toBeNull();
+  });
+
+  describe('a list on the screen', () => {
+    let hidden: boolean;
+    beforeEach(() => {
+      hidden = false;
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+    });
+    afterEach(() => { delete (document as unknown as Record<string, unknown>)['hidden']; });
+
+    async function waitingPair(): Promise<{ page: WalletHistoryService; node: ReturnType<typeof stubNode>; asked: () => number }> {
+      const node = stubNode();
+      const pair = pairOf(1);
+      await send(load(), pair);
+      node.where.set(pair.commitTxId, 'mempool');
+      node.where.set(pair.revealTxId, 'mempool');
+      let lookups = 0;
+      node.beforeLookup = () => { lookups++; };
+      jest.useFakeTimers();
+      const page = load();
+      void page.start();
+      await jest.advanceTimersByTimeAsync(0);
+      return { page, node, asked: () => { const n = lookups; lookups = 0; return n; } };
+    }
+
+    it('is asked for once a minute while it follows, and rests in a hidden tab until the person comes back', async () => {
+      const { page, asked } = await waitingPair();
+      asked();
+      await jest.advanceTimersByTimeAsync(WATCH_EVERY_MS);
+      expect(asked()).toBe(0);
+      const list = {};
+      page.follow(list, true);
+      await jest.advanceTimersByTimeAsync(WATCH_EVERY_MS * 2);
+      expect(asked()).toBe(2);
+      hidden = true;
+      document.dispatchEvent(new Event('visibilitychange'));
+      await jest.advanceTimersByTimeAsync(WATCH_EVERY_MS * 3);
+      expect(asked()).toBe(0);
+      hidden = false;
+      document.dispatchEvent(new Event('visibilitychange'));
+      await jest.advanceTimersByTimeAsync(0);
+      expect(asked()).toBe(1);
+      page.follow(list, false);
+      document.dispatchEvent(new Event('visibilitychange'));
+      await jest.advanceTimersByTimeAsync(WATCH_EVERY_MS * 2);
+      expect(asked()).toBe(0);
+    });
+
+    it('a node that answers 503 is asked once a minute, not faster', async () => {
+      const { page, node, asked } = await waitingPair();
+      node.lookup = { status: 503, body: 'busy' };
+      page.follow({}, true);
+      asked();
+      for (let i = 0; i < 3; i++) {
+        await jest.advanceTimersByTimeAsync(WATCH_EVERY_MS);
+        expect(asked()).toBe(1);
+      }
+      expect(Object.values(page.findings())).toEqual(['unavailable']);
+    });
+  });
 });

@@ -1,49 +1,44 @@
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, effect, ElementRef, inject, input, signal, viewChild } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
   DISCARD_EXPORT_CONFIRMATION, entryBelongsTo, formatDateTime, HISTORY_ACTION_LABELS, HistoryAction, HistoryFinding, historyEntryTxid,
   historySentence, lookupCatNumber, parseCatId, shortenIdentifier, WalletHistoryEntry, WalletInfo,
 } from 'ordpool-sdk';
-import { firstValueFrom } from 'rxjs';
+import { catchError, defer, EMPTY, forkJoin, from, map, mergeMap, Observable, of, Subject, switchMap, tap } from 'rxjs';
 import { ElectrsApiService } from '../../../services/electrs-api.service';
 import { OrdApiService } from '../../../services/ordinals/ord-api.service';
 import { cat21Config } from '../../../services/ordinals/sdk-tokens';
 import { ArtifactPicture, catPicture, inscriptionPicture, parsedTransaction, sleepingCat } from './artifact-picture';
 import { WalletHistoryService } from './wallet-history.service';
 
-/** How many tiles are shown at first and added by "Show more": each confirmed one is looked up. */
-export const TILES_PER_PAGE = 9;
+/** Rows of confirmed entries shown until the person asks for all. */
+const CONFIRMED_ROWS = 2;
+/** The grid of the stylesheet: two columns on a phone, three elsewhere. */
+const columnsNow = (): number => (window.innerWidth < 576 ? 2 : 3);
+/** How often an open page updates its dates and repeats the lookups that failed. */
+export const CLOCK_EVERY_MS = 60_000;
+/** Entries looked up at the same time. The others wait their turn. */
+export const LOOKUPS_AT_ONCE = 3;
 
-/** What only the chain knows about a confirmed entry. */
-interface ConfirmedDetails { height: number | null; number: number | null }
-
-interface ShownEntry {
-  txid: string;
-  entry: WalletHistoryEntry;
-  finding: HistoryFinding;
-  state: string;
-  sentence: string;
-  action: HistoryAction | null;
+interface Look {
+  word: string;
+  shape: 'card' | 'tile';
   /** The entry waits for the person, not for a block. */
   act: boolean;
-  title: string;
-  link: string | null;
-  when: { text: string; title: string } | null;
-  height: number | null;
-  picture: ArtifactPicture;
-  ids: { label: string; txid: string; short: string }[];
+  /** The network has the first transaction, so the explorer can show it. */
+  out: boolean;
 }
 
-const STATES: Record<HistoryFinding, string> = {
-  'waiting': 'Waiting for a block',
-  'confirmed': 'Confirmed',
-  'commit-only': 'Half sent',
-  'missing': 'Not found',
-  'replaced-unconfirmed': 'Another one competes',
-  'replaced-confirmed': 'Cannot be confirmed',
-  'not-sent': 'Not sent',
-  'exported': 'Exported',
-  'exported-obsolete': 'Cannot be sent',
-  'unavailable': 'Not checked',
+const LOOKS: Record<Exclude<HistoryFinding, 'not-sent'>, Look> = {
+  'waiting': { word: 'Waiting for a block', shape: 'tile', act: false, out: true },
+  'confirmed': { word: 'Confirmed', shape: 'tile', act: false, out: true },
+  'commit-only': { word: 'Waiting for a block', shape: 'card', act: false, out: true },
+  'missing': { word: 'Not found', shape: 'card', act: true, out: false },
+  'replaced-unconfirmed': { word: 'Coin used twice', shape: 'card', act: false, out: false },
+  'replaced-confirmed': { word: 'Cannot be confirmed', shape: 'card', act: true, out: false },
+  'exported': { word: 'Exported', shape: 'card', act: true, out: false },
+  'exported-obsolete': { word: 'Cannot be confirmed', shape: 'card', act: false, out: false },
+  'unavailable': { word: 'Not checked', shape: 'card', act: false, out: false },
 };
 
 /** What a stored status stands for until the node was asked. */
@@ -52,14 +47,40 @@ const FINDING_OF_STATUS: Record<WalletHistoryEntry['status'], HistoryFinding> = 
   'missing': 'missing', 'not-sent': 'not-sent', 'confirmed': 'confirmed',
 };
 
-/** Shown whoever is connected: its owner may have to do something, and only this browser can. */
-const NEEDS_HELP: readonly HistoryFinding[] = ['missing', 'commit-only', 'exported', 'replaced-confirmed'];
-const TILES: readonly HistoryFinding[] = ['waiting', 'confirmed'];
+/** Nothing changes these any more, so the list does not ask because of them. */
+const FINAL: readonly HistoryFinding[] = ['confirmed', 'replaced-confirmed', 'exported-obsolete'];
+
+/** What only the chain knows about a confirmed entry. */
+interface ConfirmedDetails { height: number | null; number: number | null }
+
+interface ShownId {
+  label: string;
+  txid: string;
+  short: string;
+  /** An id the network does not have is text, never a link that leads nowhere. */
+  linked: boolean;
+}
+
+interface ShownEntry extends Look {
+  txid: string;
+  entry: WalletHistoryEntry;
+  finding: HistoryFinding;
+  sentence: string;
+  action: HistoryAction | null;
+  title: string;
+  link: string | null;
+  when: { text: string; title: string } | null;
+  height: number | null;
+  picture: ArtifactPicture;
+  alt: string;
+  ids: ShownId[];
+}
 
 /**
  * "Your past mints" and "Your past inscriptions": what this browser keeps for
- * the connected wallet. What needs the person comes first, one card each, the
- * rest is a grid. Sentences and buttons are the SDK's.
+ * the connected wallet. What has something to read or to do comes first, one
+ * card each, the rest is a grid. Sentences and buttons are the SDK's. A mint
+ * the network refused is not listed: nothing went out, and the form says so.
  */
 @Component({
   selector: 'app-wallet-history-list',
@@ -67,6 +88,7 @@ const TILES: readonly HistoryFinding[] = ['waiting', 'confirmed'];
   styleUrls: ['./wallet-history-list.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
   standalone: false,
+  host: { '(window:resize)': 'onResize()' },
 })
 export class WalletHistoryListComponent {
   readonly kind = input.required<WalletHistoryEntry['kind']>();
@@ -80,38 +102,56 @@ export class WalletHistoryListComponent {
   readonly labels = HISTORY_ACTION_LABELS;
   readonly discardConfirmation = DISCARD_EXPORT_CONFIRMATION;
   private readonly now = signal(new Date());
-  private readonly limit = signal(TILES_PER_PAGE);
+  private readonly columns = signal(columnsNow());
+  private readonly showAll = signal(false);
   private readonly pictures = signal<Readonly<Record<string, ArtifactPicture>>>({});
   private readonly details = signal<Readonly<Record<string, ConfirmedDetails>>>({});
+  private readonly sleeping = sleepingCat();
   private readonly asked = new Set<string>();
+  /** The lookups that failed. They are repeated with the clock, never at once. */
+  private readonly failed = new Set<string>();
+  private readonly lookups = new Subject<WalletHistoryEntry>();
 
   /** The entry whose "Discard" was clicked and waits for the confirmation. */
   readonly discarding = signal<string | null>(null);
   readonly busy = signal<string | null>(null);
   readonly failure = signal<{ txid: string; text: string } | null>(null);
   readonly copied = signal<string | null>(null);
+  /** The transaction id the clipboard did not take. */
+  readonly notCopied = signal<string | null>(null);
   private readonly keepButton = viewChild<ElementRef<HTMLButtonElement>>('keep');
 
-  private readonly shown = computed(() => {
-    const wallet = this.wallet();
-    return [...this.history.gone(), ...this.history.entries()].filter((e) => e.kind === this.kind()).map((e) => this.view(e))
-      .filter((v) => v.act || v.finding === 'exported-obsolete' || (wallet !== null && entryBelongsTo(v.entry, wallet)));
-  });
-  readonly cards = computed(() => this.shown().filter((v) => !TILES.includes(v.finding)));
-  private readonly allTiles = computed(() => this.shown().filter((v) => TILES.includes(v.finding)));
-  readonly tiles = computed(() => this.allTiles().slice(0, this.limit()));
-  readonly hiddenTiles = computed(() => this.allTiles().length - this.tiles().length);
+  private readonly shown = computed(() => [...this.history.gone(), ...this.history.entries()]
+    .filter((e) => e.kind === this.kind() && this.mayBeSeen(e)).flatMap((e) => this.view(e) ?? []));
+  readonly cards = computed(() => this.shown().filter((v) => v.shape === 'card'));
+  private readonly waiting = computed(() => this.shown().filter((v) => v.finding === 'waiting'));
+  private readonly confirmed = computed(() => this.shown().filter((v) => v.finding === 'confirmed'));
+  readonly tiles = computed(() => [
+    ...this.waiting(), ...(this.showAll() ? this.confirmed() : this.confirmed().slice(0, CONFIRMED_ROWS * this.columns())),
+  ]);
+  readonly more = computed(() => this.waiting().length + this.confirmed().length > this.tiles().length);
+  readonly total = computed(() => this.shown().length);
+  readonly catAsleep = computed(() => this.kind() === 'cat-mint' && this.waiting().length > 0);
 
   constructor() {
     // "today" is only true until midnight, also on a page that stays open.
-    const clock = setInterval(() => this.now.set(new Date()), 60_000);
-    inject(DestroyRef).onDestroy(() => clearInterval(clock));
-    effect(() => { for (const v of [...this.cards(), ...this.tiles()]) { this.lookUp(v); } });
+    const clock = setInterval(() => {
+      if (!document.hidden) {
+        this.failed.forEach((job) => this.asked.delete(job));
+        this.failed.clear();
+      }
+      this.now.set(new Date());
+    }, CLOCK_EVERY_MS);
+    inject(DestroyRef).onDestroy(() => { clearInterval(clock); this.history.follow(this, false); });
+    effect(() => this.history.follow(this, this.shown().some((v) => !FINAL.includes(v.finding))));
+    this.lookups.pipe(mergeMap((e) => this.lookUp(e), LOOKUPS_AT_ONCE), takeUntilDestroyed()).subscribe();
+    effect(() => { for (const { entry } of [...this.cards(), ...this.tiles()]) { this.askOnce(entry); } });
     effect(() => this.keepButton()?.nativeElement.focus());
     this.history.reload().catch((err: unknown) => console.error('[wallet history] the browser storage cannot be read:', err));
   }
 
-  showMore(): void { this.limit.update((n) => n + TILES_PER_PAGE); }
+  onResize(): void { this.columns.set(columnsNow()); }
+  showEverything(): void { this.showAll.set(true); }
 
   act(v: ShownEntry): void {
     if (v.action === 'discard') { this.discarding.set(v.txid); return; }
@@ -124,9 +164,9 @@ export class WalletHistoryListComponent {
   }
 
   copy(txid: string): void {
-    const failed = (): void => this.failure.set({ txid, text: 'Copying did not work. Open the transaction id and copy it yourself.' });
+    const failed = (): void => { this.copied.set(null); this.notCopied.set(txid); };
     try {
-      navigator.clipboard.writeText(txid).then(() => this.copied.set(txid), failed);
+      navigator.clipboard.writeText(txid).then(() => { this.notCopied.set(null); this.copied.set(txid); }, failed);
     } catch {
       // A browser without a clipboard (a page that is not secure) throws before there is a promise.
       failed();
@@ -138,66 +178,96 @@ export class WalletHistoryListComponent {
     this.failure.set(null);
     work.then(
       (text) => { this.busy.set(null); if (text) { this.failure.set({ txid, text }); } },
-      (err: unknown) => { this.busy.set(null); this.failure.set({ txid, text: err instanceof Error ? err.message : String(err) }); },
+      (err: unknown) => {
+        console.error(`[wallet history] the entry ${txid} could not be changed:`, err);
+        this.busy.set(null);
+        this.failure.set({ txid, text: 'This did not work just now. Try again in a moment.' });
+      },
     );
   }
 
-  private view(entry: WalletHistoryEntry): ShownEntry {
+  private findingOf(entry: WalletHistoryEntry): HistoryFinding {
+    return entry.status === 'confirmed' ? 'confirmed' : this.history.findings()[historyEntryTxid(entry)] ?? FINDING_OF_STATUS[entry.status];
+  }
+
+  /**
+   * The connected wallet's entries, and whoever is connected those that have
+   * something to read or to do: only this browser holds their transactions. A
+   * node that does not answer changes nothing about that, so then the stored
+   * status decides.
+   */
+  private mayBeSeen(entry: WalletHistoryEntry): boolean {
+    const wallet = this.wallet();
+    if (entry.payer === null || (wallet !== null && entryBelongsTo(entry, wallet))) { return true; }
+    const found = this.findingOf(entry);
+    const finding = found === 'unavailable' ? FINDING_OF_STATUS[entry.status] : found;
+    return finding !== 'not-sent' && LOOKS[finding].shape === 'card';
+  }
+
+  private view(entry: WalletHistoryEntry): ShownEntry | null {
+    const finding = this.findingOf(entry);
+    if (finding === 'not-sent') { return null; }
+    const look = LOOKS[finding];
     const txid = historyEntryTxid(entry);
-    const known = this.history.findings()[txid];
-    const finding = entry.status === 'confirmed' ? 'confirmed' : known ?? FINDING_OF_STATUS[entry.status];
-    const { sentence, action } = historySentence(entry, entry.status === 'confirmed' ? 'confirmed' : known);
+    const { sentence, action } = historySentence(entry, entry.status === 'confirmed' ? 'confirmed' : this.history.findings()[txid]);
     const chain = this.details()[txid];
     const number = chain?.number ?? null;
     const cat = entry.kind === 'cat-mint';
-    const id = (label: string, value: string): ShownEntry['ids'][number] => ({ label, txid: value, short: shortenIdentifier(value) });
+    const asleep = cat && (finding === 'waiting' || finding === 'unavailable');
+    const id = (label: string, value: string, linked: boolean): ShownId => ({ label, txid: value, short: shortenIdentifier(value), linked });
     const at = formatDateTime(new Date(entry.createdAt), this.now());
+    const title = number !== null ? `${cat ? 'Cat' : 'Inscription'} #${number}` : cat ? 'Your cat' : this.history.fileNames()[txid] ?? 'Your inscription';
     return {
-      txid, entry, finding, sentence, action,
-      state: STATES[finding],
-      act: NEEDS_HELP.includes(finding),
-      title: number !== null ? `${cat ? 'Cat' : 'Inscription'} #${number}` : cat ? 'Your cat' : this.history.fileNames()[txid] ?? 'Your inscription',
+      ...look, txid, entry, finding, sentence, action, title,
       link: cat && number !== null ? `https://cat21.space/cat/${number}` : null,
-      when: finding === 'confirmed' ? null : { text: `${entry.status === 'exported' ? 'exported' : finding === 'not-sent' ? 'signed' : 'sent'} ${at.text}`, title: at.title },
+      when: finding === 'confirmed' ? null : { text: `${entry.status === 'exported' ? 'exported' : 'sent'} ${at.text}`, title: at.title },
       height: chain?.height ?? null,
-      picture: this.pictures()[this.pictureKey(entry)] ?? null,
-      ids: entry.kind === 'cat-mint' ? [id('', txid)]
-        : TILES.includes(finding) ? [id('', entry.reveal.txid)] : [id('Commit', entry.commit.txid), id('Reveal', entry.reveal.txid)],
+      picture: asleep ? this.sleeping : this.pictures()[txid] ?? null,
+      alt: asleep ? 'Sleeping cat, the mint is not confirmed yet' : title,
+      ids: entry.kind === 'cat-mint' ? [id('', txid, look.out)]
+        : look.shape === 'tile' ? [id('', entry.reveal.txid, true)]
+          : [id('Commit', entry.commit.txid, look.out), id('Reveal', entry.reveal.txid, false)],
     };
   }
 
-  /** The picture of a cat changes with its block; that of an inscription never does. */
-  private pictureKey(entry: WalletHistoryEntry): string {
-    return `${historyEntryTxid(entry)}${entry.kind === 'cat-mint' && entry.status === 'confirmed' ? ':confirmed' : ''}`;
-  }
-
-  /** Everything a card or tile shows beyond its entry, once per entry and state. */
-  private lookUp({ entry, txid }: ShownEntry): void {
-    const job = `${txid}:${entry.status === 'confirmed'}`;
+  /** Once per entry and state: an inscription is drawn from the kept transaction, a confirmed entry is looked up. */
+  private askOnce(entry: WalletHistoryEntry): void {
+    const confirmed = entry.status === 'confirmed';
+    if (!confirmed && (entry.kind === 'cat-mint' || entry.reveal.hex === null)) { return; }
+    const job = this.jobOf(entry);
     if (this.asked.has(job)) { return; }
     this.asked.add(job);
-    const key = this.pictureKey(entry);
-    const draw = (picture: ArtifactPicture): void => this.pictures.update((all) => ({ ...all, [key]: picture }));
-    if (entry.status !== 'confirmed') {
-      if (entry.kind === 'cat-mint') { draw(sleepingCat()); return; }
-      if (entry.reveal.hex) { this.note(inscriptionPicture(parsedTransaction(entry.reveal.txid, entry.reveal.hex)).then(draw), job); }
-      return;
-    }
-    this.note(this.confirmed(entry, draw).then((found) => this.details.update((all) => ({ ...all, [txid]: found }))), job);
+    this.lookups.next(entry);
   }
 
-  private async confirmed(entry: WalletHistoryEntry, draw: (picture: ArtifactPicture) => void): Promise<ConfirmedDetails> {
+  private jobOf(entry: WalletHistoryEntry): string {
+    return `${historyEntryTxid(entry)}:${entry.status === 'confirmed'}`;
+  }
+
+  private lookUp(entry: WalletHistoryEntry): Observable<unknown> {
+    const txid = historyEntryTxid(entry);
+    const draw = (picture: ArtifactPicture): void => this.pictures.update((all) => ({ ...all, [txid]: picture }));
+    return defer(() => {
+      if (entry.status === 'confirmed') {
+        return this.confirmedDetails(entry).pipe(tap(({ picture, ...found }) => {
+          draw(picture);
+          this.details.update((all) => ({ ...all, [txid]: found }));
+        }));
+      }
+      return entry.kind === 'inscribe' && entry.reveal.hex !== null
+        ? from(inscriptionPicture(parsedTransaction(entry.reveal.txid, entry.reveal.hex))).pipe(tap(draw)) : EMPTY;
+    }).pipe(catchError((err: unknown) => {
+      this.failed.add(this.jobOf(entry));
+      console.error('[wallet history] an entry could not be looked up:', err);
+      return EMPTY;
+    }));
+  }
+
+  private confirmedDetails(entry: WalletHistoryEntry): Observable<ConfirmedDetails & { picture: ArtifactPicture }> {
     const cat = entry.kind === 'cat-mint';
-    const tx = await firstValueFrom(this.electrs.getTransaction$(cat ? entry.tx.txid : entry.reveal.txid));
-    draw(cat ? catPicture(tx) : await inscriptionPicture(tx));
-    const number = cat
-      ? await lookupCatNumber(this.config.cat21OrdApiUrl, parseCatId(entry.tx.txid))
-      : await firstValueFrom(this.ord.getInscriptionNumber(entry.inscriptionIds[0]));
-    return { height: tx.status.block_height ?? null, number };
-  }
-
-  /** A lookup that failed is asked again with the next change of the list. */
-  private note(work: Promise<void>, job: string): void {
-    work.catch((err: unknown) => { this.asked.delete(job); console.error('[wallet history] an entry could not be looked up:', err); });
+    return this.electrs.getTransaction$(cat ? entry.tx.txid : entry.reveal.txid).pipe(switchMap((tx) => forkJoin({
+      picture: cat ? of(catPicture(tx)) : from(inscriptionPicture(tx)),
+      number: cat ? from(lookupCatNumber(this.config.cat21OrdApiUrl, parseCatId(entry.tx.txid))) : this.ord.getInscriptionNumber(entry.inscriptionIds[0]),
+    }).pipe(map((found) => ({ ...found, height: tx.status.block_height ?? null })))));
   }
 }

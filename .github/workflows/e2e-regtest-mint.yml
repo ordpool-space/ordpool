@@ -78,6 +78,9 @@ on:
       - 'frontend/e2e/regtest/inscribe-mint-alby.e2e.spec.ts'
       - 'frontend/e2e/regtest/inscribe-mint-xpub.e2e.spec.ts'
       - 'frontend/e2e/regtest/funding-guard-unknown-content-xpub.e2e.spec.ts'
+      - 'frontend/e2e/regtest/wallet-history.e2e.spec.ts'
+      - 'frontend/e2e/regtest/watch-only-page.ts'
+      - 'frontend/src/app/components/_ordpool/wallet-history/**'
       # The funding scan-port token the mint and inscribe components inject.
       - 'frontend/src/app/services/ordinals/sdk-tokens.ts'
       - 'frontend/e2e/regtest/fixtures/**'
@@ -847,6 +850,17 @@ jobs:
             npx playwright test e2e/regtest/cat21-mint-xpub.e2e.spec.ts \
             --config=playwright.regtest.config.ts \
             --output=test-results/cat21-mint-xpub
+
+      # "Your past mints" and "Your past inscriptions" on a watch-only wallet:
+      # send again, an export that outlives the page, and confirmed entries.
+      - name: Run the wallet-history regtest spec (watch-only xpub)
+        if: always()
+        working-directory: frontend
+        run: |
+          xvfb-run --auto-servernum --server-args='-screen 0 1280x900x24' \
+            npx playwright test e2e/regtest/wallet-history.e2e.spec.ts \
+            --config=playwright.regtest.config.ts \
+            --output=test-results/wallet-history
 
       # The unknown-content funding guard: an unconfirmed coin no ord has
       # indexed blocks the mint with its own warning, and the warning's Retry

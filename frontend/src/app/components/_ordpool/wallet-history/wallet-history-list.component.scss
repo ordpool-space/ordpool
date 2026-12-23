@@ -21,6 +21,9 @@ a.pm-title { color: #fff; text-decoration: underline; }
 .pm-none { background: none; border: 1px dashed var(--transparent-fg); display: flex; align-items: center; justify-content: center; color: var(--transparent-fg); font-size: 0.875rem; }
 .pm-btn { align-self: flex-start; }
 .pm-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
+.pm-note { margin: 0 0 -0.5rem; }
+.pm-by-hand { flex-basis: 100%; }
+.pm-by-hand code { display: block; color: #fff; overflow-wrap: anywhere; user-select: all; }
 .pm-failure { color: #ff8a80; }
 .pm-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
 .pm-tile { background: var(--box-bg); display: flex; flex-direction: column; }
