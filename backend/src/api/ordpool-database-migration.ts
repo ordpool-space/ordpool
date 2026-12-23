@@ -15,7 +15,7 @@ class OrdpoolDatabaseMigration {
   // counters move on different cadences but every generation bump must
   // come with a matching migration block; see
   // src/api/ordpool-parser-flag-version.ts for the linkage.
-  private static currentVersion = 14;
+  private static currentVersion = 15;
 
   private queryTimeout = 3600_000;
 
@@ -784,6 +784,30 @@ class OrdpoolDatabaseMigration {
           INDEX idx_first_accepted_at (first_accepted_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
       `);
+    }
+
+    // A ticker is stored and compared exactly as it was inscribed: `_bin` tells
+    // upper from lower case and accents apart, `nopad` also "ordi" from "ordi "
+    // (`utf8mb4_bin` pads with spaces, so both would share one unique key).
+    // ticker_key names the token behind the spellings (tickerKey in
+    // ordpool-parser), one row per token and block. It is NULL in rows written
+    // by a version that does not know the column.
+    // WAIT ends the start with an error when another connection holds a table,
+    // where the server default would let it hang for a day. ALTER TABLE commits
+    // by itself, so a start that failed here can leave some tables done: every
+    // statement can run again on a table that already has its new shape.
+    if (version <= 14) {
+      const exact = 'CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin';
+      for (const table of ['ordpool_stats_brc20_mint', 'ordpool_stats_src20_mint']) {
+        queries.push(`ALTER TABLE ${table} WAIT 10
+          MODIFY COLUMN identifier VARCHAR(20) ${exact} NOT NULL,
+          ADD COLUMN IF NOT EXISTS ticker_key VARCHAR(20) ${exact} DEFAULT NULL,
+          ADD UNIQUE KEY IF NOT EXISTS hash_ticker_key (hash, ticker_key);`);
+      }
+      for (const table of ['ordpool_stats_brc20_deploy', 'ordpool_stats_src20_deploy']) {
+        queries.push(`ALTER TABLE ${table} WAIT 10 MODIFY COLUMN ticker VARCHAR(20) ${exact} NOT NULL;`);
+      }
+      queries.push(`ALTER TABLE ordpool_stats_atomical_op WAIT 10 MODIFY COLUMN ticker VARCHAR(40) ${exact} DEFAULT NULL;`);
     }
 
     return queries;
