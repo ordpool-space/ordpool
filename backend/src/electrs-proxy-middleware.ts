@@ -114,6 +114,16 @@ export function applyTxCacheHeader(reqPath: string, statusCode: number | undefin
   delete headers['pragma'];
 }
 
+const TIP_HEIGHT_PATH = '/blocks/tip/height';
+
+/** The tip moves with every block: 5 s, and an answer without a height is not kept. Mutates `electrsRes.headers` in place. */
+function applyTipHeightCacheHeader(reqPath: string, electrsRes: http.IncomingMessage): void {
+  if (reqPath !== TIP_HEIGHT_PATH) { return; }
+  electrsRes.headers['cache-control'] = electrsRes.statusCode === 200 ? TX_CACHE_CONTROL.mutable : TX_CACHE_CONTROL.error;
+  delete electrsRes.headers['expires'];
+  delete electrsRes.headers['pragma'];
+}
+
 // HACK -- Ordpool: the access rules upstream's nginx applies in front of this
 // split, which a plain path-router loses.
 //
@@ -149,6 +159,7 @@ const PUBLIC_ESPLORA_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
   // `/txids`: ordpool-parser's testdata tool captures a block's txid list.
   ['GET', new RegExp(`^/block/${HEX64}(/header|/txids|/txs/\\d+|/txid/\\d+)?$`)],
   ['GET', /^\/block-height\/\d+$/],
+  ['GET', /^\/blocks\/tip\/height$/],
 ];
 
 /** Whether `reqPath` (mount-stripped, no query) is a public Esplora route for `method`. */
@@ -479,6 +490,7 @@ export function createElectrsProxyMiddleware(
       }, (electrsRes) => {
         applyImmutableBlockCacheHeader(req.path, electrsRes);
         if (req.method === 'GET') { applyTxCacheHeader(req.path, electrsRes.statusCode, electrsRes.headers); }
+        applyTipHeightCacheHeader(req.path, electrsRes);
         if (shFallback && electrsRes.statusCode === 503) {
           const chunks: Buffer[] = [];
           electrsRes.on('data', (c: Buffer) => chunks.push(c));

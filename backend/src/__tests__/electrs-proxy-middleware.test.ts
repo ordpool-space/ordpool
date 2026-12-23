@@ -557,6 +557,26 @@ describe('upstream nginx access rules', () => {
     }
   });
 
+  test('the rbitcoin socket answers the tip height as a bare number', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tip-'));
+    const socketPath = path.join(dir, 'esplora.sock');
+    const seen: string[] = [];
+    const rbitcoin = http.createServer((req, res) => { seen.push(`${req.method} ${req.url}`); res.writeHead(200, { 'content-type': 'text/plain' }); res.end('981276'); });
+    await new Promise<void>((r) => rbitcoin.listen(socketPath, () => r()));
+    const app = express();
+    app.use('/api', createElectrsProxyMiddleware('http://127.0.0.1:9', () => undefined, socketPath));
+    const { server, url } = await startServer(app);
+    try {
+      const r = await fetchText(`${url}/api/blocks/tip/height?asof=1`);
+      expect([r.status, r.body, r.headers['cache-control']]).toEqual([200, '981276', 'public, max-age=5, s-maxage=5']);
+      expect(seen).toEqual(['GET /blocks/tip/height']);
+    } finally {
+      await close(server);
+      await close(rbitcoin);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   // electrs reads only after_txid and max_txs on the history routes
   // (ordpool-electrs 28118ac, src/rest.rs:939-946 and the /txs/chain arm).
   test('with electrs as the upstream a paged request is 501 and never reaches it; a cursor alone or a malformed value still passes', async () => {
@@ -717,9 +737,13 @@ describe('public Esplora route allowlist', () => {
     ['GET', `/block/${T}/txids`],             // ordpool-parser testdata tool, block txid lists
     ['GET', `/block/${T}/header`],
     ['GET', '/block-height/840000'],
+    ['GET', '/blocks/tip/height'],             // SDK esploraHistoryNode tipHeight, the wallet history of ordpool-fe and cubes
   ];
   const refused: Array<[string, string]> = [
-    ['GET', '/blocks/tip/height'],
+    ['GET', '/blocks/tip/hash'],
+    ['GET', '/blocks'],
+    ['GET', '/blocks/tip/height/1'],
+    ['POST', '/blocks/tip/height'],
     ['GET', '/mempool'],
     ['GET', '/mempool/txids'],
     ['GET', `/tx/${T}/raw`],
@@ -895,6 +919,12 @@ describe('Cache-Control on the transaction routes', () => {
       expect([path, r.status, r.cc]).toEqual([path, 404, 'no-store']);
     }
     expect((await through(`/tx/${T}`, { status: 503, body: 'busy' })).cc).toBe('no-store');
+  });
+
+  test('the tip height 5 s, a failing answer no-store', async () => {
+    const r = await through('/blocks/tip/height', { status: 200, body: '981276' });
+    expect([r.status, r.body, r.cc]).toEqual([200, '981276', 'public, max-age=5, s-maxage=5']);
+    expect((await through('/blocks/tip/height', { status: 503, body: 'busy' })).cc).toBe('no-store');
   });
 
   test('other routes keep what the server sent', async () => {
