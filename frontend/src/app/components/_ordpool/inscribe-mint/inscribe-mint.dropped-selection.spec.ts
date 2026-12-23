@@ -12,7 +12,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
 import * as fs from 'fs';
 import * as path from 'path';
-import { of } from 'rxjs';
+import { BehaviorSubject, of } from 'rxjs';
 
 import { outpointKey, shortenIdentifier, shortenOutpoint, TxnOutput, UtxoContentScanner, WalletInfo } from 'ordpool-sdk';
 
@@ -60,6 +60,10 @@ describe('InscribeMintComponent dropped selection (real ordpool-sdk)', () => {
     globalThis.fetch = realFetch;
   });
 
+  /** The live rate, none until a test sends one. */
+  let conversions$: BehaviorSubject<Record<string, number> | null>;
+  beforeEach(() => { conversions$ = new BehaviorSubject<Record<string, number> | null>(null); });
+
   /** Boot the page for a separate-address Leather wallet holding `coins`, all clean, and settle past scanning. */
   async function boot(coins: TxnOutput[], connected: WalletInfo = separateAddressLeatherWallet()): Promise<void> {
     wallet = connected;
@@ -74,7 +78,7 @@ describe('InscribeMintComponent dropped selection (real ordpool-sdk)', () => {
       schemas: [NO_ERRORS_SCHEMA],
       providers: [
         ...sdkProviders(wallet),
-        { provide: StateService, useValue: { recommendedFees$: of(recommendedFeesFixture()), conversions$: of(null), fiatCurrency$: of('USD') } },
+        { provide: StateService, useValue: { recommendedFees$: of(recommendedFeesFixture()), conversions$, fiatCurrency$: of('USD') } },
         { provide: SeoService, useValue: { setTitle: () => undefined, setDescription: () => undefined } },
       ],
     }).overrideComponent(InscribeMintComponent, {
@@ -319,6 +323,12 @@ describe('InscribeMintComponent dropped selection (real ordpool-sdk)', () => {
         `The coin you picked, ${shortOutpointOf(small)}, is no longer available. ` +
         `The inscription now spends ${shortOutpointOf(large)} (40 000 sats). Choose another coin`,
       );
+    });
+
+    it('shows the spent coin with its fiat half once there is a rate', () => {
+      conversions$.next({ time: Math.floor(Date.now() / 1000), USD: 50_000 });
+      fixture.detectChanges();
+      expect(textOf(q('[data-testid="funding-dropped-selection"]'))).toContain(`The inscription now spends ${shortOutpointOf(large)} (40 000 sats ($20.00)).`);
     });
 
     it('justifies the notice with the SDK\'s own record of the drop', () => {
