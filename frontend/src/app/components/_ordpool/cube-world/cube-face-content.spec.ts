@@ -84,6 +84,14 @@ describe('cube face content', () => {
     expect(factRows({ txid: 'x', fee: 1, vsize, value: 1, flags: 0n }, 980_455, '', () => null)[1]).toEqual({ label: 'Size', value: shown });
   });
 
+  it.each([0.5, -1, NaN, Infinity, 2 ** 53, null, undefined, '12'])('leaves out the row of a fee, value or size of %p and keeps the others', (odd) => {
+    const half = (sats: number): string => { if (!Number.isSafeInteger(sats) || sats < 0) { throw new Error('no amount'); } return '$1.00'; };
+    const labels = (over: object): string[] => factRows({ txid: 'x', fee: 1, vsize: 1, value: 1, flags: 0n, ...over } as Parameters<typeof factRows>[0], 980_455, '', half).map((r) => r.label);
+    expect(labels({ fee: odd })).toEqual(['Size', 'Value']);
+    expect(labels({ value: odd })).toEqual(['Fee', 'Size']);
+    if (![0.5, '12'].includes(odd as never)) { expect(labels({ vsize: odd })).toEqual(['Fee', 'Value']); }
+  });
+
   it('gives the flow bars their share of each side, merging the tail past the limit', () => {
     const f = flowSides([1, 3], [2, 2, 2, 2], 3);
     expect(f.inputs).toEqual({ shares: [0.25, 0.75], count: 2 });
