@@ -54,7 +54,7 @@
     "express": "~4.22.3",
     "maxmind": "~4.3.11",
     "mysql2": "~3.26.0",
-    "ordpool-parser": "github:ordpool-space/ordpool-parser#9bc2cb8fb87fa14724cddabde7d447eee7650610",
+    "ordpool-parser": "github:ordpool-space/ordpool-parser#5e5098f262b492782beea10e5a3c0430acecd7b2",
     "redis": "^4.7.0",
     "rust-gbt": "file:./rust-gbt",
     "socks-proxy-agent": "~7.0.0",
