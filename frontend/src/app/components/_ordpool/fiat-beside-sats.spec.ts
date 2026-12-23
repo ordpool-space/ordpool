@@ -33,7 +33,7 @@ const WRITTEN_IN_CODE: Record<string, Record<string, string>> = {
   'inscribe-mint/inscribe-mint.component.ts': { 'readonly sat = formatSatAmount;': 'what the template calls, which is checked above' },
   'cube-world/cube-face-content.ts': {
     'return `${s} BTC`;': 'the value of a cube, whose row carries its fiat half',
-    '{ label: \'Fee\', value: formatSatAmount(tx.fee), fiat: fiat(tx.fee) },': 'carries its fiat half',
+    'if (isSatAmount(tx.fee)) rows.push({ label: \'Fee\', value: formatSatAmount(tx.fee), fiat: fiat(tx.fee) });': 'carries its fiat half',
   },
   'digital-artifact-viewer/counterparty-viewer/counterparty-viewer.component.ts': {
     'btcpay:             \'BTC payment for a matched DEX order\',': 'the name of a message type, no amount',

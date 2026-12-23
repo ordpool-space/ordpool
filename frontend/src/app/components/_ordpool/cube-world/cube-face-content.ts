@@ -1,4 +1,4 @@
-import { formatSatAmount, formatSats } from 'ordpool-sdk';
+import { formatSatAmount, formatSats, isSatAmount } from 'ordpool-sdk';
 import { DigitalArtifactType, isOrdpoolFlagShownAt, OrdpoolFlagKey, OrdpoolTransactionFlags } from 'ordpool-parser';
 
 /**
@@ -128,14 +128,15 @@ export interface FactRow {
   fiat?: string | null;
 }
 
-/** The facts face's rows, from the summary alone. `fiat` gives a sat amount in the reader's currency, null without a rate. */
+/** The facts face's rows, from the summary alone, without a row for a number that is none. `fiat` gives a sat amount in the reader's currency, null without a rate. */
 export function factRows(tx: FaceTx, height: number | null | undefined, network: string, fiat: (sats: number) => string | null): FactRow[] {
-  const rows: FactRow[] = [
-    { label: 'Fee', value: formatSatAmount(tx.fee), fiat: fiat(tx.fee) },
-    // The backend's vsize is a quarter of the weight, so it can end in .25, .5 or .75.
-    { label: 'Size', value: `${formatSats(Math.round(tx.vsize))}\u00a0vB` },
-    { label: 'Value', value: btc(tx.value), fiat: fiat(tx.value) },
-  ];
+  const rows: FactRow[] = [];
+  // The backend's vsize is a quarter of the weight, so it can end in .25, .5 or .75.
+  const vsize = Math.round(tx.vsize ?? NaN);
+  // The formatters throw on anything but a whole amount, and an error here would stop the drawing of every cube.
+  if (isSatAmount(tx.fee)) rows.push({ label: 'Fee', value: formatSatAmount(tx.fee), fiat: fiat(tx.fee) });
+  if (isSatAmount(vsize)) rows.push({ label: 'Size', value: `${formatSats(vsize)}\u00a0vB` });
+  if (isSatAmount(tx.value)) rows.push({ label: 'Value', value: btc(tx.value), fiat: fiat(tx.value) });
   const protocols = protocolsOf(tx.flags, height, network);
   if (protocols.length) rows.push({ label: 'Carries', value: protocols.join(', ') });
   return rows;
