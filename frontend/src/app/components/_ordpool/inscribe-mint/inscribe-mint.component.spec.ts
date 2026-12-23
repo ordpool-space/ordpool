@@ -1220,6 +1220,47 @@ describe('InscribeMintComponent', () => {
       expect(lastContent()?.commitFeeRatePerVbyte).toBe(5);
     });
 
+    describe('typing a postage', () => {
+      const WHOLE = 'Enter whole sats without a comma or a point, for example 21 000.';
+      const RANGE = 'Postage must be between 546 and 1 000 000 sats.';
+      const field = (): HTMLInputElement => fixture.nativeElement.querySelector('[data-testid="inscribe-postage-input"]');
+      const error = (): string | null => fixture.nativeElement.querySelector('[data-testid="inscribe-postage-error"]')?.textContent.replace(/\s+/g, ' ').trim() ?? null;
+      const type = (text: string): void => {
+        enterDelegate();
+        redraw();
+        field().value = text;
+        field().dispatchEvent(new Event('input'));
+        redraw();
+      };
+
+      it.each([
+        ['546', 546], ['21000', 21_000], ['21 000', 21_000], ['21\u00a0000', 21_000], [' 1000000 ', 1_000_000],
+      ])('%p is taken as %p sats', (text, sats) => {
+        type(text);
+        expect(error()).toBeNull();
+        expect(component.form.valid).toBe(true);
+        expect(lastContent()?.postageSats ?? 546).toBe(sats);
+      });
+
+      it.each([
+        ['546.5', WHOLE], ['546,5', WHOLE], ['600.000', WHOLE], ['1e3', WHOLE], ['1e', WHOLE], ['-600', WHOLE], ['', WHOLE], ['   ', WHOLE],
+        ['545', RANGE], ['0', RANGE], ['1000001', RANGE],
+      ])('%p blocks the mint and says why', (text, sentence) => {
+        type(text);
+        expect(error()).toBe(sentence);
+        expect(component.form.invalid).toBe(true);
+        expect(field().value).toBe(text);
+      });
+
+      it('resetting the options puts the standard postage back into the field', () => {
+        type('1e3');
+        (component as unknown as { resetAdvancedOptions(): void }).resetAdvancedOptions();
+        redraw();
+        expect(component.postageControl.value).toBe(546);
+        expect(field().value).toBe('546');
+      });
+    });
+
     it('a below-minimum postage makes the form invalid (blocks the mint)', () => {
       component.postageControl.setValue(100);
       expect(component.postageControl.invalid).toBe(true);
