@@ -1612,6 +1612,18 @@ describe('InscribeMintComponent', () => {
     });
   });
 
+  it("a parent's value carries the fiat half, and stands in sats without a rate", async () => {
+    component.toggleBatchMode(true);
+    await (component as unknown as { addBatchFiles(f: File[]): Promise<void> }).addBatchFiles([pngFile(8, 'a.png')]);
+    emit({ parents: [{ id: 'a'.repeat(64) + 'i0', address: ORDINALS_ADDRESS, value: 21_000 }] as unknown as InscribeSnapshot['parents'] });
+    const line = (): string => (fixture.nativeElement.querySelector('[data-testid="inscribe-batch-parents-resolved"]')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+    redraw();
+    expect(line()).toMatch(/\(21 000 sats\), returns to itself$/);
+    conversions$.next(liveRate());
+    redraw();
+    expect(line()).toMatch(/\(21 000 sats \(\$10\.50\)\), returns to itself$/);
+  });
+
   describe('picking a coin', () => {
     const out = (v: number): TxnOutput =>
       ({ txid: String(v).repeat(64).slice(0, 64), vout: 0, value: v, status: { confirmed: true } } as TxnOutput);
