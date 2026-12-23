@@ -88,6 +88,7 @@
           </div>
           <div class="ots-stamp-actions">
             <button type="button"
+                    data-testid="ots-download"
                     class="btn me-2"
                     [class.btn-primary]="s.downloadCount === 0"
                     [class.btn-lg]="s.downloadCount === 0"
@@ -101,6 +102,9 @@
               <button type="button" class="btn btn-sm btn-outline-light" (click)="clear(s)">Clear this entry</button>
             }
           </div>
+          @for (notice of downloadNotices[s.id]; track notice) {
+            <div class="alert alert-warning mt-2 mb-0" role="status" data-testid="ots-download-notice">{{ notice }}</div>
+          }
         }
 
         @if (s.status === 'failed') {

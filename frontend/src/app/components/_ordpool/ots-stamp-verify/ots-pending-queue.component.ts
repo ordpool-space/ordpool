@@ -34,6 +34,9 @@ export class OtsPendingQueueComponent implements OnInit, OnDestroy {
 
   stamps: OtsLocalStamp[] = [];
 
+  /** What the last download of a stamp left out, by stamp id. */
+  downloadNotices: Record<string, string[]> = {};
+
   ngOnInit(): void {
     this.store.stamps$()
       .pipe(takeUntil(this.destroy$))
@@ -96,14 +99,41 @@ export class OtsPendingQueueComponent implements OnInit, OnDestroy {
     this.store.remove(stamp.id);
   }
 
+  /**
+   * Saves every calendar answer that can be read as one .ots file. A stored
+   * answer that cannot be read is left out and named in the row; it stays in
+   * the browser.
+   */
   download(stamp: OtsLocalStamp): void {
-    const subtrees = stamp.calendars
-      .map(bestCalendarBytes)
-      .filter(b => b.length > 0);
-    if (subtrees.length === 0) return;
+    const subtrees: Uint8Array[] = [];
+    const unreadable: string[] = [];
+    let hasPublished = false;
+    for (const c of stamp.calendars) {
+      let bytes: Uint8Array;
+      try {
+        bytes = bestCalendarBytes(c);
+      } catch {
+        unreadable.push(`The answer of ${c.nickname || this.shortHost(c.uri)} could not be read, so it is not part of this file.`);
+        continue;
+      }
+      if (bytes.length === 0) continue;
+      subtrees.push(bytes);
+      hasPublished ||= !!c.upgradedBase64;
+    }
+    if (subtrees.length === 0) {
+      this.downloadNotices[stamp.id] = unreadable.length > 0
+        ? ['None of the calendar answers could be read, so there is no file to download yet.']
+        : [];
+      return;
+    }
+    this.downloadNotices[stamp.id] = hasPublished
+      ? unreadable
+      : [...unreadable, 'This file does not prove the time yet, because the published answer is missing. Keep this entry and try again later.'];
     const fileHash = this.hexToBytes(stamp.fileHashHex);
-    const bytes = assembleOtsFile(fileHash, subtrees);
-    this.triggerDownload(bytes, stamp.filename + '.ots');
+    this.triggerDownload(assembleOtsFile(fileHash, subtrees), stamp.filename + '.ots');
+    // Without a published answer the file does not prove anything yet. The
+    // entry then keeps its "not downloaded" state, so it cannot be cleared.
+    if (!hasPublished) return;
     this.store.update(stamp.id, s => ({
       ...s,
       downloadedAt: Date.now(),
