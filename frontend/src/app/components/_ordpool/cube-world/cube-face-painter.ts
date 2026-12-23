@@ -57,7 +57,7 @@ export function paintFee(size: number, font: string, rate: string, unit: string)
   return c;
 }
 
-/** Right face: label over value, one pair per row. */
+/** Right face: label over value, one pair per row; an amount's fiat half stands at the end of the label's line, so the amount keeps its size. */
 export function paintFacts(size: number, font: string, rows: readonly FactRow[]): HTMLCanvasElement {
   const { c, g } = canvas(size);
   halo(g, size);
@@ -72,6 +72,13 @@ export function paintFacts(size: number, font: string, rows: readonly FactRow[])
     g.font = `${Math.round(rowH * 0.28)}px ${font}`;
     g.fillText(row.label, pad, y);
     g.globalAlpha = 1;
+    if (row.fiat) {
+      const gap = g.measureText(`${row.label}  `).width;
+      fit(g, `(${row.fiat})`, size - 2 * pad - gap, rowH * 0.28, font, '600');
+      g.textAlign = 'right';
+      g.fillText(`(${row.fiat})`, size - pad, y);
+      g.textAlign = 'left';
+    }
     fit(g, row.value, size - 2 * pad, rowH * 0.46, font, '600');
     g.fillText(row.value, pad, y + rowH * 0.34);
   });

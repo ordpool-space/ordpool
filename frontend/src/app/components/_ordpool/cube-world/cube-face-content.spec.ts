@@ -66,13 +66,18 @@ describe('cube face content', () => {
   });
 
   it('lists fee, size, value and the protocols on the facts face', () => {
-    const rows = factRows({ txid: 'x', fee: 14_125, vsize: 2_242, value: 41_400_000_000, flags: F.ordpool_rune | F.ordpool_inscription }, 980_455, '', (n) => n.toLocaleString('en-US'));
+    const rows = factRows({ txid: 'x', fee: 14_125, vsize: 2_242, value: 41_400_000_000, flags: F.ordpool_rune | F.ordpool_inscription }, 980_455, '', (n) => n.toLocaleString('en-US'), () => null);
     expect(rows).toEqual([
-      { label: 'Fee', value: '14,125 sats' },
+      { label: 'Fee', value: '14\u00a0125\u00a0sats', fiat: null },
       { label: 'Size', value: '2,242 vB' },
-      { label: 'Value', value: '414 BTC' },
+      { label: 'Value', value: '414 BTC', fiat: null },
       { label: 'Carries', value: 'Inscription, Rune' },
     ]);
+  });
+
+  it('gives fee and value their fiat half when there is a rate, and the size none', () => {
+    const rows = factRows({ txid: 'x', fee: 14_125, vsize: 2_242, value: 41_400_000_000, flags: 0n }, 980_455, '', String, (sats) => `$${sats / 100}`);
+    expect(rows.map((r) => [r.value, r.fiat])).toEqual([['14\u00a0125\u00a0sats', '$141.25'], ['2242 vB', undefined], ['414 BTC', '$414000000']]);
   });
 
   it('gives the flow bars their share of each side, merging the tail past the limit', () => {
