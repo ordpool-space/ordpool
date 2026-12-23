@@ -6,6 +6,9 @@ import logger, { LogLevel } from './logger';
 import { FieldPacket, OkPacket, PoolOptions, ResultSetHeader, RowDataPacket } from 'mysql2/typings/mysql';
 import { execSync } from 'child_process';
 
+// HACK -- Ordpool: bytes after which MariaDB cuts an activity list of a block
+export const GROUP_CONCAT_MAX_LEN = 5120000;
+
  class DB {
   constructor() {
     if (config.DATABASE.SOCKET !== '') {
@@ -187,7 +190,7 @@ import { execSync } from 'child_process';
         newConnection.query(`SET time_zone='+00:00'`);
 
         // HACK for Ordpool: increase the GROUP_CONCAT maximum length for the current session to 5MB
-        newConnection.query(`SET SESSION group_concat_max_len = 5120000`);
+        newConnection.query(`SET SESSION group_concat_max_len = ${GROUP_CONCAT_MAX_LEN}`);
       });
     }
     return this.pool;
