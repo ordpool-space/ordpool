@@ -20,7 +20,7 @@ describe('a rate that arrives after the cube was drawn', () => {
     const changed = jest.fn();
     const host: FaceHost = {
       tx: () => ({ txid: 'a'.repeat(64), fee: 954, vsize: 141, value: 40_000, flags: 0n }),
-      height: () => 980_455, network: () => '', color: () => undefined, rate: () => ['1', 'sat/vB'], num: String,
+      height: () => 980_455, network: () => '', color: () => undefined, rate: () => ['1', 'sat/vB'],
       fiat: () => rate, watchFiat: (cb) => { arrive = cb; return unwatch; },
       url: () => 'https://ordpool.space/tx/x', detail: () => new Promise(() => undefined), font: 'sans-serif', changed,
     };

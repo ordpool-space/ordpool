@@ -1,4 +1,3 @@
-import { formatNumber } from '@angular/common';
 import { inject, Injectable, LOCALE_ID } from '@angular/core';
 import { BehaviorSubject, combineLatest, distinctUntilChanged, firstValueFrom, map, of, switchMap } from 'rxjs';
 import { TransactionStripped } from '@interfaces/node-api.interface';
@@ -76,7 +75,6 @@ export class CubeFaceHosts {
       rate: (r) => (this.stateService.rateUnits$.value === 'wu'
         ? [feeRounding.transform(r / 4), 'sat/WU']
         : [feeRounding.transform(r), 'sat/vB']),
-      num: (n) => formatNumber(n, this.locale, '1.0-0'),
       fiat: (sats) => {
         const height = world.height();
         if (height === null || !hasBlockPrices(this.stateService)) { return fiatOf(live, sats); }
