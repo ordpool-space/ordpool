@@ -90,6 +90,8 @@ jobs:
         if grep -n 'https://ordinals\.com' dist/mempool/browser/_redirects; then echo 'recursion must go to ord.ordpool.space'; exit 1; fi
 
     - name: Deploy to ordpool-space/ordpool-frontend-build
+      # A manual run on any other branch builds without deploying: the artifact branch is named after the ref.
+      if: github.ref == 'refs/heads/stage_prod' || github.ref == 'refs/heads/stage_test'
       env:
         GH_TOKEN: ${{ secrets.GH_TOKEN }}
       working-directory: frontend

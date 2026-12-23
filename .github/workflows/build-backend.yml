@@ -95,6 +95,8 @@ jobs:
         done
 
     - name: Deploy to ordpool-space/ordpool-backend-build
+      # A manual run on any other branch builds without deploying: the artifact always goes to production.
+      if: github.ref == 'refs/heads/stage_prod'
       env:
         GH_TOKEN: ${{ secrets.GH_TOKEN }}
       working-directory: backend
