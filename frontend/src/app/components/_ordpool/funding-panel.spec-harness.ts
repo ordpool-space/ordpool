@@ -27,6 +27,7 @@ import * as btc from '@scure/btc-signer';
 import { hex } from '@scure/base';
 import {
   Cat21ApiService, Cat21SdkConfig, Cat21Service, catIdOfCat21OrdKey, toScureNetwork, KnownOrdinalWalletType, LAST_CONNECTED_WALLET, Network, shortenIdentifier, TxnOutput, UtxoContentScanner, WalletInfo, WalletService,
+  outpointKey, shortenOutpoint,
 } from 'ordpool-sdk';
 import { electrsConfirmedUtxoFixture, catInscriptionFixture, inscribedAt0CoinAnswers, inscribedOutputFixture, OUTSPEND_ANSWERS, OutputFixture } from 'ordpool-sdk/testing';
 
@@ -168,15 +169,8 @@ export function ordInscriptionAnswer(id: string, coin: TxnOutput, address: strin
   };
 }
 
-/**
- * `id` as the `shortenString:16` pipe shows it: the first and last eight
- * characters around `...` (FAMILY_UX, "A long identifier is shortened in the
- * middle").
- */
-export const shortId = (id: string): string => (id.length <= 16 ? id : `${id.slice(0, 8)}...${id.slice(-8)}`);
-
 /** An outpoint as the funding panel shows it: the txid shortened, the vout whole. */
-export const shortOutpointOf = (u: { txid: string; vout: number }): string => `${shortId(u.txid)}:${u.vout}`;
+export const shortOutpointOf = (u: { txid: string; vout: number }): string => shortenOutpoint(outpointKey(u));
 
 /** The full outpoint an element names in its title, after checking it shows the short form. */
 export function namedOutpoint(el: Element | null): string {

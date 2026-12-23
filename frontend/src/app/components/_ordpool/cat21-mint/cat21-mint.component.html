@@ -184,14 +184,14 @@
 
             <p class="mint-attention" role="alert" data-testid="funding-dropped-selection" *ngIf="droppedSelection() as dropped" [attr.data-reason]="dropped.reason">
               <ng-container [ngSwitch]="dropped.reason">
-                <ng-container *ngSwitchCase="'gone'">The coin you picked, <span class="mint-nw" data-testid="funding-dropped-outpoint" [title]="dropped.txid + ':' + dropped.vout">{{ dropped.txid | shortenString:16 }}:{{ dropped.vout }}</span>, is no longer available.</ng-container>
-                <ng-container *ngSwitchCase="'below-requirement'">The coin you picked, <span class="mint-nw" data-testid="funding-dropped-outpoint" [title]="dropped.txid + ':' + dropped.vout">{{ dropped.txid | shortenString:16 }}:{{ dropped.vout }}</span>, no longer covers this mint at {{ cfeeRate.value }} sat/vB.</ng-container>
-                <ng-container *ngSwitchCase="'contents-changed'">The coin you picked, <span class="mint-nw" data-testid="funding-dropped-outpoint" [title]="dropped.txid + ':' + dropped.vout">{{ dropped.txid | shortenString:16 }}:{{ dropped.vout }}</span>, now carries something that was not shown when you picked it.</ng-container>
+                <ng-container *ngSwitchCase="'gone'">The coin you picked, <span class="mint-nw" data-testid="funding-dropped-outpoint" [title]="dropped.txid + ':' + dropped.vout">{{ shortOutpoint(dropped.txid + ':' + dropped.vout) }}</span>, is no longer available.</ng-container>
+                <ng-container *ngSwitchCase="'below-requirement'">The coin you picked, <span class="mint-nw" data-testid="funding-dropped-outpoint" [title]="dropped.txid + ':' + dropped.vout">{{ shortOutpoint(dropped.txid + ':' + dropped.vout) }}</span>, no longer covers this mint at {{ cfeeRate.value }} sat/vB.</ng-container>
+                <ng-container *ngSwitchCase="'contents-changed'">The coin you picked, <span class="mint-nw" data-testid="funding-dropped-outpoint" [title]="dropped.txid + ':' + dropped.vout">{{ shortOutpoint(dropped.txid + ':' + dropped.vout) }}</span>, now carries something that was not shown when you picked it.</ng-container>
                 <!-- Every other reason ('not-scanned' and any the SDK adds) in the SDK's own words. -->
                 <ng-container *ngSwitchDefault>{{ droppedLine(dropped) }}</ng-container>
               </ng-container>
               <ng-container *ngIf="resolvedFundingCoin() as coin; else noFundingCoin">
-                The mint now spends <span class="mint-nw" data-testid="funding-resolved-outpoint" [title]="coin.txid + ':' + coin.vout">{{ coin.txid | shortenString:16 }}:{{ coin.vout }}</span> (<span class="mint-nw">{{ sat(coin.value) }}</span>).
+                The mint now spends <span class="mint-nw" data-testid="funding-resolved-outpoint" [title]="coin.txid + ':' + coin.vout">{{ shortOutpoint(coin.txid + ':' + coin.vout) }}</span> (<span class="mint-nw">{{ sat(coin.value) }}</span>).
               </ng-container>
               <ng-template #noFundingCoin>&ngsp;<ng-container *ngIf="fundingCta().kind === 'warning'; else noCoinCovers">No plain coin covers the mint right now. The warning above says why.</ng-container><ng-template #noCoinCovers>No other coin funds the mint right now.</ng-template>&ngsp;</ng-template>
               <button type="button" class="mint-link" (click)="openCoinList()">Choose another coin</button>
@@ -213,7 +213,7 @@
             </div>
 
             <p class="mint-attention" role="alert" *ngIf="fundingReconfirm() as notice" data-testid="cat21-mint-funding-reconfirm">
-              {{ notice.before }}<span class="mint-nw" *ngIf="notice.outpoint as o" data-testid="funding-reconfirm-outpoint" [title]="o.txid + ':' + o.vout">{{ o.txid | shortenString:16 }}:{{ o.vout }}</span>{{ notice.after }} The coin list now shows the coin the next click spends.
+              {{ notice.before }}<span class="mint-nw" data-testid="funding-reconfirm-outpoint" [title]="notice.outpoint.txid + ':' + notice.outpoint.vout">{{ shortOutpoint(notice.outpoint.txid + ':' + notice.outpoint.vout) }}</span>{{ notice.after }} The coin list now shows the coin the next click spends.
             </p>
 
             <div class="mint-danger" role="alert" *ngIf="mintCat21Error() as err"><span data-testid="mint-error">{{ err }}</span><app-asset-counts [counts]="errorCounts()"></app-asset-counts></div>
@@ -252,9 +252,9 @@
         </a>
       </div>
     </ng-container>
-    <!-- The cat count, only once the status names both numbers. -->
+    <!-- The cat count, only once the status names both as whole numbers. -->
     <ng-container *ngIf="mintStatus$ | async as s">
-    <p class="mint-muted mint-footnote" data-testid="mint-footnote" *ngIf="s.totalCats != null && s.proofOfCatWork != null">
+    <p class="mint-muted mint-footnote" data-testid="mint-footnote" *ngIf="isSatAmount(s.totalCats) && isSatAmount(s.proofOfCatWork)">
       <span class="mint-nw">{{ grouped(s.totalCats) }}&nbsp;cats</span> revealed so far, <span class="mint-nw">{{ grouped(s.proofOfCatWork) }}&nbsp;sats</span> of proof of cat work.
       Every cat lives at <a href="https://cat21.space/" target="_blank" rel="noopener">cat21.space</a>.
     </p>

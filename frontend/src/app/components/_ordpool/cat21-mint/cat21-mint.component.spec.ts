@@ -47,6 +47,9 @@ jest.mock('ordpool-sdk', () => {
   };
 });
 
+// jsdom has no fetch, and the SDK takes it when the page's node ports are made; no case here asks the node.
+globalThis.fetch ??= jest.fn(() => Promise.reject(new Error('unexpected request in spec')));
+
 import * as fs from 'fs';
 import * as path from 'path';
 import type { WritableSignal } from '@angular/core';
@@ -1355,7 +1358,7 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     component.paymentOutputs$.subscribe().unsubscribe();
     component.openCoinList();
     fixture.detectChanges();
-    expect(textOf(q('[data-testid="utxo-row-fee"]'))).toBe('Fee 1 400 sat, including 1 200 sat of change too small to send back');
+    expect(textOf(q('[data-testid="utxo-row-fee"]'))).toBe('Fee 1 400 sats, including 1 200 sats of change too small to send back');
     expect(q('[data-testid="utxo-recommended"]')).toBeTruthy();
   });
 
@@ -1371,7 +1374,7 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     component.paymentOutputs$.subscribe().unsubscribe();
     component.openCoinList();
     fixture.detectChanges();
-    expect(textOf(q('[data-testid="utxo-row-fee"]'))).toBe('Fee 200 sat');
+    expect(textOf(q('[data-testid="utxo-row-fee"]'))).toBe('Fee 200 sats');
   });
 
   // A status without the counts (an indexer that answers {}) shows no
@@ -1384,6 +1387,11 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     component.mintStatus$ = of({} as never);
     expect(redraw).not.toThrow();
     expect(fixture.nativeElement.querySelector('[data-testid="mint-footnote"]')).toBeNull();
+    for (const proofOfCatWork of [NaN, null, 0.5, '468395802']) {
+      component.mintStatus$ = of({ totalCats: 63_757, proofOfCatWork } as never);
+      expect(redraw).not.toThrow();
+      expect(fixture.nativeElement.querySelector('[data-testid="mint-footnote"]')).toBeNull();
+    }
     component.mintStatus$ = of({ totalCats: 63_757, proofOfCatWork: 468_395_802 } as never);
     redraw();
     expect(textOf(fixture.nativeElement.querySelector('[data-testid="mint-footnote"]'))).toBe('63 757 cats revealed so far, 468 395 802 sats of proof of cat work. Every cat lives at cat21.space.');
@@ -1438,7 +1446,7 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     ((fixture.nativeElement as HTMLElement).querySelector('[data-testid="mint-cost-details"]') as HTMLDetailsElement).open = true;
     fixture.detectChanges();
     const row = (fixture.nativeElement as HTMLElement).querySelector('[data-testid="mint-leftover"]');
-    expect(Array.from(row?.children ?? []).slice(0, 2).map((c) => textOf(c))).toEqual([LEDGER_LABELS.leftoverToMiners, '321 sat']);
+    expect(Array.from(row?.children ?? []).slice(0, 2).map((c) => textOf(c))).toEqual([LEDGER_LABELS.leftoverToMiners, '321 sats']);
   });
 
   // FORM-CONCEPT: a "Change back to you 0 sat" row is never rendered. The row

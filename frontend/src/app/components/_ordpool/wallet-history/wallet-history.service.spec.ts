@@ -1,19 +1,19 @@
 /**
  * @test-kind unit
- * Real:   SignedRevealsService with the SDK's history, transport and decisions; commit and reveal are real transactions, their ids computed from the bytes
+ * Real:   WalletHistoryService with the SDK's history, transport and decisions; commit and reveal are real transactions, their ids computed from the bytes
  * Faked:  the node (fetch), with our electrs' answers for a known and an unknown transaction (api.ordpool.space, captured 2026-12-22)
- * Proves: a signed pair is in the browser's storage before anything is sent and stays there until its reveal confirms; nothing is sent when it cannot be stored; the next page load sends a missing reveal; the one-time key is never written
+ * Proves: a signed pair is in the browser's storage before anything is sent and stays there until its reveal confirms; nothing is sent when it cannot be stored; the next page load sends a missing reveal; an open pair under the earlier key is found, sent and moved once confirmed; what cannot be read stays stored; the one-time key is never written
  */
 import { TestBed } from '@angular/core/testing';
 import { hex } from '@scure/base';
 import { Transaction } from '@scure/btc-signer';
-import { broadcastCommitAndReveal, Cat21Service, InscribeInputError, InscribeRevealPendingError, Network, SignedCommitAndReveal } from 'ordpool-sdk';
+import { broadcastCommitAndReveal, Cat21Service, InscribeInputError, inscribeHistoryRecord, InscribeRevealPendingError, KnownOrdinalWalletType, Network, SignedCommitAndReveal, WalletHistoryEntry } from 'ordpool-sdk';
 import { bitcoinNetwork } from '../../../services/ordinals/sdk-tokens';
-import { RECHECK_AFTER_MS, SignedRevealsService } from './signed-reveals.service';
+import { RECHECK_AFTER_MS, WATCH_EVERY_MS, WalletHistoryService } from './wallet-history.service';
 
 const NODE = 'http://node.test.invalid';
-const KEY = 'ordpool-signed-reveals-regtest';
-const ASIDE = `${KEY}-unreadable`;
+const KEY = 'ordpool-wallet-history-regtest';
+const EARLIER = 'ordpool-signed-reveals-regtest';
 const EPHEMERAL = new Uint8Array(32).fill(7);
 
 /** A real commit and the reveal that spends it; `n` makes the pair unique. */
@@ -29,6 +29,7 @@ function pairOf(n: number): SignedCommitAndReveal {
   return {
     commitHex: commit.hex, commitTxId: commit.txid, revealHex: reveal.hex, revealTxId: reveal.txid,
     commitAddress: 'bcrt1pcommit', ephemeral: { privKey: EPHEMERAL, pubkeyXonly: new Uint8Array(32).fill(8) },
+    inscriptionCount: 1, recipients: ['bcrt1precipient'], payer: 'bcrt1qpayer', walletType: KnownOrdinalWalletType.leather,
   };
 }
 
@@ -46,6 +47,8 @@ function stubNode() {
     check: (hexes: string[]): object[] => hexes.map(() => ({ allowed: true })),
     single: { status: 400, body: 'refused' } as Answer,
     lookup: null as Answer | null,
+    /** What `/outspend` answers per coin; an unspent coin otherwise. */
+    spenders: new Map<string, Answer>(),
     beforeLookup: (): void => undefined,
   };
   const answer = (path: string, body: string): Answer => {
@@ -56,10 +59,13 @@ function stubNode() {
       if (status) { return ok({ confirmed: at === 'confirmed' }); }
       return node.lookup ?? (at ? ok({ txid, status: { confirmed: at === 'confirmed' } }) : { status: 404, body: 'Transaction not found' });
     }
+    const spent = /^\/tx\/([0-9a-f]{64})\/outspend\/(\d+)$/.exec(path);
+    if (spent) { return node.spenders.get(`${spent[1]}:${spent[2]}`) ?? ok({ spent: false }); }
     node.calls.push(path);
     if (path === '/txs/test') { return ok(node.check(JSON.parse(body))); }
     node.storedAtSend ??= localStorage.getItem(KEY);
     if (path === '/txs/package') { return { status: 500, body: 'no answer' }; }
+    if (path === '/blocks/tip/height') { return ok('900'); }
     if (path !== '/tx') { throw new Error(`unexpected request in spec: ${path}`); }
     node.sent.push(body);
     return node.single;
@@ -72,19 +78,24 @@ function stubNode() {
 }
 
 /** A page load: a fresh service over whatever the browser stored. */
-function load(): SignedRevealsService {
+function load(): WalletHistoryService {
   TestBed.resetTestingModule();
   TestBed.configureTestingModule({ providers: [
     { provide: bitcoinNetwork, useValue: Network.Regtest },
     { provide: Cat21Service, useValue: { mempoolApiUrl: NODE } },
   ] });
-  return TestBed.inject(SignedRevealsService);
+  return TestBed.inject(WalletHistoryService);
 }
 
-const send = (service: SignedRevealsService, pair: SignedCommitAndReveal): Promise<unknown> =>
+const send = (service: WalletHistoryService, pair: SignedCommitAndReveal): Promise<unknown> =>
   broadcastCommitAndReveal(service.transport, pair).then(() => null, (e: unknown) => e);
-const stored = (): { commit: { txid: string }; reveal: { txid: string; hex: string }; status: string }[] => JSON.parse(localStorage.getItem(KEY) ?? '[]');
+type StoredPair = Extract<WalletHistoryEntry, { kind: 'inscribe' }>;
+const stored = (key = KEY): StoredPair[] => JSON.parse(localStorage.getItem(key) ?? '[]');
 const revealsStored = (): string[] => stored().map((r) => r.reveal.txid);
+/** A pair as it lies under the earlier key. */
+const recordOf = (pair: SignedCommitAndReveal) => inscribeHistoryRecord(
+  { commit: { txid: pair.commitTxId, hex: pair.commitHex }, reveal: { txid: pair.revealTxId, hex: pair.revealHex } }, [`${pair.revealTxId}i0`], 1_000);
+const PAIR_NOT_SAVED = 'Your browser could not save the second transaction, so nothing was sent. Free up storage for this site or leave private browsing, then try again.';
 const toSend = ({ commitTxId, revealTxId, revealHex }: SignedCommitAndReveal) => ({ commitTxId, revealTxId, revealHex });
 
 /** The browser refuses the writes `refuses` picks. */
@@ -96,7 +107,7 @@ function refuseWrites(refuses: (key: string, value: string) => boolean): void {
   });
 }
 
-describe('SignedRevealsService: the signed reveal is kept until it confirms', () => {
+describe('WalletHistoryService: the signed reveal is kept until it confirms', () => {
   const realFetch = globalThis.fetch;
   let logged: jest.SpyInstance;
 
@@ -141,10 +152,10 @@ describe('SignedRevealsService: the signed reveal is kept until it confirms', ()
     const next = load();
     expect(await next.sendMissing()).toBe(false);
     expect(next.stranded()).toEqual([toSend(pair)]);
-    expect(next.holds(pair.revealTxId)).toBe(true);
+    expect(next.held().has(pair.revealTxId)).toBe(true);
     next.sent(toSend(pair));
     expect(next.stranded()).toEqual([]);
-    expect(next.holds(pair.revealTxId)).toBe(true);
+    expect(next.held().has(pair.revealTxId)).toBe(true);
   });
 
   it('a status that cannot be stored does not hide a refused reveal', async () => {
@@ -167,9 +178,9 @@ describe('SignedRevealsService: the signed reveal is kept until it confirms', ()
     const service = load();
     spoil();
     const failure = await send(service, pairOf(1));
-    expect(failure).toBeInstanceOf(InscribeInputError);
+    expect((failure as InscribeInputError).code).toBe('pair-not-saved');
+    expect((failure as InscribeInputError).userMessage).toBe(PAIR_NOT_SAVED);
     expect(node.calls).toEqual(['/txs/test']);
-    expect(service.storingFailed()).toBe(true);
   });
 
   describe('the commit is already out when the pair is checked', () => {
@@ -180,8 +191,8 @@ describe('SignedRevealsService: the signed reveal is kept until it confirms', ()
     it('the pair is stored, and the check of the reveal alone leaves it as it is', async () => {
       const node = stubNode();
       node.check = commitOut;
-      node.single = ok('ok');
       const pair = pairOf(1);
+      node.single = ok(pair.revealTxId);
       expect(await send(load(), pair)).toBeNull();
       expect(node.calls).toEqual(['/txs/test', '/txs/test', '/tx']);
       expect(JSON.parse(node.storedAtSend ?? '[]').map((r: { reveal: { txid: string } }) => r.reveal.txid)).toEqual([pair.revealTxId]);
@@ -191,13 +202,11 @@ describe('SignedRevealsService: the signed reveal is kept until it confirms', ()
     it('it cannot be stored: the reveal is sent all the same', async () => {
       const node = stubNode();
       node.check = commitOut;
-      node.single = ok('ok');
+      node.single = ok(pairOf(1).revealTxId);
       const service = load();
       refuseWrites(() => true);
       expect(await send(service, pairOf(1))).toBeNull();
       expect(node.calls).toEqual(['/txs/test', '/txs/test', '/tx']);
-      expect(service.storingFailed()).toBe(false);
-      expect(logged).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -246,30 +255,30 @@ describe('SignedRevealsService: the signed reveal is kept until it confirms', ()
   });
 
   it.each([
-    ['text that is no JSON', (raw: string) => raw.slice(0, -5)],
-    ['one record whose bytes are another transaction', (raw: string) => {
+    ['text that is no JSON', (raw: string) => raw.slice(0, -5), (raw: string) => raw],
+    ['one entry whose bytes are another transaction', (raw: string) => {
       const [r] = JSON.parse(raw);
       return JSON.stringify([{ ...r, reveal: { ...r.reveal, txid: 'f'.repeat(64) } }]);
-    }],
-  ])('%s is set aside before the next pair is stored over it', async (_what, spoil) => {
+    }, (raw: string) => JSON.parse(raw)[0]],
+  ])('%s stays stored as it is beside the next pair', async (_what, spoil, kept) => {
     stubNode();
     await send(load(), pairOf(1));
     const spoiled = spoil(localStorage.getItem(KEY) as string);
     localStorage.setItem(KEY, spoiled);
     await send(load(), pairOf(2));
-    expect(localStorage.getItem(ASIDE)).toBe(spoiled);
-    expect(revealsStored()).toEqual([pairOf(2).revealTxId]);
-    expect(logged).toHaveBeenCalledTimes(1);
+    const [entry, unreadable] = stored();
+    expect(entry.reveal.txid).toBe(pairOf(2).revealTxId);
+    expect(unreadable).toEqual(kept(spoiled));
   });
 
-  it('text that cannot be set aside stays, and nothing is sent', async () => {
+  it('unreadable text in a browser that stores nothing more: nothing is sent, and the text stays', async () => {
     const node = stubNode();
     localStorage.setItem(KEY, '{broken');
-    refuseWrites((key) => key !== KEY);
-    const service = load();
-    await send(service, pairOf(1));
+    refuseWrites(() => true);
+    const failure = await send(load(), pairOf(1));
+    expect((failure as InscribeInputError).code).toBe('pair-not-saved');
     expect(node.calls).toEqual(['/txs/test']);
-    expect(service.storingFailed()).toBe(true);
+    expect(node.sent).toEqual([]);
     expect(localStorage.getItem(KEY)).toBe('{broken');
   });
 
@@ -284,8 +293,8 @@ describe('SignedRevealsService: the signed reveal is kept until it confirms', ()
     node.sent.length = 0;
     node.single = ok(pair.revealTxId);
     const next = load();
-    expect(next.holds(pair.revealTxId)).toBe(true);
     await next.sendMissing();
+    expect(next.held().has(pair.revealTxId)).toBe(true);
     expect(node.sent).toEqual([pair.revealHex]);
     expect(localStorage.getItem(KEY)).toBe(raw);
   });
@@ -316,12 +325,124 @@ describe('SignedRevealsService: the signed reveal is kept until it confirms', ()
     const service = load();
     for (const p of pairs.slice(0, 12)) { await send(service, p); }
     expect(revealsStored()).toHaveLength(12);
-    // The second and third have confirmed; the browser has room for no more than it holds now.
+    // The second and third have confirmed; the browser has room for one more pair only when one of them goes.
     for (const p of pairs.slice(1, 3)) { node.where.set(p.revealTxId, 'confirmed'); }
     await load().sendMissing();
-    const room = (localStorage.getItem(KEY) as string).length + 20;
+    const pairLength = JSON.stringify(stored().find((r) => r.reveal.hex !== null)).length;
+    const room = (localStorage.getItem(KEY) as string).length + pairLength - 20;
     refuseWrites((_key, value) => value.length > room);
     await send(load(), pairs[12]);
     expect(new Set(revealsStored())).toEqual(new Set(pairs.filter((_, i) => i !== 1).map((p) => p.revealTxId)));
+  });
+
+  describe('a pair under the earlier key', () => {
+    it('still waiting for its reveal: found on the next page load and sent, and it moves over once confirmed', async () => {
+      const node = stubNode();
+      const pair = pairOf(1);
+      localStorage.setItem(EARLIER, JSON.stringify([recordOf(pair)]));
+      node.where.set(pair.commitTxId, 'mempool');
+      node.single = ok(pair.revealTxId);
+      const page = load();
+      expect(await page.sendMissing()).toBe(true);
+      expect(node.sent).toEqual([pair.revealHex]);
+      expect(page.held().has(pair.revealTxId)).toBe(true);
+      expect(stored(EARLIER).map((r) => [r.commit.txid, r.status])).toEqual([[pair.commitTxId, 'pending']]);
+      expect(stored()).toEqual([]);
+
+      node.where.set(pair.revealTxId, 'confirmed');
+      await load().sendMissing();
+      expect(stored(EARLIER)).toEqual([]);
+      expect(stored().map((r) => [r.reveal, r.status])).toEqual([[{ txid: pair.revealTxId, hex: null }, 'confirmed']]);
+    });
+
+    it('refused by the node: it is offered on the page', async () => {
+      const node = stubNode();
+      const pair = pairOf(1);
+      localStorage.setItem(EARLIER, JSON.stringify([recordOf(pair)]));
+      node.where.set(pair.commitTxId, 'confirmed');
+      const page = load();
+      await page.sendMissing();
+      expect(page.stranded()).toEqual([toSend(pair)]);
+      expect(stored(EARLIER).map((r) => r.status)).toEqual(['commit-only']);
+    });
+
+    it('an entry beside it that cannot be read stays stored', async () => {
+      const node = stubNode();
+      const pair = pairOf(1);
+      const unreadable = { ...recordOf(pairOf(2)), v: 7 };
+      localStorage.setItem(EARLIER, JSON.stringify([unreadable, recordOf(pair)]));
+      node.where.set(pair.revealTxId, 'confirmed');
+      await load().sendMissing();
+      expect(JSON.parse(localStorage.getItem(EARLIER) as string)).toEqual([unreadable]);
+      expect(revealsStored()).toEqual([pair.revealTxId]);
+    });
+
+    it('text set aside by hand under its own key is left alone', async () => {
+      stubNode();
+      localStorage.setItem(`${EARLIER}-unreadable`, '{broken');
+      const page = load();
+      await send(page, pairOf(1));
+      await page.sendMissing();
+      expect(localStorage.getItem(`${EARLIER}-unreadable`)).toBe('{broken');
+    });
+  });
+
+  describe('closing or reloading the page', () => {
+    const asks = (): boolean => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    it('asks while a reveal is only in this page, and no longer once every one is copied', () => {
+      const service = load();
+      expect(asks()).toBe(false);
+      service.offerToCopy({ txid: 'a'.repeat(64), hex: '01' });
+      service.offerToCopy({ txid: 'b'.repeat(64), hex: '02' });
+      expect(asks()).toBe(true);
+      service.noteCopied('a'.repeat(64));
+      expect(service.onlyHere().map((r) => r.hex)).toEqual(['02']);
+      expect(asks()).toBe(true);
+      service.noteCopied('b'.repeat(64));
+      expect(service.onlyHere()).toEqual([]);
+      expect(asks()).toBe(false);
+    });
+
+    it('asks for a reveal to send again that the browser did not store, until it is sent', () => {
+      const service = load();
+      service.strand(toSend(pairOf(1)));
+      expect(asks()).toBe(true);
+      service.sent(toSend(pairOf(1)));
+      expect(asks()).toBe(false);
+    });
+
+    it('does not ask for a reveal to send again that the browser holds', async () => {
+      const node = stubNode();
+      const pair = pairOf(1);
+      await send(load(), pair);
+      node.where.set(pair.commitTxId, 'mempool');
+      const next = load();
+      await next.sendMissing();
+      expect(next.stranded()).toEqual([toSend(pair)]);
+      expect(asks()).toBe(false);
+    });
+  });
+
+  it('an exported commit seen on the network later, on a page that stays open: its reveal is sent', async () => {
+    const node = stubNode();
+    const pair = pairOf(1);
+    const { commitHex: _signedElsewhere, ...known } = pair;
+    localStorage.setItem(KEY, JSON.stringify([{
+      v: 2, kind: 'inscribe', createdAt: 1_000, recipients: [], payer: null, status: 'exported', commitInputs: [`${'1'.repeat(64)}:0`],
+      commit: { txid: known.commitTxId, hex: null }, reveal: { txid: known.revealTxId, hex: known.revealHex }, inscriptionIds: [`${known.revealTxId}i0`],
+    }]));
+    node.single = ok(pair.revealTxId);
+    jest.useFakeTimers();
+    void load().start();
+    await jest.advanceTimersByTimeAsync(WATCH_EVERY_MS * 5);
+    expect(node.sent).toEqual([]);
+    node.where.set(pair.commitTxId, 'mempool');
+    await jest.advanceTimersByTimeAsync(WATCH_EVERY_MS);
+    expect(node.sent).toEqual([pair.revealHex]);
   });
 });

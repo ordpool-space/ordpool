@@ -1,7 +1,8 @@
 import { Component } from '@angular/core';
 import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap';
+import { EXPORT_COMMIT_WARNING } from 'ordpool-sdk';
 
-export type PsbtExportOperation = 'cat21-mint' | 'inscription';
+export type PsbtExportOperation = 'cat21-mint' | 'inscription' | 'inscription-reveal';
 
 /**
  * Export/paste dialog for watch-only (xpub) signing. Opened by
@@ -22,8 +23,15 @@ export class PsbtExportPromptComponent {
   /** Set imperatively by the opener before the modal renders. */
   unsigned: { base64: string; hex: string } = { base64: '', hex: '' };
 
-  /** What the PSBT is for; the opener sets it. An inscription is two transactions, and the exported one is only the first. */
+  /** What the PSBT is for; the opener sets it. An inscription is two transactions: `inscription` is the first, `inscription-reveal` the second. */
   operation: PsbtExportOperation = 'inscription';
+
+  /** What to watch out for while signing; a mint is one transaction and needs no word. */
+  readonly warnings: Record<PsbtExportOperation, string | null> = {
+    'cat21-mint': null,
+    'inscription': EXPORT_COMMIT_WARNING,
+    'inscription-reveal': 'Only sign it in your wallet, do not broadcast it there. This page sends both transactions together.',
+  };
 
   /** Download filename. */
   get fileName(): string {

@@ -130,7 +130,7 @@ test('batch with a parent: the parent returns to its address with its value, sto
   expect(revealTxId).toMatch(/^[0-9a-f]{64}$/);
   const reveal = revealTxId as string;
   // The pair the wallet signed twice for is kept in the browser until it confirms.
-  const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('ordpool-signed-reveals-regtest') ?? '[]') as { reveal: { txid: string }; inscriptionIds: string[] }[]);
+  const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('ordpool-wallet-history-regtest') ?? '[]') as { reveal: { txid: string }; inscriptionIds: string[] }[]);
   expect(kept.map((r) => [r.reveal.txid, r.inscriptionIds])).toContainEqual([reveal, [`${reveal}i0`]]);
   await waitForElectrsSync(mineBlocks(1));
   await waitForTxConfirmed(reveal);

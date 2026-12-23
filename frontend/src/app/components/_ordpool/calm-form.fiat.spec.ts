@@ -19,16 +19,16 @@ const fee = { txid: TXID, vout: 0, finalFeeSats: 954, vsize: 300, absorbedSubDus
 
 describe('coin card fee line and the chosen fiat currency', () => {
   it('adds the dollar value when the chosen currency is USD', () => {
-    expect(coinCardOf(row, snap, fee, () => null, { currency: 'USD', rate: 100_000 })?.feeLine).toBe('Fee\u00a0954\u00a0sat\u00a0($0.95)');
+    expect(coinCardOf(row, snap, fee, () => null, { currency: 'USD', rate: 100_000 })?.feeLine).toBe('Fee\u00a0954\u00a0sats\u00a0($0.95)');
   });
 
   it('adds the euro value, as the cost line writes it, when the chosen currency is EUR', () => {
     const eur = { currency: 'EUR', rate: 90_000 };
-    expect(coinCardOf(row, snap, fee, () => null, eur)?.feeLine).toBe(`Fee\u00a0954\u00a0sat\u00a0(${fiatOf(eur, 954)})`);
+    expect(coinCardOf(row, snap, fee, () => null, eur)?.feeLine).toBe(`Fee\u00a0954\u00a0sats\u00a0(${fiatOf(eur, 954)})`);
     expect(fiatOf(eur, 954)).toContain('€');
   });
 
   it('stays in sats without a rate', () => {
-    expect(coinCardOf(row, snap, fee, () => null, null)?.feeLine).toBe('Fee\u00a0954\u00a0sat');
+    expect(coinCardOf(row, snap, fee, () => null, null)?.feeLine).toBe('Fee\u00a0954\u00a0sats');
   });
 });

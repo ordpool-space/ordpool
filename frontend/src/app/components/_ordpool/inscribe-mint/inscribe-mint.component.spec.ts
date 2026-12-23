@@ -62,6 +62,7 @@ import {
   Cat21Service, InscribeRevealPendingError, UtxoContentScanner, WalletService, assessCompression, revealWeightVerdict, encodeCborDeterministic, simulateInscribeFees, singleAddressCaveat, validateInscribeOperation, formatSats, getDummyKeypair, prepareInscribeFundingInput, toScureNetwork, InscribeInputError, inscribeUserMessage, assetConsentRequest, consentGiven, Network,
   type AssetConsent, type AssetConsentRequest, type CompressionAssessment, type InscribeBroadcastTransport, type InscribeMintOrchestrator, type InscribeSnapshot, type SimulateInscribeFeesResult, type TxnOutput, type UtxoClassification, type WalletInfo,
 } from 'ordpool-sdk';
+import { PsbtExportPromptService } from '../psbt-export-prompt/psbt-export-prompt.service';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 
 import { InscribeMintComponent, type ViableInscribeSimulation } from './inscribe-mint.component';
@@ -514,7 +515,7 @@ describe('InscribeMintComponent', () => {
     await priced();
     const plain = component.costView();
     expect(plain).not.toBeNull();
-    expect(shown()).toBe(`You pay ${n(plain!.totalSats)} sat ${n(plain!.vsize)} vB`);
+    expect(shown()).toBe(`You pay ${n(plain!.totalSats)} sats ${n(plain!.vsize)} vB`);
 
     component.toggleCompression(true);
     await settle();
@@ -522,7 +523,7 @@ describe('InscribeMintComponent', () => {
     const compressed = component.costView();
     expect(compressed!.vsize).toBeLessThan(plain!.vsize);
     expect(compressed!.totalSats).toBeLessThan(plain!.totalSats);
-    expect(shown()).toBe(`You pay ${n(compressed!.totalSats)} sat ${n(compressed!.vsize)} vB`);
+    expect(shown()).toBe(`You pay ${n(compressed!.totalSats)} sats ${n(compressed!.vsize)} vB`);
   });
 
   it('not-worthIt (already compressed) → toggle off, raw body, no content_encoding', async () => {
@@ -1645,6 +1646,75 @@ describe('InscribeMintComponent', () => {
       expect(component.postageControl.value).toBe(546);
       expect(component.selectedRareSat).toBeNull();
     });
+  });
+
+  // A wallet outside the browser can send the commit by itself. When that cannot
+  // be told and the browser could not store the pair, this page has the only copy
+  // of the reveal, and the SDK's sentence tells the person to copy it.
+  describe('a signed reveal the browser could not keep (commit-outcome-unknown)', () => {
+    const REVEAL = { txid: 'e'.repeat(64), hex: '02000000' + 'ab'.repeat(60) };
+    const failWith = async (kept: boolean): Promise<void> => {
+      mintSpy.mockRejectedValueOnce(new InscribeInputError('commit-outcome-unknown', 'why', 'told', { kept }, { commit: { txid: 'c'.repeat(64), hex: '02' }, reveal: REVEAL }));
+      walletSubject.next(wallet());
+      await (component as any).handleFile(pngFile());
+      await priced();
+      component.inscribe(wallet());
+      await settled();
+    };
+    const settled = async (): Promise<void> => { await new Promise((r) => setTimeout(r, 0)); fixture.detectChanges(); };
+    const el = (id: string) => (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>(`[data-testid="${id}"]`);
+    const clipboard = (writeText: jest.Mock) => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+
+    afterEach(() => { Reflect.deleteProperty(navigator, 'clipboard'); });
+
+    it('offers exactly that reveal to copy, also after "Inscribe another"', async () => {
+      const writeText = jest.fn(() => Promise.resolve());
+      clipboard(writeText);
+      await failWith(false);
+      expect((el('inscribe-reveal-unsaved-hex') as HTMLTextAreaElement).value).toBe(REVEAL.hex);
+      el('inscribe-reveal-copy')?.click();
+      await settled();
+      expect(writeText.mock.calls).toEqual([[REVEAL.hex]]);
+      expect(el('inscribe-reveal-copy')?.textContent).toBe('Copied');
+      component.inscribeAnother();
+      await settled();
+      expect(el('inscribe-reveal-unsaved-hex')).not.toBeNull();
+    });
+
+    it('a copy that fails says so and leaves the text to select', async () => {
+      clipboard(jest.fn(() => Promise.reject(new Error('denied'))));
+      await failWith(false);
+      el('inscribe-reveal-copy')?.click();
+      await settled();
+      expect(el('inscribe-reveal-copy-failed')?.textContent).toBe('Copying did not work. Select the text here and copy it yourself.');
+      expect(el('inscribe-reveal-unsaved-hex')).not.toBeNull();
+    });
+
+    it('a browser without a clipboard says so too', async () => {
+      expect(navigator.clipboard).toBeUndefined();
+      await failWith(false);
+      el('inscribe-reveal-copy')?.click();
+      await settled();
+      expect(el('inscribe-reveal-copy-failed')?.textContent).toBe('Copying did not work. Select the text here and copy it yourself.');
+      expect(el('inscribe-reveal-copy')?.textContent).toBe('Copy the second transaction');
+    });
+
+    it('a pair the browser kept needs no copy', async () => {
+      await failWith(true);
+      expect(el('inscribe-reveal-unsaved')).toBeNull();
+    });
+  });
+
+  it.each([['commit', 'inscription'], ['parent-inputs', 'inscription-reveal']])('an exported %s is announced as %s', async (what, operation) => {
+    const prompt = jest.spyOn(TestBed.inject(PsbtExportPromptService), 'promptForSignedPsbt').mockReturnValue(of('signed'));
+    walletSubject.next(wallet());
+    await (component as any).handleFile(pngFile());
+    await priced();
+    component.inscribe(wallet());
+    const snap = (component as any).snap;
+    snap.set({ ...snap(), signing: { step: 1, of: 2, what } });
+    await mintSpy.mock.calls[0][0]({ base64: 'x', hex: 'y' });
+    expect(prompt).toHaveBeenCalledWith({ base64: 'x', hex: 'y' }, operation);
   });
 
   // The commit can be out and paid for while its reveal is not. The SDK then

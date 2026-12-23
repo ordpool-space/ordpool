@@ -1,0 +1,151 @@
+import { computed, DestroyRef, inject, Injectable, signal } from '@angular/core';
+import {
+  browserInscribeHistory, Cat21Service, esploraHistoryNode, esploraInscribeTransport, HistoryFinding, HistoryNodePorts,
+  InscribeBroadcastTransport, InscribeInputError, loadWalletHistory, refreshWalletHistory, WalletHistoryEntry, WalletHistoryStores,
+} from 'ordpool-sdk';
+import { bitcoinNetwork } from '../../../services/ordinals/sdk-tokens';
+
+/**
+ * Waits between the lookups after a page load. A page reloaded while its pair
+ * was being sent asks before the node has the commit, so one lookup is too early.
+ */
+export const RECHECK_AFTER_MS = [10_000, 30_000, 60_000];
+
+/** How often an open page asks for a pair whose first transaction can still arrive, or has arrived alone. */
+export const WATCH_EVERY_MS = 60_000;
+
+/** A signed reveal the network does not have although its commit may be out. */
+export interface RevealToSend {
+  commitTxId: string;
+  revealTxId: string;
+  revealHex: string;
+}
+
+type SignedReveal = NonNullable<InscribeInputError['signedPair']>['reveal'];
+
+/** After one of these nothing is left to look up during this visit. */
+const SETTLED: readonly HistoryFinding[] = ['waiting', 'confirmed', 'not-sent', 'replaced-confirmed', 'exported-obsolete'];
+
+/** Handed to a wallet that can send the commit by itself, or the commit is out alone: only this browser holds the reveal. */
+const needsWatching = ({ status }: WalletHistoryEntry): boolean => status === 'exported' || status === 'commit-only';
+
+/**
+ * What this browser keeps of every inscribe and mint: the signed transactions
+ * until they are in a block, then the ids. The SDK stores a signed pair before
+ * it sends it, because the commit pays for a reveal that only these bytes can
+ * complete, and a page that opens later sends a missing reveal itself.
+ */
+@Injectable({ providedIn: 'root' })
+export class WalletHistoryService {
+  private readonly network = inject(bitcoinNetwork);
+  private readonly endpoints = [`${inject(Cat21Service).mempoolApiUrl}/api`];
+  private started = false;
+
+  /** `earlier` holds records of inscribes only. An open one is read and sent from there, a confirmed one moves over. */
+  readonly stores: WalletHistoryStores = {
+    storage: browserInscribeHistory(() => localStorage, `ordpool-wallet-history-${this.network}`),
+    earlier: browserInscribeHistory(() => localStorage, `ordpool-signed-reveals-${this.network}`),
+  };
+
+  readonly node: HistoryNodePorts = esploraHistoryNode(this.endpoints);
+
+  /** The transport every inscribe sends through; it stores the pair in `stores` first. */
+  readonly transport: InscribeBroadcastTransport = esploraInscribeTransport(this.endpoints, { history: this.stores });
+
+  /** Reveals that could not be sent although their commit may be out. */
+  readonly stranded = signal<readonly RevealToSend[]>([]);
+
+  /** Signed reveals the browser refused to store although their commit may be out. This page holds the only copy. */
+  readonly unsaved = signal<readonly SignedReveal[]>([]);
+
+  /** The unsaved reveals that were copied to the clipboard, by txid. */
+  readonly copied = signal<ReadonlySet<string>>(new Set());
+
+  /** Unsaved and not copied either: they are gone when the page closes. */
+  readonly onlyHere = computed(() => this.unsaved().filter((r) => !this.copied().has(r.txid)));
+
+  /** The reveals this browser holds, by txid: closing the page does not lose them. */
+  readonly held = signal<ReadonlySet<string>>(new Set());
+
+  constructor() {
+    // The browser asks before it closes or reloads a page that holds the only copy of a reveal.
+    const ask = (event: BeforeUnloadEvent): void => {
+      if (this.onlyHere().length || this.stranded().some((s) => !this.held().has(s.revealTxId))) { event.preventDefault(); }
+    };
+    window.addEventListener('beforeunload', ask);
+    inject(DestroyRef).onDestroy(() => window.removeEventListener('beforeunload', ask));
+  }
+
+  /**
+   * Look after unfinished entries once per page load, again after a while as
+   * long as one is unsettled, and from then on for the entries that need this
+   * page to stay with them (`needsWatching`), also those that are added later.
+   */
+  async start(): Promise<void> {
+    if (this.started) { return; }
+    this.started = true;
+    setInterval(() => {
+      this.watch().catch((err: unknown) => console.error('[wallet history] an open entry could not be checked:', err));
+    }, WATCH_EVERY_MS);
+    for (const wait of [0, ...RECHECK_AFTER_MS]) {
+      if (wait) { await new Promise((r) => setTimeout(r, wait)); }
+      if (await this.sendMissing()) { return; }
+    }
+  }
+
+  private async watch(): Promise<void> {
+    if ((await loadWalletHistory(this.stores)).entries.some(needsWatching)) { await this.sendMissing(); }
+  }
+
+  /**
+   * Look up every entry that is not in a block and send the reveals the network
+   * is missing. Those it could not send land in `stranded`. Answers whether
+   * every entry is settled.
+   */
+  async sendMissing(): Promise<boolean> {
+    const before = await this.load();
+    if (before.every((e) => e.status === 'confirmed')) { return true; }
+    const { entries, checked, saveError } = await refreshWalletHistory(this.stores, this.node);
+    // The signed transactions are stored already; what the lookup found holds either way.
+    if (saveError !== null) { console.error('[wallet history] the status of an entry could not be stored:', saveError); }
+    this.noteHeld(entries);
+    this.stranded.update((list) => [
+      // A reveal nothing new is known about stays in the list.
+      ...list.filter((s) => { const f = checked[s.commitTxId]?.finding; return f === undefined || f === 'unavailable'; }),
+      ...entries.flatMap((e) => (e.kind === 'inscribe' && e.reveal.hex !== null && checked[e.commit.txid]?.finding === 'commit-only'
+        ? [{ commitTxId: e.commit.txid, revealTxId: e.reveal.txid, revealHex: e.reveal.hex }] : [])),
+    ]);
+    return Object.values(checked).every(({ finding }) => SETTLED.includes(finding));
+  }
+
+  /** The SDK gave up sending this reveal: it is offered on every page until it is out. */
+  strand({ commitTxId, revealTxId, revealHex }: RevealToSend): void {
+    this.stranded.update((list) => [{ commitTxId, revealTxId, revealHex }, ...list.filter((s) => s.commitTxId !== commitTxId)]);
+    this.load().catch((err: unknown) => console.error('[wallet history] the browser storage cannot be read:', err));
+  }
+
+  /** The browser has no copy of this reveal, so the page offers it to the person. */
+  offerToCopy(reveal: SignedReveal): void {
+    this.unsaved.update((list) => [reveal, ...list.filter((r) => r.txid !== reveal.txid)]);
+  }
+
+  /** The clipboard took this reveal. */
+  noteCopied(txid: string): void {
+    this.copied.update((ids) => new Set([...ids, txid]));
+  }
+
+  /** The reveal is with the network. The stored pair stays until a lookup finds it confirmed. */
+  sent(reveal: RevealToSend): void {
+    this.stranded.update((list) => list.filter((s) => s.commitTxId !== reveal.commitTxId));
+  }
+
+  private async load(): Promise<WalletHistoryEntry[]> {
+    const { entries } = await loadWalletHistory(this.stores);
+    this.noteHeld(entries);
+    return entries;
+  }
+
+  private noteHeld(entries: readonly WalletHistoryEntry[]): void {
+    this.held.set(new Set(entries.flatMap((e) => (e.kind === 'inscribe' && e.reveal.hex !== null ? [e.reveal.txid] : []))));
+  }
+}

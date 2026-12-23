@@ -16,7 +16,7 @@ import { Observable, of, Subject } from 'rxjs';
 import * as btc from '@scure/btc-signer';
 import { hex } from '@scure/base';
 
-import { namedAssetLines, ContentScanPort, InscribePreview, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate, rareSatInSentence, rareSatGroupInSentence, keepNumbersOnOneLine, InscribeSnapshot, parseCatId, toScureNetwork, Cat21SdkConfig, Network } from 'ordpool-sdk';
+import { namedAssetLines, ContentScanPort, InscribePreview, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatSatAmount, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate, rareSatInSentence, rareSatGroupInSentence, keepNumbersOnOneLine, InscribeSnapshot, parseCatId, toScureNetwork, Cat21SdkConfig, Network } from 'ordpool-sdk';
 /** cat21.space's page for a sat and for a cat, where the SDK's card and notice link them. */
 const cat21SatUrl = (sat: number | string): string => `https://cat21.space/sat/${sat}`;
 const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${catNumber}`;
@@ -27,7 +27,7 @@ import { StateService } from '../../../services/state.service';
 import {
   CoinScan, electrsUtxo, FakeNetwork, HARNESS_CONFIG, HARNESS_NETWORK, inputOutpoint, installLeatherSigner, oneAddressWallet, ordInscriptionAnswer, outpointOf, sdkProviders,
   separateAddressLeatherWallet, separateAddressWallet, settle, textOf,
-  leavingInscriptionFixture, shortId,
+  leavingInscriptionFixture,
 } from '../funding-panel.spec-harness';
 import { InscribeMintComponent } from './inscribe-mint.component';
 import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
@@ -167,7 +167,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
   describe('the cost line follows the content', () => {
     const n = (v: number): string => formatSats(v).replace(/\u00A0/g, ' ');
     const line = (): string => textOf(q('[data-testid="inscribe-total-cost"]'));
-    const shownFor = (p: InscribePreview): string => `You pay ${n(p.totalSpentSats)} sat ${n(p.commitVsize + p.revealVsize)} vB`;
+    const shownFor = (p: InscribePreview): string => `You pay ${n(p.totalSpentSats)} sats ${n(p.commitVsize + p.revealVsize)} vB`;
     const preview = (): InscribePreview => {
       const p = component.activePreview();
       if (!p) { throw new Error('no preview for the funding coin'); }
@@ -194,7 +194,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       const part = q('[data-testid="inscribe-cost-part"][data-part="Metadata"]');
       const cells = Array.from(part?.children ?? []).map((c) => textOf(c));
       expect(cells[0]).toBe('Metadata');
-      expect(cells[1]).toBe(`${n(metadata.feeSats)} sat`);
+      expect(cells[1]).toBe(`${n(metadata.feeSats)} sats`);
       expect(cells[3]).toBe(`${metadata.vbytes} vB`);
     });
   });
@@ -1018,13 +1018,13 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       const cells = Array.from(leftover?.children ?? []).map((c) => textOf(c));
       expect(cells[0]).toBe(LEDGER_LABELS.leftoverToMiners);
       expect(cells[0]).toBe('Leftover to the miners');
-      expect(cells[1]).toBe(`${formatSats(component.activeLeftoverSats()).replace(/\s+/g, ' ')} sat`);
+      expect(cells[1]).toBe(`${formatSats(component.activeLeftoverSats()).replace(/\s+/g, ' ')} sats`);
       const rows = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.mint-ledger > .mint-ledger-row'));
       expect(textOf(rows[rows.indexOf(leftover as Element) - 1]?.firstElementChild ?? null)).toBe(LEDGER_LABELS.commit);
-      const sats = (el: Element): number => Number(textOf(el.children[1]).replace(/ sat$/, '').replace(/\s/g, ''));
+      const sats = (el: Element): number => Number(textOf(el.children[1]).replace(/ sats$/, '').replace(/\s/g, ''));
       const mainSum = rows.filter((r) => !r.classList.contains('mint-ledger-part')).reduce((sum, r) => sum + sats(r), 0);
       expect(mainSum).toBe(cost?.totalSats);
-      expect(textOf(q('[data-testid="cost-price"]'))).toMatch(new RegExp(`^You pay ${formatSats(mainSum).replace(/\s+/g, ' ')} sat`));
+      expect(textOf(q('[data-testid="cost-price"]'))).toMatch(new RegExp(`^You pay ${formatSats(mainSum).replace(/\s+/g, ' ')} sats`));
     });
 
     // The leftover is what the commit pays beyond the rate at the size built
@@ -1048,7 +1048,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
         const cost = component.costView();
         if (!cost) { throw new Error('no cost view'); }
         // "Fee N sat, including M sat of change too small to send back"
-        const line = textOf(q('[data-testid="utxo-row-fee"]')).match(/^Fee ([\d\s]+) sat, including ([\d\s]+) sat of change too small to send back$/);
+        const line = textOf(q('[data-testid="utxo-row-fee"]')).match(/^Fee ([\d\s]+) sats, including ([\d\s]+) sats of change too small to send back$/);
         if (!line) { throw new Error(`fee line: ${textOf(q('[data-testid="utxo-row-fee"]'))}`); }
         const [cardFee, cardLeftover] = [line[1], line[2]].map((n) => Number(n.replace(/\s/g, '')));
         expect(cardFee).toBe(coin.value - cost.postageSats);
@@ -1086,7 +1086,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       q('[data-testid="inscribe-cost-details"] summary')?.dispatchEvent(new Event('click'));
       fixture.detectChanges();
       const row = q('[data-testid="inscribe-leftover"]');
-      expect(Array.from(row?.children ?? []).slice(0, 2).map((c) => textOf(c))).toEqual([LEDGER_LABELS.leftoverToMiners, '321 sat']);
+      expect(Array.from(row?.children ?? []).slice(0, 2).map((c) => textOf(c))).toEqual([LEDGER_LABELS.leftoverToMiners, '321 sats']);
     });
   });
 
@@ -1159,7 +1159,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       await settle(() => fixture.detectChanges(), () => !component.repricing());
       component.openCoinList();
       fixture.detectChanges();
-      const cardFee = Number(textOf(q('[data-testid="utxo-row-fee"]')).replace(/^Fee /, '').replace(/ sat$/, '').replace(/\s/g, ''));
+      const cardFee = Number(textOf(q('[data-testid="utxo-row-fee"]')).replace(/^Fee /, '').replace(/ sats$/, '').replace(/\s/g, ''));
       expect(cardFee).toBeGreaterThan(0);
 
       inscribeButton().click();
@@ -1279,7 +1279,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
 
       const required = missing().requiredSats ?? 0;
       expect(required).not.toBe(atFirstRate);
-      const sentence = `There is not enough bitcoin in your wallet to pay for this inscription at this fee rate. Send at least ${formatSats(required)} sats to ${wallet.paymentAddress}, or lower the fee rate.`;
+      const sentence = `There is not enough bitcoin in your wallet to pay for this inscription at this fee rate. Send at least ${formatSatAmount(required)} to ${wallet.paymentAddress}, or lower the fee rate.`;
       expect(shown()).toBe(sentence);
       expect((q('[data-testid="funding-insufficient-copy"]') as unknown as { text: string }).text).toBe(wallet.paymentAddress);
 

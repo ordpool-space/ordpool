@@ -16,7 +16,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { of } from 'rxjs';
 
-import { shortenIdentifier, TxnOutput, UtxoContentScanner, WalletInfo } from 'ordpool-sdk';
+import { outpointKey, shortenIdentifier, shortenOutpoint, TxnOutput, UtxoContentScanner, WalletInfo } from 'ordpool-sdk';
 
 import { SeoService } from '../../../services/seo.service';
 import { StateService } from '../../../services/state.service';
@@ -291,7 +291,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       expect(notice?.getAttribute('data-reason')).toBe('gone');
       expect(textOf(notice)).toBe(
         `The coin you picked, ${shortOutpointOf(small)}, is no longer available. ` +
-        `The mint now spends ${shortOutpointOf(large)} (40 000 sat). Choose another coin`,
+        `The mint now spends ${shortOutpointOf(large)} (40 000 sats). Choose another coin`,
       );
     });
 
@@ -320,7 +320,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
 
       expect(leather.requests).toEqual([]);
       expect(net.broadcasts).toEqual([]);
-      expect(textOf(q('[data-testid="cat21-mint-funding-reconfirm"]'))).toContain(`The selected funding UTXO ${shortOutpointOf(small)} is no longer available.`);
+      expect(textOf(q('[data-testid="cat21-mint-funding-reconfirm"]'))).toContain(`The selected funding UTXO ${shortenOutpoint(outpointKey(small))} is no longer available.`);
       expect(namedOutpoint(q('[data-testid="cat21-mint-funding-reconfirm"] [data-testid="funding-reconfirm-outpoint"]'))).toBe(outpointOf(small));
       expect(resolvedOutpoint()).toBe(outpointOf(large));
 
@@ -372,7 +372,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       expect(notice?.getAttribute('data-reason')).toBe('contents-changed');
       expect(textOf(notice)).toBe(
         `The coin you picked, ${shortOutpointOf(small)}, now carries something that was not shown when you picked it. ` +
-                `The mint now spends ${shortOutpointOf(large)} (40 000 sat). Choose another coin`,
+                `The mint now spends ${shortOutpointOf(large)} (40 000 sats). Choose another coin`,
       );
     });
 
@@ -382,7 +382,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       expect(leather.requests).toEqual([]);
       expect(net.broadcasts).toEqual([]);
       expect(textOf(q('[data-testid="cat21-mint-funding-reconfirm"]'))).toContain(
-        `The selected funding UTXO ${shortOutpointOf(small)} now carries assets that were not shown when it was selected.`,
+        `The selected funding UTXO ${shortenOutpoint(outpointKey(small))} now carries assets that were not shown when it was selected.`,
       );
       expect(resolvedOutpoint()).toBe(outpointOf(large));
 
@@ -433,7 +433,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       expect(leather.requests).toEqual([]);
       expect(net.broadcasts).toEqual([]);
       expect(textOf(q('[data-testid="cat21-mint-funding-reconfirm"]'))).toContain(
-        `The selected funding UTXO ${shortOutpointOf(small)} now carries assets that were not shown when it was selected.`,
+        `The selected funding UTXO ${shortenOutpoint(outpointKey(small))} now carries assets that were not shown when it was selected.`,
       );
     });
   });
@@ -465,7 +465,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       expect(leather.requests).toEqual([]);
       expect(net.broadcasts).toEqual([]);
       expect(textOf(q('[data-testid="cat21-mint-funding-reconfirm"]'))).toContain(
-        `The selected funding UTXO ${shortOutpointOf(small)} now carries assets that were not shown when it was selected.`,
+        `The selected funding UTXO ${shortenOutpoint(outpointKey(small))} now carries assets that were not shown when it was selected.`,
       );
       expect(resolvedOutpoint()).not.toBe(outpointOf(small));
     });
@@ -490,7 +490,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       expect(notice?.getAttribute('data-reason')).toBe('below-requirement');
       expect(textOf(notice)).toBe(
         `The coin you picked, ${shortOutpointOf(small)}, no longer covers this mint at ${RAISED_RATE} sat/vB. ` +
-                `The mint now spends ${shortOutpointOf(large)} (40 000 sat). Choose another coin`,
+                `The mint now spends ${shortOutpointOf(large)} (40 000 sats). Choose another coin`,
       );
     });
 
@@ -520,7 +520,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       expect(leather.requests).toEqual([]);
       expect(net.broadcasts).toEqual([]);
       expect(textOf(q('[data-testid="cat21-mint-funding-reconfirm"]'))).toContain(
-        `The selected funding UTXO ${shortOutpointOf(small)} no longer covers this action at the current fee rate.`,
+        `The selected funding UTXO ${shortenOutpoint(outpointKey(small))} no longer covers this action at the current fee rate.`,
       );
       expect(resolvedOutpoint()).toBe(outpointOf(large));
 

@@ -4,7 +4,7 @@ import { Router } from '@angular/router';
 import { NgbModal, NgbModalRef, NgbPopover } from '@ng-bootstrap/ng-bootstrap';
 import { from, map, of, Subscription, switchMap } from 'rxjs';
 
-import { Cat21Service } from 'ordpool-sdk';
+import { Cat21Service, PENDING_MINTS_INCOMPLETE_SENTENCE } from 'ordpool-sdk';
 import { WalletService } from 'ordpool-sdk';
 import {
   KnownOrdinalWallets,
@@ -128,9 +128,12 @@ export class WalletConnectComponent implements OnDestroy {
   pendingCats$ = this.connectedWallet$.pipe(
     switchMap(w => w
       ? this.cat21Service.pendingMints$([w.ordinalsAddress, w.paymentAddress])
-      : of([])
+      : of(null)
     )
   );
+
+  /** Said while a reading of the waiting mints is not complete. */
+  readonly pendingIncomplete = PENDING_MINTS_INCOMPLETE_SENTENCE;
 
   knownOrdinalWallets = KnownOrdinalWallets;
 

@@ -16,7 +16,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { of } from 'rxjs';
 
-import { MintSnapshot, namedAssetLines, ContentScanPort, coinsUnavailableFailure, describeTxFailure, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatFiatAmount, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate, parseCatId } from 'ordpool-sdk';
+import { MintSnapshot, namedAssetLines, ContentScanPort, coinsUnavailableFailure, describeTxFailure, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatFiatAmount, formatSatAmount, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate, parseCatId } from 'ordpool-sdk';
 /** cat21.space's page for a sat and for a cat, where the SDK's card and notice link them. */
 const cat21SatUrl = (sat: number | string): string => `https://cat21.space/sat/${sat}`;
 const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${catNumber}`;
@@ -27,7 +27,7 @@ import { StateService } from '../../../services/state.service';
 import {
   CoinScan, electrsUtxo, FakeNetwork, inputOutpoint, installLeatherSigner, oneAddressWallet, outpointOf, sdkProviders,
   separateAddressLeatherWallet, separateAddressWallet, settle, textOf,
-  leavingInscriptionFixture, shortId,
+  leavingInscriptionFixture,
 } from '../funding-panel.spec-harness';
 import { Cat21MintComponent } from './cat21-mint.component';
 import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
@@ -71,7 +71,7 @@ const UNKNOWN_CONTENT_TEXT = (layout: string): string =>
  * The cost line for a priced coin: the SDK's simulation in sats and vB. The
  * fiat half shows only with a live rate, and this harness has none.
  */
-const TOTAL_LINE = /^You pay [\d ]+ sat [\d ]+ vB$/;
+const TOTAL_LINE = /^You pay [\d ]+ sats [\d ]+ vB$/;
 
 /** Covers the mint at the fixture's fee rate, and is at or below the auto-scan ceiling, so the row is scanned too. */
 const COVERING_SCANNED = 20_000;
@@ -674,7 +674,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       component.openCoinList();
       fixture.detectChanges();
       // "Fee N sat, including M sat of change too small to send back"
-      const line = textOf(q('[data-testid="utxo-row-fee"]')).match(/^Fee ([\d\s]+) sat, including ([\d\s]+) sat of change too small to send back$/);
+      const line = textOf(q('[data-testid="utxo-row-fee"]')).match(/^Fee ([\d\s]+) sats, including ([\d\s]+) sats of change too small to send back$/);
       if (!line) { throw new Error(`fee line: ${textOf(q('[data-testid="utxo-row-fee"]'))}`); }
       const [cardFee, cardLeftover] = [line[1], line[2]].map((n) => Number(n.replace(/\s/g, '')));
       expect(cardFee).toBe(coin.value - postage);
@@ -687,11 +687,11 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       expect(leftover?.classList.contains('mint-ledger-part')).toBe(true);
       const rows = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.mint-ledger > .mint-ledger-row'));
       expect(textOf(rows[rows.indexOf(leftover as Element) - 1]?.firstElementChild ?? null)).toBe(LEDGER_LABELS.networkFee);
-      const sats = (el: Element): number => Number(textOf(el.children[1]).replace(/ sat$/, '').replace(/\s/g, ''));
+      const sats = (el: Element): number => Number(textOf(el.children[1]).replace(/ sats$/, '').replace(/\s/g, ''));
       expect(sats(leftover as Element)).toBe(cardLeftover);
       const mainSum = rows.filter((r) => !r.classList.contains('mint-ledger-part')).reduce((sum, r) => sum + sats(r), 0);
       expect(mainSum).toBe(component.totalMintSpendSats());
-      expect(textOf(q('[data-testid="cost-price"]'))).toMatch(new RegExp(`^You pay ${formatSats(mainSum).replace(/\s+/g, ' ')} sat`));
+      expect(textOf(q('[data-testid="cost-price"]'))).toMatch(new RegExp(`^You pay ${formatSats(mainSum).replace(/\s+/g, ' ')} sats`));
 
       mintButton().click();
       await settle(() => fixture.detectChanges(), () => net.broadcasts.length > 0 || component.mintCat21Error() !== '');
@@ -738,14 +738,14 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       // The Network fee row of the Details grid: label, sats, fiat, vB.
       const feeCells = Array.from(q('[data-testid="mint-fee-row"]')?.children ?? []).map((c) => textOf(c));
       expect(feeCells[0]).toBe('Network fee');
-      const shownFee = Number(feeCells[1].replace(/ sat$/, '').replace(/\s/g, ''));
+      const shownFee = Number(feeCells[1].replace(/ sats$/, '').replace(/\s/g, ''));
       expect(shownFee).toBeGreaterThan(0);
       // SEAM (load-bearing): the coin card names the same fee, from the SDK's
       // candidateFees row of the coin the mint spends.
       component.openCoinList();
       fixture.detectChanges();
       const cardFee = textOf(q('[data-testid="utxo-row-fee"]'));
-      expect(cardFee).toBe(`Fee ${shownFee.toLocaleString('en-US').replace(/,/g, ' ')} sat`);
+      expect(cardFee).toBe(`Fee ${shownFee.toLocaleString('en-US').replace(/,/g, ' ')} sats`);
 
       mintButton().click();
       await settle(() => fixture.detectChanges(), () => net.broadcasts.length > 0 || component.mintCat21Error() !== '');
@@ -815,18 +815,18 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       const total = component.totalMintSpendSats();
       expect(total).toBeGreaterThan(0);
       const eur = (sats: number): string => (formatFiatAmount(sats, 80_000, { currency: 'EUR' }) ?? '').replace(/\s+/g, ' ');
-      expect(textOf(q('[data-testid="cost-price"]'))).toBe(`You pay ${formatSats(total ?? 0).replace(/\s+/g, ' ')} sat (${eur(total ?? 0)})`);
+      expect(textOf(q('[data-testid="cost-price"]'))).toBe(`You pay ${formatSats(total ?? 0).replace(/\s+/g, ' ')} sats (${eur(total ?? 0)})`);
 
       q('[data-testid="mint-cost-details"] summary')?.dispatchEvent(new Event('click'));
       fixture.detectChanges();
       const feeCells = Array.from(q('[data-testid="mint-fee-row"]')?.children ?? []).map((c) => textOf(c));
-      const fee = Number(feeCells[1].replace(/ sat$/, '').replace(/\s/g, ''));
+      const fee = Number(feeCells[1].replace(/ sats$/, '').replace(/\s/g, ''));
       expect(feeCells[2]).toBe(eur(fee));
     });
 
     it('without a live rate the form shows sats alone', async () => {
       await boot(separateAddressWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
-      expect(textOf(q('[data-testid="cost-price"]'))).toMatch(/^You pay [\d ]+ sat$/);
+      expect(textOf(q('[data-testid="cost-price"]'))).toMatch(/^You pay [\d ]+ sats$/);
     });
   });
 
@@ -936,7 +936,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
 
       const required = missing().requiredSats ?? 0;
       expect(required).not.toBe(atFirstRate);
-      const sentence = `There is not enough bitcoin in your wallet to pay for this mint at this fee rate. Send at least ${formatSats(required)} sats to ${wallet.paymentAddress}, or lower the fee rate.`;
+      const sentence = `There is not enough bitcoin in your wallet to pay for this mint at this fee rate. Send at least ${formatSatAmount(required)} to ${wallet.paymentAddress}, or lower the fee rate.`;
       expect(shown()).toBe(sentence);
       expect((q('[data-testid="funding-insufficient-copy"]') as unknown as { text: string }).text).toBe(wallet.paymentAddress);
 
