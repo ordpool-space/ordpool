@@ -490,14 +490,15 @@
         <div class="mint-section" data-testid="inscribe-postage">
           <label class="mint-label" for="inscribe-postage-input">Postage</label>
           <div class="input-group">
-            <input type="number" class="form-control" id="inscribe-postage-input"
-                   data-testid="inscribe-postage-input" min="546" max="1000000" step="1"
-                   [formControl]="postageControl">
+            <input type="text" inputmode="numeric" autocomplete="off" class="form-control" id="inscribe-postage-input"
+                   data-testid="inscribe-postage-input"
+                   [value]="postageDisplay" (input)="onPostageInput($any($event.target).value)">
             <span class="input-group-text">sats</span>
           </div>
           <div class="feedback-error mint-small" role="alert" *ngIf="postageControl.invalid"
                data-testid="inscribe-postage-error">
-            Postage must be between 546 and 1,000,000 sats.
+            <ng-container *ngIf="postageControl.hasError('required'); else postageRange">Enter whole sats without a comma or a point, for example <span class="mint-nw">21&nbsp;000</span>.</ng-container>
+            <ng-template #postageRange>Postage must be between 546 and <span class="mint-nw">1&nbsp;000&nbsp;000&nbsp;sats</span>.</ng-template>
           </div>
           <div class="mint-small mint-muted" *ngIf="postageControl.valid && isSatAmount(postageControl.value) && fiat(x.fiat, postageControl.value) as amount"
                data-testid="inscribe-postage-fiat">{{ amount }}</div>

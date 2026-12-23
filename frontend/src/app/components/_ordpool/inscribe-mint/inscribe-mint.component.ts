@@ -592,9 +592,9 @@ export class InscribeMintComponent implements OnInit {
     // The inscription output's value in sats (ord's --postage). Default 546
     // (INSCRIBE_POSTAGE_SATS). Min 546 keeps the output above the p2tr dust
     // floor; useful direction is up (a chunkier inscription UTXO).
-    postage: new FormControl<number>(INSCRIBE_POSTAGE_SATS, {
-      nonNullable: true,
-      validators: [Validators.min(INSCRIBE_POSTAGE_SATS), Validators.max(1_000_000)],
+    // Null while the field holds anything but a whole number (onPostageInput).
+    postage: new FormControl<number | null>(INSCRIBE_POSTAGE_SATS, {
+      validators: [Validators.required, Validators.min(INSCRIBE_POSTAGE_SATS), Validators.max(1_000_000)],
     }),
     // The commit tx's own fee rate (ord's --commit-fee-rate). Null → the commit
     // pays the same rate as the reveal (the fee-rate field). Same relay floor.
@@ -607,6 +607,8 @@ export class InscribeMintComponent implements OnInit {
   titleControl = this.form.controls.title;
   metaprotocolControl = this.form.controls.metaprotocol;
   postageControl = this.form.controls.postage;
+  /** The postage field's text, exactly as typed. */
+  postageDisplay = String(INSCRIBE_POSTAGE_SATS);
   commitFeeRateControl = this.form.controls.commitFeeRate;
 
   /**
@@ -1759,6 +1761,17 @@ export class InscribeMintComponent implements OnInit {
   }
 
   /**
+   * The postage as typed: digits, with spaces between them as the page groups
+   * its own amounts. A comma, a point or an exponent is refused, not read:
+   * "600.000" is six hundred thousand to one reader and six hundred to another.
+   */
+  onPostageInput(raw: string): void {
+    this.postageDisplay = raw;
+    const digits = raw.replace(/\s/g, '');
+    this.postageControl.setValue(/^\d+$/.test(digits) ? Number(digits) : null);
+  }
+
+  /**
    * Fee input handler. Keeps the raw keystrokes in {@link feeRateDisplay} (so
    * typing is never snapped) and reads them with the SDK's `parseFeeRateInput`:
    * a comma is the decimal point, and empty or non-numeric input clears the
@@ -2180,6 +2193,7 @@ export class InscribeMintComponent implements OnInit {
     this.galleryExistence.clear();
     this.metaprotocolControl.setValue('');
     this.postageControl.setValue(INSCRIBE_POSTAGE_SATS);
+    this.postageDisplay = String(INSCRIBE_POSTAGE_SATS);
     this.commitFeeRateControl.setValue(null);
     this.rareSatRows = null;
     this.selectedRareSat = null;
