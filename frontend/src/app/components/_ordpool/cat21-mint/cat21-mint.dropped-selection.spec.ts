@@ -295,14 +295,14 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       expect(notice?.getAttribute('data-reason')).toBe('gone');
       expect(textOf(notice)).toBe(
         `The coin you picked, ${shortOutpointOf(small)}, is no longer available. ` +
-        `The mint now spends ${shortOutpointOf(large)} (40 000 sats). Choose another coin`,
+        `The mint now spends ${shortOutpointOf(large)}, 40 000 sats. Choose another coin`,
       );
     });
 
     it('shows the spent coin with its fiat half once there is a rate', () => {
       conversions$.next({ time: Math.floor(Date.now() / 1000), USD: 50_000 });
       fixture.detectChanges();
-      expect(textOf(q('[data-testid="funding-dropped-selection"]'))).toContain(`The mint now spends ${shortOutpointOf(large)} (40 000 sats ($20.00)).`);
+      expect(textOf(q('[data-testid="funding-dropped-selection"]'))).toContain(`The mint now spends ${shortOutpointOf(large)}, 40 000 sats ($20.00).`);
     });
 
     it('justifies the notice with the SDK\'s own record of the drop', () => {
@@ -382,7 +382,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       expect(notice?.getAttribute('data-reason')).toBe('contents-changed');
       expect(textOf(notice)).toBe(
         `The coin you picked, ${shortOutpointOf(small)}, now carries something that was not shown when you picked it. ` +
-                `The mint now spends ${shortOutpointOf(large)} (40 000 sats). Choose another coin`,
+                `The mint now spends ${shortOutpointOf(large)}, 40 000 sats. Choose another coin`,
       );
     });
 
@@ -500,7 +500,7 @@ describe('Cat21MintComponent dropped selection (real ordpool-sdk)', () => {
       expect(notice?.getAttribute('data-reason')).toBe('below-requirement');
       expect(textOf(notice)).toBe(
         `The coin you picked, ${shortOutpointOf(small)}, no longer covers this mint at ${RAISED_RATE} sat/vB. ` +
-                `The mint now spends ${shortOutpointOf(large)} (40 000 sats). Choose another coin`,
+                `The mint now spends ${shortOutpointOf(large)}, 40 000 sats. Choose another coin`,
       );
     });
 
