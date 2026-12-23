@@ -9,7 +9,7 @@ import { FiatRate, fiatRate$ } from '../fiat-available';
 import { shownFeeRate } from '../shown-fee-rate';
 import { CopyText } from '../copy-text';
 import { FeeSeed } from '../fee-seed';
-import { CoinListState, coinCardOf, coinLineTestId, fiatOf, landingMarkOf, noticeFor, splitCaveat, trackAssetLine, trackCoin } from '../calm-form';
+import { CoinListState, coinCardOf, coinLineTestId, fiatOf, moneyOf, landingMarkOf, noticeFor, splitCaveat, trackAssetLine, trackCoin } from '../calm-form';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 import { StateService } from '../../../services/state.service';
 import { SeoService } from '../../../services/seo.service';
@@ -760,6 +760,9 @@ export class Cat21MintComponent implements OnInit {
 
   /** A sat amount in the visitor's currency at the live rate, from the SDK; null without a rate. */
   readonly fiat = fiatOf;
+
+  /** Sats with the fiat half in parentheses, for an amount inside a sentence. */
+  readonly money = moneyOf;
 
   /** A sat amount as every family surface writes it ("21 000 sats"), from the SDK. */
   readonly sat = formatSatAmount;

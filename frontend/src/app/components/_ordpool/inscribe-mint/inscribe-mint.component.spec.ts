@@ -143,6 +143,12 @@ function jsFile(): File {
 }
 
 describe('InscribeMintComponent', () => {
+  let conversions$: BehaviorSubject<Record<string, number> | null>;
+  const liveRate = (): Record<string, number> => ({ time: Math.floor(Date.now() / 1000), USD: 50_000 });
+  const redraw = (): void => {
+    (component as unknown as { cd: { markForCheck(): void } }).cd.markForCheck();
+    fixture.detectChanges();
+  };
   let component: InscribeMintComponent;
   let fixture: ComponentFixture<InscribeMintComponent>;
   let orchestrator: InscribeMintOrchestrator;
@@ -195,6 +201,7 @@ describe('InscribeMintComponent', () => {
     utxos = [];
     verdicts = new Map();
 
+    conversions$ = new BehaviorSubject<Record<string, number> | null>(null);
     walletSubject = new BehaviorSubject<WalletInfo | null>(null);
     fetchSpy = jest.fn(async () => { throw new Error('unexpected network call'); });
     (globalThis as { fetch?: unknown }).fetch = fetchSpy;
@@ -218,8 +225,8 @@ describe('InscribeMintComponent', () => {
     };
     const stateService = {
       recommendedFees$: of({ fastestFee: 5, halfHourFee: 4, hourFee: 3, economyFee: 2, minimumFee: 1 }),
-      // The live fiat rate (none here: the form shows sats alone).
-      conversions$: of(null),
+      // The live fiat rate; null unless a test sends one, and the form then shows sats alone.
+      conversions$,
       fiatCurrency$: of('USD'),
       // Read by the real `relativeUrl` pipe on the asset links.
       network: 'mainnet',
@@ -1221,6 +1228,21 @@ describe('InscribeMintComponent', () => {
       expect(component.postageControl.invalid).toBe(false);
     });
 
+    it.each([
+      [546, '$0.27'], [21_000, '$10.50'],
+      [null, null], [NaN, null], [0, null], [-5, null], [545, null], [546.5, null], [1_000_001, null],
+    ])('a postage of %p shows %p under the field with a rate, and nothing without one', (sats, shown) => {
+      enterDelegate();
+      const under = (): string | undefined => fixture.nativeElement.querySelector('[data-testid="inscribe-postage-fiat"]')?.textContent.trim();
+      component.postageControl.setValue(sats as number);
+      redraw();
+      expect(fixture.nativeElement.querySelector('[data-testid="inscribe-postage-input"]')).not.toBeNull();
+      expect(under()).toBeUndefined();
+      conversions$.next(liveRate());
+      redraw();
+      expect(under() ?? null).toBe(shown);
+    });
+
     it('a below-floor commit fee rate makes the form invalid (blocks the mint)', () => {
       component.commitFeeRateControl.setValue(0.05);
       expect(component.commitFeeRateControl.invalid).toBe(true);
@@ -1349,6 +1371,17 @@ describe('InscribeMintComponent', () => {
       expect(pad?.automatic).toBe(true);
       expect(pad?.utxo.vout).toBe(2);
       expect(pad?.shortfallSats).toBe(230);
+    });
+
+    it('the padding coin shows its value with the fiat half, and in sats without a rate', () => {
+      walletSubject.next(wallet());
+      emit({ padding: { utxo: { txid: 'd'.repeat(64), vout: 2, value: 21_000, status: { confirmed: true } } as TxnOutput, shortfallSats: 230, automatic: true } });
+      const line = (): string => (fixture.nativeElement.querySelector('[data-testid="inscribe-raresat-padding"]')?.textContent ?? '').replace(/\s+/g, ' ');
+      redraw();
+      expect(line()).toContain('(21 000 sats). No action needed.');
+      conversions$.next(liveRate());
+      redraw();
+      expect(line()).toContain('(21 000 sats ($10.50)). No action needed.');
     });
 
     it('a scan failure sets an error and leaves no rows', async () => {

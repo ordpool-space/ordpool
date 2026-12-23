@@ -1,5 +1,5 @@
 import { computed, Signal, signal } from '@angular/core';
-import { CandidateFeeRow, formatFiatAmount, CoinCardContentLine, CoinCardView, coinCardView, FundingNoticeOptions, FundingNoticePick, FundingNoticeView, fundingNoticeView, FundingRecommendationStatus, LandingRefusal, outpointKey, toAssetDetail, TxnOutput, usesSingleAddress, UtxoScanBucket, UtxoScanState, WalletInfo } from 'ordpool-sdk';
+import { CandidateFeeRow, formatFiatAmount, formatSatsWithFiat, CoinCardContentLine, CoinCardView, coinCardView, FundingNoticeOptions, FundingNoticePick, FundingNoticeView, fundingNoticeView, FundingRecommendationStatus, LandingRefusal, outpointKey, toAssetDetail, TxnOutput, usesSingleAddress, UtxoScanBucket, UtxoScanState, WalletInfo } from 'ordpool-sdk';
 import type { FiatRate } from './fiat-available';
 
 /**
@@ -131,6 +131,14 @@ export function noticeFor(pick: FundingNoticePick | null, status: FundingNoticeO
     topology: wallet ? (usesSingleAddress(wallet) ? 'one-address-for-everything' : 'separate-payment-address') : undefined,
     runeEtchingTxid,
   });
+}
+
+/**
+ * A sat amount with its fiat half in parentheses, "3 000 sats ($1.95)", and
+ * sats alone without a rate: for an amount inside a sentence.
+ */
+export function moneyOf(rate: FiatRate | null, sats: number): string {
+  return formatSatsWithFiat(sats, rate?.rate ?? null, { currency: rate?.currency ?? 'USD' });
 }
 
 /**

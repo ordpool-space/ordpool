@@ -41,7 +41,7 @@ describe('the waiting cats in the wallet menu', () => {
         { provide: Cat21Service, useValue: { pendingMints$: asked } },
         { provide: cat21Config, useValue: { mempoolApiUrl: 'http://m', contentScan: { network: 'mainnet' } } },
         { provide: HttpClient, useValue: { get: jest.fn() } },
-        { provide: StateService, useValue: { network: '', env: { ROOT_NETWORK: '', BASE_MODULE: 'ordpool' } } },
+        { provide: StateService, useValue: { network: '', conversions$: of(null), fiatCurrency$: of('USD'), env: { ROOT_NETWORK: '', BASE_MODULE: 'ordpool' } } },
       ],
       schemas: [NO_ERRORS_SCHEMA],
     });

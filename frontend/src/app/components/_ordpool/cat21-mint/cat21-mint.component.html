@@ -191,7 +191,7 @@
                 <ng-container *ngSwitchDefault>{{ droppedLine(dropped) }}</ng-container>
               </ng-container>
               <ng-container *ngIf="resolvedFundingCoin() as coin; else noFundingCoin">
-                The mint now spends <span class="mint-nw" data-testid="funding-resolved-outpoint" [title]="coin.txid + ':' + coin.vout">{{ shortOutpoint(coin.txid + ':' + coin.vout) }}</span> (<span class="mint-nw">{{ sat(coin.value) }}</span>).
+                The mint now spends <span class="mint-nw" data-testid="funding-resolved-outpoint" [title]="coin.txid + ':' + coin.vout">{{ shortOutpoint(coin.txid + ':' + coin.vout) }}</span> (<span class="mint-nw">{{ money(x.fiat, coin.value) }}</span>).
               </ng-container>
               <ng-template #noFundingCoin>&ngsp;<ng-container *ngIf="fundingCta().kind === 'warning'; else noCoinCovers">No plain coin covers the mint right now. The warning above says why.</ng-container><ng-template #noCoinCovers>No other coin funds the mint right now.</ng-template>&ngsp;</ng-template>
               <button type="button" class="mint-link" (click)="openCoinList()">Choose another coin</button>
@@ -261,7 +261,7 @@
     <!-- The cat count, only once the status names both as whole numbers. -->
     <ng-container *ngIf="mintStatus$ | async as s">
     <p class="mint-muted mint-footnote" data-testid="mint-footnote" *ngIf="isSatAmount(s.totalCats) && isSatAmount(s.proofOfCatWork)">
-      <span class="mint-nw">{{ grouped(s.totalCats) }}&nbsp;cats</span> revealed so far, <span class="mint-nw">{{ grouped(s.proofOfCatWork) }}&nbsp;sats</span> of proof of cat work.
+      <span class="mint-nw">{{ grouped(s.totalCats) }}&nbsp;cats</span> revealed so far, <span class="mint-nw">{{ money(fiatRate$ | async, s.proofOfCatWork) }}</span> of proof of cat work.
       Every cat lives at <a href="https://cat21.space/" target="_blank" rel="noopener">cat21.space</a>.
     </p>
     </ng-container>

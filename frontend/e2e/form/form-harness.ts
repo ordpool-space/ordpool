@@ -43,9 +43,9 @@ export const SOMEONE_ELSE = btc.p2tr(key(0x33).slice(1)).address as string;
 // Rates with two decimals and two-digit integers: the widest text the fee bar
 // shows, so the width checks meet the worst case.
 const FEES: Recommendedfees = { fastestFee: 12.34, halfHourFee: 10.12, hourFee: 8.76, economyFee: 0.12, minimumFee: 0.1 };
-const CONVERSIONS = { time: 1764399600, USD: 90_000, EUR: 78_000 };
+const CONVERSIONS = { time: Math.floor(Date.now() / 1000), USD: 90_000, EUR: 78_000 };
 /** A high rate: with a large change the fiat column takes its widest realistic width. */
-const CONVERSIONS_HIGH = { time: 1764399600, USD: 250_000, EUR: 220_000 };
+const CONVERSIONS_HIGH = { time: Math.floor(Date.now() / 1000), USD: 250_000, EUR: 220_000 };
 
 const CLEAN = electrsConfirmedUtxoFixture({ txid: 'c1ea'.repeat(16), vout: 0, value: 40_000 });
 /**

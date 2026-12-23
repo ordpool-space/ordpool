@@ -137,7 +137,7 @@
        <label class="label small text-muted" for="xpubPayment">Funding address (pays the mint)</label>
        <select id="xpubPayment" class="form-select form-select-sm" [(ngModel)]="xpubPaymentIndex">
          <option *ngFor="let s of scan.scanned; let i = index" [ngValue]="i">
-           #{{ s.address.index }}, {{ s.address.address | shortenString : 12 }}, {{ (s.probe.fundedSats || 0) | number }}&nbsp;sat{{ s.probe.hasCat ? ', cat' : '' }}
+           #{{ s.address.index }}, {{ s.address.address | shortenString : 12 }}, {{ money(fiatRate$ | async, s.probe.fundedSats || 0) }}{{ s.probe.hasCat ? ', cat' : '' }}
          </option>
        </select>
        <div class="small text-muted mt-1">

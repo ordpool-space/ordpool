@@ -894,7 +894,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
   // figure cat21.space and cubes show for the same sats.
   describe('fiat amounts', () => {
     it('the cost line and the Details column show formatFiatAmount at the live rate, in the visitor\'s currency', async () => {
-      conversions = { USD: 90_000, EUR: 80_000 };
+      conversions = { time: Math.floor(Date.now() / 1000), USD: 90_000, EUR: 80_000 };
       fiatCurrency = 'EUR';
       await boot(separateAddressWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
       const total = component.totalMintSpendSats();

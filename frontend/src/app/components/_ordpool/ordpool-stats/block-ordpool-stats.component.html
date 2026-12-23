@@ -19,7 +19,7 @@
           <td>Total Mint Fees</td>
           <td>
             <app-amount [satoshis]="ordpoolStats.fees.cat21Mints" digitsInfo="1.2-3" [noFiat]="true"></app-amount>
-            <span class="fiat">
+            <span class="fiat" *ngIf="hasPrice()">
               <app-fiat [blockConversion]="blockConversion" [value]="ordpoolStats.fees.cat21Mints" digitsInfo="1.0-0"></app-fiat>
             </span>
           </td>
@@ -73,7 +73,7 @@
           <td>Total Mint Fees</td>
           <td>
             <app-amount [satoshis]="ordpoolStats.fees.inscriptionMints" digitsInfo="1.2-3" [noFiat]="true"></app-amount>
-            <span class="fiat">
+            <span class="fiat" *ngIf="hasPrice()">
               <app-fiat [blockConversion]="blockConversion" [value]="ordpoolStats.fees.inscriptionMints" digitsInfo="1.0-0"></app-fiat>
             </span>
           </td>
@@ -145,7 +145,7 @@
           <td>Total Mint Fees</td>
           <td>
             <app-amount [satoshis]="ordpoolStats.fees.runeMints" digitsInfo="1.2-3" [noFiat]="true"></app-amount>
-            <span class="fiat">
+            <span class="fiat" *ngIf="hasPrice()">
               <app-fiat [blockConversion]="blockConversion" [value]="ordpoolStats.fees.runeMints" digitsInfo="1.0-0"></app-fiat>
             </span>
           </td>
@@ -154,7 +154,7 @@
           <td>Total Mint Fees<br><small class="text-small">(excluding ⧉ UNCOMMON•GOODS)</small></td>
           <td>
             <app-amount [satoshis]="ordpoolStats.fees.nonUncommonRuneMints" digitsInfo="1.2-3" [noFiat]="true"></app-amount>
-            <span class="fiat">
+            <span class="fiat" *ngIf="hasPrice()">
               <app-fiat [blockConversion]="blockConversion" [value]="ordpoolStats.fees.nonUncommonRuneMints" digitsInfo="1.0-0"></app-fiat>
             </span>
           </td>
@@ -240,7 +240,7 @@
           <td>Total Mint Fees</td>
           <td>
             <app-amount [satoshis]="ordpoolStats.fees.brc20Mints" digitsInfo="1.2-3" [noFiat]="true"></app-amount>
-            <span class="fiat">
+            <span class="fiat" *ngIf="hasPrice()">
               <app-fiat [blockConversion]="blockConversion" [value]="ordpoolStats.fees.brc20Mints" digitsInfo="1.0-0"></app-fiat>
             </span>
           </td>
@@ -317,7 +317,7 @@
           <td>Total Mint Fees</td>
           <td>
             <app-amount [satoshis]="ordpoolStats.fees.src20Mints" digitsInfo="1.2-3" [noFiat]="true"></app-amount>
-            <span class="fiat">
+            <span class="fiat" *ngIf="hasPrice()">
               <app-fiat [blockConversion]="blockConversion" [value]="ordpoolStats.fees.src20Mints" digitsInfo="1.0-0"></app-fiat>
             </span>
           </td>
