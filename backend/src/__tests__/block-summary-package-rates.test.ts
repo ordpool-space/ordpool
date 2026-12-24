@@ -20,6 +20,10 @@ jest.mock('../repositories/BlocksSummariesRepository', () => ({
 
 import config from '../config';
 import blocks from '../api/blocks';
+import { calculateGoodBlockCpfp } from '../api/cpfp';
+import { saveCpfpDataToCpfpSummary } from '../api/block-processor';
+import transactionUtils from '../api/transaction-utils';
+import { ORDPOOL_PARSER_FLAG_GENERATION } from '../api/ordpool-parser-flag-version';
 import BlocksRepository from '../repositories/BlocksRepository';
 
 const captured: IEsploraApi.Transaction[] = require('./api/test-data/transactions-random.json');
@@ -79,6 +83,18 @@ describe('a block summary stored without CPFP data carries package rates', () =>
     expectPackageRates(storedRates());
     expect(answered.slice(1).map(tx => tx.rate)).toEqual(storedRates());
     expect(mockGetTxsForBlock).toHaveBeenCalledWith(HASH, true);
+  });
+
+  test('the stored version is the one of the flags, with CPFP data at hand and without', async () => {
+    const txs = blockTxs().map(tx => transactionUtils.extendMempoolTransaction(tx));
+    const cpfp = saveCpfpDataToCpfpSummary(txs, calculateGoodBlockCpfp(HEIGHT, txs, []));
+    const answered = await blocks.$getStrippedBlockTransactions(HASH, true, true, cpfp, HEIGHT);
+    expect(answered).toHaveLength(4);
+    await blocks.$getStrippedBlockTransactions(HASH, true, true, undefined, HEIGHT);
+    expect(mockSaveTransactions.mock.calls.map(([height, hash, , version]) => [height, hash, version])).toEqual([
+      [HEIGHT, HASH, ORDPOOL_PARSER_FLAG_GENERATION],
+      [HEIGHT, HASH, ORDPOOL_PARSER_FLAG_GENERATION],
+    ]);
   });
 
   test('when a bulk block query fills in missing fee percentiles', async () => {

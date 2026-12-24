@@ -1919,7 +1919,9 @@ class Blocks {
         id: hash,
         transactions: classifiedTxs,
       };
-      summaryVersion = cpfpSummary.version;
+      // HACK -- Ordpool: the version says which flags the row carries, and they are ours here too.
+      // summaryVersion = cpfpSummary.version;
+      summaryVersion = ORDPOOL_BLOCK_SUMMARY_VERSION;
     } else {
       // HACK -- Ordpool: package rates + v3
       /*
