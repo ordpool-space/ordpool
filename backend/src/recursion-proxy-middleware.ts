@@ -1,6 +1,7 @@
 import { NextFunction, Request, RequestHandler, Response } from 'express';
 import * as http from 'http';
 import { isIP } from 'net';
+import { refusedAsServiceWorker, setContentPolicy } from './api/_ordpool/content-policy';
 import { StreamingProxy } from './api/_ordpool/stream-from-upstream';
 
 // HACK --- Ordpool: answer the recursion endpoints from our ord instance.
@@ -26,7 +27,8 @@ import { StreamingProxy } from './api/_ordpool/stream-from-upstream';
 // Status, Content-Type and Cache-Control come from the ord instance. The
 // request goes out with `Accept-Encoding: identity`, so the body arrives
 // uncompressed and no Content-Encoding has to be relayed; the Cloudflare edge
-// compresses toward the browser.
+// compresses toward the browser. The Content-Security-Policy is our own
+// (`content-policy.ts`): `/r/undelegated-content/<id>` serves inscribed bytes.
 
 /** The ord instance on happysrv (INFRA.md, port 3838). */
 export const DEFAULT_ORD_RECURSION_URL = 'http://127.0.0.1:3838';
@@ -82,6 +84,9 @@ export function createRecursionProxyMiddleware(ordBaseUrl: string = DEFAULT_ORD_
     if (!isRecursionPath(target.pathname)) {
       return next();
     }
+
+    if (refusedAsServiceWorker(req, res)) { return; }
+    setContentPolicy(res);
 
     const headers: http.OutgoingHttpHeaders = {
       'accept': req.headers.accept || '*/*',

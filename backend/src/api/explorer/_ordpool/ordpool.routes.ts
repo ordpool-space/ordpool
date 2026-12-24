@@ -21,6 +21,7 @@ import ordpoolInscriptionsApi from './ordpool-inscriptions.api';
 import ordpoolStampsApi, { ServedStamp } from './ordpool-stamps.api';
 import { ChartType, isAggregation, isInterval } from './ordpool-statistics-interface';
 import ordpoolStatisticsApi from './ordpool-statistics.api';
+import { refuseServiceWorker, setContentPolicy } from '../../_ordpool/content-policy';
 import { EsploraBusyError, esploraClientContext, esploraVisitorSlot, sendBusy } from '../../_ordpool/esplora-proxy-limits';
 import { SETTLED_DEPTH } from '../../_ordpool/parsed-content';
 import { ServedInscription } from './served-inscription';
@@ -73,10 +74,10 @@ class GeneralOrdpoolRoutes {
       .get(config.MEMPOOL.API_URL_PREFIX + 'ordpool/ots/stamp-calendars', this.$getOtsStampCalendars)
       .get(config.MEMPOOL.API_URL_PREFIX + 'ordpool/alkanes/:block/:tx', this.$getAlkaneMetadata)
       .get(config.MEMPOOL.API_URL_PREFIX + 'ordpool/bitmap/:height', esploraVisitorSlot('block'), this.$getBitmap)
-      .get('/content/:inscriptionId', esploraClientContext, this.getInscriptionContent)
-      .get('/preview/:inscriptionId', esploraClientContext, this.getInscriptionPreview)
-      .get('/stamp-content/:txid', esploraClientContext, this.getStampContent)
-      .get('/atomical-content/:txid', esploraClientContext, this.getAtomicalContent);
+      .get('/content/:inscriptionId', refuseServiceWorker, esploraClientContext, this.getInscriptionContent)
+      .get('/preview/:inscriptionId', refuseServiceWorker, esploraClientContext, this.getInscriptionPreview)
+      .get('/stamp-content/:txid', refuseServiceWorker, esploraClientContext, this.getStampContent)
+      .get('/atomical-content/:txid', refuseServiceWorker, esploraClientContext, this.getAtomicalContent);
   }
 
   /** Per-calendar summary for the /ots/calendars dashboard. */
@@ -494,7 +495,7 @@ class GeneralOrdpoolRoutes {
   // Delegate: https://ordpool.space/content/6b6f65ba4bc2cbb8cec1e1ca5e1d426e442a05729cdbac6009cca185f7d95babi0
   // Complex SVG with JavaScript (only works when rendered server-side): https://ordpool.space/content/77709919918d38c8a89761e3cd300d22ef312948044217327f54e62cc01b47a0i0
   private async getInscriptionContent(req: Request, res: Response): Promise<void> {
-    noStoreUntilServed(res);
+    refusedUntilServed(res);
     const inscriptionId = req.params.inscriptionId;
 
     if (!inscriptionId) {
@@ -554,7 +555,7 @@ class GeneralOrdpoolRoutes {
   // Unknown: https://ordpool.space/preview/06158001c0be9d375c10a56266d8028b80ebe1ef5e2a9c9a4904dbe31b72e01ci0
   // Video: https://ordpool.space/preview/700f348e1acef6021cdee8bf09e4183d6a3f4d573b4dc5585defd54009a0148ci0
   private async getInscriptionPreview(req: Request, res: Response): Promise<void> {
-    noStoreUntilServed(res);
+    refusedUntilServed(res);
     const inscriptionId = req.params.inscriptionId;
 
     if (!inscriptionId) {
@@ -605,7 +606,7 @@ class GeneralOrdpoolRoutes {
   //   SVG stamp: https://ordpool.space/stamp-content/085e0ccbf674dfd5934eb635d392250afb4b6ce41ceb1347335f6f0e64c2f7d6
   //   HTML stamp: https://ordpool.space/stamp-content/3dfc964777a27da2b93eddbe5a5da06923a1e1c7a80a386e884187dfb88877ff
   private async getStampContent(req: Request, res: Response): Promise<void> {
-    noStoreUntilServed(res);
+    refusedUntilServed(res);
     const txid = req.params.txid;
 
     if (!txid || !isValidTxid(txid)) {
@@ -638,7 +639,7 @@ class GeneralOrdpoolRoutes {
   //   ATOM DFT (PNG): https://ordpool.space/atomical-content/1d2f39f54320631d0432fa495a45a4f298a2ca1b18adef8e4356e327d003a694
   // No image-bearing file in the atomical → 404, same as a stamp without image.
   private async getAtomicalContent(req: Request, res: Response): Promise<void> {
-    noStoreUntilServed(res);
+    refusedUntilServed(res);
     const txid = req.params.txid;
 
     if (!txid || !isValidTxid(txid)) {
@@ -671,21 +672,6 @@ class GeneralOrdpoolRoutes {
 
 /* jscpd:ignore-end */
 
-// HACK -- Ordpool: Content-Security-Policy for served inscription / stamp /
-// atomical bytes and preview HTML, mirroring ord's content CSP (ord sets
-// `default-src 'self' <csp-origin> 'unsafe-eval' 'unsafe-inline' data: blob:`
-// on /content and /preview). This isolates attacker-inscribed HTML served on
-// the cookieless api.ordpool.space origin: it may use inline script / eval /
-// data: / blob:, exactly as on ord, but can no longer fetch or connect to an
-// arbitrary external host. `https://ord.ordpool.space` is included because
-// recursive `/r/*` references resolve there (api.ordpool.space 301-redirects
-// `/r/*` and the plain-text recursion endpoints to our ord instance), so
-// recursion keeps working. `https://ordinals.com` stays for content that
-// references it by absolute URL. This is strictly more permissive
-// than ord's default, so anything that renders on ord renders here unchanged.
-const INSCRIPTION_CONTENT_SECURITY_POLICY =
-  "default-src 'self' https://ord.ordpool.space https://ordinals.com 'unsafe-eval' 'unsafe-inline' data: blob:";
-
 // HACK -- Ordpool: cache-control for a served inscription, preview, stamp or
 // atomical file (200). The bytes of an id never change, so the Cloudflare edge
 // keeps them a year (`s-maxage`); a hidden id is purged from the edge, and
@@ -702,9 +688,14 @@ export const CONTENT_CACHE_CONTROL = 'public, max-age=86400, s-maxage=31536000, 
  * CONTENT_CACHE_CONTROL on a 200, so no 400, 404, 406, 451 or 500 is kept by
  * the edge or a browser: a not-yet-seen transaction may exist a block later,
  * and a 451 must end when the id is shown again.
+ *
+ * Until then it is also plain text, so a refusal that repeats something of the
+ * request is never read as a page. The policy stays for the content as well.
  */
-function noStoreUntilServed(res: Response): void {
+function refusedUntilServed(res: Response): void {
   res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Content-Type', 'text/plain;charset=utf-8');
+  setContentPolicy(res);
 }
 
 /**
@@ -730,6 +721,7 @@ function sendInscription(res: Response, inscription: ServedInscription, requeste
   // ord decides this before it looks at the body.
   const encoding = decideContentEncoding(inscription.getContentEncoding(), acceptEncoding);
   if (encoding.kind === 'not-acceptable') {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.status(406).send(notAcceptableMessage(encoding.encoding, acceptEncoding));
     return;
   }
@@ -757,7 +749,6 @@ function sendInscription(res: Response, inscription: ServedInscription, requeste
   // HACK -- Ordpool: edge a year, browser a day, never transformed (see
   // CONTENT_CACHE_CONTROL).
   res.setHeader('Cache-Control', CONTENT_CACHE_CONTROL);
-  res.setHeader('Content-Security-Policy', INSCRIPTION_CONTENT_SECURITY_POLICY);
 
   // Send the raw data
   res.status(200).send(sameBytes(inscription.getDataRaw()));
@@ -772,7 +763,6 @@ function sendPreview(res: Response, previewInstructions: PreviewInstructions): v
   // inscription, so it caches like the content (CONTENT_CACHE_CONTROL);
   // no-transform also keeps Cloudflare from minifying it.
   res.setHeader('Cache-Control', CONTENT_CACHE_CONTROL);
-  res.setHeader('Content-Security-Policy', INSCRIPTION_CONTENT_SECURITY_POLICY);
 
   // Send the preview HTML
   res.status(200).send(previewInstructions.previewContent);
@@ -783,7 +773,6 @@ function sendStamp(res: Response, stamp: ServedStamp): void {
   const bytes = stamp.getDataRaw();
   res.setHeader('Content-Length', bytes.length);
   res.setHeader('Cache-Control', CONTENT_CACHE_CONTROL);
-  res.setHeader('Content-Security-Policy', INSCRIPTION_CONTENT_SECURITY_POLICY);
   res.status(200).send(sameBytes(bytes));
 }
 
@@ -791,7 +780,6 @@ function sendAtomicalFile(res: Response, file: ServedAtomicalFile): void {
   res.setHeader('Content-Type', file.contentType);
   res.setHeader('Content-Length', file.data.length);
   res.setHeader('Cache-Control', CONTENT_CACHE_CONTROL);
-  res.setHeader('Content-Security-Policy', INSCRIPTION_CONTENT_SECURITY_POLICY);
   res.status(200).send(sameBytes(file.data));
 }
 

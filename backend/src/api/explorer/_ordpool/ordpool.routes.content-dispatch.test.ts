@@ -319,11 +319,10 @@ describe('served content carries the ord-compatible Content-Security-Policy', ()
   // Attacker-inscribed HTML is served on the cookieless api.ordpool.space
   // origin; the CSP mirrors ord's content CSP so the content may inline-script
   // / eval / use data: + blob: (as on ord) but cannot reach an arbitrary
-  // external host. https://ord.ordpool.space is allowed for cross-origin /r/*
-  // recursion (api.ordpool.space 301-redirects /r/* there); https://ordinals.com
-  // for content that references it by absolute URL.
+  // external host. https://ord.ordpool.space and https://ordinals.com are
+  // allowed for content that names them by absolute URL.
   const CSP =
-    "default-src 'self' https://ord.ordpool.space https://ordinals.com 'unsafe-eval' 'unsafe-inline' data: blob:";
+    "default-src 'self' https://ord.ordpool.space https://ordinals.com 'unsafe-eval' 'unsafe-inline' data: blob:; sandbox allow-scripts";
 
   beforeEach(() => jest.resetAllMocks());
 
@@ -485,7 +484,7 @@ describe('body and content type on /content, as ord r.rs:302-308 and :333-335 (m
 
   it('a non-ASCII content type goes out as its UTF-8 bytes', async () => {
     const res = await serve({ contentType: 'text/ü', hasBody: true, bytes: [1] });
-    const sent = (res.setHeader as jest.Mock).mock.calls.find(([name]) => name === 'Content-Type')[1] as string;
+    const sent = (res.setHeader as jest.Mock).mock.calls.filter(([name]) => name === 'Content-Type').pop()[1] as string;
     expect(Buffer.from(sent, 'latin1')).toEqual(Buffer.from('text/ü', 'utf8'));
   });
 });
