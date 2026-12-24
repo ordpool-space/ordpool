@@ -19,14 +19,29 @@ Test cases:
   calendar every 60s; the stamp is 'ready' once one answer leads to the Merkle
   root of its block. Any other answer leaves it queued.
 - Tab hidden: polling pauses; resumes immediately on visibilitychange.
+- Several stamps: they take turns, the calendars of one stamp are asked together.
+- Stamp older than 48h whose stored answer proves nothing: the calendar is
+  asked once more, once per stamp and calendar, across reloads and tabs.
 - Stamp older than 48h, still no calendar published: marked as 'failed',
   polling stops for that stamp.
 - 3 calendars, alice publishes first: stamp flips to 'ready' immediately,
-  poller keeps asking bob/finney for 90 s for multi-anchor redundancy.
+  poller keeps asking bob/finney every 60s for 90 s and then every 10 minutes
+  until the stamp is 48h old, because the row promises to add their anchors to
+  the next download.
 */
 
 const POLL_INTERVAL_MS = 60_000;
 const MULTI_ANCHOR_GRACE_MS = 90_000;
+/** How long a ready stamp leaves a calendar alone between two questions, once the grace is over. */
+const FOLLOW_UP_INTERVAL_MS = 10 * 60_000;
+/** After this long the next stamp gets its turn, so one silent request cannot hold up the others. */
+const TURN_LIMIT_MS = 30_000;
+/**
+ * How long a tab waits before it reads back its own mark. A write reaches the
+ * other tabs with a delay, so two tabs can both believe they were first; after
+ * the wait all of them see the same, last mark.
+ */
+const MARK_SETTLE_MS = 2_000;
 const STUCK_TIMEOUT_MS = 48 * 60 * 60 * 1000;
 
 /**
@@ -55,6 +70,7 @@ export class OtsPollerService implements OnDestroy {
   private tickSub: Subscription | null = null;
   private visibilitySub: Subscription | null = null;
   private apiBase = environment.apiBaseUrl || '';
+  private ticking = false;
   private inflight = new Set<string>();    // stamp.id|calendar.uri keys we're currently fetching
 
   constructor(private store: OtsStoreService) {
@@ -76,15 +92,23 @@ export class OtsPollerService implements OnDestroy {
     this.tickSub = timer(0, POLL_INTERVAL_MS).subscribe(() => this.tick());
   }
 
-  private tick(): void {
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    const now = Date.now();
-    for (const stamp of this.store.snapshot()) {
-      this.advanceStamp(stamp, now);
+  /** One round over all stamps, one stamp after the other. A round that still runs is not doubled. */
+  private async tick(): Promise<void> {
+    if (this.ticking) return;
+    this.ticking = true;
+    try {
+      for (const { id } of this.store.snapshot()) {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        // Read at its turn: the turns before it take time, and the row may have changed since.
+        const stamp = this.store.snapshot().find(s => s.id === id);
+        if (stamp) await this.advanceStamp(stamp, Date.now());
+      }
+    } finally {
+      this.ticking = false;
     }
   }
 
-  private advanceStamp(stamp: OtsLocalStamp, now: number): void {
+  private async advanceStamp(stamp: OtsLocalStamp, now: number): Promise<void> {
     if (stamp.status === 'failed') return;
 
     if (stamp.status === 'queued' && now - stamp.submittedAt > STUCK_TIMEOUT_MS) {
@@ -92,16 +116,34 @@ export class OtsPollerService implements OnDestroy {
       return;
     }
 
-    const asking = stamp.status === 'queued' || now - (stamp.readyAt ?? 0) < MULTI_ANCHOR_GRACE_MS;
+    const turn: Promise<void>[] = [];
     for (const cal of stamp.calendars) {
-      if (cal.provenHeight !== undefined) continue;
-      // A stored answer still has to be compared with its block, however old it is.
-      if (!asking && !isPublished(cal)) continue;
+      if (!this.isDue(stamp, cal, now)) continue;
       const key = stamp.id + '|' + cal.uri;
       if (this.inflight.has(key)) continue;
       this.inflight.add(key);
-      this.upgradeOne(stamp, cal.uri).finally(() => this.inflight.delete(key));
+      turn.push(this.upgradeOne(stamp, cal.uri).finally(() => this.inflight.delete(key)));
     }
+    if (turn.length === 0) return;
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      Promise.all(turn),
+      new Promise<void>(resolve => { limit = setTimeout(resolve, TURN_LIMIT_MS); }),
+    ]);
+    clearTimeout(limit);
+  }
+
+  /**
+   * `lastCheckedAt` is stored with the row, so the pause between two questions
+   * also holds after a reload and across tabs.
+   */
+  private isDue(stamp: OtsLocalStamp, cal: OtsLocalCalendar, now: number): boolean {
+    if (cal.provenHeight !== undefined) return false;
+    // A stored answer still has to be compared with its block, however old it is.
+    if (isPublished(cal)) return true;
+    if (stamp.status === 'queued') return true;
+    if (now - stamp.submittedAt > STUCK_TIMEOUT_MS) return false;
+    return now - (stamp.readyAt ?? 0) < MULTI_ANCHOR_GRACE_MS || now - cal.lastCheckedAt >= FOLLOW_UP_INTERVAL_MS;
   }
 
   /**
@@ -119,8 +161,29 @@ export class OtsPollerService implements OnDestroy {
         this.record(stamp, calendarUri, stored);
         return;
       }
+      if (Date.now() - stamp.submittedAt > STUCK_TIMEOUT_MS && !(await this.mayAskLate(stamp, calendarUri))) {
+        this.record(stamp, calendarUri, stored);
+        return;
+      }
     }
     this.record(stamp, calendarUri, await this.askCalendar(stamp, cal));
+  }
+
+  /**
+   * After the 48 hours a calendar gets one last question for a stored answer
+   * that proves nothing. The mark is stored first, and without it in the
+   * storage nothing is asked: a reload could otherwise ask again.
+   */
+  private async mayAskLate(stamp: OtsLocalStamp, calendarUri: string): Promise<boolean> {
+    const mark = crypto.randomUUID();
+    const markOf = (s: OtsLocalStamp | undefined): string | undefined => s?.calendars.find(c => c.uri === calendarUri)?.lateQuestionBy;
+    if (markOf(this.store.read(stamp.id))) return false;
+    const saved = this.store.update(stamp.id, s => ({
+      ...s, calendars: s.calendars.map(c => c.uri === calendarUri ? { ...c, lateQuestionBy: mark } : c),
+    }));
+    if (!saved) return false;
+    await new Promise(resolve => setTimeout(resolve, MARK_SETTLE_MS));
+    return markOf(this.store.read(stamp.id)) === mark;
   }
 
   /**

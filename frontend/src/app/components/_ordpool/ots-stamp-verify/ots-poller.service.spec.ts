@@ -60,7 +60,8 @@ describe('OtsPollerService checks a calendar answer before it counts', () => {
     };
     poller = new OtsPollerService({
       snapshot: () => [stored],
-      update: (_id: string, fn: (s: OtsLocalStamp) => OtsLocalStamp) => { stored = fn(stored); },
+      read: () => stored,
+      update: (_id: string, fn: (s: OtsLocalStamp) => OtsLocalStamp) => { stored = fn(stored); return true; },
     } as unknown as OtsStoreService);
   }
 
@@ -118,13 +119,6 @@ describe('OtsPollerService checks a calendar answer before it counts', () => {
     expect(new Set(asked)).toEqual(new Set(['bob']));
     expect(stored.calendars[1].provenHeight).toBe(8);
     expect(stored.readyAt).toBe(readyAt);
-  });
-
-  it('ready for longer than 90 seconds: nobody is asked, and the proven answer is not looked up again', async () => {
-    start('ready', [calendar('alice', pendingBody(0x61), publishedBody(7), 7), calendar('bob', pendingBody(0x62), null)], 91_000);
-    await tick();
-    expect(g.fetch).not.toHaveBeenCalled();
-    expect(stored.status).toBe('ready');
   });
 
   it('a stored answer without a recorded block is compared without asking the calendar, whatever its age', async () => {
@@ -193,5 +187,284 @@ describe('OtsPollerService checks a calendar answer before it counts', () => {
     const p = poller as unknown as { advanceStamp(s: OtsLocalStamp, now: number): unknown };
     p.advanceStamp(old, Date.now());
     expect(stored.status).toBe('ready');
+  });
+});
+
+describe('OtsPollerService asks sparingly', () => {
+  const MINUTE = 60_000;
+  const START = 1_800_000_000_000;
+  let rows: OtsLocalStamp[];
+  let poller: OtsPollerService;
+  /** Every request with the minute it went out. */
+  let asked: [string, number][];
+  /** Answers held back until the test lets them go, by calendar. */
+  let held: Record<string, () => void>;
+  let hold: Set<string>;
+  let hidden: boolean;
+  const g = globalThis as { fetch?: unknown };
+  let previousFetch: unknown;
+  const minute = (): number => (Date.now() - START) / MINUTE;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(START);
+    previousFetch = g.fetch;
+    asked = [];
+    held = {};
+    hold = new Set();
+    hidden = false;
+    jest.spyOn(document, 'visibilityState', 'get').mockImplementation(() => hidden ? 'hidden' : 'visible');
+    g.fetch = jest.fn(async (url: string) => {
+      const name = /\/ots\/upgrade\/(\w+)\.example\/cd$/.exec(url)![1];
+      asked.push([name, minute()]);
+      if (hold.has(name)) await new Promise<void>((r) => { held[name] = r; });
+      return { status: 200, headers: { get: () => 'application/json' }, json: async () => ({ status: 'pending' }) };
+    });
+  });
+
+  afterEach(() => {
+    poller.ngOnDestroy();
+    g.fetch = previousFetch;
+    jest.restoreAllMocks();
+    jest.useRealTimers();
+  });
+
+  function row(id: string, status: OtsLocalStamp['status'], calendars: OtsLocalCalendar[], over: Partial<OtsLocalStamp> = {}): OtsLocalStamp {
+    return {
+      id, filename: id, fileHashAlgo: 'sha256', fileHashHex: HASH, submittedAt: START - HOUR, calendars,
+      status, readyAt: status === 'ready' ? START : null, downloadedAt: null, downloadCount: 0, ...over,
+    };
+  }
+  const proven = (): OtsLocalCalendar => calendar('alice', pendingBody(0x61), publishedBody(7), 7);
+  const open = (name: string): OtsLocalCalendar => ({ ...calendar(name, pendingBody(0x62), null), lastCheckedAt: START - MINUTE });
+
+  function start(...stamps: OtsLocalStamp[]): void {
+    rows = stamps;
+    poller = new OtsPollerService({
+      snapshot: () => rows,
+      update: (id: string, fn: (s: OtsLocalStamp) => OtsLocalStamp) => { rows = rows.map((s) => s.id === id ? fn(s) : s); },
+    } as unknown as OtsStoreService);
+  }
+  const pass = (minutes: number): Promise<void> => jest.advanceTimersByTimeAsync(minutes * MINUTE);
+  function show(visible: boolean): void {
+    hidden = !visible;
+    document.dispatchEvent(new Event('visibilitychange'));
+  }
+
+  it('a waiting stamp is asked every minute', async () => {
+    start(row('a', 'queued', [open('bob')]));
+    await pass(3);
+    expect(asked).toEqual([['bob', 0], ['bob', 1], ['bob', 2], ['bob', 3]]);
+  });
+
+  it('a ready stamp asks the open calendars every minute for 90 seconds, then every 10 minutes', async () => {
+    start(row('a', 'ready', [proven(), open('bob')]));
+    await pass(35);
+    expect(asked).toEqual([['bob', 0], ['bob', 1], ['bob', 11], ['bob', 21], ['bob', 31]]);
+  });
+
+  it('it stops when the stamp is 48 hours old', async () => {
+    start(row('a', 'ready', [proven(), open('bob')], { submittedAt: START - 48 * HOUR + 15 * MINUTE, readyAt: START - HOUR }));
+    await pass(60);
+    expect(asked).toEqual([['bob', 9]]);
+  });
+
+  it('it stops when every calendar has a proof', async () => {
+    start(row('a', 'ready', [proven()]));
+    await pass(60);
+    expect(g.fetch).not.toHaveBeenCalled();
+  });
+
+  it('a hidden page asks nobody; back in front it asks at once, if the last question is 10 minutes old', async () => {
+    start(row('a', 'ready', [proven(), open('bob')], { readyAt: START - HOUR }));
+    await pass(9);
+    expect(asked).toEqual([['bob', 9]]);
+    show(false);
+    await pass(5);
+    show(true);
+    await pass(0);
+    expect(asked).toHaveLength(1);
+    show(false);
+    await pass(30.5);
+    expect(asked).toHaveLength(1);
+    show(true);
+    await pass(0);
+    expect(asked).toEqual([['bob', 9], ['bob', 44.5]]);
+  });
+
+  it('several stamps take turns, and the calendars of one stamp are asked together', async () => {
+    hold = new Set(['bob', 'carol']);
+    start(row('a', 'queued', [open('bob'), open('carol')]), row('b', 'queued', [open('dave')]));
+    await pass(0);
+    expect(asked.map(([name]) => name)).toEqual(['bob', 'carol']);
+    held['bob']();
+    await pass(0);
+    expect(asked).toHaveLength(2);
+    held['carol']();
+    await pass(0);
+    expect(asked.map(([name]) => name)).toEqual(['bob', 'carol', 'dave']);
+  });
+
+  it('a request without an answer holds up the next stamp for 30 seconds and is not sent twice', async () => {
+    hold = new Set(['bob']);
+    start(row('a', 'queued', [open('bob')]), row('b', 'queued', [open('dave')]));
+    await pass(0.4);
+    expect(asked).toEqual([['bob', 0]]);
+    await pass(1);
+    expect(asked).toEqual([['bob', 0], ['dave', 0.5], ['dave', 1]]);
+  });
+
+  it('back in front while a round still runs: the round is not doubled', async () => {
+    hold = new Set(['bob']);
+    start(row('a', 'queued', [open('bob')]), row('b', 'queued', [open('dave')]));
+    await pass(0);
+    show(true);
+    await pass(0);
+    expect(asked).toEqual([['bob', 0]]);
+  });
+
+  it('hidden while a stamp has its turn: the next stamp waits until the page is back', async () => {
+    hold = new Set(['bob']);
+    start(row('a', 'queued', [open('bob')]), row('b', 'queued', [open('dave')]));
+    await pass(0);
+    show(false);
+    held['bob']();
+    await pass(5);
+    expect(asked).toEqual([['bob', 0]]);
+  });
+
+  it('a stamp cleared while another has its turn is not asked for', async () => {
+    hold = new Set(['bob']);
+    start(row('a', 'queued', [open('bob')]), row('b', 'queued', [open('dave')]));
+    await pass(0);
+    rows = rows.filter((s) => s.id === 'a');
+    held['bob']();
+    await pass(0);
+    expect(asked).toEqual([['bob', 0]]);
+  });
+});
+
+describe('OtsPollerService asks a calendar once more after 48 hours', () => {
+  useNodeCrypto();
+
+  const KEY = 'ordpool:ots:pending';
+  const g = globalThis as { fetch?: unknown };
+  let previousFetch: unknown;
+  let asked: number;
+  let answer: () => Promise<unknown>;
+  let tabs: { store: OtsStoreService; poller: OtsPollerService }[];
+
+  /** A stamp of an earlier visit: called ready, with a stored answer that proves nothing. */
+  const old = (over: Partial<OtsLocalStamp> = {}): OtsLocalStamp => ({
+    id: 's1', filename: 'a.txt', fileHashAlgo: 'sha256', fileHashHex: HASH, submittedAt: Date.now() - 100 * HOUR,
+    calendars: [calendar('alice', pendingBody(0x61), HTML)],
+    status: 'ready', readyAt: 1, downloadedAt: null, downloadCount: 0, ...over,
+  });
+  const row = (): OtsLocalStamp => JSON.parse(localStorage.getItem(KEY)!).stamps[0];
+
+  function openTab(): OtsStoreService {
+    const store = new OtsStoreService();
+    tabs.push({ store, poller: new OtsPollerService(store) });
+    return store;
+  }
+  function closeTabs(): void {
+    tabs.forEach(({ store, poller }) => { poller.ngOnDestroy(); store.ngOnDestroy(); });
+    tabs = [];
+  }
+  /** The parser hashes outside the artificial clock, so both have to run. */
+  async function pass(ms: number): Promise<void> {
+    // Small steps while a question is prepared and answered, large ones for the quiet time after it.
+    for (let done = 0, step = 0; done < ms; done += step) {
+      step = done < 10_000 ? 500 : 10_000;
+      await jest.advanceTimersByTimeAsync(step);
+      await new Promise((r) => jest.requireActual<typeof import('timers')>('timers').setImmediate(r));
+    }
+  }
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    localStorage.clear();
+    tabs = [];
+    asked = 0;
+    answer = async () => ({ status: 200, headers: { get: () => 'application/json' }, json: async () => ({ status: 'pending' }) });
+    previousFetch = g.fetch;
+    g.fetch = async (url: string) => {
+      if (url.includes('/ots/upgrade/')) { asked++; return answer(); }
+      if (url.includes('/api/block-height/')) return { ok: true, text: async () => 'hash7' };
+      return { ok: true, json: async () => ({ merkle_root: ROOT }) };
+    };
+    localStorage.setItem(KEY, JSON.stringify({ version: 1, stamps: [old()] }));
+  });
+
+  afterEach(() => {
+    closeTabs();
+    g.fetch = previousFetch;
+    jest.restoreAllMocks();
+    jest.useRealTimers();
+    localStorage.clear();
+  });
+
+  it('the calendar has the proof: the stamp is ready with it', async () => {
+    answer = async () => ({ status: 200, headers: { get: () => 'x' }, arrayBuffer: async () => new Uint8Array(publishedBody(7)).buffer });
+    openTab();
+    await pass(10_000);
+    expect(asked).toBe(1);
+    expect(row()).toMatchObject({ status: 'ready', calendars: [{ provenHeight: 7 }] });
+  });
+
+  it.each<[string, () => Promise<unknown>]>([
+    ['pending', async () => ({ status: 200, headers: { get: () => 'application/json' }, json: async () => ({ status: 'pending' }) })],
+    ['an HTTP error', async () => ({ status: 502, headers: { get: () => null } })],
+    ['no connection', async () => { throw new Error('offline'); }],
+  ])('the answer is %s: the stamp is given up and nobody is asked again, after a reload neither', async (_name, reply) => {
+    answer = reply;
+    openTab();
+    await pass(130_000);
+    expect(asked).toBe(1);
+    expect(row().status).toBe('failed');
+    closeTabs();
+    openTab();
+    await pass(130_000);
+    expect(asked).toBe(1);
+  });
+
+  it('the page is closed before the answer arrives: the next visit does not ask again', async () => {
+    answer = () => new Promise(() => undefined);
+    openTab();
+    await pass(10_000);
+    expect(asked).toBe(1);
+    closeTabs();
+    openTab();
+    await pass(130_000);
+    expect(asked).toBe(1);
+    expect(row().status).toBe('failed');
+  });
+
+  it('two tabs opened together ask once', async () => {
+    openTab();
+    openTab();
+    await pass(130_000);
+    expect(asked).toBe(1);
+  });
+
+  it('two tabs that marked the row at the same moment: only the one whose mark stayed asks', async () => {
+    const first = openTab();
+    const second = openTab();
+    // each of them still reads the storage as it was before the other one wrote
+    const before = old();
+    for (const store of [first, second]) {
+      const read = store.read.bind(store);
+      jest.spyOn(store, 'read').mockImplementationOnce(() => before).mockImplementation(read);
+    }
+    await pass(10_000);
+    expect(asked).toBe(1);
+  });
+
+  it('the mark cannot be stored: nobody is asked', async () => {
+    const store = openTab();
+    jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+    await pass(130_000);
+    expect(asked).toBe(0);
+    expect(store.snapshot()[0].status).toBe('failed');
   });
 });

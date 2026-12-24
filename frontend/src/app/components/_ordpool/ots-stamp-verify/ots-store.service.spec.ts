@@ -312,6 +312,21 @@ describe('OtsStoreService - persistence', () => {
       other.add(makeStamp({ id: 'b' }));
       svc.update('a', (s) => ({ ...s, status: 'ready' }));
       expect(stored()).toEqual([makeStamp({ id: 'a', status: 'ready', downloadCount: 2 }), makeStamp({ id: 'b' })]);
+
+      other.remove('b');
+      svc.update('a', (s) => ({ ...s, downloadCount: 3 }));
+      expect(stored().map((s) => s.id)).toEqual(['a']);
+    });
+
+    it('update() tells whether the row reached the storage, and read() shows what is there', () => {
+      svc.add(makeStamp({ id: 'a' }));
+      const other = openTab();
+      expect(svc.update('gone', (s) => s)).toBe(false);
+      expect(svc.update('a', (s) => ({ ...s, downloadCount: 1 }))).toBe(true);
+      expect(other.read('a')?.downloadCount).toBe(1);
+      expect(other.read('gone')).toBeUndefined();
+      jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+      expect(svc.update('a', (s) => ({ ...s, downloadCount: 2 }))).toBe(false);
     });
 
     it('a storage that was emptied or cannot be read: the rows in memory are written again', () => {

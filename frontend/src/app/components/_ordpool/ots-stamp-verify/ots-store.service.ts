@@ -54,6 +54,11 @@ export interface OtsLocalCalendar {
   upgradedBase64: string | null;    // bytes the calendar returned at /timestamp/<commitmentHex> once published
   /** The Bitcoin block whose Merkle root `upgradedBase64` was compared with. Absent: not compared. */
   provenHeight?: number;
+  /**
+   * Set before the one question a calendar is asked after the 48 hours, by the
+   * tab that asks it. Never removed, so the question is not repeated.
+   */
+  lateQuestionBy?: string;
   lastCheckedAt: number;
   lastResult: OtsCalendarResult;
   errorMessage: string | null;
@@ -128,6 +133,11 @@ export class OtsStoreService implements OnDestroy {
     return this.state$.getValue();
   }
 
+  /** One row as the storage has it now, other tabs' changes included. */
+  read(id: string): OtsLocalStamp | undefined {
+    return this.current().find(s => s.id === id);
+  }
+
   add(stamp: OtsLocalStamp): void {
     const next = [stamp, ...this.current()];
     this.persist(next);
@@ -136,14 +146,16 @@ export class OtsStoreService implements OnDestroy {
   /**
    * Replace an existing stamp by id. If the id is not found, the call is a
    * no-op (the user may have cleared it in another tab; we don't re-create).
+   * True when the row is now in localStorage.
    */
-  update(id: string, mutator: (s: OtsLocalStamp) => OtsLocalStamp): void {
+  update(id: string, mutator: (s: OtsLocalStamp) => OtsLocalStamp): boolean {
     const cur = this.current();
     const idx = cur.findIndex(s => s.id === id);
-    if (idx === -1) return;
+    if (idx === -1) return false;
     const next = cur.slice();
     next[idx] = mutator(cur[idx]);
     this.persist(next);
+    return !this.unsaved;
   }
 
   remove(id: string): void {
