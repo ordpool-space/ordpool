@@ -1,13 +1,14 @@
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, inject, OnDestroy, OnInit } from '@angular/core';
 import { Subject, takeUntil } from 'rxjs';
 
-import { assembleOtsFile } from 'ordpool-parser';
+import { assembleOtsFile, hexToBytes } from 'ordpool-parser';
 
+import { readCalendarBranch } from './ots-proof-check';
 import {
+  OtsLocalCalendar,
   OtsLocalStamp,
   OtsStoreService,
-  base64ToBytes,
-  bestCalendarBytes,
+  isPublished,
 } from './ots-store.service';
 
 /*
@@ -33,9 +34,20 @@ export class OtsPendingQueueComponent implements OnInit, OnDestroy {
   private destroy$ = new Subject<void>();
 
   stamps: OtsLocalStamp[] = [];
+  readonly isPublished = isPublished;
 
   /** What the last download of a stamp left out, by stamp id. */
   downloadNotices: Record<string, string[]> = {};
+
+  /** Why the last downloaded file of a stamp proves no time, and the calendars in that file, by stamp id. */
+  private unprovenDownloads: Record<string, { reason: string; uris: string[] }> = {};
+
+  /** The reason above, until the answer of a calendar in that file has been compared with its block. */
+  unprovenNotice(s: OtsLocalStamp): string | null {
+    const last = this.unprovenDownloads[s.id];
+    if (!last) return null;
+    return s.calendars.some(c => c.provenHeight !== undefined && last.uris.includes(c.uri)) ? null : last.reason;
+  }
 
   ngOnInit(): void {
     this.store.stamps$()
@@ -61,7 +73,7 @@ export class OtsPendingQueueComponent implements OnInit, OnDestroy {
   }
 
   calendarStatusLabel(c: OtsLocalStamp['calendars'][number]): string {
-    if (c.upgradedBase64) return 'published';
+    if (isPublished(c)) return 'published';
     if (c.lastResult === 'never-checked') return 'queued';
     if (c.lastResult === 'pending') return 'still pending';
     if (c.lastResult === 'not-found') return 'not found at this calendar';
@@ -70,12 +82,12 @@ export class OtsPendingQueueComponent implements OnInit, OnDestroy {
   }
 
   readyCount(s: OtsLocalStamp): number {
-    return s.calendars.filter(c => !!c.upgradedBase64).length;
+    return s.calendars.filter(isPublished).length;
   }
 
   pendingHosts(s: OtsLocalStamp): string {
     return s.calendars
-      .filter(c => !c.upgradedBase64)
+      .filter(c => !isPublished(c))
       .map(c => c.nickname || this.shortHost(c.uri))
       .join(', ');
   }
@@ -104,36 +116,20 @@ export class OtsPendingQueueComponent implements OnInit, OnDestroy {
    * answer that cannot be read is left out and named in the row; it stays in
    * the browser.
    */
-  download(stamp: OtsLocalStamp): void {
-    const subtrees: Uint8Array[] = [];
-    const unreadable: string[] = [];
-    let hasPublished = false;
-    for (const c of stamp.calendars) {
-      let bytes: Uint8Array;
-      try {
-        bytes = bestCalendarBytes(c);
-      } catch {
-        unreadable.push(`The answer of ${c.nickname || this.shortHost(c.uri)} could not be read, so it is not part of this file.`);
-        continue;
-      }
-      if (bytes.length === 0) continue;
-      subtrees.push(bytes);
-      hasPublished ||= !!c.upgradedBase64;
-    }
-    if (subtrees.length === 0) {
-      this.downloadNotices[stamp.id] = unreadable.length > 0
-        ? ['None of the calendar answers could be read, so there is no file to download yet.']
-        : [];
+  async download(stamp: OtsLocalStamp): Promise<void> {
+    const branches = await this.saveReadable(stamp, stamp.calendars, stamp.filename + '.ots');
+    if (branches.length === 0) return;
+    // Without an answer that was compared with its block the file does not
+    // prove anything yet. The entry then keeps its "not downloaded" state, so
+    // it cannot be cleared.
+    if (!branches.some(c => c.provenHeight !== undefined)) {
+      const reason = branches.some(c => c.upgradedBase64)
+        ? 'This file does not prove the time yet, because it could not be matched with a Bitcoin block. Keep this entry and try again later.'
+        : 'This file does not prove the time yet, because the published answer is missing. Keep this entry and try again later.';
+      this.unprovenDownloads[stamp.id] = { reason, uris: branches.map(c => c.uri) };
+      this.cdr.markForCheck();
       return;
     }
-    this.downloadNotices[stamp.id] = hasPublished
-      ? unreadable
-      : [...unreadable, 'This file does not prove the time yet, because the published answer is missing. Keep this entry and try again later.'];
-    const fileHash = this.hexToBytes(stamp.fileHashHex);
-    this.triggerDownload(assembleOtsFile(fileHash, subtrees), stamp.filename + '.ots');
-    // Without a published answer the file does not prove anything yet. The
-    // entry then keeps its "not downloaded" state, so it cannot be cleared.
-    if (!hasPublished) return;
     this.store.update(stamp.id, s => ({
       ...s,
       downloadedAt: Date.now(),
@@ -142,14 +138,34 @@ export class OtsPendingQueueComponent implements OnInit, OnDestroy {
   }
 
   /** Power-user export: every calendar's raw pending body, no upgrades. */
-  downloadPendingRaw(stamp: OtsLocalStamp): void {
-    const subtrees = stamp.calendars
-      .filter(c => !!c.pendingBase64)
-      .map(c => base64ToBytes(c.pendingBase64));
-    if (subtrees.length === 0) return;
-    const fileHash = this.hexToBytes(stamp.fileHashHex);
-    const bytes = assembleOtsFile(fileHash, subtrees);
-    this.triggerDownload(bytes, stamp.filename + '.pending.ots');
+  async downloadPendingRaw(stamp: OtsLocalStamp): Promise<void> {
+    await this.saveReadable(stamp, stamp.calendars.map(c => ({ ...c, upgradedBase64: null })), stamp.filename + '.pending.ots');
+  }
+
+  /** Saves the readable answers as one file, names the others, and returns the calendars in the file. */
+  private async saveReadable(stamp: OtsLocalStamp, calendars: OtsLocalCalendar[], filename: string): Promise<OtsLocalCalendar[]> {
+    const fileHash = hexToBytes(stamp.fileHashHex);
+    const saved: OtsLocalCalendar[] = [];
+    const subtrees: Uint8Array[] = [];
+    const unreadable: string[] = [];
+    delete this.unprovenDownloads[stamp.id];
+    for (const c of calendars) {
+      if (!c.pendingBase64 && !c.upgradedBase64) continue;
+      try {
+        subtrees.push((await readCalendarBranch(fileHash, c)).bytes);
+        saved.push(c);
+      } catch {
+        unreadable.push(`The answer of ${c.nickname || this.shortHost(c.uri)} could not be read, so it is not part of this file.`);
+      }
+    }
+    if (saved.length === 0 && unreadable.length > 0) {
+      this.downloadNotices[stamp.id] = ['None of the calendar answers could be read, so there is no file to download yet.'];
+    } else {
+      this.downloadNotices[stamp.id] = unreadable;
+    }
+    if (saved.length > 0) this.triggerDownload(assembleOtsFile(fileHash, subtrees), filename);
+    this.cdr.markForCheck();
+    return saved;
   }
 
   private triggerDownload(bytes: Uint8Array, filename: string): void {
@@ -165,14 +181,6 @@ export class OtsPendingQueueComponent implements OnInit, OnDestroy {
     } finally {
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
-  }
-
-  private hexToBytes(hex: string): Uint8Array {
-    const out = new Uint8Array(hex.length / 2);
-    for (let i = 0; i < out.length; i++) {
-      out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-    }
-    return out;
   }
 
   private updateTabTitle(stamps: OtsLocalStamp[]): void {

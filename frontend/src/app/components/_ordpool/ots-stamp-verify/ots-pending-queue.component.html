@@ -23,10 +23,10 @@
         <div class="ots-stamp-calendars">
           @for (c of s.calendars; track c.uri) {
             <span class="ots-stamp-calendar"
-                  [class.is-published]="!!c.upgradedBase64"
+                  [class.is-published]="isPublished(c)"
                   [class.is-error]="c.lastResult === 'error' || c.lastResult === 'not-found'">
               <strong>{{ c.nickname }}</strong>
-              @if (c.upgradedBase64) {
+              @if (isPublished(c)) {
                 <fa-icon [icon]="['fas', 'circle-check']" class="ms-1"></fa-icon>
                 published
               } @else if (c.lastResult === 'error') {
@@ -69,7 +69,8 @@
         }
 
         @if (s.status === 'ready') {
-          <div class="ots-stamp-status alert alert-success mb-2">
+          @if (!unprovenNotice(s)) {
+          <div class="ots-stamp-status alert alert-success mb-2" data-testid="ots-ready">
             <strong>✓ Ready &mdash;</strong>
             {{ readyCount(s) }} of {{ s.calendars.length }} calendar{{ s.calendars.length === 1 ? '' : 's' }}
             anchored your hash to Bitcoin.
@@ -86,6 +87,7 @@
               <span class="smaller-text"> Downloaded <app-time kind="since" [time]="s.downloadedAt / 1000" [fastRender]="true" [showTooltip]="true"></app-time>.</span>
             }
           </div>
+          }
           <div class="ots-stamp-actions">
             <button type="button"
                     data-testid="ots-download"
@@ -102,9 +104,13 @@
               <button type="button" class="btn btn-sm btn-outline-light" (click)="clear(s)">Clear this entry</button>
             }
           </div>
-          @for (notice of downloadNotices[s.id]; track notice) {
-            <div class="alert alert-warning mt-2 mb-0" role="status" data-testid="ots-download-notice">{{ notice }}</div>
-          }
+        }
+
+        @for (notice of downloadNotices[s.id]; track notice) {
+          <div class="alert alert-warning mt-2 mb-0" role="status" data-testid="ots-download-notice">{{ notice }}</div>
+        }
+        @if (unprovenNotice(s); as notice) {
+          <div class="alert alert-warning mt-2 mb-0" role="status" data-testid="ots-download-notice">{{ notice }}</div>
         }
 
         @if (s.status === 'failed') {

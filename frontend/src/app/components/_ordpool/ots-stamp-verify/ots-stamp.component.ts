@@ -1,14 +1,14 @@
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, inject } from '@angular/core';
 import {
   OtsNode,
-  assembleOtsFile,
   errString,
   looksLikeOts,
-  parseOtsFile,
   sha256Stream,
 } from 'ordpool-parser';
 
+import { readCalendarBranch } from './ots-proof-check';
 import {
+  OtsKnownCalendar,
   OtsLocalCalendar,
   OtsStoreService,
   bytesToBase64,
@@ -121,22 +121,32 @@ export class OtsStampComponent {
       known.map(c => this.postDigestToCalendar(c.url, digest)),
     );
 
+    const unusable = (cal: OtsKnownCalendar, errorMessage: string): OtsLocalCalendar => ({
+      nickname: cal.nickname,
+      uri: cal.url,
+      pendingBase64: '',
+      commitmentHex: '',
+      upgradedBase64: null,
+      lastCheckedAt: now,
+      lastResult: 'error',
+      errorMessage,
+    });
     const calendars: OtsLocalCalendar[] = await Promise.all(
       known.map(async (cal, i) => {
         const r = replies[i];
         if (r.status === 'fulfilled') {
-          let commitmentHex = '';
+          const pendingBase64 = bytesToBase64(r.value);
+          let root: OtsNode;
           try {
-            const oneCalOts = assembleOtsFile(digest, [r.value]);
-            const parsed = await parseOtsFile(oneCalOts);
-            commitmentHex = this.findPendingCommitmentHex(parsed.root, cal.url);
+            ({ root } = await readCalendarBranch(digest, { pendingBase64, upgradedBase64: null }));
           } catch {
-            commitmentHex = '';
+            return unusable(cal, 'the answer could not be read');
           }
+          const commitmentHex = this.findPendingCommitmentHex(root, cal.url);
           return {
             nickname: cal.nickname,
             uri: cal.url,
-            pendingBase64: bytesToBase64(r.value),
+            pendingBase64,
             commitmentHex,
             upgradedBase64: null,
             lastCheckedAt: now,
@@ -144,21 +154,14 @@ export class OtsStampComponent {
             errorMessage: commitmentHex ? null : 'failed to compute commitment',
           };
         }
-        return {
-          nickname: cal.nickname,
-          uri: cal.url,
-          pendingBase64: '',
-          commitmentHex: '',
-          upgradedBase64: null,
-          lastCheckedAt: now,
-          lastResult: 'error' as const,
-          errorMessage: r.reason instanceof Error ? r.reason.message : 'submit failed',
-        };
+        return unusable(cal, r.reason instanceof Error ? r.reason.message : 'submit failed');
       })
     );
 
     if (calendars.every(c => !c.pendingBase64)) {
-      throw new Error('All calendars rejected the submission. Check your network and try again.');
+      throw new Error(replies.some(r => r.status === 'fulfilled')
+        ? 'No calendar sent an answer that can be read. Please try again later.'
+        : 'All calendars rejected the submission. Check your network and try again.');
     }
 
     this.store.add({

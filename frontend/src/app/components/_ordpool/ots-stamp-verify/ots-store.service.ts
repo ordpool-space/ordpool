@@ -50,6 +50,8 @@ export interface OtsLocalCalendar {
    */
   commitmentHex: string;
   upgradedBase64: string | null;    // bytes the calendar returned at /timestamp/<commitmentHex> once published
+  /** The Bitcoin block whose Merkle root `upgradedBase64` was compared with. Absent: not compared. */
+  provenHeight?: number;
   lastCheckedAt: number;
   lastResult: OtsCalendarResult;
   errorMessage: string | null;
@@ -192,6 +194,11 @@ export function hexEncode(b: Uint8Array): string {
   return s;
 }
 
+/** The calendar's stored answer counts as its anchor. A check that refuses the answer sets another `lastResult`. */
+export function isPublished(c: OtsLocalCalendar): boolean {
+  return !!c.upgradedBase64 && c.lastResult === 'published';
+}
+
 // ---- .ots file assembly ----
 
 /** Get the freshest bytes for a calendar's branch.
@@ -201,7 +208,7 @@ export function hexEncode(b: Uint8Array): string {
  *
  * If still pending: returns the original /digest body unchanged.
  */
-export function bestCalendarBytes(c: OtsLocalCalendar): Uint8Array {
+export function bestCalendarBytes(c: Pick<OtsLocalCalendar, 'pendingBase64' | 'upgradedBase64'>): Uint8Array {
   const pending = base64ToBytes(c.pendingBase64);
   if (!c.upgradedBase64) return pending;
   const opsOnly = sliceOpsBeforeAttestation(pending);

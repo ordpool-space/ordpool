@@ -1,42 +1,28 @@
-import { NO_ERRORS_SCHEMA } from '@angular/core';
+import { ChangeDetectorRef, NO_ERRORS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { BehaviorSubject } from 'rxjs';
-import { assembleOtsFile } from 'ordpool-parser';
+import { assembleOtsFile, parseOtsFile } from 'ordpool-parser';
 
 import { OtsPendingQueueComponent } from './ots-pending-queue.component';
-import { bytesToBase64, OtsLocalCalendar, OtsLocalStamp, OtsStoreService } from './ots-store.service';
-
-const HASH = 'ab'.repeat(32);
-const SHA256 = 0x08;
-const PENDING_TAG = [0x00, 0x83, 0xdf, 0xe3, 0x0d, 0x2e, 0xf9, 0x0c, 0x8e];
-const BITCOIN_TAG = [0x00, 0x05, 0x88, 0x96, 0x0d, 0x73, 0xd7, 0x19, 0x01];
-
-/** One sha256, then the calendar's "pending" marker with a one-letter URL. */
-const pendingBody = (letter: number): number[] => [SHA256, ...PENDING_TAG, 0x02, 0x01, letter];
-/** One sha256, then a Bitcoin attestation for block `height` (below 128). */
-const publishedBody = (height: number): number[] => [SHA256, ...BITCOIN_TAG, 0x01, height];
-/** Ends before any attestation. */
-const CUT_OFF = [SHA256];
-
-const base64 = (body: number[]): string => bytesToBase64(new Uint8Array(body));
-
-function calendar(nickname: string, pending: number[], published: number[] | null): OtsLocalCalendar {
-  return {
-    nickname, uri: `https://${nickname}.example`, pendingBase64: base64(pending), commitmentHex: 'cd',
-    upgradedBase64: published && base64(published), lastCheckedAt: 1, lastResult: published ? 'published' : 'pending', errorMessage: null,
-  };
-}
+import { calendar, CUT_OFF, HASH, HTML, pendingBody, publishedBody, SHA256, useNodeCrypto } from './ots-answers.fixture';
+import { OtsLocalCalendar, OtsLocalStamp, OtsStoreService } from './ots-store.service';
 
 describe('OtsPendingQueueComponent download', () => {
+  useNodeCrypto();
+
   let fixture: ComponentFixture<OtsPendingQueueComponent>;
   let stamps: BehaviorSubject<OtsLocalStamp[]>;
   let files: Blob[];
   const remove = jest.fn();
 
   function show(...calendars: OtsLocalCalendar[]): void {
+    showAs('ready', ...calendars);
+  }
+
+  function showAs(status: OtsLocalStamp['status'], ...calendars: OtsLocalCalendar[]): void {
     stamps = new BehaviorSubject<OtsLocalStamp[]>([{
       id: 's1', filename: 'a.txt', fileHashAlgo: 'sha256', fileHashHex: HASH, submittedAt: 0, calendars,
-      status: 'ready', readyAt: 1, downloadedAt: null, downloadCount: 0,
+      status, readyAt: 1, downloadedAt: null, downloadCount: 0,
     }]);
     TestBed.configureTestingModule({
       declarations: [OtsPendingQueueComponent],
@@ -52,10 +38,16 @@ describe('OtsPendingQueueComponent download', () => {
     fixture.detectChanges();
   }
 
-  function clickDownload(): void {
-    (fixture.nativeElement.querySelector('[data-testid="ots-download"]') as HTMLButtonElement).click();
+  /** The parser hashes asynchronously, so the click is done once a notice list for the row exists. */
+  async function clickAndWait(selector: string): Promise<void> {
+    fixture.componentInstance.downloadNotices = {};
+    (fixture.nativeElement.querySelector(selector) as HTMLButtonElement).click();
+    while (!fixture.componentInstance.downloadNotices['s1']) await new Promise((r) => setTimeout(r));
+    await new Promise((r) => setTimeout(r));
+    fixture.componentRef.injector.get(ChangeDetectorRef).markForCheck();
     fixture.detectChanges();
   }
+  const clickDownload = (): Promise<void> => clickAndWait('[data-testid="ots-download"]');
 
   const notices = (): string[] => Array.from(
     (fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="ots-download-notice"]'), (e) => (e.textContent ?? '').trim());
@@ -84,8 +76,8 @@ describe('OtsPendingQueueComponent download', () => {
   afterEach(() => jest.restoreAllMocks());
 
   it('every answer readable: all calendars are in the file, and nothing is said', async () => {
-    show(calendar('alice', pendingBody(0x61), publishedBody(7)), calendar('bob', pendingBody(0x62), null));
-    clickDownload();
+    show(calendar('alice', pendingBody(0x61), publishedBody(7), 7), calendar('bob', pendingBody(0x62), null));
+    await clickDownload();
     expect(files).toHaveLength(1);
     expect(await bytesOf(files[0])).toEqual(fileOf([SHA256, ...publishedBody(7)], pendingBody(0x62)));
     expect(notices()).toEqual([]);
@@ -93,9 +85,9 @@ describe('OtsPendingQueueComponent download', () => {
   });
 
   it('one answer unreadable: it is left out and named, the others are in the file, the stored answers stay', async () => {
-    const calendars = [calendar('alice', CUT_OFF, publishedBody(7)), calendar('bob', pendingBody(0x62), publishedBody(8))];
+    const calendars = [calendar('alice', CUT_OFF, publishedBody(7), 7), calendar('bob', pendingBody(0x62), publishedBody(8), 8)];
     show(...calendars);
-    clickDownload();
+    await clickDownload();
     expect(files).toHaveLength(1);
     expect(await bytesOf(files[0])).toEqual(fileOf([SHA256, ...publishedBody(8)]));
     expect(notices()).toEqual(['The answer of alice could not be read, so it is not part of this file.']);
@@ -103,10 +95,10 @@ describe('OtsPendingQueueComponent download', () => {
     expect(stamps.value[0].downloadCount).toBe(1);
   });
 
-  it('no answer readable: no file, one sentence, the entry stays as it is', () => {
+  it('no answer readable: no file, one sentence, the entry stays as it is', async () => {
     show(calendar('alice', CUT_OFF, publishedBody(7)), calendar('bob', CUT_OFF, publishedBody(8)));
     const before = stamps.value;
-    clickDownload();
+    await clickDownload();
     expect(files).toEqual([]);
     expect(notices()).toEqual(['None of the calendar answers could be read, so there is no file to download yet.']);
     expect(stamps.value).toBe(before);
@@ -115,7 +107,7 @@ describe('OtsPendingQueueComponent download', () => {
 
   it('the only published answer unreadable: the file is no receipt yet, the row says so, and the entry does not count as downloaded', async () => {
     show(calendar('alice', CUT_OFF, publishedBody(7)), calendar('bob', pendingBody(0x62), null));
-    clickDownload();
+    await clickDownload();
     expect(await bytesOf(files[0])).toEqual(fileOf(pendingBody(0x62)));
     expect(notices()).toEqual([
       'The answer of alice could not be read, so it is not part of this file.',
@@ -123,5 +115,93 @@ describe('OtsPendingQueueComponent download', () => {
     ]);
     expect(stamps.value[0].downloadCount).toBe(0);
     expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('Clear this entry');
+  });
+
+  it.each([
+    ['a page instead of a proof', HTML],
+    ['a proof that is cut off', publishedBody(7).slice(0, -1)],
+    ['an answer that starts with a second branch', [0xff, ...publishedBody(7), ...publishedBody(7)]],
+  ])('a stored published answer is %s: it is left out and named, and the file reads', async (_name, body) => {
+    show(calendar('alice', [0x00, ...pendingBody(0x61).slice(2)], body), calendar('bob', pendingBody(0x62), publishedBody(8), 8));
+    await clickDownload();
+    expect(await bytesOf(files[0])).toEqual(fileOf([SHA256, ...publishedBody(8)]));
+    await expect(parseOtsFile(new Uint8Array(await bytesOf(files[0])))).resolves.toBeDefined();
+    expect(notices()).toEqual(['The answer of alice could not be read, so it is not part of this file.']);
+    expect(stamps.value[0].downloadCount).toBe(1);
+  });
+
+  it('the ready box and the sentence that the file proves nothing yet never stand together', async () => {
+    const readyBox = (): Element | null => (fixture.nativeElement as HTMLElement).querySelector('[data-testid="ots-ready"]');
+    const draw = (): void => {
+      fixture.componentRef.injector.get(ChangeDetectorRef).markForCheck();
+      fixture.detectChanges();
+    };
+    show(calendar('alice', pendingBody(0x61), publishedBody(7)));
+    expect(readyBox()).not.toBeNull();
+    await clickDownload();
+    draw();
+    expect(notices()).toEqual([
+      'This file does not prove the time yet, because it could not be matched with a Bitcoin block. Keep this entry and try again later.',
+    ]);
+    expect(readyBox()).toBeNull();
+    // The entry is still ready and can be downloaded again.
+    expect(stamps.value[0].status).toBe('ready');
+    expect((fixture.nativeElement as HTMLElement).querySelector('[data-testid="ots-download"]')).not.toBeNull();
+
+    // The answer has been compared with its block.
+    stamps.next(stamps.value.map((s) => ({ ...s, calendars: [calendar('alice', pendingBody(0x61), publishedBody(7), 7)] })));
+    draw();
+    expect(notices()).toEqual([]);
+    expect(readyBox()?.textContent).toContain('1 of 1 calendar');
+  });
+
+  it('the proven answer cannot be read and the others prove nothing: the sentence stands, the ready box does not', async () => {
+    show(calendar('alice', CUT_OFF, publishedBody(7), 7), calendar('bob', pendingBody(0x62), null));
+    await clickDownload();
+    expect(notices()).toEqual([
+      'The answer of alice could not be read, so it is not part of this file.',
+      'This file does not prove the time yet, because the published answer is missing. Keep this entry and try again later.',
+    ]);
+    expect((fixture.nativeElement as HTMLElement).querySelector('[data-testid="ots-ready"]')).toBeNull();
+  });
+
+  it('a later file with a proven answer in it takes the sentence away', async () => {
+    show(calendar('alice', pendingBody(0x61), null), calendar('bob', CUT_OFF, publishedBody(8)));
+    await clickDownload();
+    expect(notices()).toHaveLength(2);
+    stamps.next(stamps.value.map((s) => ({ ...s, calendars: [s.calendars[0], calendar('bob', pendingBody(0x62), publishedBody(8), 8)] })));
+    fixture.detectChanges();
+    await clickDownload();
+    expect(notices()).toEqual([]);
+    expect((fixture.nativeElement as HTMLElement).querySelector('[data-testid="ots-ready"]')).not.toBeNull();
+  });
+
+  it('a published answer never compared with its block: it is in the file, the row says so, and the entry does not count as downloaded', async () => {
+    show(calendar('alice', pendingBody(0x61), publishedBody(7)));
+    await clickDownload();
+    expect(await bytesOf(files[0])).toEqual(fileOf([SHA256, ...publishedBody(7)]));
+    expect(notices()).toEqual([
+      'This file does not prove the time yet, because it could not be matched with a Bitcoin block. Keep this entry and try again later.',
+    ]);
+    expect(stamps.value[0].downloadCount).toBe(0);
+  });
+
+  it('pending export: an unreadable first answer is left out and named, also while the row is waiting', async () => {
+    showAs('queued', calendar('alice', HTML, null), calendar('bob', pendingBody(0x62), null));
+    await clickAndWait('.ots-power-user button');
+    expect(await bytesOf(files[0])).toEqual(fileOf(pendingBody(0x62)));
+    expect(notices()).toEqual(['The answer of alice could not be read, so it is not part of this file.']);
+  });
+
+  it('pending export: it carries the first answer of a calendar, also when a published one is stored', async () => {
+    showAs('queued', { ...calendar('alice', pendingBody(0x61), publishedBody(7)), lastResult: 'error' });
+    await clickAndWait('.ots-power-user button');
+    expect(await bytesOf(files[0])).toEqual(fileOf(pendingBody(0x61)));
+  });
+
+  it('an answer a check refused does not count as an anchor in the row', () => {
+    show({ ...calendar('alice', pendingBody(0x61), HTML), lastResult: 'error' }, calendar('bob', pendingBody(0x62), publishedBody(8), 8));
+    expect((fixture.nativeElement as HTMLElement).textContent).toMatch(/1 of 2 calendars\s+anchored/);
+    expect(fixture.nativeElement.querySelectorAll('.ots-stamp-calendar.is-published')).toHaveLength(1);
   });
 });
