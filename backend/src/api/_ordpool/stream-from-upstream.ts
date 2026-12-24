@@ -6,14 +6,18 @@ import { ClassLimits, clientKey, EsploraProxyLimiter } from './esplora-proxy-lim
 // HACK -- Ordpool: one exchange of a streaming proxy (`recursion-proxy-middleware.ts`,
 // `inscription-assets-proxy-middleware.ts`). It lives as long as both of its
 // ends do: when the client goes away the upstream request is destroyed, and
-// when the upstream breaks off or stays silent the client's response ends.
+// when the upstream breaks off or nothing moves any more both of them end.
 // `pipe` alone does neither, it only stops reading.
 
 export type StreamingRoute = 'recursion' | 'assets';
 
 export interface StreamingProxyLimits {
   classes: Readonly<Record<StreamingRoute, ClassLimits>>;
-  /** Longest silence of the upstream, before its headers and between two chunks. */
+  /**
+   * Longest time in which nothing moves, before the upstream's headers and
+   * between two chunks: the upstream is silent, or the client does not read on
+   * and the buffers between the two are full. Either way the place is given back.
+   */
   idleTimeoutMs: number;
   retryAfterS: number;
 }
@@ -76,11 +80,11 @@ export class StreamingProxy {
       logger.warn(`${exchange.label} error for ${req.method} ${req.originalUrl}: ${e instanceof Error ? e.message : e}`);
       giveUp(502, `${exchange.label} error`);
     };
-    const signOfLife = (): void => {
+    const somethingMoved = (): void => {
       if (timer) { clearTimeout(timer); }
       if (over) { return; }
       timer = setTimeout(() => {
-        logger.warn(`${exchange.label}: no sign of life for ${req.method} ${req.originalUrl} in ${this.limits.idleTimeoutMs} ms`);
+        logger.warn(`${exchange.label}: nothing moved for ${req.method} ${req.originalUrl} in ${this.limits.idleTimeoutMs} ms, the upstream is silent or the client does not read`);
         giveUp(503, 'upstream timeout');
       }, this.limits.idleTimeoutMs);
     };
@@ -97,15 +101,15 @@ export class StreamingProxy {
         giveUp(503, 'busy, retry shortly');
         return;
       }
-      signOfLife();
+      somethingMoved();
       try {
         upstreamReq = exchange.open();
         upstreamReq.on('error', fail);
         upstreamReq.on('response', (upstreamRes) => {
           upstreamRes.on('error', fail);
-          upstreamRes.on('data', signOfLife);
+          upstreamRes.on('data', somethingMoved);
           upstreamRes.on('end', () => { if (timer) { clearTimeout(timer); } });
-          signOfLife();
+          somethingMoved();
           res.writeHead(upstreamRes.statusCode || 502, exchange.responseHeaders(upstreamRes));
           upstreamRes.pipe(res);
         });

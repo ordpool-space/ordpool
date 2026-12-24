@@ -1,5 +1,6 @@
 import express, { Request, RequestHandler, Response } from 'express';
 import * as http from 'http';
+import * as net from 'net';
 import { AddressInfo, Socket } from 'net';
 import { Writable } from 'stream';
 import { StreamingProxy, StreamingProxyLimits } from '../api/_ordpool/stream-from-upstream';
@@ -125,6 +126,19 @@ describe.each(PROXIES)('the %s proxy', (_name, path, create) => {
     const port = await start((_req, res) => { res.writeHead(200, { 'content-length': '100' }); res.write('half', () => res.destroy()); });
     const r = await get(port, path);
     expect([r.status, r.whole]).toEqual([200, false]);
+  });
+
+  test('a client that stops reading a large answer: both connections end, its place is free again', async () => {
+    let large: Socket | null = null;
+    const port = await start((req, res) => { if (req.url?.endsWith('?small')) { res.end('next'); } else { large = req.socket; endless(res); } }, { idleTimeoutMs: 100, perClient: 1 });
+    const client = net.connect(port, '127.0.0.1', () => client.write(`GET ${path} HTTP/1.1\r\nHost: a\r\n\r\n`));
+    client.on('error', () => undefined);
+    await new Promise<void>((resolve) => client.once('data', () => { client.pause(); resolve(); }));
+    // The same client's next request waits for the only place it has.
+    expect((await get(port, path + '?small')).body).toBe('next');
+    expect(await until(() => large?.destroyed === true)).toBe(true);
+    client.resume();
+    expect(await until(() => client.destroyed)).toBe(true);
   });
 
   test('a slow answer that keeps coming is not cut', async () => {
