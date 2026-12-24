@@ -19,6 +19,7 @@ on:
       - 'frontend/package-lock.json'
       - 'frontend/src/app/components/_ordpool/**'
       - 'frontend/src/app/components/master-page/**'
+      - 'frontend/src/app/services/theme.service.ts'
       - 'frontend/src/styles.scss'
       - 'frontend/src/theme*.scss'
   pull_request:
@@ -30,6 +31,7 @@ on:
       - 'frontend/package-lock.json'
       - 'frontend/src/app/components/_ordpool/**'
       - 'frontend/src/app/components/master-page/**'
+      - 'frontend/src/app/services/theme.service.ts'
       - 'frontend/src/styles.scss'
       - 'frontend/src/theme*.scss'
 
