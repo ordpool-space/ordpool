@@ -149,7 +149,9 @@ class GeneralOrdpoolRoutes {
       // Upstream 5xx maps to our 502 so genuine errors are visible.
       if (upstream.status === 200) {
         const body = Buffer.from(await upstream.arrayBuffer());
-        res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+        // The bytes are the calendar's, unread. The browser checks them and
+        // asks again when they are no proof, so no cache may repeat them.
+        res.setHeader('Cache-Control', 'no-store');
         res.setHeader('Content-Type', 'application/vnd.opentimestamps.v1');
         res.status(200).end(body);
       } else if (upstream.status === 404) {

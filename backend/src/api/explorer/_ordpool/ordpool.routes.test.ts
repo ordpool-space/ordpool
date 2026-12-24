@@ -72,6 +72,7 @@ function makeRes() {
   res.status = jest.fn().mockImplementation(() => res);
   res.json = jest.fn().mockImplementation(() => res);
   res.send = jest.fn().mockImplementation(() => res);
+  res.end = jest.fn().mockImplementation(() => res) as any;
   return res as Response;
 }
 
@@ -246,6 +247,58 @@ jest.mock('./ots-calendars-config', () => ({
   ])),
 }));
 
+describe('$proxyOtsUpgrade route handler', () => {
+
+  let fetchSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    const cfg = require('./ots-calendars-config');
+    (cfg.getOtsCalendarHosts as jest.Mock).mockReturnValue(new Set(['alice.btc.calendar.opentimestamps.org']));
+    fetchSpy = jest.spyOn(globalThis, 'fetch' as any);
+  });
+
+  afterEach(() => {
+    fetchSpy.mockRestore();
+  });
+
+  async function upgrade(upstream: { status: number; body: string }) {
+    const bytes = Buffer.from(upstream.body);
+    fetchSpy.mockResolvedValueOnce({
+      status: upstream.status,
+      arrayBuffer: async () => new Uint8Array(bytes).buffer,
+      text: async () => upstream.body,
+    } as any);
+    const res = makeRes();
+    await generalOrdpoolRoutes.$proxyOtsUpgrade(
+      { params: { calendar: 'alice.btc.calendar.opentimestamps.org', hash: 'ab'.repeat(32) } } as unknown as Request, res);
+    return res as Response & { status: jest.Mock; setHeader: jest.Mock; end: jest.Mock };
+  }
+
+  it('sends the bytes of a 200 answer on, and no cache may keep them', async () => {
+    const res = await upgrade({ status: 200, body: 'any bytes' });
+    expect(fetchSpy).toHaveBeenCalledWith(`https://alice.btc.calendar.opentimestamps.org/timestamp/${'ab'.repeat(32)}`, expect.anything());
+    expect(res.setHeader.mock.calls).toEqual([
+      ['Cache-Control', 'no-store'],
+      ['Content-Type', 'application/vnd.opentimestamps.v1'],
+    ]);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.end).toHaveBeenCalledWith(Buffer.from('any bytes'));
+  });
+
+  it.each([
+    ['Not found', '{"status":"not-found"}'],
+    ['Pending confirmation in Bitcoin blockchain', '{"status":"pending"}'],
+  ])('a 404 with "%s" becomes %s, cacheable for a minute', async (body, json) => {
+    const res = await upgrade({ status: 404, body });
+    expect(res.setHeader.mock.calls).toEqual([
+      ['Cache-Control', 'public, max-age=60'],
+      ['Content-Type', 'application/json'],
+    ]);
+    expect(res.end).toHaveBeenCalledWith(json);
+  });
+});
+
 describe('$proxyOtsDigest route handler (privacy shield for stamp submissions)', () => {
 
   let fetchSpy: jest.SpyInstance;
@@ -291,6 +344,8 @@ describe('$proxyOtsDigest route handler (privacy shield for stamp submissions)',
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
     expect(res.setHeader).toHaveBeenCalledWith('Content-Type', 'application/vnd.opentimestamps.v1');
+    expect(res.end).toHaveBeenCalledWith(upstreamBody);
+    expect(res.send).not.toHaveBeenCalled();
   });
 
   it('identifies itself to the calendar with a friendly User-Agent (URL + contact invitation)', async () => {
