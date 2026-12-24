@@ -36,6 +36,10 @@ describe('the policy of answers that can carry inscribed bytes', () => {
   beforeAll(async () => {
     ord = await listen((req, res) => {
       ordRequests++;
+      if (req.url === '/r/sat/1/at/0') {
+        res.end(JSON.stringify({ id: `${TXID}i0` }));
+        return;
+      }
       res.writeHead(req.url?.includes('missing') ? 404 : 200, { 'content-type': 'text/html;charset=utf-8', 'content-security-policy': "default-src 'none'" });
       res.end('<p>x</p>');
     });
@@ -96,9 +100,10 @@ describe('the policy of answers that can carry inscribed bytes', () => {
     expect(r.body).toContain('<b>x</b>');
   });
 
-  test.each([...RECURSION_PATHS, '/r/missing'])('%s carries it, not the one of the ord instance', async (path) => {
+  test.each([...RECURSION_PATHS, '/r/tx/missing'])('%s carries it, not the one of the ord instance', async (path) => {
+    everythingExists();
     const r = await get(path);
-    expect([r.status, r.headers['content-security-policy']]).toEqual([path === '/r/missing' ? 404 : 200, POLICY]);
+    expect([r.status, r.headers['content-security-policy']]).toEqual([path === '/r/tx/missing' ? 404 : 200, POLICY]);
   });
 
   test('a recursion endpoint whose ord instance is away carries it', async () => {

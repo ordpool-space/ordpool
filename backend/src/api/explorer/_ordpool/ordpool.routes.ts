@@ -24,6 +24,7 @@ import ordpoolStatisticsApi from './ordpool-statistics.api';
 import { refuseServiceWorker, setContentPolicy } from '../../_ordpool/content-policy';
 import { EsploraBusyError, esploraClientContext, esploraVisitorSlot, sendBusy } from '../../_ordpool/esplora-proxy-limits';
 import { PARSED_CONTENT_LIMITS, SETTLED_DEPTH } from '../../_ordpool/parsed-content';
+import { isOwnSpelling } from '../../_ordpool/recursion-routes';
 import { ServedInscription, Settled } from './served-inscription';
 import ordpoolStatisticsSnapshots from './ordpool-statistics-snapshots';
 import { getOtsCalendarHosts, getOtsCalendars } from './ots-calendars-config';
@@ -690,6 +691,8 @@ export const CONTENT_CACHE_CONTROL = {
 } as const;
 
 function setContentCacheControl(res: Response, { settled }: Settled): void {
+  // A response keeps its request; the original URL is the one the edge keeps the answer under.
+  if (!isOwnSpelling(res.req.originalUrl)) { return; }
   res.setHeader('Cache-Control', settled ? CONTENT_CACHE_CONTROL.settled : CONTENT_CACHE_CONTROL.unsettled);
 }
 

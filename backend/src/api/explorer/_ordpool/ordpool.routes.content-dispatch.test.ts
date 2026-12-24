@@ -36,7 +36,7 @@ jest.mock('../../../config', () => ({
 const TXID = '6fb976ab49dcec017f1e201e84395983204ae1a7c2abf7ced0a85d692e442799';
 
 function makeRes() {
-  const res: Partial<Response> = {};
+  const res: Partial<Response> = { req: { originalUrl: `/content/${TXID}i0` } as Request };
   res.setHeader = jest.fn();
   res.status = jest.fn().mockImplementation(() => res);
   res.json = jest.fn().mockImplementation(() => res);
@@ -538,7 +538,7 @@ describe('cache-control on /content, /preview, /stamp-content and /atomical-cont
   /** A response that keeps the last value per header, as express does. */
   function headerRes() {
     const headers: Record<string, unknown> = {};
-    const res: any = {};
+    const res: any = { req: { originalUrl: `/content/${TXID}i0` } };
     res.setHeader = (k: string, v: unknown) => { headers[k.toLowerCase()] = v; return res; };
     res.status = jest.fn().mockImplementation(() => res);
     res.send = jest.fn().mockImplementation(() => res);
@@ -630,7 +630,7 @@ describe('busy Esplora on the content routes', () => {
     (ordpoolStampsApi.$getStamp as jest.Mock).mockRejectedValue(busy);
     (ordpoolAtomicalsApi.$getFirstAtomicalImage as jest.Mock).mockRejectedValue(busy);
     const headers: Record<string, unknown> = {};
-    const res: any = {};
+    const res: any = { req: { originalUrl: `/content/${TXID}i0` } };
     res.setHeader = (k: string, v: unknown) => { headers[k.toLowerCase()] = v; return res; };
     res.status = jest.fn().mockImplementation(() => res);
     res.type = jest.fn().mockImplementation(() => res);

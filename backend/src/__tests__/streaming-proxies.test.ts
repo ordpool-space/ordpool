@@ -29,7 +29,7 @@ const limits = (over: { idleTimeoutMs?: number; perClient?: number; maxWaitMs?: 
 
 /** Each proxy in front of `upstreamPort`, and a path it serves. */
 const PROXIES: Array<[string, string, (upstreamPort: number, streaming: StreamingProxy) => RequestHandler]> = [
-  ['recursion', '/r/undelegated-content/x', (port, streaming) => createRecursionProxyMiddleware(`http://127.0.0.1:${port}`, streaming)],
+  ['recursion', '/r/inscription/x', (port, streaming) => createRecursionProxyMiddleware(`http://127.0.0.1:${port}`, streaming)],
   ['assets', '/resources/inscription-assets/x.js', (port, streaming) =>
     createInscriptionAssetsProxyMiddleware('spa.example', streaming, (o) => http.request({ ...o, host: '127.0.0.1', port } as http.RequestOptions))],
 ];
