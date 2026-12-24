@@ -214,6 +214,20 @@ class Mempool {
     return this.spendMap;
   }
 
+  /**
+   * HACK -- Ordpool: the flags of a transaction that joins the mempool. One that
+   * cannot be classified joins without flags, so that the update goes on with
+   * the others; no flags means that they are computed when they are next needed.
+   */
+  private async $flagsOf(transaction: MempoolTransactionExtended): Promise<string | undefined> {
+    try {
+      return await Common.getTransactionFlags(transaction);
+    } catch (e) {
+      logger.warn(`Transaction ${transaction.txid} joins the mempool without flags: ${e instanceof Error ? e.message : e}`);
+      return undefined;
+    }
+  }
+
   /** @asyncUnsafe */
   public async $setMempool(mempoolData: { [txId: string]: MempoolTransactionExtended }) {
     this.mempoolCache = mempoolData;
@@ -239,7 +253,7 @@ class Mempool {
       }
       // HACK -- Ordpool: async getTransactionFlags awaits parser inline +
       // OR's in OTS flag from the indexer-side set.
-      this.mempoolCache[txid].flags = await Common.getTransactionFlags(this.mempoolCache[txid]);
+      this.mempoolCache[txid].flags = await this.$flagsOf(this.mempoolCache[txid]);
       this.mempoolCache[txid].cpfpChecked = false;
       this.mempoolCache[txid].cpfpDirty = true;
       this.mempoolCache[txid].cpfpUpdated = undefined;
@@ -277,7 +291,7 @@ class Mempool {
             if (!this.mempoolCache[extendedTransaction.txid] && !this.isRecentlyMined(extendedTransaction.txid)) {
               // HACK -- Ordpool: async getTransactionFlags awaits parser
               // inline + OR's in OTS flag from the indexer-side set.
-              extendedTransaction.flags = await Common.getTransactionFlags(extendedTransaction);
+              extendedTransaction.flags = await this.$flagsOf(extendedTransaction);
 
               newTransactions.push(extendedTransaction);
               this.mempoolCache[extendedTransaction.txid] = extendedTransaction;
@@ -413,6 +427,11 @@ class Mempool {
         this.updateTimerProgress(timer, 'fetched new transactions');
 
         for (const transaction of txs) {
+          // HACK -- Ordpool: async getTransactionFlags awaits parser inline
+          // + OR's in OTS flag from the indexer-side set. First, so that nobody
+          // finds a transaction in the mempool whose flags are not known yet.
+          transaction.flags = await this.$flagsOf(transaction);
+
           this.mempoolCache[transaction.txid] = transaction;
           this.mempoolCacheKeys.add(transaction.txid); // HACK -- Ordpool
           if (this.inSync) {
@@ -424,10 +443,6 @@ class Mempool {
           }
           hasChange = true;
           newTransactions.push(transaction);
-
-          // HACK -- Ordpool: async getTransactionFlags awaits parser inline
-          // + OR's in OTS flag from the indexer-side set.
-          transaction.flags = await Common.getTransactionFlags(transaction);
 
           if (config.REDIS.ENABLED) {
             await redisCache.$addTransaction(transaction);

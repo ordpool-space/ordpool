@@ -1897,15 +1897,16 @@ class Blocks {
     let summary: BlockSummary;
     let summaryVersion = 0;
     if (cpfpSummary && !Common.isLiquid()) {
-      // HACK -- Ordpool: async + Promise.all (getTransactionFlags now awaits parser)
-      const classifiedTxs = await Promise.all(cpfpSummary.transactions.map(async tx => {
+      // HACK -- Ordpool: async, one after another (see Common.classifyTransactions)
+      const classifiedTxs: TransactionClassified[] = [];
+      for (const tx of cpfpSummary.transactions) {
         let flags: string = '0';
         try {
           flags = await Common.getTransactionFlags(tx, height);
         } catch (e) {
           logger.warn('Failed to classify transaction: ' + (e instanceof Error ? e.message : e));
         }
-        return {
+        classifiedTxs.push({
           txid: tx.txid,
           time: tx.firstSeen,
           fee: tx.fee || 0,
@@ -1913,8 +1914,8 @@ class Blocks {
           value: Math.round(tx.vout.reduce((acc, vout) => acc + (vout.value ? vout.value : 0), 0)),
           rate: tx.effectiveFeePerVsize,
           flags: flags,
-        };
-      }));
+        });
+      }
       summary = {
         id: hash,
         transactions: classifiedTxs,
