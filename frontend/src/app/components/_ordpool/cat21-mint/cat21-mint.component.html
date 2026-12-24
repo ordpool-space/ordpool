@@ -111,12 +111,14 @@
               [ngClass]="{ 'mint-coin-off': card.disabledReason !== null, 'mint-coin-on': card.picked }">
               <input type="radio" name="funding-coin" class="form-check-input mint-coin-radio" data-testid="utxo-row-pick"
                 [checked]="card.picked" [disabled]="card.disabledReason !== null" (click)="selectPaymentOutput(row)">
-              <span class="mint-coin-amount" data-testid="utxo-row-amount">{{ card.amountLabel }}</span>
-              <span class="mint-coin-tag mint-muted">
-                <span *ngIf="card.badge === 'Recommended'" data-testid="utxo-recommended">{{ card.badge }}</span>
-                <span *ngIf="card.badge === 'Best fit, not picked'" data-testid="utxo-best-fit">{{ card.badge }}</span>
-                <!-- A coin with assets the flow would spend is never "Recommended". -->
-                <span *ngIf="card.badge === 'Best fit'" data-testid="utxo-best-fit-spent">{{ card.badge }}</span>
+              <span class="mint-coin-head">
+                <span class="mint-coin-amount" data-testid="utxo-row-amount" *ngIf="amountPieces(card.amountLabel) as amount">{{ amount[0] }}<wbr>{{ amount[1] }}</span>
+                <span class="mint-coin-tag mint-muted">
+                  <span *ngIf="card.badge === 'Recommended'" data-testid="utxo-recommended">{{ card.badge }}</span>
+                  <span *ngIf="card.badge === 'Best fit, not picked'" data-testid="utxo-best-fit">{{ card.badge }}</span>
+                  <!-- A coin with assets the flow would spend is never "Recommended". -->
+                  <span *ngIf="card.badge === 'Best fit'" data-testid="utxo-best-fit-spent">{{ card.badge }}</span>
+                </span>
               </span>
               <span class="mint-coin-line mint-muted" *ngIf="card.feeLine" data-testid="utxo-row-fee">{{ card.feeLine }}</span>
               <span class="mint-coin-line mint-muted" data-testid="utxo-row-outpoint" [title]="card.outpointTitle">{{ card.outpointLine }}</span>

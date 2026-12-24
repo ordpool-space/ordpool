@@ -1,6 +1,6 @@
 import { TxnOutput } from 'ordpool-sdk';
 
-import { CoinRow, coinCardOf, fiatOf, moneyOf } from './calm-form';
+import { amountPieces, CoinRow, coinCardOf, fiatOf, moneyOf } from './calm-form';
 
 /**
  * The coin card's fee line carries the fee in the page's chosen fiat currency,
@@ -35,6 +35,23 @@ describe('coin card fee line and the chosen fiat currency', () => {
 
   it('stays in sats without a rate', () => {
     expect(coinCardOf(row, snap, fee, () => null, null)?.feeLine).toBe('Fee\u00a0954\u00a0sats');
+  });
+});
+
+describe('the reason a coin cannot be picked', () => {
+  const refused = { ...row, available: false };
+  const refusal = { ...fee, finalFeeSats: null, vsize: null, unavailableReason: 'It holds 700\u00a0sats, too few.', unavailableReasonParts: ['It holds ', { sats: 700 }, ', too few.'] } as Parameters<typeof coinCardOf>[2];
+
+  it('gives an amount in it its value with a rate, and stays in sats without one', () => {
+    expect(coinCardOf(refused, snap, refusal, () => null, { currency: 'USD', rate: 100_000 }).disabledReason).toContain('It holds 700\u00a0sats\u00a0($0.70), too few.');
+    expect(coinCardOf(refused, snap, refusal, () => null, null).disabledReason).toContain('It holds 700\u00a0sats, too few.');
+  });
+});
+
+describe('where an amount line may break', () => {
+  it('is before the value and nowhere else, and the text stays the same', () => {
+    expect(amountPieces('50\u00a0000\u00a0sats\u00a0($50.00)')).toEqual(['50\u00a0000\u00a0sats\u00a0', '($50.00)']);
+    expect(amountPieces('50\u00a0000\u00a0sats')).toEqual(['50\u00a0000\u00a0sats', '']);
   });
 });
 

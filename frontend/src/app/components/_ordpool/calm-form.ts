@@ -93,12 +93,23 @@ export function coinCardOf(row: CoinRow, snap: CoinCardSnapshot, fee: CandidateF
       pickedOutpoint: snap.resolvedFundingUtxo ? outpointKey(snap.resolvedFundingUtxo) : null,
       // A coin the simulation cannot fund at this rate is the one card that
       // cannot be picked; its fee row says so even before the flow prices it.
-      fee: row.available ? fee : { txid: row.paymentOutput.txid, vout: row.paymentOutput.vout, finalFeeSats: null, vsize: null, absorbedSubDustSats: null, unavailableReason: fee?.unavailableReason ?? null },
+      fee: row.available ? fee : { txid: row.paymentOutput.txid, vout: row.paymentOutput.vout, finalFeeSats: null, vsize: null, absorbedSubDustSats: null, unavailableReason: fee?.unavailableReason ?? null, unavailableReasonParts: fee?.unavailableReasonParts },
       runeEtchingTxid,
       // The fee in the page's chosen currency, as the cost line shows it.
       fiat,
     },
   );
+}
+
+/**
+ * A card's amount label in the two pieces its line may break between: the
+ * sats, and their value in parentheses (empty without a rate). The label
+ * holds no other break point, so on a narrow phone it would push the card
+ * past its column.
+ */
+export function amountPieces(label: string): [sats: string, value: string] {
+  const at = label.indexOf('(');
+  return at === -1 ? [label, ''] : [label.slice(0, at), label.slice(at)];
 }
 
 /**

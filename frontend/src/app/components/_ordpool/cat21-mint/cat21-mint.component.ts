@@ -9,7 +9,7 @@ import { FiatRate, fiatRate$ } from '../fiat-available';
 import { shownFeeRate } from '../shown-fee-rate';
 import { CopyText } from '../copy-text';
 import { FeeSeed } from '../fee-seed';
-import { CoinListState, coinCardOf, coinLineTestId, droppedLineOf, fiatOf, moneyOf, landingMarkOf, noticeFor, splitCaveat, trackAssetLine, trackCoin } from '../calm-form';
+import { CoinListState, coinCardOf, coinLineTestId, amountPieces, droppedLineOf, fiatOf, moneyOf, landingMarkOf, noticeFor, splitCaveat, trackAssetLine, trackCoin } from '../calm-form';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 import { StateService } from '../../../services/state.service';
 import { SeoService } from '../../../services/seo.service';
@@ -757,6 +757,8 @@ export class Cat21MintComponent implements OnInit {
 
   /** The line for a replaced pick whose reason has no sentence of the page's own, from the SDK. */
   readonly droppedLine = droppedLineOf;
+
+  readonly amountPieces = amountPieces;
 
   /** A sentence of the SDK with the value of each amount in the visitor's currency, from the SDK. */
   readonly sentence = sentenceWithFiat;
