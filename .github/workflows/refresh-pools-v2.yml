@@ -11,6 +11,10 @@
 #   - backend/src/tasks/_ordpool/pools-v2.json  (from mempool/mining-pools)
 #   - frontend/src/resources/mining-pools/*.svg (from mempool/mining-pool-logos)
 #
+# The pool list is checked entry by entry with
+# scripts/check-pool-definitions.py. One refused entry fails the run, and
+# nothing is committed.
+#
 # Logo sync rules:
 #   - ADD new logos that exist upstream but not locally.
 #   - UPDATE local logos whose git blob SHA differs from upstream.
@@ -61,6 +65,8 @@ jobs:
             echo "Refusing pools-v2.json with suspicious size $SZ bytes"
             exit 1
           fi
+          # Every entry must be one the backend can hold and match with.
+          python3 -I scripts/check-pool-definitions.py /tmp/pools-v2.upstream.json
           # Unconditional overwrite. If bytes are identical, git status
           # below sees no change and we exit clean.
           cp /tmp/pools-v2.upstream.json backend/src/tasks/_ordpool/pools-v2.json

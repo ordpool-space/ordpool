@@ -11,6 +11,7 @@ import * as https from 'https';
 import { Common } from '../api/common';
 import { PoolConnection } from 'mysql2/promise';
 import BlocksRepository from '../repositories/BlocksRepository';
+import { usablePools } from './_ordpool/usable-pools'; // HACK -- Ordpool
 
 /**
  * Maintain the most recent version of pools-v2.json
@@ -49,7 +50,7 @@ class PoolsUpdater {
     const bundlePath = path.join(__dirname, '_ordpool', 'pools-v2.json');
     const raw = fs.readFileSync(bundlePath, 'utf8');
     const json = JSON.parse(raw);
-    poolsParser.setMiningPools(json);
+    poolsParser.setMiningPools(usablePools(json));
     if (config.DATABASE.ENABLED === true) {
       // The in-memory blocks are still empty here (index.ts loads the block
       // caches afterwards), so a changed definition needs no recheck of them:

@@ -1,22 +1,24 @@
-name: Check pool logos
+name: Check pool data
 
-# Runs the logo check and its tests, over every logo in the repository, so
-# a logo committed by hand is checked the same way as one the nightly
-# refresh brings in.
+# Runs the checks of the pool logos and the pool list with their tests, over
+# what is in the repository, so a file committed by hand is checked the same
+# way as one the nightly refresh brings in.
 
 on:
   workflow_dispatch:
   pull_request:
     paths:
       - 'frontend/src/resources/mining-pools/**'
-      - 'scripts/check-pool-logos*'
+      - 'backend/src/tasks/_ordpool/pools-v2.json'
+      - 'scripts/check-pool-*'
       - '.github/workflows/check-pool-logos.yml'
       - '.github/workflows/refresh-pools-v2.yml'
   push:
     branches: [ main, stage_prod, stage_test, 'ci/**' ]
     paths:
       - 'frontend/src/resources/mining-pools/**'
-      - 'scripts/check-pool-logos*'
+      - 'backend/src/tasks/_ordpool/pools-v2.json'
+      - 'scripts/check-pool-*'
       - '.github/workflows/check-pool-logos.yml'
       - '.github/workflows/refresh-pools-v2.yml'
 
@@ -28,7 +30,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - name: Test the check
+      - name: Test the check of the logos
         run: python3 -I scripts/check-pool-logos.test.py
       - name: Check every logo
         run: python3 -I scripts/check-pool-logos.py frontend/src/resources/mining-pools
+      - name: Test the check of the pool list
+        run: python3 -I scripts/check-pool-definitions.test.py
+      - name: Check the pool list
+        run: python3 -I scripts/check-pool-definitions.py backend/src/tasks/_ordpool/pools-v2.json

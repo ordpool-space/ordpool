@@ -162,6 +162,7 @@ class PoolsParser {
 
   public matchBlockMiner(scriptsig: string, addresses: string[], pools: PoolTag[]): PoolTag | undefined {
     const asciiScriptSig = transactionUtils.hex2ascii(scriptsig);
+    const lowerCaseScriptSig = asciiScriptSig.toLowerCase(); // HACK -- Ordpool
 
     for (let i = 0; i < pools.length; ++i) {
       if (addresses.length) {
@@ -177,9 +178,14 @@ class PoolsParser {
       const regexes: string[] = typeof pools[i].regexes === 'string' ?
         JSON.parse(pools[i].regexes) : pools[i].regexes;
       for (let y = 0; y < regexes.length; ++y) {
+        /* HACK -- Ordpool: a tag is a text, not a pattern
         const regex = new RegExp(regexes[y], 'i');
         const match = asciiScriptSig.match(regex);
         if (match !== null) {
+          return pools[i];
+        }
+        */
+        if (lowerCaseScriptSig.includes(regexes[y].toLowerCase())) {
           return pools[i];
         }
       }
@@ -250,6 +256,7 @@ class PoolsParser {
       pools = this.miningPools;
     }
 
+    const unknownPoolId = pools.find((pool) => pool.uniqueId === 0)?.id; // HACK -- Ordpool
     let changed = 0;
     for (const block of blocks) {
       const addresses = JSON.parse(block.coinbase_addresses) || [];
@@ -257,6 +264,10 @@ class PoolsParser {
       if (newPool && newPool.id !== block.pool_id) {
         changed++;
         await BlocksRepository.$savePool(block.hash, newPool.id, connection);
+      } else if (!newPool && unknownPoolId !== undefined && block.pool_id !== unknownPoolId) {
+        // HACK -- Ordpool: no definition names this block's miner, so it is unknown.
+        changed++;
+        await BlocksRepository.$savePool(block.hash, unknownPoolId, connection);
       }
     }
 
