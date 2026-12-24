@@ -300,6 +300,213 @@ describe('InscribeMintComponent', () => {
     expect(component.pickedFile?.contentType).toBe('application/octet-stream');
   });
 
+  describe('the choice that counts is the last one', () => {
+    type Privates = {
+      handleFile(f: File): Promise<void>;
+      addBatchFiles(f: File[]): Promise<void>;
+    };
+    const priv = (): Privates => component as unknown as Privates;
+    const compress = assessCompression as unknown as jest.Mock;
+    const content = () => orchestrator.getSnapshot().content;
+    const bodyOf = (): Uint8Array | undefined => (content()?.source as { body?: Uint8Array } | undefined)?.body;
+    const typeOf = (): string | undefined => (content()?.source as { contentType?: string } | undefined)?.contentType;
+
+    /** A promise the test settles by hand. */
+    function gate(): { wait: Promise<void>; open: () => void; fail: () => void } {
+      let open!: () => void; let fail!: () => void;
+      const wait = new Promise<void>((res, rej) => { open = res; fail = () => rej(new Error('unreadable')); });
+      return { wait, open, fail };
+    }
+    /** The next compression waits for the gate, then answers with the gzipped body. */
+    function slowCompression(): ReturnType<typeof gate> {
+      const g = gate();
+      compress.mockImplementationOnce(async (bytes: Uint8Array) => { await g.wait; return gzipAssessment(bytes); });
+      return g;
+    }
+    /** A file whose bytes arrive when the gate opens. */
+    function slowFile(file: File): { file: File; open: () => void; fail: () => void } {
+      const g = gate();
+      const read = file.arrayBuffer.bind(file);
+      (file as unknown as { arrayBuffer: () => Promise<ArrayBuffer> }).arrayBuffer = async () => { await g.wait; return read(); };
+      return { file, open: g.open, fail: g.fail };
+    }
+
+    it('a slower first file never lands under the second one', async () => {
+      const slow = slowCompression();
+      const first = priv().handleFile(textFile());
+      await settle();
+      await priv().handleFile(pngFile());
+      slow.open();
+      await first;
+      expect(component.pickedFile?.name).toBe('test.png');
+      expect(component.compression?.worthIt ?? false).toBe(false);
+      expect(typeOf()).toBe('image/png');
+      expect(Array.from(bodyOf() ?? []).slice(0, 4)).toEqual([0x89, 0x50, 0x4e, 0x47]);
+      expect(content()?.contentEncoding).toBeUndefined();
+    });
+
+    it('a first file whose compression fails late changes nothing on the second one', async () => {
+      const g = gate();
+      compress.mockImplementationOnce(async () => { await g.wait; });
+      const first = priv().handleFile(pngFile(8, 'first.png'));
+      await settle();
+      gzipAssessmentOnce();
+      await priv().handleFile(textFile());
+      g.fail();
+      await first;
+      expect(component.pickedFile?.name).toBe('notes.txt');
+      expect(component.isCompressed).toBe(true);
+      expect(content()?.contentEncoding).toBeDefined();
+    });
+
+    it('a first file that turns out unreadable late leaves the second one and shows no error', async () => {
+      const slow = slowFile(textFile());
+      const first = priv().handleFile(slow.file);
+      await priv().handleFile(pngFile());
+      slow.fail();
+      await first;
+      expect(component.fileError).toBe('');
+      expect(component.pickedFile?.name).toBe('test.png');
+      expect(typeOf()).toBe('image/png');
+    });
+
+    it('a first file that is refused late says nothing about the second one', async () => {
+      const slow = slowFile(jsFile());
+      const first = priv().handleFile(slow.file);
+      await priv().handleFile(pngFile());
+      slow.open();
+      await first;
+      expect(component.fileError).toBe('');
+      expect(component.pickedFile?.name).toBe('test.png');
+    });
+
+    it('until the new file is ready there is nothing to inscribe', async () => {
+      gzipAssessmentOnce();
+      await priv().handleFile(textFile());
+      expect(component.isCompressed).toBe(true);
+      expect(content()).not.toBeNull();
+      const slow = slowCompression();
+      const second = priv().handleFile(pngFile());
+      expect(component.pickedFile).toBeNull();
+      expect(component.compression).toBeNull();
+      expect(component.isCompressed).toBe(false);
+      expect(content()).toBeNull();
+      await settle();
+      // Read, but not compressed yet; an edit of the note in between changes nothing.
+      component.noteControl.setValue('a note');
+      expect(component.hasContent).toBe(false);
+      expect(component.mintDisabled).toBe(true);
+      expect(content()).toBeNull();
+      slow.open();
+      await second;
+      expect(typeOf()).toBe('image/png');
+    });
+
+    const leaving: Array<[string, () => void]> = [
+      ['removing the file', () => component.clearFile()],
+      ['switching to a delegate', () => component.selectMode('delegate')],
+      ['switching to a batch', () => component.selectMode('batch')],
+      ['"Inscribe another"', () => component.inscribeAnother()],
+    ];
+    it.each(leaving)('%s also ends a file still being read', async (_name, leave) => {
+      const slow = slowCompression();
+      const first = priv().handleFile(textFile());
+      await settle();
+      leave();
+      slow.open();
+      await first;
+      expect(component.pickedFile).toBeNull();
+      expect(component.compression).toBeNull();
+      expect(content()).toBeNull();
+    });
+
+    const leavingBatch: Array<[string, () => void]> = [
+      ['clearing the batch', () => component.clearBatch()],
+      ['leaving the batch', () => { component.selectMode('file'); component.selectMode('batch'); }],
+      ['"Inscribe another"', () => component.inscribeAnother()],
+    ];
+    it.each(leavingBatch)('%s also ends batch files still being read', async (_name, leave) => {
+      component.selectMode('batch');
+      const slow = slowFile(pngFile(8, 'late.png'));
+      const adding = priv().addBatchFiles([slow.file]);
+      leave();
+      slow.open();
+      await adding;
+      expect(component.batchFiles).toEqual([]);
+      expect(orchestrator.getSnapshot().batch).toBeNull();
+    });
+
+    it('batch files appear together, and what is shown is what would be inscribed', async () => {
+      component.selectMode('batch');
+      const slow = slowFile(pngFile(8, 'b.png'));
+      const adding = priv().addBatchFiles([pngFile(8, 'a.png'), slow.file]);
+      await settle();
+      expect(component.batchFiles.length).toBe(orchestrator.getSnapshot().batch?.inscriptions.length ?? 0);
+      slow.open();
+      await adding;
+      expect(component.batchFiles.map((f) => f.name)).toEqual(['a.png', 'b.png']);
+      expect(orchestrator.getSnapshot().batch?.inscriptions.length).toBe(2);
+    });
+
+    describe('the chosen sat', () => {
+      const DELEGATE = '6fb976ab49dcec017f1e201e84395983204ae1a7c2abf7ced0a85d692e442799i0';
+      const otherWallet = (): WalletInfo => wallet({ ordinalsAddress: FOREIGN_TAPROOT, ordinalsPublicKey: hex.encode(secp256k1.getPublicKey(OTHER_PRIV, true)) });
+      const rareRow = (): PickerRow => ({
+        utxo: coin('9', 10_000), address: ORDINALS_ADDRESS, rareSat: { sat: 5, offset: 900, rarity: 'rare' }, status: 'scanned', contentLines: [], refusal: null,
+      });
+      beforeEach(() => {
+        walletSubject.next(wallet());
+        component.switchInscribeMode('delegate');
+        component.onDelegateIdChange(DELEGATE);
+        findRareSatsInOutputsImpl = async () => [rareRow()];
+      });
+
+      it('does not come back with the first account after a switch', async () => {
+        await component.scanForRareSats(ORDINALS_ADDRESS);
+        component.pickRareSat(component.rareSatCandidates[0]);
+        expect(content()?.satTarget?.kind).toBe('in-utxo');
+        walletSubject.next(otherWallet());
+        expect(component.selectedRareSat).toBeNull();
+        expect(content()).not.toBeNull();
+        expect(content()?.satTarget).toBeUndefined();
+        walletSubject.next(wallet());
+        component.noteControl.setValue('a note');
+        expect(content()?.satTarget).toBeUndefined();
+      });
+
+      it('clearRareSat drops the target even when no row is selected', async () => {
+        await component.scanForRareSats(ORDINALS_ADDRESS);
+        component.pickRareSat(component.rareSatCandidates[0]);
+        component.selectedRareSat = null;
+        component.clearRareSat();
+        expect(content()?.satTarget).toBeUndefined();
+      });
+
+      it('a scan for the first account does not fill the list of the second', async () => {
+        const g = gate();
+        findRareSatsInOutputsImpl = async () => { await g.wait; return [rareRow()]; };
+        const scanning = component.scanForRareSats(ORDINALS_ADDRESS);
+        await settle();
+        walletSubject.next(otherWallet());
+        expect(component.rareSatLoading).toBe(false);
+        g.open();
+        await scanning;
+        expect(component.rareSatRows).toBeNull();
+      });
+
+      it('a scan that fails late shows no error on the second account', async () => {
+        const g = gate();
+        findRareSatsInOutputsImpl = async () => { await g.wait; return []; };
+        const scanning = component.scanForRareSats(ORDINALS_ADDRESS);
+        await settle();
+        walletSubject.next(otherWallet());
+        g.fail();
+        await scanning;
+        expect(component.rareSatError).toBe('');
+      });
+    });
+  });
+
   it('runs the gate before minting; ok → orchestrator.mint()', async () => {
     await (component as any).handleFile(pngFile());
     await priced();
@@ -422,16 +629,17 @@ describe('InscribeMintComponent', () => {
    * the SDK's own type, with the body gzipped by Node's zlib. Image types never
    * reach a codec, so the not-worth-it path runs the real function.
    */
+  function gzipAssessment(bytes: Uint8Array): CompressionAssessment {
+    const compressed = new Uint8Array(require('zlib').gzipSync(bytes));
+    return {
+      worthIt: true, bestEncoding: 'gzip', originalSize: bytes.length, compressedSize: compressed.length,
+      savedBytes: bytes.length - compressed.length,
+      savedPercent: Math.round(((bytes.length - compressed.length) / bytes.length) * 100),
+      compressed,
+    };
+  }
   function gzipAssessmentOnce(): void {
-    (assessCompression as unknown as jest.Mock).mockImplementationOnce(async (bytes: Uint8Array): Promise<CompressionAssessment> => {
-      const compressed = new Uint8Array(require('zlib').gzipSync(bytes));
-      return {
-        worthIt: true, bestEncoding: 'gzip', originalSize: bytes.length, compressedSize: compressed.length,
-        savedBytes: bytes.length - compressed.length,
-        savedPercent: Math.round(((bytes.length - compressed.length) / bytes.length) * 100),
-        compressed,
-      };
-    });
+    (assessCompression as unknown as jest.Mock).mockImplementationOnce(async (bytes: Uint8Array) => gzipAssessment(bytes));
   }
 
   it('worthIt → toggle on by default, compressed body + the winning content_encoding', async () => {
@@ -517,6 +725,20 @@ describe('InscribeMintComponent', () => {
       box(0).click();
       fixture.detectChanges();
       expect(handed[handed.length - 1]).toEqual([{ token: requests[1].token }]);
+      expect(button().disabled).toBe(true);
+    });
+
+    it('a question that leaves the page takes its tick along: back again, it is asked again', () => {
+      const given: AssetConsent[][] = [];
+      jest.spyOn(orchestrator, 'setAssetConsents').mockImplementation((consents) => { given.push([...consents]); });
+      box(0).click();
+      expect(given).toEqual([[{ token: requests[0].token }]]);
+      emit({ assetConsentRequests: [], assetConsentGiven: true });
+      fixture.detectChanges();
+      expect(box(0)).toBeNull();
+      expect(given[given.length - 1]).toEqual([]);
+      show(given[given.length - 1]);
+      expect([box(0).checked, box(1).checked]).toEqual([false, false]);
       expect(button().disabled).toBe(true);
     });
 

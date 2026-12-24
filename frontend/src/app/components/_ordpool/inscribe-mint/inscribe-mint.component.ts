@@ -785,9 +785,7 @@ export class InscribeMintComponent implements OnInit {
         this.scanner.reset();
         // A rare-sat pick belongs to the wallet that owns the sat; drop it when
         // the wallet changes so a stale sat never rides onto a new wallet's tx.
-        this.rareSatRows = null;
-        this.selectedRareSat = null;
-        this.rareSatError = '';
+        this.dropRareSats();
         this.syncContent();
       }
       lastWalletAddress = addr;
@@ -825,10 +823,8 @@ export class InscribeMintComponent implements OnInit {
   }
 
   clearFile(): void {
-    this.pickedFile = null;
+    this.dropFile();
     this.fileError = '';
-    this.compression = null;
-    this.compressEnabled = false;
     this.resetMetadata();
     // The Advanced options are hidden while no file is picked, so without this
     // they would reappear on the NEXT file still carrying this file's traits,
@@ -845,6 +841,9 @@ export class InscribeMintComponent implements OnInit {
     this.batchMode = on;
     this.batchError = '';
     this.mintGateError = '';
+    // A file or batch file still being read belongs to the side being left.
+    this.fileChoice++;
+    this.batchChoice++;
     if (on) {
       // Entering batch: drop any pending single content so only the batch mints.
       this.orchestrator.setContent(null);
@@ -871,27 +870,39 @@ export class InscribeMintComponent implements OnInit {
     void this.addBatchFiles(files);
   }
 
-  /** Read + validate dropped/picked files and append the good ones to the batch. */
+  /** Counts the times the batch was emptied: files still being read then are not added. */
+  private batchChoice = 0;
+
+  /**
+   * Read + validate dropped/picked files and append the good ones to the batch.
+   * All are read first and appended in one step, so the list shown is always
+   * the batch that would be inscribed.
+   */
   private async addBatchFiles(files: File[]): Promise<void> {
     this.batchError = '';
-    for (const file of files) {
-      try {
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        const contentType = detectMimeType(bytes) ?? (file.type || 'application/octet-stream');
-        if (BLOCKED_CONTENT_TYPES.includes(contentType.toLowerCase().split(';')[0].trim())) {
-          this.batchError = `Skipped ${file.name}: JavaScript files can’t be inscribed here.`;
-          continue;
-        }
-        // The SDK's cap for all files together (a batch is one reveal); the
-        // batch gate checks the same cap again before anything is built.
-        if (this.batchTotalBytes + bytes.length > DEFAULT_MAX_BATCH_CONTENT_BYTES) {
-          this.batchError = `Skipped ${file.name}: all files together may be at most ${DEFAULT_MAX_BATCH_CONTENT_BYTES / 1000} KB.`;
-          continue;
-        }
-        this.batchFiles = [...this.batchFiles, { name: file.name, bytes, contentType, sizeBytes: bytes.length, title: '', destination: '' }];
-      } catch {
+    const choice = this.batchChoice;
+    const read = await Promise.all(files.map(async (file) => ({
+      file,
+      bytes: await file.arrayBuffer().then((b) => new Uint8Array(b), () => null),
+    })));
+    if (choice !== this.batchChoice) { return; }
+    for (const { file, bytes } of read) {
+      if (!bytes) {
         this.batchError = `Skipped ${file.name}: could not read it.`;
+        continue;
       }
+      const contentType = detectMimeType(bytes) ?? (file.type || 'application/octet-stream');
+      if (BLOCKED_CONTENT_TYPES.includes(contentType.toLowerCase().split(';')[0].trim())) {
+        this.batchError = `Skipped ${file.name}: JavaScript files can’t be inscribed here.`;
+        continue;
+      }
+      // The SDK's cap for all files together (a batch is one reveal); the
+      // batch gate checks the same cap again before anything is built.
+      if (this.batchTotalBytes + bytes.length > DEFAULT_MAX_BATCH_CONTENT_BYTES) {
+        this.batchError = `Skipped ${file.name}: all files together may be at most ${DEFAULT_MAX_BATCH_CONTENT_BYTES / 1000} KB.`;
+        continue;
+      }
+      this.batchFiles = [...this.batchFiles, { name: file.name, bytes, contentType, sizeBytes: bytes.length, title: '', destination: '' }];
     }
     this.syncContent();
     this.cd.markForCheck();
@@ -937,6 +948,7 @@ export class InscribeMintComponent implements OnInit {
   }
 
   clearBatch(): void {
+    this.batchChoice++;
     this.batchFiles = [];
     this.batchParentRows = [];
     this.batchError = '';
@@ -1028,46 +1040,68 @@ export class InscribeMintComponent implements OnInit {
     return `Signature ${s.step} of ${s.of}: approve ${what[s.what] ?? 'the transaction'} in your wallet`;
   });
 
+  /**
+   * Counts the file choices. Reading and compressing take time, so a run
+   * compares its own number after every wait and stops once a later choice,
+   * a removal or a switch of the form has taken over.
+   */
+  private fileChoice = 0;
+
+  /** Ends any file still being read and leaves nothing to inscribe. */
+  private dropFile(): void {
+    this.fileChoice++;
+    this.pickedFile = null;
+    this.compression = null;
+    this.compressEnabled = false;
+  }
+
   private async handleFile(file: File): Promise<void> {
+    this.dropFile();
+    const choice = this.fileChoice;
+    this.orchestrator.setContent(null);
     this.fileError = '';
     this.mintGateError = '';
+    this.cd.markForCheck();
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
+      if (choice !== this.fileChoice) { return; }
       const contentType = detectMimeType(bytes) ?? (file.type || 'application/octet-stream');
 
       if (BLOCKED_CONTENT_TYPES.includes(contentType.toLowerCase().split(';')[0].trim())) {
-        this.pickedFile = null;
-        this.orchestrator.setContent(null);
         this.fileError = `JavaScript files (${contentType}) can't be inscribed here.`;
         this.cd.markForCheck();
         return;
       }
 
       if (bytes.length > MAX_CONTENT_BYTES) {
-        this.pickedFile = null;
-        this.orchestrator.setContent(null);
         this.fileError = `This file is ${Math.ceil(bytes.length / 1000)} KB. On-chain inscriptions are capped at ${MAX_CONTENT_BYTES / 1000} KB. Compress it or pick a smaller file.`;
         this.cd.markForCheck();
         return;
       }
 
-      this.pickedFile = { name: file.name, bytes, contentType, sizeBytes: bytes.length };
       // Pre-check compression; default the toggle on only when it's worth it.
       // Pass the same-origin wasm URL so Chrome/Edge (no native brotli encoder)
       // can still try brotli; Safari/Firefox/Node use their native one and
       // never fetch it. Built from document.baseURI to survive a <base href>.
+      let compression: CompressionAssessment | null;
       try {
-        this.compression = await assessCompression(bytes, contentType, {
+        compression = await assessCompression(bytes, contentType, {
           brotliWasmUrl: new URL('assets/brotli_wasm_bg.wasm', document.baseURI).href,
         });
       } catch {
-        this.compression = null;
+        compression = null;
       }
-      this.compressEnabled = this.compression?.worthIt ?? false;
+      if (choice !== this.fileChoice) { return; }
+      // File, compression and content change in one step, so what the form
+      // names is always what would be inscribed.
+      this.pickedFile = { name: file.name, bytes, contentType, sizeBytes: bytes.length };
+      this.compression = compression;
+      this.compressEnabled = compression?.worthIt ?? false;
       this.syncContent();
       this.cd.markForCheck();
     } catch {
-      this.pickedFile = null;
+      if (choice !== this.fileChoice) { return; }
+      this.dropFile();
       this.orchestrator.setContent(null);
       this.fileError = 'Could not read that file. Please try another.';
       this.cd.markForCheck();
@@ -1324,12 +1358,10 @@ export class InscribeMintComponent implements OnInit {
     this.inscribeMode = mode;
     this.fileError = '';
     this.mintGateError = '';
-    if (mode === 'delegate') {
-      // The dropzone + compression don't apply to an empty-body delegate.
-      this.pickedFile = null;
-      this.compression = null;
-      this.compressEnabled = false;
-    } else {
+    // The dropzone + compression don't apply to an empty-body delegate, and
+    // the way back to the file starts with an empty dropzone.
+    this.dropFile();
+    if (mode === 'file') {
       this.delegateId = '';
       this.delegateIdError = '';
     }
@@ -1526,6 +1558,7 @@ export class InscribeMintComponent implements OnInit {
    * "this coin holds nothing".
    */
   async scanForRareSats(ordinalsAddress: string): Promise<void> {
+    const scan = ++this.rareSatScan;
     this.rareSatLoading = true;
     this.rareSatError = '';
     this.cd.markForCheck();
@@ -1535,14 +1568,32 @@ export class InscribeMintComponent implements OnInit {
       const utxos = await firstValueFrom(this.cat21.getUtxos(ordinalsAddress));
       // `scan` reads the whole coin, so each row names what else it carries
       // and carries the SDK's refusal when that rules the sat out.
-      this.rareSatRows = await findRareSatsInOutputs(utxos, { ordBaseUrl: environment.ordBaseUrls[0], scan: this.fundingScan });
+      const rows = await findRareSatsInOutputs(utxos, { ordBaseUrl: environment.ordBaseUrls[0], scan: this.fundingScan });
+      if (scan !== this.rareSatScan) { return; }
+      this.rareSatRows = rows;
     } catch {
+      if (scan !== this.rareSatScan) { return; }
       this.rareSatError = 'Could not scan for rare sats. Please try again.';
       this.rareSatRows = null;
     } finally {
-      this.rareSatLoading = false;
-      this.cd.markForCheck();
+      if (scan === this.rareSatScan) {
+        this.rareSatLoading = false;
+        this.cd.markForCheck();
+      }
     }
+  }
+
+  /** Counts the rare-sat scans: an answer for an earlier account or scan is dropped. */
+  private rareSatScan = 0;
+
+  /** Forgets the scan, the picked sat and the target built from it, and ends a running scan. */
+  private dropRareSats(): void {
+    this.rareSatScan++;
+    this.rareSatLoading = false;
+    this.rareSatRows = null;
+    this.rareSatError = '';
+    this.selectedRareSat = null;
+    this.updateSatTarget();
   }
 
   /** Coins the scan found a rare sat on (the only ones the picker offers). */
@@ -1570,7 +1621,6 @@ export class InscribeMintComponent implements OnInit {
 
   /** Clear the rare-sat target (inscribe onto a fresh common sat again). */
   clearRareSat(): void {
-    if (!this.selectedRareSat) { return; }
     this.selectedRareSat = null;
     this.updateSatTarget();
     this.syncContent();
@@ -2172,12 +2222,10 @@ export class InscribeMintComponent implements OnInit {
       this.revealResendError.set(null);
     }
     this.orchestrator.reset();
-    this.pickedFile = null;
+    this.dropFile();
     this.fileError = '';
     this.mintGateError = '';
     this.mintAttempted = false;
-    this.compression = null;
-    this.compressEnabled = false;
     this.resetMetadata();
     this.inscribeMode = 'file';
     this.delegateId = '';
@@ -2185,6 +2233,7 @@ export class InscribeMintComponent implements OnInit {
     this.noteControl.setValue('ordpool.space');
     this.resetAdvancedOptions();
     this.batchMode = false;
+    this.batchChoice++;
     this.batchFiles = [];
     this.batchParentRows = [];
     this.batchError = '';
@@ -2207,11 +2256,7 @@ export class InscribeMintComponent implements OnInit {
     this.postageControl.setValue(INSCRIBE_POSTAGE_SATS);
     this.postageDisplay = String(INSCRIBE_POSTAGE_SATS);
     this.commitFeeRateControl.setValue(null);
-    this.rareSatRows = null;
-    this.selectedRareSat = null;
-    this.rareSatError = '';
-    this.rareSatTargetError = '';
-    this.satTarget = undefined;
+    this.dropRareSats();
   }
 }
 /* jscpd:ignore-end */
