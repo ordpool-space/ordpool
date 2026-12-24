@@ -17,7 +17,7 @@ jest.mock('../../../logger', () => ({ __esModule: true, default: { err: jest.fn(
 jest.mock('../../../database', () => ({ __esModule: true, default: { query: jest.fn() } }));
 jest.mock('../../blocks', () => ({ __esModule: true, default: { getCurrentBlockHeight: jest.fn() } }));
 jest.mock('../../ordpool-missing-stats', () => ({ __esModule: true, default: { getLastSuccessAt: jest.fn(), getBlocksPerMinute: jest.fn() } }));
-jest.mock('../../ordpool-alkanes-metadata', () => ({ __esModule: true, default: { $getAlkaneMetadata: jest.fn() } }));
+jest.mock('../../ordpool-alkanes-metadata', () => ({ ...jest.requireActual('../../ordpool-alkanes-metadata'), __esModule: true, default: { $getAlkaneMetadata: jest.fn() } }));
 jest.mock('../../bitcoin/bitcoin-api-factory', () => ({ __esModule: true, default: {} }));
 jest.mock('../../../repositories/OrdpoolBlocksRepository', () => ({ __esModule: true, default: rejectingModule() }));
 jest.mock('../../../repositories/OrdpoolSkippedBlocksRepository', () => ({ __esModule: true, default: rejectingModule() }));
@@ -74,7 +74,7 @@ describe('a failing handler answers 500 without the cause, which goes to the log
     ['$getAlkaneMetadata', { block: '2', tx: '0' }, {}],
   ])('%s', async (handler, params, query) => {
     const res = makeRes();
-    await routes[handler]({ params, query } as unknown as Request, res);
+    await routes[handler]({ params, query, headers: {} } as unknown as Request, res);
 
     expect(res.status).toHaveBeenCalledWith(500);
     expect(res.send).toHaveBeenCalledWith('Internal server error.');

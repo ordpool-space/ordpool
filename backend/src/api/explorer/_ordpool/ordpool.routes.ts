@@ -6,7 +6,7 @@ import logger from '../../../logger';
 import blocks from '../../blocks';
 import bitcoinApi from '../../bitcoin/bitcoin-api-factory';
 import OrdpoolMissingStats from '../../ordpool-missing-stats';
-import alkanesMetadataService from '../../ordpool-alkanes-metadata';
+import alkanesMetadataService, { ALKANES_RETRY_AFTER_S, alkaneIdOf, AlkanesBusyError } from '../../ordpool-alkanes-metadata';
 import { FetchLimits, fetchWithTimeout } from '../../ordpool-fetch';
 import ordpoolBlocksRepository from '../../../repositories/OrdpoolBlocksRepository';
 import ordpoolOtsRepository from '../../../repositories/OrdpoolOtsRepository';
@@ -22,7 +22,7 @@ import ordpoolStampsApi, { ServedStamp } from './ordpool-stamps.api';
 import { ChartType, isAggregation, isInterval } from './ordpool-statistics-interface';
 import ordpoolStatisticsApi from './ordpool-statistics.api';
 import { refuseServiceWorker, setContentPolicy } from '../../_ordpool/content-policy';
-import { EsploraBusyError, esploraClientContext, esploraVisitorSlot, sendBusy } from '../../_ordpool/esplora-proxy-limits';
+import { clientKey, EsploraBusyError, esploraClientContext, esploraVisitorSlot, sendBusy } from '../../_ordpool/esplora-proxy-limits';
 import { PARSED_CONTENT_LIMITS, SETTLED_DEPTH } from '../../_ordpool/parsed-content';
 import { isOwnSpelling } from '../../_ordpool/recursion-routes';
 import { ServedInscription, Settled } from './served-inscription';
@@ -410,12 +410,13 @@ class GeneralOrdpoolRoutes {
   async $getAlkaneMetadata(req: Request, res: Response): Promise<void> {
     const blockRaw = req.params.block;
     const txRaw = req.params.tx;
-    if (!/^\d+$/.test(blockRaw) || !/^\d+$/.test(txRaw)) {
+    const alkaneId = alkaneIdOf(blockRaw, txRaw);
+    if (!alkaneId) {
       res.status(400).json({ error: 'Invalid alkane id; expected non-negative integers' });
       return;
     }
     try {
-      const row = await alkanesMetadataService.$getAlkaneMetadata(BigInt(blockRaw), BigInt(txRaw));
+      const row = await alkanesMetadataService.$getAlkaneMetadata(alkaneId, clientKey(req.headers['cf-connecting-ip'], req.socket?.remoteAddress));
       if (!row) {
         res.status(404).json({ error: 'No metadata; alkanes RPC not configured or alkane id invalid' });
         return;
@@ -436,6 +437,11 @@ class GeneralOrdpoolRoutes {
         lastError: row.lastError,
       });
     } catch (e) {
+      if (e instanceof AlkanesBusyError) {
+        res.setHeader('Cache-Control', 'no-store');
+        sendBusy(res, ALKANES_RETRY_AFTER_S);
+        return;
+      }
       sendInternalError(res, '$getAlkaneMetadata', e);
     }
   }

@@ -168,6 +168,19 @@ describe('backend GET /api/v1/ordpool/alkanes/:block/:tx: real RPC-assembly over
     expect(AlkaneMetadataRepository.$upsert).not.toHaveBeenCalled();
   });
 
+  it('refuses an id beyond u128 with 400 before any RPC/DB work', async () => {
+    const res = await request(await loopback(app)).get(`/api/v1/ordpool/alkanes/2/${1n << 128n}`);
+    expect(res.status).toBe(400);
+    expect(fetchWithTimeout).not.toHaveBeenCalled();
+    expect(AlkaneMetadataRepository.$getByAlkaneId).not.toHaveBeenCalled();
+  });
+
+  it('answers 503 with Retry-After, not cacheable, while the RPC server wants a pause', async () => {
+    (fetchWithTimeout as jest.Mock).mockImplementation(async () => new Response('', { status: 429 }));
+    const res = await request(await loopback(app)).get('/api/v1/ordpool/alkanes/2/5');
+    expect([res.status, res.headers['retry-after'], res.headers['cache-control']]).toEqual([503, '5', 'no-store']);
+  });
+
   it('rejects a non-integer alkane id with 400 before any RPC/DB work', async () => {
     const res = await request(await loopback(app)).get('/api/v1/ordpool/alkanes/abc/0');
 
