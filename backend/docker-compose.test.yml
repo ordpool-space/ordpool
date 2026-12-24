@@ -2,7 +2,7 @@ version: "3.7"
 
 services:
   db-test:
-    image: mariadb:10.5.21
+    image: mariadb:10.11.19@sha256:e5fe75b2b9de0eb9f6f9a4d9c97272fb3a7480e389ccd487a786bab2a12cc0d7
     environment:
       MYSQL_DATABASE: "mempool_test"
       MYSQL_USER: "mempool_test"
