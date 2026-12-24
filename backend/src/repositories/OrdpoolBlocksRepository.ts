@@ -562,19 +562,7 @@ class OrdpoolBlocksRepository {
     try {
 
       const stats = block.extras.ordpoolStats;
-
-      // SQL is precomputed at module load; per-call work is just materialising
-      // the param values. Positional alignment is preserved because both
-      // the SQL and the params iterate ORDPOOL_STATS_COLUMNS in the same order.
-      const params = [block.id, block.height, ...ORDPOOL_STATS_COLUMNS.map(c => c.val(stats))];
-
-      await DB.$transaction(async (query) => {
-        // The row of ordpool_stats comes first: its lock lets a second writer
-        // of the same block wait until this one is through.
-        await query(ORDPOOL_STATS_INSERT_SQL, params);
-        await this.clearTokenActivity(query, block.id);
-        await this.saveTokenActivity(query, block.id, block.height, stats);
-      });
+      await DB.$transaction((query) => this.writeBlockOrdpoolStats(query, block.id, block.height, stats));
 
       logger.debug(`$saveBlockOrdpoolStatsInDatabase() - Block ${block.height} successfully stored!`, 'Ordpool');
 
@@ -582,6 +570,20 @@ class OrdpoolBlocksRepository {
       logger.err('Cannot save indexed block into ordpool_stats. Reason: ' + (e instanceof Error ? e.message : e), 'Ordpool');
       throw e;
     }
+  }
+
+  /** Writes the stats of one block into all their tables, in the transaction `query` belongs to. */
+  public async writeBlockOrdpoolStats(query: TransactionQuery, hash: string, height: number, stats: OrdpoolStats): Promise<void> {
+    // SQL is precomputed at module load; per-call work is just materialising
+    // the param values. Positional alignment is preserved because both
+    // the SQL and the params iterate ORDPOOL_STATS_COLUMNS in the same order.
+    const params = [hash, height, ...ORDPOOL_STATS_COLUMNS.map(c => c.val(stats))];
+
+    // The row of ordpool_stats comes first: its lock lets a second writer
+    // of the same block wait until this one is through.
+    await query(ORDPOOL_STATS_INSERT_SQL, params);
+    await this.clearTokenActivity(query, hash);
+    await this.saveTokenActivity(query, hash, height, stats);
   }
 
   /**

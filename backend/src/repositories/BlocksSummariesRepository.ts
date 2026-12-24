@@ -2,6 +2,7 @@ import { RowDataPacket } from 'mysql2';
 import { Common } from '../api/common';
 import DB from '../database';
 import logger from '../logger';
+import { ORDPOOL_PARSER_FLAG_GENERATION } from '../api/ordpool-parser-flag-version';
 import { BlockSummary, TransactionClassified } from '../mempool.interfaces';
 
 class BlocksSummariesRepository {
@@ -24,11 +25,17 @@ class BlocksSummariesRepository {
   public async $saveTransactions(blockHeight: number, blockId: string, transactions: TransactionClassified[], version: number): Promise<void> {
     try {
       const transactionsStr = JSON.stringify(transactions);
+      // HACK -- Ordpool: a row of a higher generation than this code knows comes from
+      // tasks/_ordpool/recalculate-blocks.ts and stays as it is. `version` is assigned last,
+      // because the condition of the first assignment reads the stored value.
+      const keep = Math.max(version, ORDPOOL_PARSER_FLAG_GENERATION);
       await DB.query(`
         INSERT INTO blocks_summaries
         SET height = ?, transactions = ?, id = ?, version = ?
-        ON DUPLICATE KEY UPDATE transactions = ?, version = ?`,
-        [blockHeight, transactionsStr, blockId, version, transactionsStr, version]);
+        ON DUPLICATE KEY UPDATE
+          transactions = IF(version > ?, transactions, ?),
+          version = IF(version > ?, version, ?)`,
+        [blockHeight, transactionsStr, blockId, version, keep, transactionsStr, keep, version]);
     } catch (e: any) {
       logger.debug(`Cannot save block summary transactions for ${blockId}. Reason: ${e instanceof Error ? e.message : e}`);
       throw e;
