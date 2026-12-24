@@ -9,6 +9,9 @@ import AlkaneMetadataRepository, { AlkaneMetadataRow } from '../repositories/Alk
 import { getAlkanesRpcConfig } from './explorer/_ordpool/alkanes-rpc-config';
 import { fetchWithTimeout } from './ordpool-fetch';
 
+/** A name, a symbol or a number, wrapped in JSON. */
+const RPC_ANSWER_MAX_BYTES = 1024 * 1024;
+
 interface SimulateResult {
   execution?: {
     data?: string;       // 0x-prefixed hex, LE bytes
@@ -157,7 +160,7 @@ class AlkanesMetadataService {
           vout: 0,
         }],
       }),
-    }, timeoutMs);
+    }, { timeoutMs, maxBytes: RPC_ANSWER_MAX_BYTES });
     if (!resp.ok) {
       throw new Error(`HTTP ${resp.status}`);
     }

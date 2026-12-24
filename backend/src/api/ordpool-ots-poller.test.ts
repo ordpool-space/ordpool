@@ -24,10 +24,10 @@ function stubFetch(byUrl: Record<string, any>): typeof fetch {
     const url = typeof input === 'string' ? input : input.url;
     const r = byUrl[url];
     if (!r) throw new Error(`unexpected URL: ${url}`);
-    if ('status' in r) {
-      return { ok: false, status: r.status, json: async () => ({}) } as any;
+    if (typeof r.status === 'number') {
+      return new Response('{}', { status: r.status });
     }
-    return { ok: true, status: 200, json: async () => r } as any;
+    return new Response(JSON.stringify(r));
   }) as any;
 }
 
@@ -45,12 +45,13 @@ const electrsTxUrl = (txid: string): string => `${ELECTRS_BASE}/tx/${txid}`;
 
 /**
  * electrs /tx response shaped like a calendar commit whose OP_RETURN carries
- * `root`. No `status` field on purpose: resolveMerkleRoot reads only vin/vout,
- * and a `status` key would collide with stubFetch's { status } error marker.
+ * `root`, in the block electrs names for it.
  */
-function calendarCommitTx(txid: string, root: string, fee = 159, weight = 935): any {
+const ELECTRS_BLOCK = { confirmed: true, block_hash: 'c'.repeat(64), block_height: 948192, block_time: 1778100000 };
+function calendarCommitTx(txid: string, root: string, fee = 159, weight = 935, status: any = ELECTRS_BLOCK): any {
   return {
     txid,
+    status,
     // electrs reports what the tx paid; 159 sats over 935 WU (233.75 vB) is 0.68 sat/vB
     fee,
     weight,
@@ -178,7 +179,7 @@ describe('OrdpoolOtsPoller.tick()', () => {
       [FINNEY.url]: emptyResponse(),
       [CATALLAXY.url]: emptyResponse(),
       // the upgrade reads the tx's fee from electrs too
-      [electrsTxUrl(TXID_PENDING)]: calendarCommitTx(TXID_PENDING, REAL_ROOT_PENDING, 212, 935),
+      [electrsTxUrl(TXID_PENDING)]: calendarCommitTx(TXID_PENDING, REAL_ROOT_PENDING, 212, 935, { ...ELECTRS_BLOCK, block_height: 948300 }),
     }));
 
     const results = await ordpoolOtsPoller.tick();
@@ -291,15 +292,88 @@ describe('OrdpoolOtsPoller.tick()', () => {
     expect(repoMock.upsertConfirmed).toHaveBeenCalledWith(expect.objectContaining({ calendar: 'bob' }));
   });
 
+  // Mapping OTSAPI-06b: the calendar names the tx, electrs says which block it is in.
+  it.each([
+    ['another block', { blockheight: 123, blockhash: 'f'.repeat(64), blocktime: 1231006505 }],
+    ['no block', {}],
+  ])('records the block electrs names when the calendar names %s', async (_name, named) => {
+    ordpoolOtsPoller.setFetch(stubFetch({
+      [ALICE.url]: { transactions: [{ txid: TXID_CONF, confirmations: 1, fee: -1, ...named }], most_recent_tx: 'None' },
+      [BOB.url]: emptyResponse(), [FINNEY.url]: emptyResponse(), [CATALLAXY.url]: emptyResponse(),
+      [electrsTxUrl(TXID_CONF)]: calendarCommitTx(TXID_CONF, REAL_ROOT_CONF),
+    }));
+    await ordpoolOtsPoller.tick();
+    expect(repoMock.upsertConfirmed.mock.calls).toEqual([[{
+      txid: TXID_CONF, calendar: 'alice', merkleRoot: REAL_ROOT_CONF, fee: 159, feerate: '0.68',
+      blockhash: ELECTRS_BLOCK.block_hash, blockheight: ELECTRS_BLOCK.block_height, blocktime: ELECTRS_BLOCK.block_time,
+    }]]);
+  });
+
+  it('records a tx as confirmed once electrs has it in a block', async () => {
+    const calendar = { transactions: [{ txid: TXID_CONF, confirmations: 1, blockheight: 1, blockhash: 'f'.repeat(64), blocktime: 2, fee: -1 }], most_recent_tx: 'None' };
+    const base = { [ALICE.url]: calendar, [BOB.url]: emptyResponse(), [FINNEY.url]: emptyResponse(), [CATALLAXY.url]: emptyResponse() };
+    ordpoolOtsPoller.setFetch(stubFetch({ ...base, [electrsTxUrl(TXID_CONF)]: calendarCommitTx(TXID_CONF, REAL_ROOT_CONF, 159, 935, { ...ELECTRS_BLOCK, confirmed: false }) }));
+    await ordpoolOtsPoller.tick();
+    expect(repoMock.upsertConfirmed).not.toHaveBeenCalled();
+    expect(ordpoolOtsTxidSet.has(TXID_CONF)).toBe(false);
+    ordpoolOtsPoller.setFetch(stubFetch({ ...base, [electrsTxUrl(TXID_CONF)]: calendarCommitTx(TXID_CONF, REAL_ROOT_CONF) }));
+    await ordpoolOtsPoller.tick();
+    expect(repoMock.upsertConfirmed).toHaveBeenCalledTimes(1);
+  });
+
+  describe('the calendars are independent', () => {
+    const good = (txid: string): CalendarResponse => ({ transactions: [{ txid, confirmations: 1, fee: -1 }], most_recent_tx: 'None' });
+    const raw = (first: string): typeof fetch => (async (input: string) => {
+      if (input === ALICE.url) { return new Response(first); }
+      return stubFetch({
+        [BOB.url]: good(TXID_OTHER), [FINNEY.url]: emptyResponse(), [CATALLAXY.url]: emptyResponse(),
+        [electrsTxUrl(TXID_OTHER)]: calendarCommitTx(TXID_OTHER, REAL_ROOT_CONF),
+        [electrsTxUrl(TXID_CONF)]: calendarCommitTx(TXID_CONF, REAL_ROOT_CONF),
+      })(input);
+    }) as any;
+
+    it.each([
+      ['null', false], ['[]', false], ['"text"', false], ['{"transactions":{"length":1}}', false],
+      ['{"transactions":[null,{},{"txid":7},{"txid":"../blocks"}],"most_recent_tx":["x"]}', true],
+    ])('the others are read when the first answers %s', async (body, ok) => {
+      ordpoolOtsPoller.setFetch(raw(body));
+      const results = await ordpoolOtsPoller.tick();
+      expect(results.map((r) => r.ok)).toEqual([ok, true, true, true]);
+      expect([results[0].totalSeen, results[0].errorMessage]).toEqual([0, ok ? undefined : 'not the JSON of a calendar']);
+      expect(repoMock.upsertConfirmed.mock.calls.map(([row]) => row.txid)).toEqual([TXID_OTHER]);
+      expect(repoMock.getConfirmedZeroFeeRows).toHaveBeenCalledTimes(1);
+    });
+
+    it('an entry the database refuses is reported and leaves the next ones alone', async () => {
+      repoMock.upsertConfirmed.mockRejectedValueOnce(new Error('refused'));
+      ordpoolOtsPoller.setFetch(raw(JSON.stringify(good(TXID_CONF))));
+      const results = await ordpoolOtsPoller.tick();
+      expect(results.map((r) => r.newConfirmed)).toEqual([0, 1, 0, 0]);
+      expect(ordpoolOtsTxidSet.has(TXID_CONF)).toBe(false);
+      expect(logger.warn).toHaveBeenCalledWith(`OTS poll alice: ${TXID_CONF} not recorded: refused`, 'Ordpool');
+    });
+
+    it('one tick looks up at most 500 transactions of a calendar', async () => {
+      const many = Array.from({ length: 501 }, (_, i) => ({ txid: i.toString(16).padStart(64, '0') }));
+      let lookups = 0;
+      ordpoolOtsPoller.setFetch((async (input: string) => {
+        if (input.startsWith(ELECTRS_BASE)) { lookups++; return new Response('', { status: 404 }); }
+        return new Response(JSON.stringify(input === ALICE.url ? { transactions: many } : emptyResponse()));
+      }) as any);
+      await ordpoolOtsPoller.tick();
+      expect(lookups).toBe(500);
+    });
+  });
+
   it('overlapping ticks: second tick is a no-op while the first runs', async () => {
     let resolveFirst!: (v: CalendarResponse) => void;
     const slow = new Promise<CalendarResponse>(r => { resolveFirst = r; });
     ordpoolOtsPoller.setFetch((async (url: string) => {
       if (url === ALICE.url) {
         const body = await slow;
-        return { ok: true, status: 200, json: async () => body } as any;
+        return new Response(JSON.stringify(body));
       }
-      return { ok: true, status: 200, json: async () => emptyResponse() } as any;
+      return new Response(JSON.stringify(emptyResponse()));
     }) as any);
 
     const first = ordpoolOtsPoller.tick();

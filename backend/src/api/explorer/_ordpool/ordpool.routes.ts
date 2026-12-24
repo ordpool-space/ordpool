@@ -7,7 +7,7 @@ import blocks from '../../blocks';
 import bitcoinApi from '../../bitcoin/bitcoin-api-factory';
 import OrdpoolMissingStats from '../../ordpool-missing-stats';
 import alkanesMetadataService from '../../ordpool-alkanes-metadata';
-import { fetchWithTimeout } from '../../ordpool-fetch';
+import { FetchLimits, fetchWithTimeout } from '../../ordpool-fetch';
 import ordpoolBlocksRepository from '../../../repositories/OrdpoolBlocksRepository';
 import ordpoolOtsRepository from '../../../repositories/OrdpoolOtsRepository';
 import { OTS_OUTBOUND_USER_AGENT } from '../../ordpool-ots-user-agent';
@@ -43,6 +43,9 @@ function sendInternalError(res: Response, handler: string, e: unknown): void {
  *  (deploy-happyserver/scripts/healthcheck-ping.sh) skips its OK ping,
  *  triggering a Healthchecks.io grace-expiry alert. */
 const MAX_LAG_MINUTES = 30;
+
+/** What the relay takes from a calendar: a proof is a few hundred bytes to a few kilobytes. */
+const OTS_RELAY_LIMITS: FetchLimits = { timeoutMs: 10_000, maxBytes: 64 * 1024 };
 
 
 /* jscpd:ignore-start -- the ordpool route handlers share an upstream-forwarding shape
@@ -142,7 +145,7 @@ class GeneralOrdpoolRoutes {
     try {
       const upstream = await fetchWithTimeout(`https://${calendar}/timestamp/${hash}`, {
         headers: { 'User-Agent': OTS_OUTBOUND_USER_AGENT },
-      }, 10_000);
+      }, OTS_RELAY_LIMITS);
       // Always return HTTP 200 and distinguish via Content-Type:
       //   200 + application/vnd.opentimestamps.v1 + binary body  -> upgraded
       //   200 + application/json + {"status":"pending"}          -> not yet published
@@ -215,7 +218,7 @@ class GeneralOrdpoolRoutes {
           'User-Agent': OTS_OUTBOUND_USER_AGENT,
         },
         body,
-      }, 10_000);
+      }, OTS_RELAY_LIMITS);
       if (upstream.status === 200) {
         const out = Buffer.from(await upstream.arrayBuffer());
         // Pending OTS commitment subtree -- different every call, never cacheable.
