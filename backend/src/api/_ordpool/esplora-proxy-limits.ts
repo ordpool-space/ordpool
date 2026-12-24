@@ -319,9 +319,21 @@ export async function withEsploraSlot<T>(cls: EsploraRouteClass, client: string,
  * client leaves while waiting leaves the queue.
  */
 export function esploraVisitorSlot(cls: EsploraRouteClass, limiter?: EsploraProxyLimiter, retryAfterS?: number): RequestHandler {
+  return visitorSlot(cls, true, limiter, retryAfterS);
+}
+
+/**
+ * The same for a route whose handler asks bitcoind only: it shares the slots of
+ * the class, and it is served while Esplora is not ready.
+ */
+export function coreVisitorSlot(cls: EsploraRouteClass, limiter?: EsploraProxyLimiter): RequestHandler {
+  return visitorSlot(cls, false, limiter);
+}
+
+function visitorSlot(cls: EsploraRouteClass, asksEsplora: boolean, limiter?: EsploraProxyLimiter, retryAfterS?: number): RequestHandler {
   return (req, res, next) => {
     const l = limiter ?? sharedEsploraLimiter();
-    if (!esploraIsReady()) {
+    if (asksEsplora && !esploraIsReady()) {
       l.noteGated();
       sendNotReady(res);
       return;
