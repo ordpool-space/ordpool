@@ -46,6 +46,13 @@ describe('the reason a coin cannot be picked', () => {
     expect(coinCardOf(refused, snap, refusal, () => null, { currency: 'USD', rate: 100_000 }).disabledReason).toContain('It holds 700\u00a0sats\u00a0($0.70), too few.');
     expect(coinCardOf(refused, snap, refusal, () => null, null).disabledReason).toContain('It holds 700\u00a0sats, too few.');
   });
+
+  it('is a sentence for the person when nobody worded the error, never the error itself', () => {
+    const thrown = { ...fee, finalFeeSats: null, vsize: null, unavailableReason: 'Funding insufficient: input=700, needed=954' } as Parameters<typeof coinCardOf>[2];
+    const card = coinCardOf(refused, snap, thrown, () => null, { currency: 'USD', rate: 100_000 });
+    expect(card.disabledReason).toBe('Can\u2019t be picked: the transaction cannot be built with this coin.');
+    expect(JSON.stringify(card)).not.toContain('input=');
+  });
 });
 
 describe('where an amount line may break', () => {

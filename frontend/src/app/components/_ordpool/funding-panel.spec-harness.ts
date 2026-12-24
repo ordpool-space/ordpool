@@ -117,6 +117,33 @@ export function installLeatherSigner(): { requests: LeatherSignRequest[]; uninst
   return { requests, uninstall: () => { delete win.LeatherProvider; } };
 }
 
+/** `separateAddressWallet`'s addresses and keys as a CAT-21 wallet, whose provider `installRefusingCat21Wallet` stands in for. */
+export function separateAddressCat21Wallet(): WalletInfo {
+  return { ...separateAddressWallet(), type: KnownOrdinalWalletType.cat21wallet };
+}
+
+/** What the CAT-21 wallet says beside its code. It is for developers and never shown. */
+export const CAT21_WALLET_WORDS = 'words for developers';
+
+/**
+ * A CAT-21 wallet that answers every request with the JSON-RPC error `code`.
+ * 16 is its answer to a site that is not connected (`UNAUTHENTICATED`,
+ * cat21-wallet `packages/rpc/src/rpc/schemas.ts`). Returns the methods asked,
+ * and a function that removes the provider again.
+ */
+export function installRefusingCat21Wallet(code: number): { asked: string[]; uninstall: () => void } {
+  const asked: string[] = [];
+  const win = window as unknown as { Cat21Provider?: unknown };
+  win.Cat21Provider = {
+    isCat21: true,
+    request: async (method: string) => {
+      asked.push(method);
+      throw { jsonrpc: '2.0', id: '1', error: { code, message: CAT21_WALLET_WORDS } };
+    },
+  };
+  return { asked, uninstall: () => { delete win.Cat21Provider; } };
+}
+
 /** The outpoint a PSBT input spends, as `txid:vout`. */
 export function inputOutpoint(psbt: btc.Transaction, index: number): string {
   const input = psbt.getInput(index);

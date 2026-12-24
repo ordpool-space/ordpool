@@ -27,8 +27,8 @@ import { SeoService } from '../../../services/seo.service';
 import { StateService } from '../../../services/state.service';
 import { fiatOf } from '../calm-form';
 import {
-  CoinScan, electrsUtxo, FakeNetwork, inputOutpoint, installLeatherSigner, oneAddressWallet, outpointOf, sdkProviders,
-  separateAddressLeatherWallet, separateAddressWallet, settle, textOf,
+  CoinScan, electrsUtxo, FakeNetwork, inputOutpoint, installLeatherSigner, installRefusingCat21Wallet, oneAddressWallet, outpointOf, sdkProviders,
+  separateAddressCat21Wallet, separateAddressLeatherWallet, separateAddressWallet, settle, textOf,
   leavingInscriptionFixture,
 } from '../funding-panel.spec-harness';
 import { Cat21MintComponent } from './cat21-mint.component';
@@ -937,6 +937,41 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       expect(line).not.toContain('{"code"');
       expect(line).not.toContain('sendrawtransaction');
       expect(q('[data-testid="mint-success"]')).toBeNull();
+    });
+  });
+
+  // A wallet that no longer knows this site is gone from the page the moment
+  // it says so. The sentence that tells why has to outlast it.
+  describe('a wallet that no longer knows this site', () => {
+    let cat21: ReturnType<typeof installRefusingCat21Wallet>;
+    afterEach(() => cat21.uninstall());
+
+    /** One click on the button, answered by the wallet with `code`. */
+    async function refusedWith(code: number): Promise<void> {
+      cat21 = installRefusingCat21Wallet(code);
+      await boot(separateAddressCat21Wallet(), electrsUtxo('f', COVERING_SCANNED), cleanOutputFixture());
+      mintButton().click();
+      await settle(() => fixture.detectChanges(), () => q('[data-testid="mint-error"]') !== null);
+      expect(cat21.asked).toEqual(['signPsbt']);
+      expect(net.broadcasts).toEqual([]);
+    }
+
+    it('is forgotten, and its sentence stays above the connect button', async () => {
+      await refusedWith(16);
+      expect(TestBed.inject(WalletService).connectedWallet$.getValue()).toBeNull();
+      expect(q('[data-testid="mint-cat-button"]')).toBeNull();
+      const connect = q('[data-testid="connect-wallet-trigger"]');
+      const sentence = q('[data-testid="mint-error"]');
+      expect(textOf(connect)).toBe('Connect a wallet');
+      expect(textOf(sentence)).toBe('Your wallet is not connected to this site any more. Connect it and try again.');
+      expect(sentence && connect && (sentence.compareDocumentPosition(connect) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
+    });
+
+    it('any other refusal leaves the wallet connected and the button in place', async () => {
+      await refusedWith(4001);
+      expect(TestBed.inject(WalletService).connectedWallet$.getValue()).toEqual(separateAddressCat21Wallet());
+      expect(q('[data-testid="mint-cat-button"]')).not.toBeNull();
+      expect(textOf(q('[data-testid="mint-error"]'))).not.toMatch(/not connected|words for developers/);
     });
   });
 

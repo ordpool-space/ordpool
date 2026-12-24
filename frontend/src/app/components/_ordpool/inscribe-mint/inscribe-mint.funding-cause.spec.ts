@@ -16,7 +16,7 @@ import { BehaviorSubject, Observable, of, Subject } from 'rxjs';
 import * as btc from '@scure/btc-signer';
 import { hex } from '@scure/base';
 
-import { namedAssetLines, ContentScanPort, InscribePreview, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatSatAmount, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate, rareSatInSentence, rareSatGroupInSentence, keepNumbersOnOneLine, InscribeSnapshot, parseCatId, toScureNetwork, Cat21SdkConfig, Network } from 'ordpool-sdk';
+import { namedAssetLines, ContentScanPort, WalletService, InscribePreview, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatSatAmount, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate, rareSatInSentence, rareSatGroupInSentence, keepNumbersOnOneLine, InscribeSnapshot, parseCatId, toScureNetwork, Cat21SdkConfig, Network } from 'ordpool-sdk';
 /** cat21.space's page for a sat and for a cat, where the SDK's card and notice link them. */
 const cat21SatUrl = (sat: number | string): string => `https://cat21.space/sat/${sat}`;
 const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${catNumber}`;
@@ -26,8 +26,8 @@ import { SeoService } from '../../../services/seo.service';
 import { StateService } from '../../../services/state.service';
 import { fiatOf } from '../calm-form';
 import {
-  CoinScan, electrsUtxo, FakeNetwork, HARNESS_CONFIG, HARNESS_NETWORK, inputOutpoint, installLeatherSigner, oneAddressWallet, ordInscriptionAnswer, outpointOf, sdkProviders,
-  separateAddressLeatherWallet, separateAddressWallet, settle, textOf,
+  CoinScan, electrsUtxo, FakeNetwork, HARNESS_CONFIG, HARNESS_NETWORK, inputOutpoint, installLeatherSigner, installRefusingCat21Wallet, oneAddressWallet, ordInscriptionAnswer, outpointOf, sdkProviders,
+  separateAddressCat21Wallet, separateAddressLeatherWallet, separateAddressWallet, settle, textOf,
   leavingInscriptionFixture,
 } from '../funding-panel.spec-harness';
 import { InscribeMintComponent } from './inscribe-mint.component';
@@ -1260,6 +1260,57 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       expect(link?.getAttribute('rel')).toBe('noopener');
     });
   });
+  // A wallet that no longer knows this site is gone from the page the moment
+  // it says so. The sentence that tells why has to outlast it.
+  describe('a wallet that no longer knows this site', () => {
+    let cat21: ReturnType<typeof installRefusingCat21Wallet>;
+    afterEach(() => cat21.uninstall());
+
+    /** One click on the button, answered by the wallet with `code`. */
+    async function refusedWith(code: number): Promise<void> {
+      cat21 = installRefusingCat21Wallet(code);
+      await boot(separateAddressCat21Wallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      inscribeButton().click();
+      await settle(() => fixture.detectChanges(), () => q('[data-testid="inscribe-error-message"]') !== null);
+      expect(cat21.asked).toEqual(['signPsbt']);
+      expect(net.broadcasts).toEqual([]);
+    }
+
+    it('is forgotten, and its sentence stays above the connect button', async () => {
+      await refusedWith(16);
+      expect(TestBed.inject(WalletService).connectedWallet$.getValue()).toBeNull();
+      expect(q('[data-testid="inscribe-btn"]')).toBeNull();
+      const connect = q('[data-testid="connect-wallet-trigger"]');
+      const sentence = q('[data-testid="inscribe-error-message"]');
+      expect(textOf(connect)).toBe('Connect a wallet');
+      expect(textOf(sentence)).toBe('Your wallet is not connected to this site any more. Connect it and try again.');
+      expect(sentence && connect && (sentence.compareDocumentPosition(connect) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
+    });
+
+    it('any other refusal leaves the wallet connected and the button in place', async () => {
+      await refusedWith(4001);
+      expect(TestBed.inject(WalletService).connectedWallet$.getValue()).toEqual(separateAddressCat21Wallet());
+      expect(q('[data-testid="inscribe-btn"]')).not.toBeNull();
+      expect(textOf(q('[data-testid="inscribe-error-message"]'))).not.toMatch(/not connected|words for developers/);
+    });
+  });
+
+  // A coin that cannot pay stays listed with its reason. The reason is a
+  // sentence for the person at every size, below the inscription's own output
+  // too, where building with the coin fails before any fee is counted.
+  describe('coins too small to inscribe with', () => {
+    it.each([330, 546, 600, 700])('a coin of %p sats says so in words, its amount with its value', async (value) => {
+      await boot(separateAddressWallet(), [[electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture()], [electrsUtxo('9', value), cleanOutputFixture()]], null);
+      conversions$.next({ time: Math.floor(Date.now() / 1000), USD: 50_000 });
+      fixture.detectChanges();
+      const rate = component.cfeeRate.value;
+      expect(textOf(q('[data-testid="utxo-cant-fund"]'))).toBe(`Can\u2019t be picked: too small at ${rate} sat/vB.`);
+      const card = q('[data-testid="utxo-cant-fund"]')?.closest('[data-testid="utxo-row"]');
+      expect(card?.querySelector('[data-testid="utxo-row-amount"]')?.textContent).toBe(`${formatSatAmount(value)}\u00a0(${fiatOf({ currency: 'USD', rate: 50_000 }, value)})`);
+      expect(card?.textContent).not.toMatch(/=|Error|insufficient/i);
+    });
+  });
+
   // When no coin pays, the line is the SDK's sentence word for word, with the
   // amount its verdict was computed at. An empty fee field never reaches the
   // orchestrator, so the amount stays the one of the last valid rate and is
