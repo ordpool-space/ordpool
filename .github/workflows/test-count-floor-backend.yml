@@ -11,6 +11,7 @@
 name: Test Count Floor (backend)
 
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - 'backend/**'
