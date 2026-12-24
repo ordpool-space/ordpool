@@ -46,6 +46,7 @@ function makeRes() {
 
 function fakeInscription(): any {
   return {
+    settled: true,
     contentType: 'image/png',
     contentSize: 0,
     getContentEncoding: () => undefined,
@@ -526,8 +527,9 @@ describe('/preview of a directly rendered type with an encoding (mapping FLD-10)
 });
 
 // The Cloudflare edge caches these four paths with respect-origin TTLs, so the
-// header decides what the edge keeps: a served answer a year at the edge and a
-// day in the browser (a purge reaches only the edge), every other answer nothing.
+// header decides what the edge keeps: a served answer from settled transactions a
+// year at the edge and a day in the browser (a purge reaches only the edge), one
+// from any other transaction ten seconds, every other answer nothing.
 describe('cache-control on /content, /preview, /stamp-content and /atomical-content', () => {
   const SERVED = 'public, max-age=86400, s-maxage=31536000, no-transform';
   const OTHER_TXID = 'ab'.repeat(32);
@@ -558,8 +560,8 @@ describe('cache-control on /content, /preview, /stamp-content and /atomical-cont
 
   it('a served answer is a year at the edge, a day in the browser, never immutable, never transformed', async () => {
     resolveInscription({ ...fakeInscription(), contentType: 'text/plain' });
-    (ordpoolStampsApi.$getStamp as jest.Mock).mockResolvedValue({ contentType: 'image/png', getDataRaw: () => new Uint8Array([1]) });
-    (ordpoolAtomicalsApi.$getFirstAtomicalImage as jest.Mock).mockResolvedValue({ contentType: 'image/png', data: new Uint8Array([1]) });
+    (ordpoolStampsApi.$getStamp as jest.Mock).mockResolvedValue({ settled: true, contentType: 'image/png', getDataRaw: () => new Uint8Array([1]) });
+    (ordpoolAtomicalsApi.$getFirstAtomicalImage as jest.Mock).mockResolvedValue({ settled: true, contentType: 'image/png', data: new Uint8Array([1]) });
     expect(await call('getInscriptionContent', { inscriptionId: `${TXID}i0` })).toEqual({ status: 200, cacheControl: SERVED });
     // /preview through its HTML template (an image) and rendered directly (text/html)
     resolveInscription({ ...fakeInscription(), getContent: async () => '', getDataUri: async () => 'data:image/png;base64,' });

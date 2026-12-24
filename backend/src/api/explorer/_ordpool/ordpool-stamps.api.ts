@@ -2,11 +2,12 @@ import { DigitalArtifactType, ParsedStamp, StampParserService } from 'ordpool-pa
 
 import { ownText, Part, parsedContent, Reading } from '../../_ordpool/parsed-content';
 import { $fetchTxByTxid } from './ordpool-tx-fetch.helper';
+import { Settled } from './served-inscription';
 
 interface KeptStamp { contentType: string; data: Uint8Array }
 
 /** The members of a `ParsedStamp` that `/stamp-content` reads. */
-export type ServedStamp = Pick<ParsedStamp, 'contentType' | 'getDataRaw'>;
+export type ServedStamp = Pick<ParsedStamp, 'contentType' | 'getDataRaw'> & Settled;
 
 const STAMP: Reading<KeptStamp | undefined> = {
   kind: 'stamp',
@@ -43,7 +44,7 @@ class OrdpoolStampsApi {
   public $getStamp(txid: string): Promise<ServedStamp | undefined> {
     return parsedContent.get({
       reading: STAMP, part: THE_STAMP, txid, fetchTx: $fetchTxByTxid, usesPlace: false,
-      use: ({ contentType, data }) => ({ contentType, getDataRaw: () => data }),
+      use: ({ contentType, data }, settled) => ({ settled, contentType, getDataRaw: () => data }),
     });
   }
 }

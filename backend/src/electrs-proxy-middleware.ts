@@ -74,9 +74,8 @@ export function applyImmutableBlockCacheHeader(reqPath: string, electrsRes: http
 // - /tx/<txid>, confirmed: an hour at the edge (a reorg deeper than that is
 //   not expected to matter for a transaction page), a minute in the browser;
 // - /tx/<txid>, unconfirmed or unknown: 5 s, it may confirm or be replaced;
-// - /tx/<txid>/hex: the bytes of a txid are fixed once it is in a block and
-//   change at most in the witness before that; a day at the edge, an hour in
-//   the browser;
+// - /tx/<txid>/hex: 5 s. The witness of a txid can still change until its block
+//   is settled, and the hex does not say whether it is;
 // - /tx/<txid>/status and /outspend/<n>: change on confirmation and on a
 //   spend, 5 s;
 // - any non-2xx (a transaction not seen yet may exist a moment later): no-store.
@@ -84,7 +83,6 @@ const TX_ROUTE = /^\/tx\/[0-9a-f]{64}(\/hex|\/status|\/outspend\/\d+)?$/i;
 export const TX_CACHE_CONTROL = {
   confirmed: 'public, max-age=60, s-maxage=3600',
   unconfirmed: 'public, max-age=5, s-maxage=5',
-  hex: 'public, max-age=3600, s-maxage=86400',
   mutable: 'public, max-age=5, s-maxage=5',
   error: 'no-store',
 } as const;
@@ -102,8 +100,6 @@ export function applyTxCacheHeader(reqPath: string, statusCode: number | undefin
   let value: string;
   if (status < 200 || status >= 300) {
     value = TX_CACHE_CONTROL.error;
-  } else if (m[1] === '/hex') {
-    value = TX_CACHE_CONTROL.hex;
   } else if (m[1]) {
     value = TX_CACHE_CONTROL.mutable;
   } else {

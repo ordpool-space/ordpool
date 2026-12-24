@@ -58,15 +58,20 @@ export interface ContentRequest<T, P, R> {
   part: Part<T, P>;
   txid: string;
   fetchTx: (txid: string) => Promise<IEsploraApi.Transaction | undefined>;
-  /** Makes the answer from the part. */
-  use: (part: P) => R | Promise<R>;
+  /**
+   * Makes the answer from the part. `settled`: its transaction is SETTLED_DEPTH
+   * blocks deep, so the answer stays what it is. Until then a transaction can
+   * still come with another witness, which its txid does not show.
+   */
+  use: (part: P, settled: boolean) => R | Promise<R>;
   /** Whether `use` is work of its own (building a preview) and needs a place even when nothing has to be read. */
   usesPlace: boolean;
 }
 
 type Origin = { object: number } | { height: number; hash: string; until: number };
 interface Kept { value: unknown; bytes: number; origin: Origin }
-interface Run { object: object | undefined; result: Promise<{ value: unknown } | undefined> }
+interface Found<T> { value: T; settled: boolean }
+interface Run { object: object | undefined; result: Promise<Found<unknown> | undefined> }
 
 export class ParsedContent {
   private readonly kept = new Map<string, Kept>();
@@ -85,22 +90,22 @@ export class ParsedContent {
   async get<T, P, R>(request: ContentRequest<T, P, R>): Promise<R | undefined> {
     const { reading, part, txid, fetchTx, usesPlace } = request;
     const key = ownText(`${reading.kind}:${txid}`);
-    const use = (found: P | undefined): R | Promise<R> | undefined => found === undefined ? undefined : request.use(found);
+    const use = ({ value, settled }: Found<P | undefined>): R | Promise<R> | undefined => value === undefined ? undefined : request.use(value, settled);
 
     if (!usesPlace) {
       const ready = await this.find(key, part);
-      if (ready) { return use(ready.value); }
+      if (ready) { return use(ready); }
     }
     if (!this.lookup(key, part) && !this.joinable(key)) { this.assertLargeAllowed(key); }
 
     // Registered only once this request has its place: nobody waits in the
     // queue of somebody else's share.
-    let finish: ((result: { value: T } | undefined) => void) | undefined;
+    let finish: ((result: Found<T> | undefined) => void) | undefined;
     let fail: ((error: unknown) => void) | undefined;
     let run: Run | undefined;
     let isLarge = false;
     try {
-      return await this.reader.read<{ ready: { value: P | undefined } } | { transaction: IEsploraApi.Transaction }, R | undefined>(async (isOver) => {
+      return await this.reader.read<{ ready: Found<P | undefined> } | { transaction: IEsploraApi.Transaction }, R | undefined>(async (isOver) => {
         const ready = await this.find(key, part);
         if (ready) { return { ready }; }
         // The place was given back while this request waited for another one's
@@ -109,17 +114,19 @@ export class ParsedContent {
         this.assertLargeAllowed(key);
         isLarge = this.large.has(key);
         if (isLarge) { this.largeRunning = true; }
-        run = { object: memPool.getMempool()[txid], result: new Promise<{ value: unknown } | undefined>((resolve, reject) => { finish = resolve; fail = reject; }) };
+        run = { object: memPool.getMempool()[txid], result: new Promise<Found<unknown> | undefined>((resolve, reject) => { finish = resolve; fail = reject; }) };
         run.result.catch(() => undefined);
         this.running.set(key, run);
         const transaction = await fetchTx(txid);
         return transaction && { transaction };
       }, (source) => {
-        if ('ready' in source) { return use(source.ready.value); }
+        if ('ready' in source) { return use(source.ready); }
         const value = reading.parse(source.transaction);
-        this.keep(key, reading, part, value, source.transaction);
-        finish?.({ value });
-        return use(part.of(value));
+        const origin = this.originOf(source.transaction);
+        const settled = origin !== undefined && isSettled(origin);
+        this.keep(key, reading, part, value, origin);
+        finish?.({ value, settled });
+        return use({ value: part.of(value), settled });
       });
     } catch (error) {
       fail?.(error);
@@ -135,11 +142,11 @@ export class ParsedContent {
   get size(): { entries: number; bytes: number } { return { entries: this.kept.size, bytes: this.keptBytes }; }
 
   /** A kept part, from the whole result or kept on its own. */
-  private lookup<T, P>(key: string, part: Part<T, P>): { value: P | undefined } | undefined {
+  private lookup<T, P>(key: string, part: Part<T, P>): Found<P | undefined> | undefined {
     const whole = this.valid(key);
-    if (whole) { return { value: part.of(whole.value as T) }; }
+    if (whole) { return { value: part.of(whole.value as T), settled: isSettled(whole.origin) }; }
     const own = this.valid(`${key}:${part.name}`);
-    return own && { value: own.value as P | undefined };
+    return own && { value: own.value as P | undefined, settled: isSettled(own.origin) };
   }
 
   /**
@@ -148,7 +155,7 @@ export class ParsedContent {
    * joined, except "busy": that is the share of the visitor who started it, so
    * the others look again and read for themselves.
    */
-  private async find<T, P>(key: string, part: Part<T, P>): Promise<{ value: P | undefined } | undefined> {
+  private async find<T, P>(key: string, part: Part<T, P>): Promise<Found<P | undefined> | undefined> {
     for (;;) {
       const kept = this.lookup(key, part);
       if (kept) { return kept; }
@@ -156,7 +163,7 @@ export class ParsedContent {
       if (!run) { return undefined; }
       try {
         const result = await run.result;
-        return { value: result && part.of(result.value as T) };
+        return { value: result && part.of(result.value as T), settled: result?.settled === true };
       } catch (error) {
         if (!(error instanceof EsploraBusyError)) { throw error; }
       }
@@ -175,7 +182,7 @@ export class ParsedContent {
     }
   }
 
-  private keep<T, P>(key: string, reading: Reading<T>, part: Part<T, P>, value: T, transaction: IEsploraApi.Transaction): void {
+  private keep<T, P>(key: string, reading: Reading<T>, part: Part<T, P>, value: T, origin: Origin | undefined): void {
     const bytes = reading.bytes(value);
     const isLarge = bytes > this.limits.maxEntryBytes;
     if (isLarge) {
@@ -183,7 +190,6 @@ export class ParsedContent {
       if (this.large.size > this.limits.maxLargeKnown) { this.large.delete(this.large.values().next().value as string); }
       this.largeEndedAt = performance.now();
     }
-    const origin = this.originOf(transaction);
     if (!origin) { return; }
     if (!isLarge) {
       this.store(key, { value, bytes, origin });
@@ -250,6 +256,10 @@ export class ParsedContent {
     const atHeight = blocks.getBlocks().find((block) => block.height === origin.height);
     return !atHeight || atHeight.id === origin.hash;
   }
+}
+
+function isSettled(origin: Origin): boolean {
+  return 'until' in origin && origin.until === Infinity;
 }
 
 export const parsedContent = new ParsedContent();

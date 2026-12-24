@@ -219,7 +219,7 @@ describe('the content routes', () => {
     expect(active()).toBe(0);
   });
 
-  test.each([`/content/${T}i0`, `/content/${T}`, `/preview/${T}i0`])('%s with a delegate: the places follow one another, and only the id is kept in between', async (path) => {
+  test.each([`/content/${T}i0`, `/content/${T}`, `/preview/${T}i0`])('%s with a delegate: the places follow one another, and only the id and whether it is settled are kept in between', async (path) => {
     delegating();
     jest.spyOn(InscriptionPreviewService, 'getPreview').mockResolvedValue({ instructionsFor: '', previewContent: 'page', renderDirectly: false });
     const read = jest.spyOn(contentReader, 'read');
@@ -228,7 +228,7 @@ describe('the content routes', () => {
     jest.spyOn(contentReader.limiter, 'acquire').mockImplementation((cls, client) => { before.push(active()); return acquire(cls, client); });
     expect((await get(path)).status).toBe(200);
     expect(before).toEqual([0, 0]);
-    expect(await read.mock.results[0].value).toEqual({ delegate: `${D}i0` });
+    expect(await read.mock.results[0].value).toEqual({ delegate: `${D}i0`, settled: false });
   });
 
   test.each([`/content/${T}i0`, `/content/${T}`, `/preview/${T}i0`])('%s with a hidden delegate: 404, and the delegate is not fetched', async (path) => {

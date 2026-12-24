@@ -2,11 +2,14 @@ import { AtomicalFile, AtomicalParserService, isImageContentType } from 'ordpool
 
 import { ownText, Part, parsedContent, Reading } from '../../_ordpool/parsed-content';
 import { $fetchTxByTxid } from './ordpool-tx-fetch.helper';
+import { Settled } from './served-inscription';
+
+type KeptFile = Pick<AtomicalFile, 'contentType' | 'data'>;
 
 /** The members of an `AtomicalFile` that `/atomical-content` reads. */
-export type ServedAtomicalFile = Pick<AtomicalFile, 'contentType' | 'data'>;
+export type ServedAtomicalFile = KeptFile & Settled;
 
-const FIRST_IMAGE_FILE: Reading<ServedAtomicalFile | undefined> = {
+const FIRST_IMAGE_FILE: Reading<KeptFile | undefined> = {
   kind: 'atomical',
   parse: (transaction) => {
     const file = AtomicalParserService.parse(transaction)?.getFiles().find((f) => isImageContentType(f.contentType));
@@ -14,7 +17,7 @@ const FIRST_IMAGE_FILE: Reading<ServedAtomicalFile | undefined> = {
   },
   bytes: (file) => 500 + (file ? file.data.length + 2 * file.contentType.length : 0),
 };
-const THE_FILE: Part<ServedAtomicalFile | undefined, ServedAtomicalFile> = { name: 'file', of: (file) => file, bytes: FIRST_IMAGE_FILE.bytes };
+const THE_FILE: Part<KeptFile | undefined, KeptFile> = { name: 'file', of: (file) => file, bytes: FIRST_IMAGE_FILE.bytes };
 
 /**
  * Atomicals carry their CBOR-decoded files as a list. The atlas / preview
@@ -28,7 +31,7 @@ const THE_FILE: Part<ServedAtomicalFile | undefined, ServedAtomicalFile> = { nam
 class OrdpoolAtomicalsApi {
 
   public $getFirstAtomicalImage(txid: string): Promise<ServedAtomicalFile | undefined> {
-    return parsedContent.get({ reading: FIRST_IMAGE_FILE, part: THE_FILE, txid, fetchTx: $fetchTxByTxid, use: (file) => file, usesPlace: false });
+    return parsedContent.get({ reading: FIRST_IMAGE_FILE, part: THE_FILE, txid, fetchTx: $fetchTxByTxid, use: (file, settled) => ({ ...file, settled }), usesPlace: false });
   }
 }
 

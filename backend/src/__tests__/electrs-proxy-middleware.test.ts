@@ -888,7 +888,6 @@ describe('Cache-Control on the transaction routes', () => {
     expect(TX_CACHE_CONTROL).toEqual({
       confirmed: 'public, max-age=60, s-maxage=3600',
       unconfirmed: 'public, max-age=5, s-maxage=5',
-      hex: 'public, max-age=3600, s-maxage=86400',
       mutable: 'public, max-age=5, s-maxage=5',
       error: 'no-store',
     });
@@ -907,8 +906,8 @@ describe('Cache-Control on the transaction routes', () => {
     expect(c.seenEncodings).toEqual(['identity']);
   });
 
-  test('hex a day at the edge, status and outspend 5 s', async () => {
-    expect((await through(`/tx/${T}/hex`, { status: 200, body: '0200' })).cc).toBe('public, max-age=3600, s-maxage=86400');
+  test('hex, status and outspend: 5 s', async () => {
+    expect((await through(`/tx/${T}/hex`, { status: 200, body: '0200' })).cc).toBe('public, max-age=5, s-maxage=5');
     expect((await through(`/tx/${T}/status`, { status: 200, body: '{"confirmed":true}' })).cc).toBe('public, max-age=5, s-maxage=5');
     expect((await through(`/tx/${T}/outspend/0`, { status: 200, body: '{"spent":false}' })).cc).toBe('public, max-age=5, s-maxage=5');
   });

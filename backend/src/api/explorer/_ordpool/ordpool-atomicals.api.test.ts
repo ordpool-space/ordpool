@@ -55,7 +55,7 @@ describe('OrdpoolAtomicalsApi.$getFirstAtomicalImage', () => {
 
     const result = await ordpoolAtomicalsApi.$getFirstAtomicalImage(TXID);
 
-    expect(result).toEqual({ contentType: png.contentType, data: png.data });
+    expect(result).toEqual({ settled: false, contentType: png.contentType, data: png.data });
   });
 
   it('skips a JSON metadata file and returns the image file', async () => {
@@ -65,7 +65,7 @@ describe('OrdpoolAtomicalsApi.$getFirstAtomicalImage', () => {
 
     const result = await ordpoolAtomicalsApi.$getFirstAtomicalImage(TXID);
 
-    expect(result).toEqual({ contentType: image.contentType, data: image.data });
+    expect(result).toEqual({ settled: false, contentType: image.contentType, data: image.data });
   });
 
   it('returns the FIRST image file when there are multiple', async () => {
@@ -75,7 +75,7 @@ describe('OrdpoolAtomicalsApi.$getFirstAtomicalImage', () => {
 
     const result = await ordpoolAtomicalsApi.$getFirstAtomicalImage(TXID);
 
-    expect(result).toEqual({ contentType: a.contentType, data: a.data });
+    expect(result).toEqual({ settled: false, contentType: a.contentType, data: a.data });
   });
 
   it('returns undefined when no file is image-typed', async () => {

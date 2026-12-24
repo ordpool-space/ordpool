@@ -23,8 +23,8 @@ import { ChartType, isAggregation, isInterval } from './ordpool-statistics-inter
 import ordpoolStatisticsApi from './ordpool-statistics.api';
 import { refuseServiceWorker, setContentPolicy } from '../../_ordpool/content-policy';
 import { EsploraBusyError, esploraClientContext, esploraVisitorSlot, sendBusy } from '../../_ordpool/esplora-proxy-limits';
-import { SETTLED_DEPTH } from '../../_ordpool/parsed-content';
-import { ServedInscription } from './served-inscription';
+import { PARSED_CONTENT_LIMITS, SETTLED_DEPTH } from '../../_ordpool/parsed-content';
+import { ServedInscription, Settled } from './served-inscription';
 import ordpoolStatisticsSnapshots from './ordpool-statistics-snapshots';
 import { getOtsCalendarHosts, getOtsCalendars } from './ots-calendars-config';
 
@@ -575,8 +575,8 @@ class GeneralOrdpoolRoutes {
     try {
 
       const preview = await ordpoolInscriptionsApi.$getInscriptionOrDelegeate(inscriptionId, async (inscription) => {
-        const instructions = await InscriptionPreviewService.getPreview(inscription as ParsedInscription); // why: the parser types the whole artifact, the preview reads only what ServedInscription has
-        return instructions.renderDirectly ? { inscription } : { instructions };
+        const instructions = await InscriptionPreviewService.getPreview(inscription as Partial<ParsedInscription> as ParsedInscription); // why: the parser types the whole artifact, the preview reads only what ServedInscription has
+        return instructions.renderDirectly ? { inscription } : { instructions, settled: inscription.settled };
       });
 
       if (refusedAsHidden(res, inscriptionId)) { return; }
@@ -588,7 +588,7 @@ class GeneralOrdpoolRoutes {
       if (preview.inscription) {
         sendInscription(res, preview.inscription, inscriptionId, requestAcceptEncoding(req.headers?.['accept-encoding']));
       } else {
-        sendPreview(res, preview.instructions);
+        sendPreview(res, preview.instructions, preview);
       }
 
     } catch (error) {
@@ -673,15 +673,25 @@ class GeneralOrdpoolRoutes {
 /* jscpd:ignore-end */
 
 // HACK -- Ordpool: cache-control for a served inscription, preview, stamp or
-// atomical file (200). The bytes of an id never change, so the Cloudflare edge
-// keeps them a year (`s-maxage`); a hidden id is purged from the edge, and
-// because a purge does not reach browsers, they revalidate after a day
-// (`max-age`, no `immutable`). `no-transform` keeps Cloudflare from decoding a
-// brotli/gzip body for a client that sends `Accept-Encoding: identity`: a
-// 790-byte encoded inscription expands to ~794 MB at the edge on every
-// uncached hit otherwise. We never decode server-side either
-// (`inscription.getDataRaw()`).
-export const CONTENT_CACHE_CONTROL = 'public, max-age=86400, s-maxage=31536000, no-transform';
+// atomical file (200). Once every transaction it was read from is settled, the
+// bytes of an id never change, so the Cloudflare edge keeps them a year
+// (`s-maxage`); a hidden id is purged from the edge, and because a purge does
+// not reach browsers, they revalidate after a day (`max-age`, no `immutable`).
+// Until then a txid can still come with another witness, and an answer is kept
+// as long as the backend itself keeps what it read (`parsed-content.ts`).
+// `no-transform` keeps Cloudflare from decoding a brotli/gzip body for a client
+// that sends `Accept-Encoding: identity`: a 790-byte encoded inscription
+// expands to ~794 MB at the edge on every uncached hit otherwise. We never
+// decode server-side either (`inscription.getDataRaw()`).
+const UNSETTLED_S = PARSED_CONTENT_LIMITS.unsettledMs / 1000;
+export const CONTENT_CACHE_CONTROL = {
+  settled: 'public, max-age=86400, s-maxage=31536000, no-transform',
+  unsettled: `public, max-age=${UNSETTLED_S}, s-maxage=${UNSETTLED_S}, no-transform`,
+} as const;
+
+function setContentCacheControl(res: Response, { settled }: Settled): void {
+  res.setHeader('Cache-Control', settled ? CONTENT_CACHE_CONTROL.settled : CONTENT_CACHE_CONTROL.unsettled);
+}
 
 /**
  * Every answer on the four content paths is `no-store` until a sender sets
@@ -746,23 +756,21 @@ function sendInscription(res: Response, inscription: ServedInscription, requeste
 
   res.setHeader('Content-Length', inscription.contentSize);
 
-  // HACK -- Ordpool: edge a year, browser a day, never transformed (see
-  // CONTENT_CACHE_CONTROL).
-  res.setHeader('Cache-Control', CONTENT_CACHE_CONTROL);
+  setContentCacheControl(res, inscription);
 
   // Send the raw data
   res.status(200).send(sameBytes(inscription.getDataRaw()));
 }
 
-function sendPreview(res: Response, previewInstructions: PreviewInstructions): void {
+function sendPreview(res: Response, previewInstructions: PreviewInstructions, origin: Settled): void {
 
   res.setHeader('Content-Type', 'text/html;charset=utf-8');
   res.setHeader('Content-Length', previewInstructions.previewContent.length);
 
   // HACK -- Ordpool: the preview HTML is a fixed template around the
-  // inscription, so it caches like the content (CONTENT_CACHE_CONTROL);
+  // inscription, so it caches like the content;
   // no-transform also keeps Cloudflare from minifying it.
-  res.setHeader('Cache-Control', CONTENT_CACHE_CONTROL);
+  setContentCacheControl(res, origin);
 
   // Send the preview HTML
   res.status(200).send(previewInstructions.previewContent);
@@ -772,14 +780,14 @@ function sendStamp(res: Response, stamp: ServedStamp): void {
   res.setHeader('Content-Type', stamp.contentType);
   const bytes = stamp.getDataRaw();
   res.setHeader('Content-Length', bytes.length);
-  res.setHeader('Cache-Control', CONTENT_CACHE_CONTROL);
+  setContentCacheControl(res, stamp);
   res.status(200).send(sameBytes(bytes));
 }
 
 function sendAtomicalFile(res: Response, file: ServedAtomicalFile): void {
   res.setHeader('Content-Type', file.contentType);
   res.setHeader('Content-Length', file.data.length);
-  res.setHeader('Cache-Control', CONTENT_CACHE_CONTROL);
+  setContentCacheControl(res, file);
   res.status(200).send(sameBytes(file.data));
 }
 

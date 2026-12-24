@@ -406,6 +406,14 @@ describe('ParsedContent', () => {
       expect(await asVisitor('a', () => ask(A, 1))).toBe('n1');
     });
 
+    test.each([[5, false], [6, true]])('%i blocks deep, a part kept on its own is settled: %s', async (depth, settled) => {
+      fetchTx.mockResolvedValue(tx(A, big(), depth));
+      const use = jest.fn((_value: string, isSettled: boolean) => isSettled);
+      expect(await ask(A, 3, { use } as any)).toBe(settled);
+      expect(await ask(A, 3, { use } as any)).toBe(settled);
+      expect([use.mock.calls.length, parse.mock.calls.length]).toEqual([2, 1]);
+    });
+
     test('a preview of a part that is kept on its own is served at once', async () => {
       await ask(A, 3);
       expect(await asVisitor('a', () => ask(A, 3, { usesPlace: true }))).toBe('n3');
@@ -546,6 +554,53 @@ describe('the content routes', () => {
     expect(sent[0].buffer).toBe(sent[1].buffer);
   });
 
+  const YEAR = 'public, max-age=86400, s-maxage=31536000, no-transform';
+  const SHORT = 'public, max-age=10, s-maxage=10, no-transform';
+  test.each(ROUTES)('%s: a year from the edge only once its transaction is settled, read or kept', async (_name, route, parser, result) => {
+    jest.spyOn(parser, 'parse').mockImplementation(result);
+    for (const [depth, expected] of [[undefined, SHORT], [0, SHORT], [5, SHORT], [6, YEAR], [1000, YEAR]] as const) {
+      const txid = freshTxid();
+      const transaction = tx(txid, [], depth);
+      fetchTx.mockResolvedValue(transaction);
+      // Not in a block: the mempool has it, and its result is kept as well.
+      mempool.mockReturnValue(depth === undefined ? { [txid]: transaction } : {});
+      expect([depth, (await get(route(txid))).headers['cache-control']]).toEqual([depth, expected]);
+      expect([depth, (await get(route(txid))).headers['cache-control']]).toEqual([depth, expected]);
+      expect(parser.parse).toHaveBeenCalledTimes(1);
+      parser.parse.mockClear();
+    }
+  });
+
+  test('requests that share one reading get the same cache time', async () => {
+    jest.spyOn(StampParserService, 'parse').mockImplementation(found.stamp);
+    for (const [depth, expected] of [[5, SHORT], [6, YEAR]] as const) {
+      const txid = freshTxid();
+      let open!: (t: unknown) => void;
+      fetchTx.mockReset().mockReturnValueOnce(new Promise((r) => { open = r; }));
+      const answers = [get(`/stamp-content/${txid}`), get(`/stamp-content/${txid}`)];
+      await until(() => fetchTx.mock.calls.length === 1, 'the fetch');
+      await new Promise((r) => setTimeout(r, 20));
+      open(tx(txid, [], depth));
+      expect((await Promise.all(answers)).map((r) => r.headers['cache-control'])).toEqual([expected, expected]);
+      expect(fetchTx).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  test.each([
+    ['/content/<id>', (t: string) => `/content/${t}i0`, 'image/png'],
+    ['/content/<txid>', (t: string) => `/content/${t}`, 'image/png'],
+    ['/preview/<id>, an image', (t: string) => `/preview/${t}i0`, 'image/png'],
+    ['/preview/<id>, a page', (t: string) => `/preview/${t}i0`, 'text/html'],
+  ])('%s with a delegate: both transactions have to be settled', async (_name, route, contentType) => {
+    for (const [own, other, expected] of [[6, 6, YEAR], [5, 6, SHORT], [6, 5, SHORT], [5, 5, SHORT]] as const) {
+      const [txid, delegate] = [freshTxid(), freshTxid()];
+      jest.spyOn(InscriptionParserService, 'parse').mockImplementation((t: any) => [{ ...inscription(t.txid === txid ? `${delegate}i0` : undefined), contentType: t.txid === txid ? 'image/png' : contentType }]);
+      fetchTx.mockImplementation(async (id: string) => tx(id, [], id === txid ? own : other));
+      const r = await get(route(txid));
+      expect([own, other, r.status, r.headers['cache-control']]).toEqual([own, other, 200, expected]);
+    }
+  });
+
   test.each([
     ['/content/<id>', (t: string) => `/content/${t}i0`],
     ['/content/<txid>', (t: string) => `/content/${t}`],
@@ -588,7 +643,7 @@ describe('the content routes', () => {
     const field = (tag: string, value?: string): string => value === undefined ? '' : tag + push(Buffer.from(value));
     const script = '0063' + push(Buffer.from('ord')) + field('0101', type) + field('0109', encoding) + '00' + push(Buffer.from(body as string)) + '68';
     const parsed = InscriptionParserService.parse({ txid: A, vin: [{ witness: [script, 'c0' + '11'.repeat(32)] }] } as any)[0];
-    const served = serveInscription(keepInscription(parsed));
+    const served = serveInscription(keepInscription(parsed), true);
     expect(await InscriptionPreviewService.getPreview(served as any)).toEqual(await InscriptionPreviewService.getPreview(parsed));
     expect([served.contentType, served.hasBody, served.contentSize, served.getContentEncoding(), served.getDelegate(), await served.getDataUri()])
       .toEqual([parsed.contentType, parsed.hasBody, parsed.contentSize, parsed.getContentEncoding(), parsed.getDelegate(), await parsed.getDataUri()]);

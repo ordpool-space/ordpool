@@ -259,7 +259,7 @@ describe('OrdpoolInscriptionsApi.$getFirstImageInscription', () => {
     expect(delegateSpy).toHaveBeenCalledWith(
       'aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111i0',
     );
-    expect(result).toBe(delegated);
+    expectServed(result, delegated);
     delegateSpy.mockRestore();
   });
 
@@ -290,8 +290,8 @@ describe('OrdpoolInscriptionsApi.$getFirstImageInscription', () => {
     const result = await ordpoolInscriptionsApi.$getInscriptionOrDelegeate(VALID_TXID + 'i0');
 
     // one hop: A is returned as it is, B is never fetched
-    expect(result).toBe(targetThatDelegatesOn);
-    expect(result).not.toBe(endOfChain);
+    expectServed(result, targetThatDelegatesOn);
+    expect(result?.getDataRaw()).not.toEqual(endOfChain.getDataRaw());
     expect(byIdSpy).toHaveBeenCalledTimes(2);
     expect(byIdSpy).not.toHaveBeenCalledWith(DELEGATE_B);
 

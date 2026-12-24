@@ -1,6 +1,9 @@
 import { bytesToDataUri, bytesToUnicodeString, getDecodedContent, ParsedInscription } from 'ordpool-parser';
 import { ownText } from '../../_ordpool/parsed-content';
 
+/** Whether every transaction the content was read from is deep enough in the chain that it stays what it is. */
+export interface Settled { settled: boolean }
+
 /** What the content routes need of an inscription, in memory of its own (`parsed-content.ts`). */
 export interface KeptInscription {
   inscriptionId: string;
@@ -33,13 +36,14 @@ export function keptInscriptionBytes(kept: KeptInscription): number {
 
 /** The members of a `ParsedInscription` that the content routes and the parser's preview read. */
 export type ServedInscription = Pick<ParsedInscription,
-  'inscriptionId' | 'contentType' | 'hasBody' | 'contentSize' | 'getContentEncoding' | 'getDelegate' | 'getDataRaw' | 'getContent' | 'getDataUri'>;
+  'inscriptionId' | 'contentType' | 'hasBody' | 'contentSize' | 'getContentEncoding' | 'getDelegate' | 'getDataRaw' | 'getContent' | 'getDataUri'> & Settled;
 
 /** A kept inscription for one request. The decoded body lives as long as this object, never with the kept one. */
-export function serveInscription(kept: KeptInscription): ServedInscription {
+export function serveInscription(kept: KeptInscription, settled: boolean): ServedInscription {
   let decoded: Promise<Uint8Array> | undefined;
   const decode = (): Promise<Uint8Array> => decoded ??= getDecodedContent(kept.contentEncoding, kept.body);
   return {
+    settled,
     inscriptionId: kept.inscriptionId,
     contentType: kept.contentType,
     hasBody: kept.hasBody,

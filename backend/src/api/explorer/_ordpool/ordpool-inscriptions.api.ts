@@ -19,16 +19,20 @@ const FIRST_IMAGE: Part<KeptInscription[], KeptInscription> =
 
 /**
  * What the first step to an inscription leaves behind: the id of its delegate and
- * nothing else, because the request may wait for the place to read that one;
+ * whether the delegating transaction is settled, nothing else, because the request may wait for the place to read that one;
  * or what `use` made of the inscription itself.
  *
  * ord reads only the FIRST delegate field; a malformed one means no
  * delegate, and a later field is never read (getDelegate(), mapping FLD-08).
  */
-async function delegateOr<R>(inscription: ServedInscription, use: (inscription: ServedInscription) => R | Promise<R>): Promise<{ delegate: string } | { delegate?: undefined, served: R }> {
+async function delegateOr<R>(inscription: ServedInscription, use: (inscription: ServedInscription) => R | Promise<R>): Promise<{ delegate: string, settled: boolean } | { delegate?: undefined, served: R }> {
   const delegate = inscription.getDelegate();
-  return delegate ? { delegate } : { served: await use(inscription) };
+  return delegate ? { delegate, settled: inscription.settled } : { served: await use(inscription) };
 }
+
+/** The delegate's content is settled only when the transaction that names it is, too. */
+const namedBy = (named: { settled: boolean }) => (inscription: ServedInscription): ServedInscription =>
+  ({ ...inscription, settled: inscription.settled && named.settled });
 
 const itself = (inscription: ServedInscription): ServedInscription => inscription;
 
@@ -76,7 +80,7 @@ class OrdpoolInscriptionsApi {
       return undefined;
     }
 
-    const served = await this.$getInscriptionById(first.delegate, use ?? itself, use !== undefined);
+    const served = await this.$getInscriptionById(first.delegate, (inscription) => (use ?? itself)(namedBy(first)(inscription)), use !== undefined);
     return isHidden(first.delegate) ? undefined : served;
   }
 
@@ -107,14 +111,15 @@ class OrdpoolInscriptionsApi {
     if (first.delegate !== undefined) {
       // delegate ids are inscription-shaped (txid + iN); resolve via the same
       // one-hop path as direct content lookups
-      return this.$getInscriptionOrDelegeate(first.delegate);
+      const served = await this.$getInscriptionOrDelegeate(first.delegate);
+      return served && namedBy(first)(served);
     }
 
     return first.served;
   }
 
   private $read<R>(txid: string, part: Part<KeptInscription[], KeptInscription>, use: (inscription: ServedInscription) => R | Promise<R>, usesPlace: boolean): Promise<R | undefined> {
-    return parsedContent.get({ reading: INSCRIPTIONS, part, txid, fetchTx: $fetchTxByTxid, use: (kept) => use(serveInscription(kept)), usesPlace });
+    return parsedContent.get({ reading: INSCRIPTIONS, part, txid, fetchTx: $fetchTxByTxid, use: (kept, settled) => use(serveInscription(kept, settled)), usesPlace });
   }
 
 }
