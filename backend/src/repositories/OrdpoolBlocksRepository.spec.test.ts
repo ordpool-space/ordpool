@@ -51,12 +51,10 @@ describe('ORDPOOL_STATS_COLUMNS — spec round-trip', () => {
     });
   });
 
-  it('truncated columns carry the LEFT(?, 20) placeholder, others default to ?', () => {
+  it('the ticker columns carry the LEFT(?, 20) placeholder, others default to ?', () => {
     const truncated = ORDPOOL_STATS_COLUMNS.filter(c => c.placeholder === 'LEFT(?, 20)');
     const truncatedCols = truncated.map(c => c.col);
     expect(truncatedCols).toEqual([
-      'runes_most_active_mint',
-      'runes_most_active_non_uncommon_mint',
       'brc20_most_active_mint',
       'src20_most_active_mint',
     ]);

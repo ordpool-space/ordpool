@@ -136,7 +136,7 @@ describe('OrdpoolBlocksRepository — real-DB round-trip', () => {
     expect(OrdpoolBlocksRepository.formatDbBlockIntoOrdpoolStats(dbBlk)).toBeUndefined();
   });
 
-  test('LEFT(?, 20) truncates over-long mostActiveMint values server-side', async () => {
+  test('LEFT(?, 20) truncates an over-long mostActiveMint ticker server-side, a rune id stays whole', async () => {
     await insertTestBlock({
       height: TEST_HEIGHT,
       hash: TEST_HASH,
@@ -144,9 +144,9 @@ describe('OrdpoolBlocksRepository — real-DB round-trip', () => {
     });
 
     const stats = getEmptyStats();
-    // 30-char rune ID; should land in DB as the first 20 chars.
-    stats.runes.mostActiveMint = '12345678901234567890OVERFLOW';
-    stats.runes.mostActiveNonUncommonMint = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    // The longest rune id there is, u64:u32.
+    stats.runes.mostActiveMint = '18446744073709551615:4294967295';
+    stats.runes.mostActiveNonUncommonMint = '18446744073709551615:4294967294';
     stats.brc20.mostActiveMint = 'aaaaabbbbbcccccdddddTAIL';
     stats.src20.mostActiveMint = '0000000000111111111122222';
     stats.version = 1; // mark indexed
@@ -158,8 +158,8 @@ describe('OrdpoolBlocksRepository — real-DB round-trip', () => {
     });
 
     const dbBlk = await readBack();
-    expect(dbBlk.runesMostActiveMint).toBe('12345678901234567890');
-    expect(dbBlk.runesMostActiveNonUncommonMint).toBe('ABCDEFGHIJKLMNOPQRST');
+    expect(dbBlk.runesMostActiveMint).toBe('18446744073709551615:4294967295');
+    expect(dbBlk.runesMostActiveNonUncommonMint).toBe('18446744073709551615:4294967294');
     expect(dbBlk.brc20MostActiveMint).toBe('aaaaabbbbbcccccddddd');
     expect(dbBlk.src20MostActiveMint).toBe('00000000001111111111');
   });

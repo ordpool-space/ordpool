@@ -808,6 +808,25 @@ class OrdpoolDatabaseMigration {
         queries.push(`ALTER TABLE ${table} WAIT 10 MODIFY COLUMN ticker VARCHAR(20) ${exact} NOT NULL;`);
       }
       queries.push(`ALTER TABLE ordpool_stats_atomical_op WAIT 10 MODIFY COLUMN ticker VARCHAR(40) ${exact} DEFAULT NULL;`);
+
+      // Each column holds the largest value the parser can hand over, so no value
+      // of a block is refused or cut: a rune id is u64:u32 (20 + 1 + 10 digits),
+      // an address at most 90 characters (BIP 173), and the fees of a block's
+      // mints together can pass the 42.9 BTC an INT UNSIGNED holds.
+      queries.push(`ALTER TABLE ordpool_stats_rune_mint WAIT 10 MODIFY COLUMN identifier VARCHAR(31) CHARACTER SET ascii COLLATE ascii_bin NOT NULL;`);
+      queries.push(`ALTER TABLE ordpool_stats_cat21_mint WAIT 10 MODIFY COLUMN first_owner VARCHAR(90) NOT NULL;`);
+      queries.push(`ALTER TABLE ordpool_stats WAIT 10
+        MODIFY COLUMN runes_most_active_mint VARCHAR(31) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+        MODIFY COLUMN runes_most_active_non_uncommon_mint VARCHAR(31) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+        ${[
+          'rune_mints', 'non_uncommon_rune_mints', 'brc20_mints', 'src20_mints', 'cat21_mints', 'atomicals',
+          'inscription_mints', 'inscription_image_mints', 'inscription_text_mints', 'inscription_json_mints',
+        ].map((fee) => `MODIFY COLUMN fees_${fee} BIGINT UNSIGNED NOT NULL DEFAULT 0`).join(',\n        ')};`);
+      // Blocks skipped because a value did not fit, or because two cut values were
+      // the same, are tried again. Any other skipped block stays skipped: these
+      // columns do not make it readable.
+      queries.push(`DELETE FROM ordpool_stats_skipped
+        WHERE last_error LIKE 'Data too long for column%' OR last_error LIKE 'Out of range value for column%' OR last_error LIKE 'Duplicate entry%';`);
     }
 
     return queries;

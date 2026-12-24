@@ -455,8 +455,8 @@ const inscriptionSizeCols = (
 
 /**
  * Build a column entry whose placeholder is `LEFT(?, 20)` so MariaDB
- * truncates the value server-side. Used for the four `*_most_active_mint`
- * columns where the source string can exceed the column width.
+ * truncates the value server-side. Used for the `*_most_active_mint` columns
+ * that hold a ticker.
  */
 const truncatedMostActive = (
   col: string,
@@ -495,10 +495,15 @@ export const ORDPOOL_STATS_COLUMNS: OrdpoolStatColumn[] = [
   ...sectionCols('runes', 'runes', s => s.runes, [
     'uniqueMintsCount', 'uniqueMintsCountNonUncommon', 'topMintCount', 'topMintCountNonUncommon',
   ]),
-  truncatedMostActive('runes_most_active_mint',              'runesMostActiveMint',
-              s => s.runes.mostActiveMint,              (t, v) => { t.runes.mostActiveMint = v; }),
-  truncatedMostActive('runes_most_active_non_uncommon_mint', 'runesMostActiveNonUncommonMint',
-              s => s.runes.mostActiveNonUncommonMint,   (t, v) => { t.runes.mostActiveNonUncommonMint = v; }),
+  // A rune id always fits its column whole; cut, two of them could look the same.
+  {
+    col: 'runes_most_active_mint', alias: 'runesMostActiveMint',
+    val: s => s.runes.mostActiveMint, set: (t, v) => { t.runes.mostActiveMint = v; },
+  },
+  {
+    col: 'runes_most_active_non_uncommon_mint', alias: 'runesMostActiveNonUncommonMint',
+    val: s => s.runes.mostActiveNonUncommonMint, set: (t, v) => { t.runes.mostActiveNonUncommonMint = v; },
+  },
   truncatedMostActive('brc20_most_active_mint',              'brc20MostActiveMint',
               s => s.brc20.mostActiveMint,              (t, v) => { t.brc20.mostActiveMint = v; }),
   truncatedMostActive('src20_most_active_mint',              'src20MostActiveMint',
@@ -651,7 +656,8 @@ class OrdpoolBlocksRepository {
 
   /**
    * Inserts generic mint activity data in batches into the database.
-   * The identifier is always truncated to 20 chars
+   * A ticker is truncated to 20 chars. A rune id is stored whole: cut, two
+   * different ids could collide in the unique key.
    *
    * WARNING: Avoid setting the `batchSize` too high. A very large batch size may cause:
    * - Queries exceeding `max_allowed_packet` size in MySQL.
@@ -673,7 +679,7 @@ class OrdpoolBlocksRepository {
       // `ticker_key` is what makes two spellings the same token ("ordi" and
       // "ORDI"); a second row for it is an error, never an overwrite.
       const columns = ['hash', 'height', 'identifier', 'count', ...(withKey ? ['ticker_key'] : [])];
-      const values = batch.map(() => `(?, ?, LEFT(?, 20), ?${withKey ? ', ?' : ''})`).join(', ');
+      const values = batch.map(() => withKey ? '(?, ?, LEFT(?, 20), ?, ?)' : '(?, ?, ?, ?)').join(', ');
       const params = batch.flatMap(row => [row.hash, row.height, row.identifier, row.count, ...(withKey ? [tickerKey(row.identifier)] : [])]);
 
       await query(`INSERT INTO ${tableName} (${columns.join(', ')}) VALUES ${values}`, params);

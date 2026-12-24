@@ -2,7 +2,11 @@ import { getEmptyStats, OrdpoolStats } from 'ordpool-parser';
 import DB from '../database';
 import ordpoolDatabaseMigration from '../api/ordpool-database-migration';
 import OrdpoolBlocksRepository, { ORDPOOL_ACTIVITY_DB_FIELDS, ORDPOOL_SATELLITE_TABLES } from '../repositories/OrdpoolBlocksRepository';
-import { cleanupOrdpoolStats, setupOrdpoolTestDatabase, waitForDatabase } from './test-helpers';
+import OrdpoolSkippedBlocksRepository from '../repositories/OrdpoolSkippedBlocksRepository';
+import BlocksRepository from '../repositories/BlocksRepository';
+import ordpoolStatisticsApi from '../api/explorer/_ordpool/ordpool-statistics.api';
+import { buildUpsertQuery } from '../api/explorer/_ordpool/ordpool-stats-daily';
+import { cleanupOrdpoolStats, cleanupTestData, insertTestBlock, insertTestPool, setupOrdpoolTestDatabase, waitForDatabase } from './test-helpers';
 
 const HEIGHT = 856_500;
 const hashOf = (height: number): string => height.toString(16).padStart(64, '0');
@@ -25,6 +29,16 @@ function statsOf(n: number, tickers: string[] = [`tk${n}`]): OrdpoolStats {
   return stats;
 }
 
+const catOf = (firstOwner: string): NonNullable<OrdpoolStats['cat21']['cat21MintActivity']>[number] => ({
+  transactionId: txid(1), blockId: hashOf(HEIGHT), blockHeight: HEIGHT, txIndex: 1, number: undefined, sat: undefined,
+  feeRate: 1, blockTime: 1_700_000_000, fee: 100, size: 100, weight: 400, value: 546, firstOwner,
+  traits: {
+    genesis: false, catColors: ['#ffffff'], gender: 'Male', designIndex: 1, designPose: 'Standing', designExpression: 'Smile',
+    designPattern: 'Solid', designFacing: 'Left', laserEyes: 'None', background: 'Orange', backgroundColors: ['#ff9900'],
+    crown: 'None', glasses: 'None', glassesColors: [],
+  },
+});
+
 const save = (height: number, ordpoolStats: OrdpoolStats): Promise<void> =>
   OrdpoolBlocksRepository.saveBlockOrdpoolStatsInDatabase({ id: hashOf(height), height, extras: { ordpoolStats } });
 
@@ -35,13 +49,46 @@ const rowsOf = async (table: string, height = HEIGHT): Promise<Record<string, un
 const everything = async (height = HEIGHT): Promise<Record<string, unknown[]>> =>
   Object.fromEntries(await Promise.all(['ordpool_stats', ...ORDPOOL_SATELLITE_TABLES].map(async (t) => [t, await rowsOf(t, height)])));
 
+async function storeBlockWithFees(fee: number): Promise<void> {
+  await cleanupTestData();
+  const poolId = await insertTestPool({ name: 'Unknown', slug: 'unknown' });
+  await insertTestBlock({ height: HEIGHT, hash: hashOf(HEIGHT), poolId });
+  const stats = statsOf(3, []);
+  for (const field of Object.keys(stats.fees) as (keyof OrdpoolStats['fees'])[]) {
+    stats.fees[field] = fee;
+  }
+  await save(HEIGHT, stats);
+}
+
+/** The ten fees as the API answers them: in the block, and in each chart, live and from the daily table. */
+async function feeAnswers(): Promise<{ block: Record<string, unknown>; charts: { plan: string; fees: Record<string, unknown> }[] }> {
+  const block = await BlocksRepository.$getBlockByHash(hashOf(HEIGHT));
+  await DB.query('DELETE FROM ordpool_stats_daily');
+  await DB.query(buildUpsertQuery(1, ''));
+  const charts: { plan: string; fees: Record<string, unknown> }[] = [];
+  for (const type of ['fees', 'inscription-type-fees'] as const) {
+    const plan = ordpoolStatisticsApi.planOrdpoolStatistics(type, '1w', 'day');
+    if (plan.kind !== 'rollup') { throw new Error(`${type} is not read from the daily table`); }
+    for (const [kind, sql] of [['live', plan.liveSql], ['rollup', plan.sql]]) {
+      const [row, ...more] = await ordpoolStatisticsApi.runQuery(sql) as Record<string, unknown>[];
+      expect(more).toEqual([]);
+      charts.push({ plan: `${type} ${kind}`, fees: Object.fromEntries(Object.entries(row).filter(([key]) => key.startsWith('fees'))) });
+    }
+  }
+  return { block: { ...block?.extras.ordpoolStats?.fees }, charts };
+}
+
 describe('writing the ordpool stats of a block', () => {
   beforeAll(async () => {
     await waitForDatabase();
     await setupOrdpoolTestDatabase();
   }, 120000);
   beforeEach(cleanupOrdpoolStats);
-  afterAll(cleanupOrdpoolStats);
+  afterAll(async () => {
+    await cleanupOrdpoolStats();
+    await DB.query('DELETE FROM ordpool_stats_daily');
+    await cleanupTestData();
+  });
 
   test('ORDPOOL_SATELLITE_TABLES names every table with rows per block', async () => {
     const [rows] = await DB.query(
@@ -112,6 +159,50 @@ describe('writing the ordpool stats of a block', () => {
   test('the key of a token fits its column for the longest identifier', async () => {
     await save(HEIGHT, statsOf(3, ['🏩'.repeat(20), 'Ü'.repeat(20)]));
     expect((await rowsOf('ordpool_stats_brc20_mint')).map((r) => r.ticker_key)).toEqual(['🏩'.repeat(20), 'ü'.repeat(20)]);
+  });
+
+  test('two rune ids that share their first 20 characters keep their own rows, the longest one whole', async () => {
+    const ids = ['18446744073709551615:4294967295', '18446744073709551615:4294967294'];
+    const stats = statsOf(3);
+    stats.runes.runeMintActivity = [[ids[0], 2], [ids[1], 1]];
+    stats.runes.mostActiveMint = ids[0];
+    stats.runes.mostActiveNonUncommonMint = ids[1];
+    await save(HEIGHT, stats);
+
+    expect((await rowsOf('ordpool_stats_rune_mint')).map((r) => [r.identifier, r.count])).toEqual([[ids[0], 2], [ids[1], 1]]);
+    expect((await rowsOf('ordpool_stats'))[0]).toMatchObject({ runes_most_active_mint: ids[0], runes_most_active_non_uncommon_mint: ids[1] });
+  });
+
+  test('a cat that belongs to an address of 74 characters is stored with the whole address', async () => {
+    const owner = 'bc1z' + 'q'.repeat(70);
+    const stats = statsOf(3);
+    stats.cat21.cat21MintActivity = [catOf(owner)];
+    await save(HEIGHT, stats);
+    expect((await rowsOf('ordpool_stats_cat21_mint')).map((r) => r.first_owner)).toEqual([owner]);
+  });
+
+  test('every fee column holds all bitcoin there can be', async () => {
+    const ALL_SATS = 2_100_000_000_000_000;
+    const stats = statsOf(3);
+    for (const fee of Object.keys(stats.fees) as (keyof OrdpoolStats['fees'])[]) {
+      stats.fees[fee] = ALL_SATS;
+    }
+    await save(HEIGHT, stats);
+    const fees = Object.entries((await rowsOf('ordpool_stats'))[0]).filter(([column]) => column.startsWith('fees_'));
+    expect(fees).toHaveLength(10);
+    expect(fees.map(([column, value]) => [column, Number(value)])).toEqual(fees.map(([column]) => [column, ALL_SATS]));
+  });
+
+  test('fees above 42.9 BTC come out of the block and out of every fee chart as they went in', async () => {
+    const fee = 5_000_000_000;
+    await storeBlockWithFees(fee);
+    const { block, charts } = await feeAnswers();
+    expect(Object.values(block)).toEqual(Array(10).fill(fee));
+    expect(charts.map((c) => c.plan)).toEqual(expect.arrayContaining(['fees live', 'fees rollup', 'inscription-type-fees live', 'inscription-type-fees rollup']));
+    for (const { plan, fees } of charts) {
+      expect([plan, ...Object.values(fees).map(Number)]).toEqual([plan, ...Object.values(fees).map(() => fee)]);
+      expect(Object.keys(fees)).toHaveLength(plan.startsWith('fees') ? 7 : 3);
+    }
   });
 
   test('two writers of the same block leave exactly one of the two states', async () => {
@@ -197,6 +288,31 @@ describe('writing the ordpool stats of a block', () => {
       ['ordpool_stats_src20_deploy', 'ticker', 'VARCHAR(20)'],
       ['ordpool_stats_atomical_op', 'ticker', 'VARCHAR(40)'],
     ];
+    /** The columns the migration widens: table, the types before, the types after. */
+    const FEES = ['rune_mints', 'non_uncommon_rune_mints', 'brc20_mints', 'src20_mints', 'cat21_mints', 'atomicals',
+      'inscription_mints', 'inscription_image_mints', 'inscription_text_mints', 'inscription_json_mints'].map((fee) => `fees_${fee}`);
+    const RUNE_IDS = ['runes_most_active_mint', 'runes_most_active_non_uncommon_mint'];
+    const WIDENED: [string, string[], string, string][] = [
+      ['ordpool_stats_rune_mint', ['identifier'], 'varchar(20)', 'varchar(31)'],
+      ['ordpool_stats_cat21_mint', ['first_owner'], 'varchar(64)', 'varchar(90)'],
+      ['ordpool_stats', RUNE_IDS, 'varchar(20)', 'varchar(31)'],
+      ['ordpool_stats', FEES, 'int(10) unsigned', 'bigint(20) unsigned'],
+    ];
+    const ASCII = 'CHARACTER SET ascii COLLATE ascii_bin';
+    async function columnTypes(): Promise<string[]> {
+      const result: string[] = [];
+      for (const [table, columns] of WIDENED) {
+        const [rows] = await DB.query(
+          `SELECT DISTINCT COLUMN_TYPE AS type, COLLATION_NAME AS collation FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME IN (?)`, [table, columns]);
+        result.push((rows as { type: string; collation: string | null }[]).map((r) => `${r.type} ${r.collation}`).join(', '));
+      }
+      return result;
+    }
+    const typesOf = (which: 2 | 3): string[] => {
+      const collation = ['ascii_bin', 'utf8mb4_general_ci', 'ascii_bin', 'null'];
+      return WIDENED.map((entry, i) => `${entry[which]} ${collation[i]}`);
+    };
     const migrate = (): Promise<void> => ordpoolDatabaseMigration.$initializeOrMigrateDatabase();
 
     /** Each column's table with its collation, in the order the migration works through them. */
@@ -236,6 +352,12 @@ describe('writing the ordpool stats of a block', () => {
         await DB.query(`ALTER TABLE ${table} ${column === 'identifier' ? 'DROP INDEX hash_ticker_key, DROP COLUMN ticker_key, ' : ''}
           MODIFY COLUMN ${column} ${type} CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci ${table === 'ordpool_stats_atomical_op' ? 'DEFAULT NULL' : 'NOT NULL'}`);
       }
+      await DB.query(`ALTER TABLE ordpool_stats_rune_mint MODIFY COLUMN identifier VARCHAR(20) ${ASCII} NOT NULL`);
+      await DB.query('ALTER TABLE ordpool_stats_cat21_mint MODIFY COLUMN first_owner VARCHAR(64) NOT NULL');
+      await DB.query(`ALTER TABLE ordpool_stats ${[
+        ...RUNE_IDS.map((c) => `MODIFY COLUMN ${c} VARCHAR(20) ${ASCII} DEFAULT NULL`),
+        ...FEES.map((c) => `MODIFY COLUMN ${c} INT UNSIGNED NOT NULL DEFAULT 0`)].join(', ')}`);
+      expect(await columnTypes()).toEqual(typesOf(2));
       await DB.query(`UPDATE state SET number = ${OLD_SCHEMA_VERSION} WHERE name = 'ordpool_schema_version'`);
       expect(await collations()).toEqual(COLUMNS.map(() => 'utf8mb4_general_ci'));
     });
@@ -262,12 +384,45 @@ describe('writing the ordpool stats of a block', () => {
       expect((lists as { brc20MintActivity: string }[])[0].brc20MintActivity).toBe('Ordi,5,PEPE,3,pepe,2');
     });
 
+    test('widens the columns and keeps what they hold', async () => {
+      await DB.query(`INSERT INTO ordpool_stats (hash, height, runes_most_active_mint, fees_rune_mints) VALUES (?, ?, '840000:3', 4294967295)`, [hashOf(HEIGHT), HEIGHT]);
+      await DB.query(`INSERT INTO ordpool_stats_rune_mint (hash, height, identifier, count) VALUES (?, ?, '840000:3', 9)`, [hashOf(HEIGHT), HEIGHT]);
+      await migrate();
+      expect(await columnTypes()).toEqual(typesOf(3));
+      expect((await rowsOf('ordpool_stats'))[0]).toMatchObject({ runes_most_active_mint: '840000:3', fees_rune_mints: 4294967295 });
+      expect((await rowsOf('ordpool_stats_rune_mint')).map((r) => [r.identifier, r.count])).toEqual([['840000:3', 9]]);
+    });
+
+    test('the API answers fees with the same values and types before and after', async () => {
+      await storeBlockWithFees(4_000_000_000);
+      const before = await feeAnswers();
+      expect(Object.values(before.block)).toEqual(Array(10).fill(4_000_000_000));
+      await migrate();
+      expect(await feeAnswers()).toStrictEqual(before);
+    });
+
+    test('tries only those skipped blocks again whose values did not fit a column', async () => {
+      const errors = [
+        `Data too long for column 'identifier' at row 1`,
+        `Out of range value for column 'fees_rune_mints' at row 1`,
+        `Duplicate entry 'ab-840000:3' for key 'hash'`,
+        'RPC getblock #4: timeout after 120000ms',
+        'unexpected end of file',
+      ];
+      for (const [i, error] of errors.entries()) {
+        await OrdpoolSkippedBlocksRepository.upsertSkippedBlock(i + 1, hashOf(i + 1), error);
+      }
+      await migrate();
+      expect(await OrdpoolSkippedBlocksRepository.getSkippedHeights()).toEqual([4, 5]);
+    });
+
     test('no statement of the migration waits longer than ten seconds for a table', async () => {
       const spy = jest.spyOn(DB, 'query');
       await migrate();
       const alters = spy.mock.calls.map(([q]) => (typeof q === 'string' ? q : q.sql)).filter((sql) => /ALTER TABLE/i.test(sql));
       spy.mockRestore();
-      expect(alters.map((sql) => /^ALTER TABLE (\w+) WAIT 10\s/.exec(sql)?.[1])).toEqual(COLUMNS.map(([table]) => table));
+      expect(alters.map((sql) => /^ALTER TABLE (\w+) WAIT 10\s/.exec(sql)?.[1])).toEqual([
+        ...COLUMNS.map(([table]) => table), 'ordpool_stats_rune_mint', 'ordpool_stats_cat21_mint', 'ordpool_stats']);
     });
 
     test('a table held by another connection ends the start with an error, the next start finishes', async () => {
