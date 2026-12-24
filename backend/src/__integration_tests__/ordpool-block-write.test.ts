@@ -143,6 +143,32 @@ describe('writing the ordpool stats of a block', () => {
     }
   });
 
+  test.each([['different counts', 7, 3], ['the same count', 5, 5]])('"abcd" and "abcd " come out of the block as the two tickers they are, with %s', async (_name, plain, spaced) => {
+    await cleanupTestData();
+    const poolId = await insertTestPool({ name: 'Unknown', slug: 'unknown' });
+    await insertTestBlock({ height: HEIGHT, hash: hashOf(HEIGHT), poolId });
+    const stats = statsOf(3);
+    const deploys = ['abcd', 'abcd '].map((ticker) => ({ txId: txid(1), ticker, maxSupply: '21', mintLimit: '1', decimals: '8' }));
+    for (const kind of ['brc20', 'src20'] as const) {
+      stats[kind].mostActiveMint = 'abcd ';
+    }
+    stats.brc20.brc20MintActivity = [['abcd', plain], ['abcd ', spaced]];
+    stats.src20.src20MintActivity = [['abcd', plain], ['abcd ', spaced]];
+    stats.brc20.brc20DeployAttempts = deploys;
+    stats.src20.src20DeployAttempts = deploys;
+    await save(HEIGHT, stats);
+
+    for (const table of ['ordpool_stats_brc20_mint', 'ordpool_stats_src20_mint']) {
+      expect((await rowsOf(table)).map((r) => [r.identifier, r.count])).toEqual([['abcd', plain], ['abcd ', spaced]]);
+    }
+    const read = JSON.parse(JSON.stringify((await BlocksRepository.$getBlockByHash(hashOf(HEIGHT)))?.extras.ordpoolStats)) as OrdpoolStats;
+    expect(read.brc20.brc20MintActivity).toEqual([['abcd', plain], ['abcd ', spaced]]);
+    expect(read.src20.src20MintActivity).toEqual([['abcd', plain], ['abcd ', spaced]]);
+    expect(read.brc20.brc20DeployAttempts?.map((d) => d.ticker)).toEqual(['abcd', 'abcd ']);
+    expect(read.src20.src20DeployAttempts?.map((d) => d.ticker)).toEqual(['abcd', 'abcd ']);
+    expect([read.brc20.mostActiveMint, read.src20.mostActiveMint]).toEqual(['abcd ', 'abcd ']);
+  });
+
   test.each(['brc20', 'src20'] as const)('%s: two rows for one token are refused, the block stays as it was', async (kind) => {
     await save(HEIGHT, statsOf(3));
     const before = await everything();
