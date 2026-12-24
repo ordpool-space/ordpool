@@ -166,4 +166,32 @@ describe('OtsPollerService checks a calendar answer before it counts', () => {
     expect(stored.status).toBe('ready');
     expect(stored.calendars.map((c) => c.lastResult)).toEqual(['pending', 'published']);
   });
+
+  it.each<[string, Proxy]>([
+    ['still pending', 'pending'], ['a page instead of a proof', HTML], ['an HTTP error', 502], ['another proof', publishedBody(8)],
+  ])('late answer "%s" after another tab stored a proof: the proof stays', async (_name, answer) => {
+    proxy = { alice: answer };
+    start('queued', [waiting()]);
+    const proven: OtsLocalStamp = {
+      ...stored, status: 'ready', readyAt: 5, calendars: [calendar('alice', pendingBody(0x61), publishedBody(7), 7)],
+    };
+    const ask = g.fetch as (url: string) => Promise<unknown>;
+    g.fetch = async (url: string) => { stored = proven; return ask(url); };
+    await tick();
+    expect(asked.length).toBeGreaterThan(0);
+    expect(stored).toEqual(proven);
+  });
+
+  it('after 48 hours without an answer the stamp is given up, unless another tab just finished it', async () => {
+    start('queued', [waiting()], 49 * HOUR);
+    const old = stored;
+    await tick();
+    expect(stored.status).toBe('failed');
+    expect(asked).toEqual([]);
+
+    stored = { ...old, status: 'ready', readyAt: 5 };
+    const p = poller as unknown as { advanceStamp(s: OtsLocalStamp, now: number): unknown };
+    p.advanceStamp(old, Date.now());
+    expect(stored.status).toBe('ready');
+  });
 });

@@ -88,7 +88,7 @@ export class OtsPollerService implements OnDestroy {
     if (stamp.status === 'failed') return;
 
     if (stamp.status === 'queued' && now - stamp.submittedAt > STUCK_TIMEOUT_MS) {
-      this.store.update(stamp.id, s => ({ ...s, status: 'failed' }));
+      this.store.update(stamp.id, s => s.status === 'queued' ? { ...s, status: 'failed' } : s);
       return;
     }
 
@@ -175,13 +175,14 @@ export class OtsPollerService implements OnDestroy {
       : { result: 'error', errorMessage: 'the answer does not match its Bitcoin block' };
   }
 
+  /** A proof that is already stored stays, whatever a later answer or another tab says. */
   private record(stamp: OtsLocalStamp, calendarUri: string, answer: CalendarAnswer): void {
     const now = Date.now();
     let becameReady = false;
     this.store.update(stamp.id, s => {
       const { result, ...facts } = answer;
       const calendars = s.calendars.map(c =>
-        c.uri === calendarUri ? { ...c, ...facts, lastCheckedAt: now, lastResult: result } : c);
+        c.uri === calendarUri && c.provenHeight === undefined ? { ...c, ...facts, lastCheckedAt: now, lastResult: result } : c);
       const ready = calendars.some(isPublished);
       becameReady = ready && s.status !== 'ready';
       return {

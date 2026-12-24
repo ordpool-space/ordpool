@@ -1,4 +1,4 @@
-import { Injectable } from '@angular/core';
+import { Injectable, OnDestroy } from '@angular/core';
 import { BehaviorSubject, Observable } from 'rxjs';
 import { DEFAULT_OTS_CALENDARS, sliceOpsBeforeAttestation } from 'ordpool-parser';
 
@@ -7,6 +7,8 @@ Test cases:
 - Single browser, multiple stamps queued: each gets its own row.
 - Refresh page: rows re-hydrate from localStorage.
 - localStorage corrupted (manual edit): we recover by resetting to empty.
+- Two tabs: a change in one shows up in the other, and neither writes an
+  older copy of a row over a newer one.
 */
 
 const STORAGE_KEY = 'ordpool:ots:pending';
@@ -76,7 +78,7 @@ interface OtsLocalStore {
 }
 
 @Injectable({ providedIn: 'root' })
-export class OtsStoreService {
+export class OtsStoreService implements OnDestroy {
 
   /**
    * True when localStorage is writable. False in Safari private mode, when
@@ -101,7 +103,21 @@ export class OtsStoreService {
     }
   }
 
-  private state$ = new BehaviorSubject<OtsLocalStamp[]>(this.load());
+  private state$ = new BehaviorSubject<OtsLocalStamp[]>(this.load() ?? []);
+  /** The last write did not reach localStorage, so this tab knows more than the storage. */
+  private unsaved = false;
+  /** Fires only for writes of other tabs. */
+  private onStorage = (ev: StorageEvent): void => {
+    if (ev.key === STORAGE_KEY) this.state$.next(this.current());
+  };
+
+  constructor() {
+    if (typeof window !== 'undefined') window.addEventListener('storage', this.onStorage);
+  }
+
+  ngOnDestroy(): void {
+    if (typeof window !== 'undefined') window.removeEventListener('storage', this.onStorage);
+  }
 
   /** Subscribers re-render whenever the queue mutates. */
   stamps$(): Observable<OtsLocalStamp[]> {
@@ -113,7 +129,7 @@ export class OtsStoreService {
   }
 
   add(stamp: OtsLocalStamp): void {
-    const next = [stamp, ...this.state$.getValue()];
+    const next = [stamp, ...this.current()];
     this.persist(next);
   }
 
@@ -122,7 +138,7 @@ export class OtsStoreService {
    * no-op (the user may have cleared it in another tab; we don't re-create).
    */
   update(id: string, mutator: (s: OtsLocalStamp) => OtsLocalStamp): void {
-    const cur = this.state$.getValue();
+    const cur = this.current();
     const idx = cur.findIndex(s => s.id === id);
     if (idx === -1) return;
     const next = cur.slice();
@@ -131,7 +147,7 @@ export class OtsStoreService {
   }
 
   remove(id: string): void {
-    const next = this.state$.getValue().filter(s => s.id !== id);
+    const next = this.current().filter(s => s.id !== id);
     this.persist(next);
   }
 
@@ -144,28 +160,44 @@ export class OtsStoreService {
     return s.status === 'failed' || (s.status === 'ready' && s.downloadCount > 0);
   }
 
+  /**
+   * The rows every change starts from. Another tab may have written since this
+   * one last read, so the storage counts and not the copy in memory. Without
+   * readable rows in the storage the copy in memory is all there is.
+   */
+  private current(): OtsLocalStamp[] {
+    const mine = this.state$.getValue();
+    const stored = this.load();
+    if (!stored) return mine;
+    if (!this.unsaved) return stored;
+    return [...mine, ...stored.filter(s => !mine.some(m => m.id === s.id))];
+  }
+
   private persist(stamps: OtsLocalStamp[]): void {
     const blob: OtsLocalStore = { version: SCHEMA_VERSION, stamps };
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(blob));
+      this.unsaved = false;
     } catch {
+      this.unsaved = true;
       // Storage quota or disabled (private mode, restrictive policy). Best
       // effort: keep the in-memory state alive for this session.
     }
     this.state$.next(stamps);
   }
 
-  private load(): OtsLocalStamp[] {
+  /** Null: the storage holds no rows this version can read. */
+  private load(): OtsLocalStamp[] | null {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return [];
+      if (!raw) return null;
       const parsed = JSON.parse(raw) as OtsLocalStore;
       if (parsed?.version !== SCHEMA_VERSION || !Array.isArray(parsed.stamps)) {
-        return [];
+        return null;
       }
       return parsed.stamps;
     } catch {
-      return [];
+      return null;
     }
   }
 }
