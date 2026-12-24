@@ -14,7 +14,7 @@ Each table row is mirrored in a code table and checked by a sync spec: `backend/
 | OpenTimestamps calendar | opentimestamps/opentimestamps-server | `1e955ea3b036453bf795505d923f2643f773810c` (`otsserver/rpc.py`, `otsserver/stamper.py`) |
 | Bitmap indexing rules | bestinslot-xyz/OPI | `b1eea5ca18979d7b566f3136020efde791ad2f72` (`crates/opi-bitmap/src/rules.rs`) |
 
-Principle: a calendar's own JSON names its transactions; everything recorded about one (Merkle root, fee, fee rate) is read from the transaction itself via our electrs. Bitmap validity (the first non-cursed claim of a number) is index state, and ordpool runs no bitmap index, so the view shows a claim and never calls it valid.
+Principle: a calendar's own JSON names its transactions; everything recorded about one (block, Merkle root, fee, fee rate) is read from the transaction itself via our electrs. Bitmap validity (the first non-cursed claim of a number) is index state, and ordpool runs no bitmap index, so the view shows a claim and never calls it valid.
 
 ## Block statistics across parser versions
 

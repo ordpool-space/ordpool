@@ -401,17 +401,31 @@ const BLOCK_SATELLITE_ROLLUPS = SATELLITE_ROLLUPS.flatMap((cfg) => cfg.discrimin
  * operation standing that no block of the day has any more.
  */
 export async function rebuildDay(query: TransactionQuery, day: string, firstInscriptionHeight: number): Promise<void> {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
-    throw new Error(`Not a calendar day: ${day}`);
-  }
-  // A range on the column itself, so that only the blocks of the day are read and locked.
-  const ofDay = `\n        AND b.blockTimestamp >= '${day}' AND b.blockTimestamp < '${day}' + INTERVAL 1 DAY`;
+  const ofDay = onDay(day);
   await query('DELETE FROM ordpool_stats_daily WHERE `day` = ?', [day]);
   await query(buildUpsertQuery(firstInscriptionHeight, ofDay));
   for (const cfg of BLOCK_SATELLITE_ROLLUPS) {
-    await query(`DELETE FROM ${cfg.rollupTable} WHERE \`day\` = ?`, [day]);
-    await query(buildSatelliteUpsert(cfg, firstInscriptionHeight, ofDay));
+    await rebuildSatelliteDay(query, cfg, day, firstInscriptionHeight);
   }
+}
+
+/** Builds the calendar commits of one day anew, in the transaction `query` belongs to. */
+export async function rebuildOtsDay(query: TransactionQuery, day: string, firstInscriptionHeight: number): Promise<void> {
+  await rebuildSatelliteDay(query, SATELLITE_ROLLUPS.find((cfg) => cfg.chartType === 'ots')!, day, firstInscriptionHeight); // why: the constant above holds it
+}
+
+async function rebuildSatelliteDay(query: TransactionQuery, cfg: SatelliteRollup, day: string, firstInscriptionHeight: number): Promise<void> {
+  const ofDay = onDay(day);
+  await query(`DELETE FROM ${cfg.rollupTable} WHERE \`day\` = ?`, [day]);
+  await query(buildSatelliteUpsert(cfg, firstInscriptionHeight, ofDay));
+}
+
+/** The condition for the blocks of one day: a range on the column itself, so that only they are read and locked. */
+function onDay(day: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+    throw new Error(`Not a calendar day: ${day}`);
+  }
+  return `\n        AND b.blockTimestamp >= '${day}' AND b.blockTimestamp < '${day}' + INTERVAL 1 DAY`;
 }
 
 /** One value per period out of the values of its blocks, as MariaDB's aggregate of the same name forms it. */

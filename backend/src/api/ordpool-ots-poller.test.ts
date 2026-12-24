@@ -13,6 +13,8 @@ jest.mock('../repositories/OrdpoolOtsRepository', () => ({
     getAllTxids: jest.fn().mockResolvedValue([]),
     getConfirmedZeroFeeRows: jest.fn().mockResolvedValue([]),
     repairFee: jest.fn().mockResolvedValue(true),
+    getConfirmedOutsideChain: jest.fn().mockResolvedValue([]),
+    moveToBlock: jest.fn().mockResolvedValue(true),
   },
 }));
 
@@ -437,7 +439,7 @@ describe('OrdpoolOtsPoller.tick()', () => {
   // Mapping OTSAPI-05: a commit whose change would be dust has only the
   // OP_RETURN output (stamper.py:257-264); its root is still its own.
   it('reads the root of a commit without a change output', async () => {
-    const oneOutput = { txid: TXID_PENDING, fee: 300, weight: 600, vin: [{ txid: 'prev'.padEnd(64, '0') }], vout: [{ value: 0, scriptpubkey: '6a20' + REAL_ROOT_PENDING }] };
+    const oneOutput = { txid: TXID_PENDING, status: { confirmed: false }, fee: 300, weight: 600, vin: [{ txid: 'prev'.padEnd(64, '0') }], vout: [{ value: 0, scriptpubkey: '6a20' + REAL_ROOT_PENDING }] };
     ordpoolOtsPoller.setFetch(stubFetch({
       [ALICE.url]: { tip: TIP, transactions: [], most_recent_tx: TXID_PENDING },
       [BOB.url]: emptyResponse(), [FINNEY.url]: emptyResponse(), [CATALLAXY.url]: emptyResponse(),
@@ -518,6 +520,69 @@ describe('OrdpoolOtsPoller.tick()', () => {
     it('a failing repair query never stops the poll', async () => {
       repoMock.getConfirmedZeroFeeRows.mockRejectedValueOnce(new Error('db down'));
       await expect(ordpoolOtsPoller.tick()).resolves.toHaveLength(KNOWN_CALENDARS.length);
+    });
+  });
+
+  describe('rows whose block is not in our chain', () => {
+    const A = 'aa'.repeat(32), B = 'bb'.repeat(32), C = 'cc'.repeat(32);
+    const OLD = '0d'.repeat(32);
+    const row = (txid: string, stale = true): { txid: string; blockhash: string; stale: boolean } => ({ txid, blockhash: OLD, stale });
+    const NEW_BLOCK = { blockhash: ELECTRS_BLOCK.block_hash, blockheight: ELECTRS_BLOCK.block_height, blocktime: ELECTRS_BLOCK.block_time };
+    const commit = (txid: string, status?: any): any => calendarCommitTx(txid, REAL_ROOT_CONF, 159, 935, status);
+
+    beforeEach(() => {
+      repoMock.getConfirmedOutsideChain.mockReset().mockResolvedValue([]);
+      repoMock.moveToBlock.mockReset().mockResolvedValue(true);
+    });
+
+    it('moves a row to the block its transaction is in, and back to unconfirmed when it is in none', async () => {
+      repoMock.getConfirmedOutsideChain.mockResolvedValueOnce([row(A), row(B, false)]);
+      ordpoolOtsPoller.setFetch(stubFetch({ [electrsTxUrl(A)]: commit(A), [electrsTxUrl(B)]: commit(B, { confirmed: false }) }));
+      await expect(ordpoolOtsPoller.repairBlocks()).resolves.toEqual({ moved: 1, unconfirmed: 1 });
+      expect(repoMock.moveToBlock.mock.calls).toEqual([[A, OLD, NEW_BLOCK], [B, OLD, null]]);
+    });
+
+    it('an unknown transaction is unconfirmed only where we know the block as stale', async () => {
+      repoMock.getConfirmedOutsideChain.mockResolvedValueOnce([row(A), row(B, false)]);
+      ordpoolOtsPoller.setFetch(stubFetch({ [electrsTxUrl(A)]: { status: 404 }, [electrsTxUrl(B)]: { status: 404 } }));
+      await expect(ordpoolOtsPoller.repairBlocks()).resolves.toEqual({ moved: 0, unconfirmed: 1 });
+      expect(repoMock.moveToBlock.mock.calls).toEqual([[A, OLD, null]]);
+    });
+
+    it.each<[string, any]>([
+      ['does not answer', undefined],
+      ['answers with an error', { status: 503 }],
+      ['answers with another transaction', commit(B)],
+      ['names the same block', commit(A, { ...ELECTRS_BLOCK, block_hash: OLD })],
+      ['leaves the status out', { ...commit(A), status: undefined }],
+      ['names no block for a confirmed one', commit(A, { ...ELECTRS_BLOCK, block_hash: undefined })],
+    ])('a row stays as it is while electrs %s', async (_, answer) => {
+      repoMock.getConfirmedOutsideChain.mockResolvedValueOnce([row(A)]);
+      ordpoolOtsPoller.setFetch(stubFetch(answer ? { [electrsTxUrl(A)]: answer } : {}));
+      await expect(ordpoolOtsPoller.repairBlocks()).resolves.toEqual({ moved: 0, unconfirmed: 0 });
+      expect(repoMock.moveToBlock).not.toHaveBeenCalled();
+    });
+
+    it('a row that another write has changed meanwhile is not counted', async () => {
+      repoMock.getConfirmedOutsideChain.mockResolvedValueOnce([row(A)]);
+      repoMock.moveToBlock.mockResolvedValueOnce(false);
+      ordpoolOtsPoller.setFetch(stubFetch({ [electrsTxUrl(A)]: commit(A) }));
+      await expect(ordpoolOtsPoller.repairBlocks()).resolves.toEqual({ moved: 0, unconfirmed: 0 });
+    });
+
+    it('walks on in batches and starts over after the last one', async () => {
+      repoMock.getConfirmedOutsideChain.mockResolvedValueOnce([row(A), row(B)]).mockResolvedValueOnce([row(C)]);
+      ordpoolOtsPoller.setFetch(stubFetch({}));
+      for (let i = 0; i < 3; i++) { await ordpoolOtsPoller.repairBlocks(2); }
+      expect(repoMock.getConfirmedOutsideChain.mock.calls).toEqual([[2, ''], [2, B], [2, '']]);
+    });
+
+    it('runs on every sixth tick, and a failure never stops the poll', async () => {
+      repoMock.getConfirmedOutsideChain.mockRejectedValue(new Error('db down'));
+      for (let i = 0; i < 12; i++) {
+        await expect(ordpoolOtsPoller.tick()).resolves.toHaveLength(KNOWN_CALENDARS.length);
+      }
+      expect(repoMock.getConfirmedOutsideChain).toHaveBeenCalledTimes(2);
     });
   });
 });

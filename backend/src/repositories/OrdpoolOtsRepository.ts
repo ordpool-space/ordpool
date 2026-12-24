@@ -1,4 +1,8 @@
+import { getFirstInscriptionHeight } from 'ordpool-parser';
+import { ResultSetHeader, RowDataPacket } from 'mysql2';
+import config from '../config';
 import DB from '../database';
+import { rebuildOtsDay } from '../api/explorer/_ordpool/ordpool-stats-daily';
 import logger from '../logger';
 import {
   OrdpoolOtsRow,
@@ -124,6 +128,53 @@ class OrdpoolOtsRepository {
       [fee, feerate, txid],
     ) as any;
     return (result?.affectedRows ?? 0) > 0;
+  }
+
+  /**
+   * Confirmed rows whose block is not in our chain: we know it as stale, or not
+   * at all at that height. In txid order, starting after `after` when given.
+   */
+  async getConfirmedOutsideChain(limit: number, after = ''): Promise<{ txid: string; blockhash: string; stale: boolean }[]> {
+    const [rows] = await DB.query(
+      `SELECT o.txid, o.blockhash, COALESCE(b.stale, 0) AS stale
+         FROM ordpool_stats_ots o
+         LEFT JOIN blocks b ON b.hash = o.blockhash
+         WHERE o.confirmed_at IS NOT NULL AND o.txid > ?
+           AND (b.hash IS NULL OR b.stale = 1 OR b.height <> o.blockheight)
+         ORDER BY o.txid ASC
+         LIMIT ?`,
+      [after, limit],
+    ) as any;
+    return (rows as any[]).map(r => ({ txid: r.txid, blockhash: r.blockhash, stale: Number(r.stale) === 1 }));
+  }
+
+  /**
+   * Moves a confirmed row from the block `from` to the block its transaction
+   * is in, or back to unconfirmed when it is in none. A row that names another
+   * block by now is left alone. The daily counts of both blocks' days are built
+   * anew in the same transaction, because a day further back is not refreshed
+   * any more.
+   */
+  async moveToBlock(txid: string, from: string, block: { blockhash: string; blockheight: number; blocktime: number } | null): Promise<boolean> {
+    return DB.$transaction(async (query) => {
+      const result = await query<ResultSetHeader>(
+        block
+          ? `UPDATE ordpool_stats_ots SET blockhash = ?, blockheight = ?, blocktime = ? WHERE txid = ? AND blockhash = ?`
+          : `UPDATE ordpool_stats_ots SET confirmed_at = NULL, blockhash = NULL, blockheight = NULL, blocktime = NULL, fee = NULL, feerate = NULL WHERE txid = ? AND blockhash = ?`,
+        block ? [block.blockhash, block.blockheight, block.blocktime, txid, from] : [txid, from],
+      );
+      if (result.affectedRows === 0) {
+        return false;
+      }
+      const days = await query<RowDataPacket[]>(
+        `SELECT DISTINCT DATE_FORMAT(blockTimestamp, '%Y-%m-%d') AS day FROM blocks WHERE hash IN (?, ?) ORDER BY day`,
+        [from, block?.blockhash ?? from],
+      );
+      for (const { day } of days) {
+        await rebuildOtsDay(query, day, getFirstInscriptionHeight(config.MEMPOOL.NETWORK));
+      }
+      return true;
+    });
   }
 
   async getByTxid(txid: string): Promise<OrdpoolOtsRow | null> {
