@@ -49,6 +49,7 @@ import { getBlockFirstSeenFromLogs, getOldestLogTimestampFromLogs, scanLogsForBl
 import FlagValueRepository, { DataPerFlag, INDEXING_PRESETS, TARGET_FLAG_VALUES_VERSION } from '../repositories/FlagValueRepository';
 import { ORDPOOL_PARSER_FLAG_GENERATION } from './ordpool-parser-flag-version';
 import { LoopYielder } from './_ordpool/loop-yielder'; // HACK -- Ordpool: chunked loops in the hourly indexer
+import { SharedVisitorWork, visitorHasLeft } from './_ordpool/visitor-work'; // HACK -- Ordpool
 
 // HACK -- Ordpool: min summary version that carries ordpool flags. Older
 // rows fall through to a fresh classify. Tied to ORDPOOL_PARSER_FLAG_GENERATION
@@ -57,6 +58,7 @@ import { LoopYielder } from './_ordpool/loop-yielder'; // HACK -- Ordpool: chunk
 const ORDPOOL_BLOCK_SUMMARY_VERSION = ORDPOOL_PARSER_FLAG_GENERATION;
 
 class Blocks {
+  private readonly visitorWork = new SharedVisitorWork(); // HACK -- Ordpool
   private blocks: BlockExtended[] = [];
   private blockSummaries: BlockSummary[] = [];
   private currentBlockHeight = 0;
@@ -1723,7 +1725,7 @@ class Blocks {
     }
     // not already indexed
     const hash = await bitcoinApi.$getBlockHash(height);
-    return this.$indexBlock(hash);
+    return this.visitorWork.run('block ' + hash, () => this.$indexBlock(hash)); // HACK -- Ordpool: visitors share it
   }
 
   /** @asyncUnsafe */
@@ -1854,11 +1856,22 @@ class Blocks {
     }
 
     // Bitcoin network, add our custom data on top
-    return await this.$indexBlock(hash);
+    return await this.visitorWork.run('block ' + hash, () => this.$indexBlock(hash)); // HACK -- Ordpool: visitors share it
+  }
+
+  /**
+   * HACK -- Ordpool: visitors who ask for the same block at the same time share one evaluation.
+   * @asyncUnsafe
+   */
+  public async $getStrippedBlockTransactions(hash: string, skipMemoryCache = false,
+    skipDBLookup = false, cpfpSummary?: CpfpSummary, blockHeight?: number): Promise<TransactionClassified[]>
+  {
+    const read = (): Promise<TransactionClassified[]> => this.$readStrippedBlockTransactions(hash, skipMemoryCache, skipDBLookup, cpfpSummary, blockHeight);
+    return skipMemoryCache || skipDBLookup || cpfpSummary ? read() : this.visitorWork.run('summary ' + hash, read);
   }
 
   /** @asyncUnsafe */
-  public async $getStrippedBlockTransactions(hash: string, skipMemoryCache = false,
+  private async $readStrippedBlockTransactions(hash: string, skipMemoryCache = false,
     skipDBLookup = false, cpfpSummary?: CpfpSummary, blockHeight?: number): Promise<TransactionClassified[]>
   {
     if (skipMemoryCache === false) {
@@ -1973,6 +1986,7 @@ class Blocks {
     }
 
     for (let i = 0; i < limit && currentHeight >= 0; i++) {
+      if (visitorHasLeft()) { break; } // HACK -- Ordpool
       let block = this.getBlocks().find((b) => b.height === currentHeight);
       if (block) {
         // Using the memory cache (find by height)
@@ -2003,6 +2017,7 @@ class Blocks {
     const blocks: any[] = [];
 
     while (fromHeight <= toHeight) {
+      if (visitorHasLeft()) { break; } // HACK -- Ordpool
       const block: BlockExtended = await this.$indexBlockByHeight(fromHeight); // early returns the block from database
 
       // Cleanup fields before sending the response

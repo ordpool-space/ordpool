@@ -1,4 +1,5 @@
 import { ClassLimits, currentEsploraClient, EsploraBusyError, EsploraProxyLimiter, visitorIsGone } from './esplora-proxy-limits';
+import { runForVisitor, VisitorWork } from './visitor-work';
 
 // HACK -- Ordpool: how the content routes (/content, /preview, /stamp-content,
 // /atomical-content) get from a txid to what they answer with. One place
@@ -13,7 +14,8 @@ import { ClassLimits, currentEsploraClient, EsploraBusyError, EsploraProxyLimite
 export interface ContentReadingLimits extends ClassLimits {
   /**
    * Longest time a place is held, whatever the request is waiting for: an
-   * Esplora slot, Esplora's answer or the reading.
+   * Esplora slot, Esplora's answer or the reading. A request to Esplora that
+   * is still under way is cut off then.
    */
   maxHoldMs: number;
 }
@@ -49,6 +51,7 @@ export class ContentReader {
     const release = await this.limiter.acquire('content', client).granted;
     if (!release) { throw new EsploraBusyError('content'); }
     let over = false;
+    const end = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       // Nobody is left to read the answer, so nothing is fetched for it.
@@ -56,9 +59,10 @@ export class ContentReader {
       const tooLong = new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error(`reading a transaction took longer than ${this.limits.maxHoldMs} ms`)), this.limits.maxHoldMs);
       });
-      return await Promise.race([this.fetchAndRead(fetchTx, readTx, () => over), tooLong]);
+      return await Promise.race([runForVisitor(new VisitorWork(end.signal), () => this.fetchAndRead(fetchTx, readTx, () => over)), tooLong]);
     } finally {
       over = true;
+      end.abort();
       clearTimeout(timer);
       release();
     }

@@ -4,6 +4,7 @@ import { isIPv6 } from 'net';
 import config from '../../config';
 import logger from '../../logger';
 import { esploraIsReady, sendNotReady } from './rbitcoin-readiness';
+import { runForVisitor, VisitorWork } from './visitor-work';
 
 // HACK -- Ordpool: backpressure for the public Esplora proxy
 // (`electrs-proxy-middleware.ts`). The limits bound the uncached work in
@@ -306,7 +307,7 @@ export async function withEsploraSlot<T>(cls: EsploraRouteClass, client: string,
   const release = await limiter.acquire(cls, client).granted;
   if (!release) { throw new EsploraBusyError(cls); }
   try {
-    return await fn();
+    return await runForVisitor(new VisitorWork(), fn);
   } finally {
     release();
   }
@@ -315,8 +316,9 @@ export async function withEsploraSlot<T>(cls: EsploraRouteClass, client: string,
 /**
  * Express middleware for a visitor route whose handler calls Esplora: the
  * handler runs holding a slot of `cls` and the slot is freed when the response
- * closes. A request that gets no slot in time is 503 with Retry-After; one whose
- * client leaves while waiting leaves the queue.
+ * closes and no Esplora request of the handler is under way any more. A request
+ * that gets no slot in time is 503 with Retry-After; one whose client leaves
+ * while waiting leaves the queue.
  */
 export function esploraVisitorSlot(cls: EsploraRouteClass, limiter?: EsploraProxyLimiter, retryAfterS?: number): RequestHandler {
   return visitorSlot(cls, true, limiter, retryAfterS);
@@ -340,7 +342,8 @@ function visitorSlot(cls: EsploraRouteClass, asksEsplora: boolean, limiter?: Esp
     }
     const ticket = l.acquire(cls, clientKey(req.headers['cf-connecting-ip'], req.socket?.remoteAddress));
     let release: (() => void) | null = null;
-    res.on('close', () => { if (release) { release(); } else { ticket.cancel(); } });
+    const work = new VisitorWork(undefined, () => res.destroyed);
+    res.on('close', () => { if (release) { work.whenIdle(release); } else { ticket.cancel(); } });
     ticket.granted.then((granted) => {
       if (!granted) {
         if (!res.headersSent && !res.destroyed) { sendBusy(res, retryAfterS); }
@@ -348,7 +351,7 @@ function visitorSlot(cls: EsploraRouteClass, asksEsplora: boolean, limiter?: Esp
       }
       if (res.destroyed || res.writableEnded) { granted(); return; }
       release = granted;
-      next();
+      runForVisitor(work, () => next());
     });
   };
 }
