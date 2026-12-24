@@ -260,6 +260,7 @@ class PricesRepository {
     const [oldestRow] = await DB.query(`
       SELECT id
       FROM prices
+      WHERE time <= FROM_UNIXTIME(UNIX_TIMESTAMP()) /* HACK -- Ordpool: as $savePrices writes it */
       ORDER BY time DESC
       LIMIT 1`
     );
@@ -271,6 +272,7 @@ class PricesRepository {
     const [oldestRow] = await DB.query(`
       SELECT UNIX_TIMESTAMP(time) AS time
       FROM prices
+      WHERE time <= FROM_UNIXTIME(UNIX_TIMESTAMP()) /* HACK -- Ordpool: as $savePrices writes it */
       ORDER BY time DESC
       LIMIT 1`
     );
@@ -351,6 +353,7 @@ class PricesRepository {
       SELECT ${ApiPriceFields}
       FROM prices
       WHERE USD >= 0
+        AND time <= FROM_UNIXTIME(UNIX_TIMESTAMP()) /* HACK -- Ordpool: as $savePrices writes it */
       ORDER BY time DESC
       LIMIT 1`
     );
@@ -381,6 +384,7 @@ class PricesRepository {
         SELECT ${ApiPriceFields}
         FROM prices
         WHERE USD >= 0
+          AND time <= FROM_UNIXTIME(UNIX_TIMESTAMP()) /* HACK -- Ordpool: as $savePrices writes it */
         ORDER BY time DESC
         LIMIT 1
       `);
@@ -480,6 +484,7 @@ class PricesRepository {
         SELECT ${ApiPriceFields}
         FROM prices
         WHERE USD >= 0
+          AND time <= FROM_UNIXTIME(UNIX_TIMESTAMP()) /* HACK -- Ordpool: as $savePrices writes it */
         ORDER BY time DESC
       `);
       if (!Array.isArray(rates)) {

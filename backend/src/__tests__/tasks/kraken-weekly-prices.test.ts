@@ -68,6 +68,17 @@ describe('Kraken weekly price history', () => {
     expect(PricesRepository.$updateMainCurrencyPrices).not.toHaveBeenCalled();
   });
 
+  test('stores and corrects nothing at a time that is no full hour or still to come', async () => {
+    const future = Math.floor(Date.now() / 1000 / WEEK + 10) * WEEK;
+    stored({ [T0 + 60]: { USD: 98000 } });
+    mockKraken({ USD: [candle(T0, '97000.0', '98000.0'), candle(T0 + 60, '97000.0', '98000.0'), candle(T0 + 90, '7.0', '7.0'), candle(future, '7.0', '7.0')] });
+
+    await new KrakenApi().$insertHistoricalPrice();
+
+    expect((PricesRepository.$savePrices as jest.Mock).mock.calls.map(([time]) => time)).toEqual([T0, CURRENT_WEEK]);
+    expect(PricesRepository.$updateMainCurrencyPrices).not.toHaveBeenCalled();
+  });
+
   test('replaces a stored closing price with the opening price', async () => {
     stored({ ...hourlyNeighbours(T0), [T0]: { USD: 96625.7, EUR: 92531.4 }, [CURRENT_WEEK]: { USD: 61000 } });
     mockKraken({

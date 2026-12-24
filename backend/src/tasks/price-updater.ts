@@ -9,6 +9,7 @@ import CoinbaseApi from './price-feeds/coinbase-api';
 import GeminiApi from './price-feeds/gemini-api';
 import KrakenApi from './price-feeds/kraken-api';
 import FreeCurrencyApi from './price-feeds/free-currency-api';
+import { fitsStoredPrices, isPriceTime } from './_ordpool/price-slots'; // HACK -- Ordpool
 
 export interface PriceFeed {
   name: string;
@@ -377,6 +378,10 @@ class PriceUpdater {
         if (existingPriceTimes.has(parseInt(time, 10))) {
           continue;
         }
+        // HACK -- Ordpool
+        if (!isPriceTime(Number(time))) {
+          continue;
+        }
 
         if (grouped[time] === undefined) {
           grouped[time] = {
@@ -395,7 +400,13 @@ class PriceUpdater {
 
     // Average prices and insert everything into the db
     let totalInserted = 0;
+    const storedPrices = await PricesRepository.$getPricesTimesAndId(); // HACK -- Ordpool
     for (const time in grouped) {
+      // HACK -- Ordpool: with one exchange there is no median, so its price must fit the stored ones
+      if (grouped[time].USD.length === 1 && !fitsStoredPrices(Number(time), grouped[time].USD[0], storedPrices)) {
+        logger.warn(`Ignoring the BTC/USD price ${grouped[time].USD[0]} for ${time}: one exchange reports it, and it does not fit the stored prices`, logger.tags.mining);
+        continue;
+      }
       const prices: ApiPrice = this.getEmptyPricesObj();
       for (const currency in grouped[time]) {
         if (grouped[time][currency].length === 0) {

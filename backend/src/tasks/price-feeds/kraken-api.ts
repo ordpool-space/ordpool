@@ -2,6 +2,7 @@ import logger from '../../logger';
 import PricesRepository from '../../repositories/PricesRepository';
 import { query } from '../../utils/axios-query';
 import priceUpdater, { PriceFeed, PriceHistory } from '../price-updater';
+import { isPriceTime } from '../_ordpool/price-slots'; // HACK -- Ordpool
 
 // Prices are stored in FLOAT columns, which MySQL returns rounded to six significant
 // digits, so a stored price can differ from the exchange's value by up to 5 parts per million
@@ -109,6 +110,10 @@ class KrakenApi implements PriceFeed {
         const time = parseInt(price[0], 10);
         const open = parseFloat(price[1]);
         const close = parseFloat(price[4]);
+        // HACK -- Ordpool
+        if (!isPriceTime(time)) {
+          continue;
+        }
         candleCurrencies[time] = candleCurrencies[time] || new Set();
         candleCurrencies[time].add(currency);
 
