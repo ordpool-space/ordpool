@@ -9,6 +9,9 @@
 /** Close code for a refused connection (RFC 6455 registry: Try Again Later). */
 export const WEBSOCKET_TRY_AGAIN_LATER = 1013;
 
+/** How long a connection closed that way has to answer the close. */
+export const WEBSOCKET_CLOSE_GRACE_MS = 2000;
+
 /** Defaults of config WEBSOCKET_LIMITS. */
 export const WEBSOCKET_LIMITS_DEFAULTS = {
   'MAX_CONNECTIONS': 10000,

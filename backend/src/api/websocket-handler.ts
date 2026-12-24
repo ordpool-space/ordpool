@@ -38,7 +38,7 @@ import stratumApi, { StratumJob } from './services/stratum';
 import pLimit from '../utils/p-limit';
 import { mapCat21MintsToMinimal } from '../repositories/OrdpoolBlocksRepository.helper';
 import { clientKey, lookupTrackedTx } from './_ordpool/esplora-proxy-limits'; // HACK -- Ordpool
-import { WebsocketConnectionLimiter, WEBSOCKET_TRY_AGAIN_LATER } from './_ordpool/websocket-connection-limits'; // HACK -- Ordpool
+import { WebsocketConnectionLimiter, WEBSOCKET_CLOSE_GRACE_MS, WEBSOCKET_TRY_AGAIN_LATER } from './_ordpool/websocket-connection-limits'; // HACK -- Ordpool
 
 // valid 'want' subscriptions
 const wantable = [
@@ -153,24 +153,27 @@ class WebsocketHandler {
 
     for (const server of this.webSocketServers) {
       server.on('connection', (client: WebSocket, req) => {
+        client.on('error', (e) => {
+          logger.info(`websocket client error from ${client['remoteAddress']}: ` + (e instanceof Error ? e.message : e));
+          client.close();
+        });
         this.numConnected++;
         client['remoteAddress'] = req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown';
       // HACK -- Ordpool: the visitor for the shared Esplora limiter (esplora-proxy-limits.ts).
       client['esploraClient'] = clientKey(req.headers['cf-connecting-ip'], req.socket?.remoteAddress);
       // HACK -- Ordpool: over the global limit or the client's share, the
-      // connection is closed at once with 1013 and gets no listeners.
+      // connection is closed at once with 1013, and ended if the close is not
+      // answered within WEBSOCKET_CLOSE_GRACE_MS.
       const releaseConnection = this.connectionLimiter.admit(client['esploraClient']);
       if (!releaseConnection) {
         this.numDisconnected++;
+        const end = setTimeout(() => client.terminate(), WEBSOCKET_CLOSE_GRACE_MS);
+        client.on('close', () => clearTimeout(end));
         client.close(WEBSOCKET_TRY_AGAIN_LATER, 'too many connections');
         return;
       }
       client.on('close', releaseConnection);
         client['msgTimestamps'] = [];
-        client.on('error', (e) => {
-          logger.info(`websocket client error from ${client['remoteAddress']}: ` + (e instanceof Error ? e.message : e));
-          client.close();
-        });
         client.on('close', () => {
           this.numDisconnected++;
         });
