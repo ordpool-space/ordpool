@@ -148,20 +148,15 @@ class ClassState {
 }
 
 /** Counts in-flight upstream requests per class and client, and queues the rest. */
-export class EsploraProxyLimiter {
-  private readonly state: Record<EsploraRouteClass, ClassState>;
+export class EsploraProxyLimiter<C extends string = EsploraRouteClass> {
+  private readonly state: Record<C, ClassState>;
   private gated = 0;
 
-  constructor(limits: Readonly<Record<EsploraRouteClass, ClassLimits>>) {
-    this.state = {
-      address: new ClassState(limits.address),
-      tx: new ClassState(limits.tx),
-      block: new ClassState(limits.block),
-      broadcast: new ClassState(limits.broadcast),
-    };
+  constructor(limits: Readonly<Record<C, ClassLimits>>) {
+    this.state = Object.fromEntries((Object.keys(limits) as C[]).map((cls) => [cls, new ClassState(limits[cls])])) as Record<C, ClassState>;
   }
 
-  acquire(cls: EsploraRouteClass, client: string): LimiterTicket {
+  acquire(cls: C, client: string): LimiterTicket {
     const s = this.state[cls];
     let release: (() => void) | null = null;
     let waiter: Waiter | null = null;
@@ -237,17 +232,17 @@ export class EsploraProxyLimiter {
   }
 
   /** Requests of `cls` in flight now. */
-  active(cls: EsploraRouteClass): number { return this.state[cls].active; }
+  active(cls: C): number { return this.state[cls].active; }
 
   /** Requests of `cls` waiting now. */
-  waiting(cls: EsploraRouteClass): number { return this.state[cls].queue.length; }
+  waiting(cls: C): number { return this.state[cls].queue.length; }
 
   /** A request refused before taking a slot because the upstream is not ready (rbitcoin-readiness.ts). */
   noteGated(): void { this.gated++; }
 
   /** One line per period: per class in flight, waiting, granted, refused and wait times, and the requests refused as not ready, since the last line. Resets the period counters. */
   statsLine(): string {
-    const parts = ESPLORA_ROUTE_CLASSES.map((cls) => {
+    const parts = (Object.keys(this.state) as C[]).map((cls) => {
       const s = this.state[cls];
       const st = s.stats;
       const avg = st.granted ? Math.round(st.waitSumMs / st.granted) : 0;
