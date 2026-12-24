@@ -842,8 +842,8 @@ export class InscribeMintComponent implements OnInit {
     this.batchError = '';
     this.mintGateError = '';
     // A file or batch file still being read belongs to the side being left.
-    this.fileChoice++;
-    this.batchChoice++;
+    this.endFileRead();
+    this.endBatchReads();
     if (on) {
       // Entering batch: drop any pending single content so only the batch mints.
       this.orchestrator.setContent(null);
@@ -872,6 +872,13 @@ export class InscribeMintComponent implements OnInit {
 
   /** Counts the times the batch was emptied: files still being read then are not added. */
   private batchChoice = 0;
+  /** How many choices of batch files are being read, for the note in the dropzone. */
+  readingBatches = 0;
+
+  private endBatchReads(): void {
+    this.batchChoice++;
+    this.readingBatches = 0;
+  }
 
   /**
    * Read + validate dropped/picked files and append the good ones to the batch.
@@ -881,11 +888,14 @@ export class InscribeMintComponent implements OnInit {
   private async addBatchFiles(files: File[]): Promise<void> {
     this.batchError = '';
     const choice = this.batchChoice;
+    this.readingBatches++;
+    this.cd.markForCheck();
     const read = await Promise.all(files.map(async (file) => ({
       file,
       bytes: await file.arrayBuffer().then((b) => new Uint8Array(b), () => null),
     })));
     if (choice !== this.batchChoice) { return; }
+    this.readingBatches--;
     for (const { file, bytes } of read) {
       if (!bytes) {
         this.batchError = `Skipped ${file.name}: could not read it.`;
@@ -948,7 +958,7 @@ export class InscribeMintComponent implements OnInit {
   }
 
   clearBatch(): void {
-    this.batchChoice++;
+    this.endBatchReads();
     this.batchFiles = [];
     this.batchParentRows = [];
     this.batchError = '';
@@ -1046,10 +1056,17 @@ export class InscribeMintComponent implements OnInit {
    * a removal or a switch of the form has taken over.
    */
   private fileChoice = 0;
+  /** A chosen file is being read or compressed, for the note in the dropzone. */
+  readingFile = false;
+
+  private endFileRead(): void {
+    this.fileChoice++;
+    this.readingFile = false;
+  }
 
   /** Ends any file still being read and leaves nothing to inscribe. */
   private dropFile(): void {
-    this.fileChoice++;
+    this.endFileRead();
     this.pickedFile = null;
     this.compression = null;
     this.compressEnabled = false;
@@ -1058,6 +1075,7 @@ export class InscribeMintComponent implements OnInit {
   private async handleFile(file: File): Promise<void> {
     this.dropFile();
     const choice = this.fileChoice;
+    this.readingFile = true;
     this.orchestrator.setContent(null);
     this.fileError = '';
     this.mintGateError = '';
@@ -1069,13 +1087,11 @@ export class InscribeMintComponent implements OnInit {
 
       if (BLOCKED_CONTENT_TYPES.includes(contentType.toLowerCase().split(';')[0].trim())) {
         this.fileError = `JavaScript files (${contentType}) can't be inscribed here.`;
-        this.cd.markForCheck();
         return;
       }
 
       if (bytes.length > MAX_CONTENT_BYTES) {
         this.fileError = `This file is ${Math.ceil(bytes.length / 1000)} KB. On-chain inscriptions are capped at ${MAX_CONTENT_BYTES / 1000} KB. Compress it or pick a smaller file.`;
-        this.cd.markForCheck();
         return;
       }
 
@@ -1098,12 +1114,13 @@ export class InscribeMintComponent implements OnInit {
       this.compression = compression;
       this.compressEnabled = compression?.worthIt ?? false;
       this.syncContent();
-      this.cd.markForCheck();
     } catch {
       if (choice !== this.fileChoice) { return; }
       this.dropFile();
       this.orchestrator.setContent(null);
       this.fileError = 'Could not read that file. Please try another.';
+    } finally {
+      if (choice === this.fileChoice) { this.readingFile = false; }
       this.cd.markForCheck();
     }
   }
@@ -2233,7 +2250,7 @@ export class InscribeMintComponent implements OnInit {
     this.noteControl.setValue('ordpool.space');
     this.resetAdvancedOptions();
     this.batchMode = false;
-    this.batchChoice++;
+    this.endBatchReads();
     this.batchFiles = [];
     this.batchParentRows = [];
     this.batchError = '';

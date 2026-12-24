@@ -73,6 +73,7 @@
           <fa-icon class="mint-dropzone-icon" [icon]="['fas', 'upload']" aria-hidden="true"></fa-icon>
           <div>Drag a file here, or <span class="link-like">click to choose</span></div>
           <div class="mint-hint" data-testid="inscribe-formats">{{ acceptedFormats }}, at most {{ 350000 / 1000 }} KB</div>
+          <div class="mint-reading" role="status" data-testid="inscribe-reading">{{ readingFile ? 'Reading the file…' : '' }}</div>
         </ng-container>
         <ng-container *ngIf="pickedFile as f">
           <div data-testid="inscribe-file-name">{{ f.name }}</div>
@@ -130,6 +131,7 @@
           <div>Drag files here, or <span class="link-like">click to choose</span></div>
           <div class="mint-hint">{{ acceptedFormats }}</div>
           <div class="mint-hint">All files are inscribed together in one transaction, one inscription per file. All files together may be at most {{ 350000 / 1000 }} KB.</div>
+          <div class="mint-reading" role="status" data-testid="inscribe-batch-reading">{{ readingBatches ? 'Reading the files…' : '' }}</div>
         </label>
 
         <div class="feedback-error" role="alert" *ngIf="batchError" data-testid="inscribe-batch-error">{{ batchError }}</div>

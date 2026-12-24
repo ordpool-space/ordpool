@@ -78,6 +78,11 @@
   color: var(--transparent-fg);
 }
 
+/* Always in the page, so a screen reader hears the note when it appears; empty, it takes no room. */
+.mint-reading:empty {
+  margin-top: calc(-1 * var(--mint-gap-inner));
+}
+
 .mint-no-service-fee {
   font-weight: 600;
 }

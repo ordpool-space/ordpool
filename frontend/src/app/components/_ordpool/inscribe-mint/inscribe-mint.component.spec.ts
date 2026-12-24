@@ -402,6 +402,91 @@ describe('InscribeMintComponent', () => {
       expect(typeOf()).toBe('image/png');
     });
 
+    describe('the note while a file is read', () => {
+      const note = (id: string): string | null => {
+        redraw();
+        const e = (fixture.nativeElement as HTMLElement).querySelector(`[data-testid="${id}"]`);
+        return e && (e.textContent ?? '').trim();
+      };
+      const file = (): string | null => note('inscribe-reading');
+      const batch = (): string | null => note('inscribe-batch-reading');
+
+      it('stands from the choice until the file is ready, announced as a status', async () => {
+        expect(file()).toBe('');
+        const slow = slowCompression();
+        const reading = priv().handleFile(textFile());
+        expect(file()).toBe('Reading the file…');
+        expect((fixture.nativeElement as HTMLElement).querySelector('[data-testid="inscribe-reading"]')?.getAttribute('role')).toBe('status');
+        await settle();
+        expect(file()).toBe('Reading the file…');
+        slow.open();
+        await reading;
+        // The dropzone shows the file now, the note is gone with the empty state.
+        expect(note('inscribe-file-name')).toMatch(/\S/);
+        expect(file()).toBeNull();
+      });
+
+      it.each([['a refused file', jsFile], ['a file over the cap', () => pngFile(350_001)]])('ends with the error for %s', async (_name, make) => {
+        await priv().handleFile(make());
+        expect(component.fileError).not.toBe('');
+        expect(file()).toBe('');
+      });
+
+      it('ends with the error for an unreadable file', async () => {
+        const slow = slowFile(pngFile());
+        const reading = priv().handleFile(slow.file);
+        slow.fail();
+        await reading;
+        expect(component.fileError).toContain('Could not read');
+        expect(file()).toBe('');
+      });
+
+      it('an earlier file that finishes does not end the note of the later one', async () => {
+        const one = slowFile(pngFile(8, 'one.png')); const two = slowFile(pngFile(8, 'two.png'));
+        const first = priv().handleFile(one.file); const second = priv().handleFile(two.file);
+        one.open();
+        await first;
+        expect(file()).toBe('Reading the file…');
+        two.open();
+        await second;
+        // The dropzone shows the file now, the note is gone with the empty state.
+        expect(note('inscribe-file-name')).toMatch(/\S/);
+        expect(file()).toBeNull();
+      });
+
+      it('"Inscribe another" ends it', () => {
+        void priv().handleFile(slowFile(pngFile()).file);
+        component.inscribeAnother();
+        expect(file()).toBe('');
+      });
+
+      it('batch: stands until the last of two choices is read, and clearing ends it', async () => {
+        component.selectMode('batch');
+        expect(batch()).toBe('');
+        const one = slowFile(pngFile(8, 'one.png')); const two = slowFile(pngFile(8, 'two.png'));
+        const first = priv().addBatchFiles([one.file]); const second = priv().addBatchFiles([two.file]);
+        expect(batch()).toBe('Reading the files…');
+        one.open();
+        await first;
+        expect(batch()).toBe('Reading the files…');
+        two.open();
+        await second;
+        expect(batch()).toBe('');
+        const three = slowFile(pngFile(8, 'three.png'));
+        const third = priv().addBatchFiles([three.file]);
+        component.clearBatch();
+        expect(batch()).toBe('');
+        const four = slowFile(pngFile(8, 'four.png'));
+        const fourth = priv().addBatchFiles([four.file]);
+        three.open();
+        await third;
+        expect(batch()).toBe('Reading the files…');
+        four.open();
+        await fourth;
+        expect(batch()).toBe('');
+      });
+    });
+
     const leaving: Array<[string, () => void]> = [
       ['removing the file', () => component.clearFile()],
       ['switching to a delegate', () => component.selectMode('delegate')],
