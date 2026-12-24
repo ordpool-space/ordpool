@@ -10,6 +10,7 @@ import inscriptionsApi from '../api/explorer/_ordpool/ordpool-inscriptions.api';
 import stampsApi from '../api/explorer/_ordpool/ordpool-stamps.api';
 import atomicalsApi from '../api/explorer/_ordpool/ordpool-atomicals.api';
 import ordpoolRoutes from '../api/explorer/_ordpool/ordpool.routes';
+import { loadHiddenList } from '../api/explorer/_ordpool/hidden-content';
 import { ordpoolCors } from '../ordpool-cors-middleware';
 import { createRecursionProxyMiddleware } from '../recursion-proxy-middleware';
 
@@ -106,6 +107,21 @@ describe('the policy of answers that can carry inscribed bytes', () => {
       const r = await new Promise<http.IncomingMessage>((resolve) => http.get({ host: '127.0.0.1', port: portOf(e), path: '/r/blockheight' }, (res) => { res.resume(); resolve(res); }));
       expect([r.statusCode, r.headers['content-security-policy']]).toEqual([502, POLICY]);
     } finally { e.closeAllConnections(); e.close(); }
+  });
+
+  test.each(CONTENT_PATHS)('%s: 503 while the hidden list is not known, and nothing is read', async (path) => {
+    everythingExists();
+    process.env.HIDDEN_LIST_FILE = '/nowhere/list';
+    loadHiddenList();
+    try {
+      const r = await get(path);
+      expect([r.status, r.headers['cache-control'], r.body]).toEqual([503, 'no-store', 'Content is not available right now.']);
+      Object.values(find).forEach((f) => expect(f).not.toHaveBeenCalled());
+    } finally {
+      delete process.env.HIDDEN_LIST_FILE;
+      loadHiddenList();
+    }
+    expect((await get(path)).status).toBe(200);
   });
 
   test.each([...CONTENT_PATHS, ...RECURSION_PATHS])('%s is not served as a service worker', async (path) => {

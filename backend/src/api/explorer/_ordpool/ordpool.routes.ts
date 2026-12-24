@@ -12,7 +12,7 @@ import ordpoolBlocksRepository from '../../../repositories/OrdpoolBlocksReposito
 import ordpoolOtsRepository from '../../../repositories/OrdpoolOtsRepository';
 import { OTS_OUTBOUND_USER_AGENT } from '../../ordpool-ots-user-agent';
 import ordpoolSkippedBlocksRepository from '../../../repositories/OrdpoolSkippedBlocksRepository';
-import { isHidden } from './hidden-content';
+import { isHidden, isHiddenListKnown } from './hidden-content';
 import ordpoolAtomicalsApi, { ServedAtomicalFile } from './ordpool-atomicals.api';
 import {
   contentNotFoundMessage, contentTypeHeader, decideContentEncoding, notAcceptableMessage, requestAcceptEncoding,
@@ -709,11 +709,16 @@ function refusedUntilServed(res: Response): void {
 }
 
 /**
- * HACK -- Ordpool: answers 451 for hidden content. Asked before anything is
+ * HACK -- Ordpool: answers 451 for hidden content, and 503 while the list of
+ * what is hidden is not known. Asked before anything is
  * read, and again right before the answer: the reading takes time and may have
  * been started by another request.
  */
 function refusedAsHidden(res: Response, id: string): boolean {
+  if (!isHiddenListKnown()) {
+    res.status(503).send('Content is not available right now.');
+    return true;
+  }
   if (!isHidden(id)) { return false; }
   res.status(451).send('This content is unavailable.');
   return true;

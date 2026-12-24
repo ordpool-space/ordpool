@@ -66,7 +66,7 @@ import ordpoolStatsDaily from './api/explorer/_ordpool/ordpool-stats-daily';
 import ordpoolStatisticsSnapshots from './api/explorer/_ordpool/ordpool-statistics-snapshots';
 import loopStallMonitor from './api/_ordpool/loop-stall-monitor'; // HACK -- Ordpool: event-loop stall journal
 import generalOrdpoolRoutes from './api/explorer/_ordpool/ordpool.routes';
-import { checkHiddenList } from './api/explorer/_ordpool/hidden-content';
+import { checkHiddenList, loadHiddenList } from './api/explorer/_ordpool/hidden-content';
 import ordpoolIndexer from './ordpool-indexer';
 
 class Server {
@@ -124,7 +124,8 @@ class Server {
   async startServer(worker = false): Promise<void> {
     logger.notice(`Starting Mempool Server${worker ? ' (worker)' : ''}... (${backendInfo.getShortCommitHash()})`);
 
-    // HACK --- Ordpool: report hidden-list entries that hide nothing
+    // HACK --- Ordpool: read the hidden list, and report configured entries that hide nothing
+    loadHiddenList();
     checkHiddenList();
 
     // Register cleanup listeners for exit events
