@@ -1,0 +1,34 @@
+name: Check pool logos
+
+# Runs the logo check and its tests, over every logo in the repository, so
+# a logo committed by hand is checked the same way as one the nightly
+# refresh brings in.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'frontend/src/resources/mining-pools/**'
+      - 'scripts/check-pool-logos*'
+      - '.github/workflows/check-pool-logos.yml'
+      - '.github/workflows/refresh-pools-v2.yml'
+  push:
+    branches: [ main, stage_prod, stage_test, 'ci/**' ]
+    paths:
+      - 'frontend/src/resources/mining-pools/**'
+      - 'scripts/check-pool-logos*'
+      - '.github/workflows/check-pool-logos.yml'
+      - '.github/workflows/refresh-pools-v2.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Test the check
+        run: python3 -I scripts/check-pool-logos.test.py
+      - name: Check every logo
+        run: python3 -I scripts/check-pool-logos.py frontend/src/resources/mining-pools
