@@ -38,8 +38,11 @@ export class ContentReader {
    * `readTx` is done. Undefined when there is no such transaction.
    * EsploraBusyError when no place became free in time. Outside a request, the
    * backend's own work, no place is taken.
+   *
+   * `fetchTx` may wait for something else first; `isOver` tells it whether the
+   * place is already given back.
    */
-  async read<Tx, R>(fetchTx: () => Promise<Tx | undefined>, readTx: (transaction: Tx) => R | Promise<R>): Promise<R | undefined> {
+  async read<Tx, R>(fetchTx: (isOver: () => boolean) => Promise<Tx | undefined>, readTx: (transaction: Tx) => R | Promise<R>): Promise<R | undefined> {
     const client = currentEsploraClient();
     if (client === undefined) { return this.fetchAndRead(fetchTx, readTx, () => false); }
 
@@ -61,9 +64,9 @@ export class ContentReader {
     }
   }
 
-  /** `isOver` tells whether the place is already given back: then a late transaction is not read any more. */
-  private async fetchAndRead<Tx, R>(fetchTx: () => Promise<Tx | undefined>, readTx: (transaction: Tx) => R | Promise<R>, isOver: () => boolean): Promise<R | undefined> {
-    const transaction = await fetchTx();
+  /** A transaction that comes after the place is given back is not read any more. */
+  private async fetchAndRead<Tx, R>(fetchTx: (isOver: () => boolean) => Promise<Tx | undefined>, readTx: (transaction: Tx) => R | Promise<R>, isOver: () => boolean): Promise<R | undefined> {
+    const transaction = await fetchTx(isOver);
     if (transaction === undefined) { return undefined; }
     return this.inTurn(() => isOver() ? undefined : readTx(transaction));
   }

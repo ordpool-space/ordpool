@@ -1,5 +1,5 @@
 import express, { Application, Request, Response } from 'express';
-import { AtomicalFile, getFirstInscriptionHeight, InscriptionPreviewService, isValidInscriptionId, isValidTxid, logTxSize, ParsedInscription, ParsedStamp, PreviewInstructions } from 'ordpool-parser';
+import { getFirstInscriptionHeight, InscriptionPreviewService, isValidInscriptionId, isValidTxid, logTxSize, ParsedInscription, PreviewInstructions } from 'ordpool-parser';
 
 import config from '../../../config';
 import logger from '../../../logger';
@@ -13,15 +13,17 @@ import ordpoolOtsRepository from '../../../repositories/OrdpoolOtsRepository';
 import { OTS_OUTBOUND_USER_AGENT } from '../../ordpool-ots-user-agent';
 import ordpoolSkippedBlocksRepository from '../../../repositories/OrdpoolSkippedBlocksRepository';
 import { isHidden } from './hidden-content';
-import ordpoolAtomicalsApi from './ordpool-atomicals.api';
+import ordpoolAtomicalsApi, { ServedAtomicalFile } from './ordpool-atomicals.api';
 import {
   contentNotFoundMessage, contentTypeHeader, decideContentEncoding, notAcceptableMessage, requestAcceptEncoding,
 } from './ordpool-content-encoding';
 import ordpoolInscriptionsApi from './ordpool-inscriptions.api';
-import ordpoolStampsApi from './ordpool-stamps.api';
+import ordpoolStampsApi, { ServedStamp } from './ordpool-stamps.api';
 import { ChartType, isAggregation, isInterval } from './ordpool-statistics-interface';
 import ordpoolStatisticsApi from './ordpool-statistics.api';
 import { EsploraBusyError, esploraClientContext, esploraVisitorSlot, sendBusy } from '../../_ordpool/esplora-proxy-limits';
+import { SETTLED_DEPTH } from '../../_ordpool/parsed-content';
+import { ServedInscription } from './served-inscription';
 import ordpoolStatisticsSnapshots from './ordpool-statistics-snapshots';
 import { getOtsCalendarHosts, getOtsCalendars } from './ots-calendars-config';
 
@@ -476,7 +478,7 @@ class GeneralOrdpoolRoutes {
       const txs = await blocks.$getStrippedBlockTransactions(hash);
       const sizes = txs.map(t => logTxSize(t.value));
       const depth = tip - height;
-      res.setHeader('Cache-Control', depth >= 6
+      res.setHeader('Cache-Control', depth >= SETTLED_DEPTH
         ? 'public, max-age=31536000, immutable'
         : 'public, max-age=60');
       res.status(200).json({ height, hash, sizes });
@@ -501,10 +503,7 @@ class GeneralOrdpoolRoutes {
     }
 
     // HACK -- Ordpool: hidden inscriptions are refused before decoding the witness.
-    if (isHidden(inscriptionId)) {
-      res.status(451).send('This content is unavailable.');
-      return;
-    }
+    if (refusedAsHidden(res, inscriptionId)) { return; }
 
     // A malformed id is the caller's mistake: 400, and nothing in the error log.
     if (!isValidTxid(inscriptionId) && !isValidInscriptionId(inscriptionId)) {
@@ -521,6 +520,7 @@ class GeneralOrdpoolRoutes {
         ? await ordpoolInscriptionsApi.$getFirstImageInscription(inscriptionId)
         : await ordpoolInscriptionsApi.$getInscriptionOrDelegeate(inscriptionId);
 
+      if (refusedAsHidden(res, inscriptionId)) { return; }
       if (!inscription) {
         res.status(404).send('Transaction or inscription not found.');
         return;
@@ -563,10 +563,7 @@ class GeneralOrdpoolRoutes {
     }
 
     // HACK -- Ordpool: hidden inscriptions are refused before decoding the witness.
-    if (isHidden(inscriptionId)) {
-      res.status(451).send('This content is unavailable.');
-      return;
-    }
+    if (refusedAsHidden(res, inscriptionId)) { return; }
 
     // A malformed id is the caller's mistake: 400, and nothing in the error log.
     if (!isValidInscriptionId(inscriptionId)) {
@@ -577,10 +574,11 @@ class GeneralOrdpoolRoutes {
     try {
 
       const preview = await ordpoolInscriptionsApi.$getInscriptionOrDelegeate(inscriptionId, async (inscription) => {
-        const instructions = await InscriptionPreviewService.getPreview(inscription);
+        const instructions = await InscriptionPreviewService.getPreview(inscription as ParsedInscription); // why: the parser types the whole artifact, the preview reads only what ServedInscription has
         return instructions.renderDirectly ? { inscription } : { instructions };
       });
 
+      if (refusedAsHidden(res, inscriptionId)) { return; }
       if (!preview) {
         res.status(404).send('Transaction or inscription not found.');
         return;
@@ -616,13 +614,11 @@ class GeneralOrdpoolRoutes {
     }
 
     // HACK -- Ordpool: hidden content is refused before parsing/serving, same as /content and /preview.
-    if (isHidden(txid)) {
-      res.status(451).send('This content is unavailable.');
-      return;
-    }
+    if (refusedAsHidden(res, txid)) { return; }
 
     try {
       const stamp = await ordpoolStampsApi.$getStamp(txid);
+      if (refusedAsHidden(res, txid)) { return; }
       if (!stamp) {
         res.status(404).send('Stamp not found in this transaction.');
         return;
@@ -651,13 +647,11 @@ class GeneralOrdpoolRoutes {
     }
 
     // HACK -- Ordpool: hidden content is refused before parsing/serving, same as /content and /preview.
-    if (isHidden(txid)) {
-      res.status(451).send('This content is unavailable.');
-      return;
-    }
+    if (refusedAsHidden(res, txid)) { return; }
 
     try {
       const file = await ordpoolAtomicalsApi.$getFirstAtomicalImage(txid);
+      if (refusedAsHidden(res, txid)) { return; }
       if (!file) {
         res.status(404).send('No image-bearing file in this atomical.');
         return;
@@ -713,7 +707,23 @@ function noStoreUntilServed(res: Response): void {
   res.setHeader('Cache-Control', 'no-store');
 }
 
-function sendInscription(res: Response, inscription: ParsedInscription, requestedId: string, acceptEncoding: string | undefined): void {
+/**
+ * HACK -- Ordpool: answers 451 for hidden content. Asked before anything is
+ * read, and again right before the answer: the reading takes time and may have
+ * been started by another request.
+ */
+function refusedAsHidden(res: Response, id: string): boolean {
+  if (!isHidden(id)) { return false; }
+  res.status(451).send('This content is unavailable.');
+  return true;
+}
+
+/** The bytes as a Buffer over the same memory: many slow downloads of one kept content hold it once. */
+function sameBytes(bytes: Uint8Array): Buffer {
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length);
+}
+
+function sendInscription(res: Response, inscription: ServedInscription, requestedId: string, acceptEncoding: string | undefined): void {
 
   // HACK -- Ordpool: ord's encoding negotiation, 406 for an encoding the
   // request does not accept (ordpool-content-encoding.ts, mapping FLD-10).
@@ -750,7 +760,7 @@ function sendInscription(res: Response, inscription: ParsedInscription, requeste
   res.setHeader('Content-Security-Policy', INSCRIPTION_CONTENT_SECURITY_POLICY);
 
   // Send the raw data
-  res.status(200).send(Buffer.from(inscription.getDataRaw()));
+  res.status(200).send(sameBytes(inscription.getDataRaw()));
 }
 
 function sendPreview(res: Response, previewInstructions: PreviewInstructions): void {
@@ -768,21 +778,21 @@ function sendPreview(res: Response, previewInstructions: PreviewInstructions): v
   res.status(200).send(previewInstructions.previewContent);
 }
 
-function sendStamp(res: Response, stamp: ParsedStamp): void {
+function sendStamp(res: Response, stamp: ServedStamp): void {
   res.setHeader('Content-Type', stamp.contentType);
   const bytes = stamp.getDataRaw();
   res.setHeader('Content-Length', bytes.length);
   res.setHeader('Cache-Control', CONTENT_CACHE_CONTROL);
   res.setHeader('Content-Security-Policy', INSCRIPTION_CONTENT_SECURITY_POLICY);
-  res.status(200).send(Buffer.from(bytes));
+  res.status(200).send(sameBytes(bytes));
 }
 
-function sendAtomicalFile(res: Response, file: AtomicalFile): void {
+function sendAtomicalFile(res: Response, file: ServedAtomicalFile): void {
   res.setHeader('Content-Type', file.contentType);
   res.setHeader('Content-Length', file.data.length);
   res.setHeader('Cache-Control', CONTENT_CACHE_CONTROL);
   res.setHeader('Content-Security-Policy', INSCRIPTION_CONTENT_SECURITY_POLICY);
-  res.status(200).send(Buffer.from(file.data));
+  res.status(200).send(sameBytes(file.data));
 }
 
 export default new GeneralOrdpoolRoutes();

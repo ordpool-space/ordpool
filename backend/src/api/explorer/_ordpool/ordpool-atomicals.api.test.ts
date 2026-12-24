@@ -15,7 +15,9 @@ jest.mock('../../mempool', () => ({
 
 const TXID = '1d2f39f54320631d0432fa495a45a4f298a2ca1b18adef8e4356e327d003a694';
 
-function fakeFile(contentType: string, name = 'file', data: Uint8Array = new Uint8Array()): any {
+// Every fake has bytes of its own, so an answer can be told from the others.
+let fakes = 0;
+function fakeFile(contentType: string, name = 'file', data: Uint8Array = new Uint8Array([++fakes])): any {
   return { name, contentType, data, getContent: () => '', getData: () => '', getDataUri: () => `data:${contentType};base64,` };
 }
 
@@ -53,7 +55,7 @@ describe('OrdpoolAtomicalsApi.$getFirstAtomicalImage', () => {
 
     const result = await ordpoolAtomicalsApi.$getFirstAtomicalImage(TXID);
 
-    expect(result).toBe(png);
+    expect(result).toEqual({ contentType: png.contentType, data: png.data });
   });
 
   it('skips a JSON metadata file and returns the image file', async () => {
@@ -63,7 +65,7 @@ describe('OrdpoolAtomicalsApi.$getFirstAtomicalImage', () => {
 
     const result = await ordpoolAtomicalsApi.$getFirstAtomicalImage(TXID);
 
-    expect(result).toBe(image);
+    expect(result).toEqual({ contentType: image.contentType, data: image.data });
   });
 
   it('returns the FIRST image file when there are multiple', async () => {
@@ -73,7 +75,7 @@ describe('OrdpoolAtomicalsApi.$getFirstAtomicalImage', () => {
 
     const result = await ordpoolAtomicalsApi.$getFirstAtomicalImage(TXID);
 
-    expect(result).toBe(a);
+    expect(result).toEqual({ contentType: a.contentType, data: a.data });
   });
 
   it('returns undefined when no file is image-typed', async () => {
