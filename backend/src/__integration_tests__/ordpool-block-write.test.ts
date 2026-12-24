@@ -125,6 +125,48 @@ describe('writing the ordpool stats of a block', () => {
     }
   });
 
+  test('two writers of a block that is not stored yet leave exactly one of the two states', async () => {
+    await save(HEIGHT, statsOf(3));
+    const three = await everything();
+    await save(HEIGHT, statsOf(7));
+    const seven = await everything();
+    for (let round = 0; round < 10; round++) {
+      await cleanupOrdpoolStats();
+      await Promise.all([save(HEIGHT, statsOf(3)), save(HEIGHT, statsOf(7))]);
+      expect([three, seven]).toContainEqual(await everything());
+    }
+  });
+
+  test('two transactions that lock each other out both finish, the one MariaDB undid runs again from the start', async () => {
+    const [here, there] = [HEIGHT, HEIGHT + 1];
+    await save(here, statsOf(1));
+    await save(there, statsOf(1));
+    let holding = 0;
+    let bothHold: () => void;
+    const both = new Promise<void>((resolve) => { bothHold = resolve; });
+    let runs = 0;
+    const addInOrder = (heights: number[], amount: number): Promise<void> => DB.$transaction(async (query) => {
+      runs++;
+      const add = (height: number): Promise<unknown> =>
+        query('UPDATE ordpool_stats SET amounts_brc20_mint = amounts_brc20_mint + ? WHERE hash = ?', [amount, hashOf(height)]);
+      await add(heights[0]);
+      if (++holding === 2) { bothHold(); }
+      await both;
+      await add(heights[1]);
+    });
+    await Promise.all([addInOrder([here, there], 10), addInOrder([there, here], 100)]);
+    expect(runs).toBe(3);
+    for (const height of [here, there]) {
+      expect((await rowsOf('ordpool_stats', height)).map((r) => r.amounts_brc20_mint)).toEqual([111]);
+    }
+  });
+
+  test.each([[1213, 3], [1205, 1]])('a transaction that keeps failing with error %p runs %p times and then says so', async (errno, times) => {
+    const work = jest.fn().mockRejectedValue(Object.assign(new Error('refused'), { errno }));
+    await expect(DB.$transaction(work)).rejects.toMatchObject({ errno });
+    expect(work).toHaveBeenCalledTimes(times);
+  });
+
   test('new blocks written at the same time as a block is rewritten all arrive', async () => {
     await save(HEIGHT, statsOf(3));
     await Promise.all(Array.from({ length: 9 }, (_, i) => save(HEIGHT + i, statsOf(i + 1))));
@@ -218,6 +260,14 @@ describe('writing the ordpool stats of a block', () => {
       expect((await rowsOf('ordpool_stats_atomical_op')).map((r) => r.ticker)).toEqual(['PEPE']);
       const [lists] = await DB.query(`SELECT ${ORDPOOL_ACTIVITY_DB_FIELDS} FROM (SELECT ? AS hash) blocks`, [hashOf(HEIGHT)]);
       expect((lists as { brc20MintActivity: string }[])[0].brc20MintActivity).toBe('Ordi,5,PEPE,3,pepe,2');
+    });
+
+    test('no statement of the migration waits longer than ten seconds for a table', async () => {
+      const spy = jest.spyOn(DB, 'query');
+      await migrate();
+      const alters = spy.mock.calls.map(([q]) => (typeof q === 'string' ? q : q.sql)).filter((sql) => /ALTER TABLE/i.test(sql));
+      spy.mockRestore();
+      expect(alters.map((sql) => /^ALTER TABLE (\w+) WAIT 10\s/.exec(sql)?.[1])).toEqual(COLUMNS.map(([table]) => table));
     });
 
     test('a table held by another connection ends the start with an error, the next start finishes', async () => {
