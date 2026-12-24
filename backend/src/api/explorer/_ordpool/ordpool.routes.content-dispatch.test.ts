@@ -56,6 +56,11 @@ function fakeInscription(): any {
   };
 }
 
+/** The api finds `inscription` and hands it to the caller's `use`, as the real one does. */
+function resolveInscription(inscription: any): void {
+  (ordpoolInscriptionsApi.$getInscriptionOrDelegeate as jest.Mock).mockImplementation(async (_id: string, use = (i: unknown) => i) => use(inscription));
+}
+
 describe('getInscriptionContent route handler dispatch', () => {
   // isValidTxid lives in ordpool-parser and has its own dedicated unit test in
   // inscription-parser.service.helper.spec.ts. Here we verify the route handler
@@ -81,7 +86,7 @@ describe('getInscriptionContent route handler dispatch', () => {
   });
 
   it('routes a txid+iN to $getInscriptionOrDelegeate', async () => {
-    (ordpoolInscriptionsApi.$getInscriptionOrDelegeate as jest.Mock).mockResolvedValue(fakeInscription());
+    resolveInscription(fakeInscription());
     const req = { params: { inscriptionId: `${TXID}i0` } } as unknown as Request;
     const res = makeRes();
 
@@ -93,7 +98,7 @@ describe('getInscriptionContent route handler dispatch', () => {
   });
 
   it('routes txid+i37 to $getInscriptionOrDelegeate (multi-digit indices stay on the inscription path)', async () => {
-    (ordpoolInscriptionsApi.$getInscriptionOrDelegeate as jest.Mock).mockResolvedValue(fakeInscription());
+    resolveInscription(fakeInscription());
     const req = { params: { inscriptionId: `${TXID}i37` } } as unknown as Request;
     const res = makeRes();
 
@@ -323,7 +328,7 @@ describe('served content carries the ord-compatible Content-Security-Policy', ()
   beforeEach(() => jest.resetAllMocks());
 
   it('sets the CSP when serving inscription content', async () => {
-    (ordpoolInscriptionsApi.$getInscriptionOrDelegeate as jest.Mock).mockResolvedValue(fakeInscription());
+    resolveInscription(fakeInscription());
     const req = { params: { inscriptionId: `${TXID}i0` } } as unknown as Request;
     const res = makeRes();
     await (generalOrdpoolRoutes as any).getInscriptionContent(req, res);
@@ -389,7 +394,7 @@ describe('content encoding negotiation on /content and direct /preview (mapping 
   }
 
   async function serve(handler: string, encoding: string | undefined, acceptEncoding: string | undefined) {
-    (ordpoolInscriptionsApi.$getInscriptionOrDelegeate as jest.Mock).mockResolvedValue(encoded(encoding));
+    resolveInscription(encoded(encoding));
     const headers = acceptEncoding === undefined ? {} : { 'accept-encoding': acceptEncoding };
     const req = { params: { inscriptionId: `${TXID}i0` }, headers } as unknown as Request;
     const res = makeRes();
@@ -433,7 +438,7 @@ describe('body and content type on /content, as ord r.rs:302-308 and :333-335 (m
 
   async function serve(fields: { contentType?: string; hasBody: boolean; bytes?: number[] }) {
     const bytes = new Uint8Array(fields.bytes ?? []);
-    (ordpoolInscriptionsApi.$getInscriptionOrDelegeate as jest.Mock).mockResolvedValue({
+    resolveInscription({
       ...fakeInscription(), contentType: fields.contentType, hasBody: fields.hasBody, contentSize: bytes.length, getDataRaw: () => bytes,
     });
     const req = { params: { inscriptionId: `${TXID}i0` }, headers: { 'accept-encoding': 'br, gzip' } } as unknown as Request;
@@ -500,7 +505,7 @@ describe('/preview of a directly rendered type with an encoding (mapping FLD-10)
   beforeEach(() => jest.resetAllMocks());
 
   async function preview(acceptEncoding: string) {
-    (ordpoolInscriptionsApi.$getInscriptionOrDelegeate as jest.Mock).mockResolvedValue(inscription);
+    resolveInscription(inscription);
     const req = { params: { inscriptionId: `${TXID}i0` }, headers: { 'accept-encoding': acceptEncoding } } as unknown as Request;
     const res = makeRes();
     await (generalOrdpoolRoutes as any).getInscriptionPreview(req, res);
@@ -553,14 +558,14 @@ describe('cache-control on /content, /preview, /stamp-content and /atomical-cont
   afterAll(() => { hiddenList.length = 0; });
 
   it('a served answer is a year at the edge, a day in the browser, never immutable, never transformed', async () => {
-    (ordpoolInscriptionsApi.$getInscriptionOrDelegeate as jest.Mock).mockResolvedValue({ ...fakeInscription(), contentType: 'text/plain' });
+    resolveInscription({ ...fakeInscription(), contentType: 'text/plain' });
     (ordpoolStampsApi.$getStamp as jest.Mock).mockResolvedValue({ contentType: 'image/png', getDataRaw: () => new Uint8Array([1]) });
     (ordpoolAtomicalsApi.$getFirstAtomicalImage as jest.Mock).mockResolvedValue({ contentType: 'image/png', data: new Uint8Array([1]) });
     expect(await call('getInscriptionContent', { inscriptionId: `${TXID}i0` })).toEqual({ status: 200, cacheControl: SERVED });
     // /preview through its HTML template (an image) and rendered directly (text/html)
-    (ordpoolInscriptionsApi.$getInscriptionOrDelegeate as jest.Mock).mockResolvedValue({ ...fakeInscription(), getContent: async () => '', getDataUri: async () => 'data:image/png;base64,' });
+    resolveInscription({ ...fakeInscription(), getContent: async () => '', getDataUri: async () => 'data:image/png;base64,' });
     expect(await call('getInscriptionPreview', { inscriptionId: `${TXID}i0` })).toEqual({ status: 200, cacheControl: SERVED });
-    (ordpoolInscriptionsApi.$getInscriptionOrDelegeate as jest.Mock).mockResolvedValue({ ...fakeInscription(), contentType: 'text/html;charset=utf-8', getContent: async () => '<p>' });
+    resolveInscription({ ...fakeInscription(), contentType: 'text/html;charset=utf-8', getContent: async () => '<p>' });
     expect(await call('getInscriptionPreview', { inscriptionId: `${TXID}i0` })).toEqual({ status: 200, cacheControl: SERVED });
     expect(await call('getStampContent', { txid: TXID })).toEqual({ status: 200, cacheControl: SERVED });
     expect(await call('getAtomicalContent', { txid: TXID })).toEqual({ status: 200, cacheControl: SERVED });
@@ -586,7 +591,7 @@ describe('cache-control on /content, /preview, /stamp-content and /atomical-cont
     await record('stamp 404', 'getStampContent', { txid: TXID });
     await record('atomical 404', 'getAtomicalContent', { txid: TXID });
 
-    (ordpoolInscriptionsApi.$getInscriptionOrDelegeate as jest.Mock).mockResolvedValue({ ...fakeInscription(), getContentEncoding: () => 'br' });
+    resolveInscription({ ...fakeInscription(), getContentEncoding: () => 'br' });
     await record('content 406', 'getInscriptionContent', { inscriptionId: `${TXID}i0` }, 'gzip');
 
     hiddenList.push(OTHER_TXID);

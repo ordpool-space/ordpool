@@ -1,5 +1,6 @@
 import { AtomicalFile, AtomicalParserService, isImageContentType } from 'ordpool-parser';
 
+import { contentReader } from '../../_ordpool/content-reading';
 import { $fetchTxByTxid } from './ordpool-tx-fetch.helper';
 
 /**
@@ -14,15 +15,8 @@ import { $fetchTxByTxid } from './ordpool-tx-fetch.helper';
 class OrdpoolAtomicalsApi {
 
   public async $getFirstAtomicalImage(txid: string): Promise<AtomicalFile | undefined> {
-    const transaction = await $fetchTxByTxid(txid);
-    if (!transaction) {
-      return undefined;
-    }
-    const atomical = AtomicalParserService.parse(transaction);
-    if (!atomical) {
-      return undefined;
-    }
-    return atomical.getFiles().find((f) => isImageContentType(f.contentType));
+    return contentReader.read(() => $fetchTxByTxid(txid), (transaction) =>
+      AtomicalParserService.parse(transaction)?.getFiles().find((f) => isImageContentType(f.contentType)));
   }
 }
 

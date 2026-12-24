@@ -295,8 +295,8 @@ export function sharedEsploraLimiter(): EsploraProxyLimiter {
 
 /** No slot of the class became free within its wait. Answer 503 with Retry-After. */
 export class EsploraBusyError extends Error {
-  constructor(readonly cls: EsploraRouteClass) {
-    super(`esplora ${cls} slots busy`);
+  constructor(readonly cls: EsploraRouteClass | 'content') {
+    super(`${cls} slots busy`);
     this.name = 'EsploraBusyError';
   }
 }
@@ -347,20 +347,25 @@ export function sendBusy(res: Response, retryAfterS: number = esploraProxyLimits
   res.status(503).type('text/plain').send('busy, retry shortly');
 }
 
-const visitorClient = new AsyncLocalStorage<string>();
+const visitor = new AsyncLocalStorage<{ client: string, res: Response }>();
 
 /**
  * Express middleware that records the visitor for the rest of the request, so
  * a helper deep below (`ordpool-tx-fetch.helper.ts`) can take a slot only when
  * it really calls Esplora (a transaction outside the mempool).
  */
-export function esploraClientContext(req: Request, _res: Response, next: NextFunction): void {
-  visitorClient.run(clientKey(req.headers['cf-connecting-ip'], req.socket?.remoteAddress), () => next());
+export function esploraClientContext(req: Request, res: Response, next: NextFunction): void {
+  visitor.run({ client: clientKey(req.headers['cf-connecting-ip'], req.socket?.remoteAddress), res }, () => next());
 }
 
 /** The visitor of the current request, or undefined outside one (the backend's own work). */
 export function currentEsploraClient(): string | undefined {
-  return visitorClient.getStore();
+  return visitor.getStore()?.client;
+}
+
+/** Whether the visitor of the current request has closed the connection. */
+export function visitorIsGone(): boolean {
+  return visitor.getStore()?.res.destroyed === true;
 }
 
 /** The websocket's `track-tx` lookup of a txid outside the mempool: one Esplora read holding a slot of class tx for the connection's visitor. */

@@ -576,18 +576,20 @@ class GeneralOrdpoolRoutes {
 
     try {
 
-      const inscription = await ordpoolInscriptionsApi.$getInscriptionOrDelegeate(inscriptionId);
+      const preview = await ordpoolInscriptionsApi.$getInscriptionOrDelegeate(inscriptionId, async (inscription) => {
+        const instructions = await InscriptionPreviewService.getPreview(inscription);
+        return instructions.renderDirectly ? { inscription } : { instructions };
+      });
 
-      if (!inscription) {
+      if (!preview) {
         res.status(404).send('Transaction or inscription not found.');
         return;
       }
 
-      const previewInstructions = await InscriptionPreviewService.getPreview(inscription);
-      if (previewInstructions.renderDirectly) {
-        sendInscription(res, inscription, inscriptionId, requestAcceptEncoding(req.headers?.['accept-encoding']));
+      if (preview.inscription) {
+        sendInscription(res, preview.inscription, inscriptionId, requestAcceptEncoding(req.headers?.['accept-encoding']));
       } else {
-        sendPreview(res, previewInstructions);
+        sendPreview(res, preview.instructions);
       }
 
     } catch (error) {

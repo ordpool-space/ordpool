@@ -273,10 +273,10 @@ describe('OrdpoolInscriptionsApi.$getFirstImageInscription', () => {
 
     const byIdSpy = jest
       .spyOn(ordpoolInscriptionsApi as any, '$getInscriptionById')
-      .mockImplementation(async (id: unknown) => {
-        if (id === DELEGATE_A) { return targetThatDelegatesOn; }
-        if (id === DELEGATE_B) { return endOfChain; }
-        return requested;
+      .mockImplementation(async (id: any, use: any) => {
+        if (id === DELEGATE_A) { return use(targetThatDelegatesOn); }
+        if (id === DELEGATE_B) { return use(endOfChain); }
+        return use(requested);
       });
 
     const result = await ordpoolInscriptionsApi.$getInscriptionOrDelegeate(VALID_TXID + 'i0');
@@ -297,7 +297,7 @@ describe('OrdpoolInscriptionsApi.$getFirstImageInscription', () => {
     const requested = fakeInscription({ contentType: 'image/png', delegates: [LATER_VALID], delegate: null });
     const byIdSpy = jest
       .spyOn(ordpoolInscriptionsApi as any, '$getInscriptionById')
-      .mockResolvedValue(requested);
+      .mockImplementation(async (_id: any, use: any) => use(requested));
 
     const result = await ordpoolInscriptionsApi.$getInscriptionOrDelegeate(VALID_TXID + 'i0');
 
