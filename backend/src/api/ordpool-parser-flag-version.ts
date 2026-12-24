@@ -35,3 +35,15 @@
  *        ciborium, tag keys are compared as bytes
  */
 export const ORDPOOL_PARSER_FLAG_GENERATION = 5;
+
+/**
+ * The generation `tasks/_ordpool/recalculate-blocks.ts` stores with the blocks
+ * it computes again. A block whose stored generation is at least this one is
+ * done. It is above ORDPOOL_PARSER_FLAG_GENERATION, so the backend leaves both
+ * kinds of rows alone: the ones on its own generation, which nobody asked to
+ * recompute, and the recalculated ones, which it must not write back.
+ *
+ * When a rule for the flags changes after blocks were stored with this
+ * number, it goes up by one, otherwise those blocks count as done.
+ */
+export const RECALCULATED_FLAG_GENERATION = 6;
