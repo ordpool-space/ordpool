@@ -56,6 +56,9 @@ export function esploraProxyLimitsFromConfig(): EsploraProxyLimitsConfig {
   };
 }
 
+/** One client's requests may fill at most this part of a class' queue; the rest stays free for everyone else. */
+export const QUEUE_SHARE_PER_CLIENT = 1 / 4;
+
 /** Largest `limit` the proxy passes on: 100 on /txs and /txs/chain (the paging UI's largest page); 5000 on /txs/summary, rbitcoin's HISTORY_SUMMARY_MAX_LIMIT and electrs' summary length, so the balance chart covers the same history on either upstream. */
 export const MAX_HISTORY_LIMIT = 100;
 export const MAX_SUMMARY_LIMIT = 5000;
@@ -145,6 +148,12 @@ class ClassState {
   canRun(client: string): boolean {
     return this.active < this.limits.concurrency && (this.byClient.get(client) ?? 0) < this.limits.perClient;
   }
+
+  canWait(client: string): boolean {
+    if (this.queue.length >= this.limits.maxQueue) { return false; }
+    const share = Math.ceil(this.limits.maxQueue * QUEUE_SHARE_PER_CLIENT);
+    return this.queue.filter((w) => w.client === client).length < share;
+  }
 }
 
 /** Counts in-flight upstream requests per class and client, and queues the rest. */
@@ -169,7 +178,7 @@ export class EsploraProxyLimiter<C extends string = EsploraRouteClass> {
         resolve(release);
         return;
       }
-      if (s.queue.length >= s.limits.maxQueue) {
+      if (!s.canWait(client)) {
         s.stats.rejectedQueueFull++;
         resolve(null);
         return;

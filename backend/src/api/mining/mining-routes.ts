@@ -12,7 +12,8 @@ import AccelerationRepository from '../../repositories/AccelerationRepository';
 import accelerationApi from '../services/acceleration';
 import { handleError } from '../../utils/api';
 import { SingleFlightCache } from '../_ordpool/single-flight-cache';
-import { cachedMiningAggregate, MAX_REWARD_STATS_BLOCKS, miningIntervalGuard, parseFeesTimespan, parseRewardStatsBlockCount } from '../_ordpool/mining-aggregates';
+import { clientKey } from '../_ordpool/esplora-proxy-limits';
+import { cachedFeesSpan, cachedMiningAggregate, FEES_SPAN_RETRY_AFTER_S, MAX_REWARD_STATS_BLOCKS, MiningAggregateBusyError, miningIntervalGuard, parseFeesTimespan, parseRewardStatsBlockCount } from '../_ordpool/mining-aggregates';
 
 // HACK -- Ordpool: cache the all-time block count used for the /mining/pools
 // X-total-count header. It is interval-independent and changes only ~once per
@@ -294,12 +295,12 @@ class MiningRoutes {
   }
 
   private async $getBlockFeesTimespan(req: Request, res: Response) {
-    // HACK -- Ordpool: the window is checked, widened to whole hours and served
-    // through the shared aggregation cache (api/_ordpool/mining-aggregates.ts);
+    // HACK -- Ordpool: the window is checked, widened to whole steps and served
+    // through a bounded cache of its own (api/_ordpool/mining-aggregates.ts);
     // a malformed window is 400. Upstream lines kept below.
     const span = parseFeesTimespan(req.query.from, req.query.to, Math.floor(Date.now() / 1000));
     if (!span) {
-      res.status(400).type('text/plain').send('from and to must be unix seconds with from <= to.');
+      res.status(400).type('text/plain').send('from and to must be unix seconds with from <= to, between the first block and now.');
       return;
     }
     try {
@@ -316,12 +317,18 @@ class MiningRoutes {
       }
       const blockFees = await mining.$getBlockFeesTimespan(parseInt(req.query.from as string, 10), parseInt(req.query.to as string, 10));
       */
-      const blockFees = await cachedMiningAggregate(`fees-span|${span.from}|${span.to}`, () => mining.$getBlockFeesTimespan(span.from, span.to));
+      const blockFees = await cachedFeesSpan(span, clientKey(req.headers['cf-connecting-ip'], req.socket.remoteAddress), () => mining.$getBlockFeesTimespan(span.from, span.to));
       res.header('Pragma', 'public');
       res.header('Cache-control', 'public');
       res.setHeader('Expires', new Date(Date.now() + 1000 * 60).toUTCString());
       res.json(blockFees);
     } catch (e) {
+      if (e instanceof MiningAggregateBusyError) {
+        res.header('Cache-control', 'no-store');
+        res.setHeader('Retry-After', String(FEES_SPAN_RETRY_AFTER_S));
+        res.status(503).type('text/plain').send('busy, retry shortly');
+        return;
+      }
       handleError(req, res, 500, 'Failed to get historical block fees');
     }
   }

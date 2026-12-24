@@ -40,7 +40,7 @@ jest.mock('../api/bitcoin/bitcoin-client', () => ({
 import config from '../config';
 import miningRoutes, { __resetTotalBlockCountCache } from '../api/mining/mining-routes';
 import mining from '../api/mining/mining';
-import { __resetMiningAggregates, FEES_TIMESPAN_STEP_S, MINING_INTERVALS, parseFeesTimespan, parseRewardStatsBlockCount } from '../api/_ordpool/mining-aggregates';
+import { __feesSpanEntries, __resetMiningAggregates, FEES_SPAN_LIMITS, FEES_SPAN_MAX_ENTRIES, FEES_TIMESPAN_STEP_S, feesTimespanStep, FIRST_BLOCK_TIME_S, MINING_INTERVALS, parseFeesTimespan, parseRewardStatsBlockCount } from '../api/_ordpool/mining-aggregates';
 
 const app = express();
 miningRoutes.initRoutes(app);
@@ -118,11 +118,11 @@ describe('reward-stats block count', () => {
 describe('blocks/fees?from&to', () => {
   const NOW = 1765450000; // a fixed clock for the pure function
 
-  test('the window is widened to whole hours and to is clamped to the current hour', () => {
+  test('the window is widened to whole steps and ends with the current step at the latest', () => {
     expect(FEES_TIMESPAN_STEP_S).toBe(3600);
     expect(parseFeesTimespan('1700000123', '1700003700', NOW)).toEqual({ from: 1699999200, to: 1700006400 });
     expect(parseFeesTimespan('1699999200', '1700002800', NOW)).toEqual({ from: 1699999200, to: 1700002800 });
-    expect(parseFeesTimespan('1700000000', '9999999999', NOW)).toEqual({ from: 1699999200, to: 1765450800 });
+    expect(parseFeesTimespan('1700000000', '9999999999', NOW)).toEqual({ from: 1699963200, to: 1765454400 });
   });
 
   test('a missing, non-numeric, zero or reversed bound is null', () => {
@@ -132,15 +132,110 @@ describe('blocks/fees?from&to', () => {
     expect(parseFeesTimespan(['1', '2'], '3', NOW)).toBeNull();
   });
 
+  test('the window starts at the first block at the earliest', () => {
+    const all = parseFeesTimespan(String(FIRST_BLOCK_TIME_S), String(NOW), NOW);
+    expect(all).toEqual({ from: 1230940800, to: 1765497600 });
+    expect(parseFeesTimespan('1', String(NOW), NOW)).toEqual(all);
+    expect(parseFeesTimespan('1000000000', String(NOW), NOW)).toEqual(all);
+  });
+
+  test('a window before the first block or in the future is null', () => {
+    expect(parseFeesTimespan('1', String(FIRST_BLOCK_TIME_S - 1), NOW)).toBeNull();
+    expect(parseFeesTimespan('1', String(FIRST_BLOCK_TIME_S), NOW)).not.toBeNull();
+    expect(parseFeesTimespan(String(NOW + 1), String(NOW + 2), NOW)).toBeNull();
+    expect(parseFeesTimespan(String(NOW), String(NOW + 2), NOW)).not.toBeNull();
+  });
+
+  test('the step is the group width of the answer, at least an hour', () => {
+    // The real grouping; the service's repositories are mocked above, its arithmetic is not.
+    const real = jest.requireActual('../api/mining/mining').default as { getTimeRangeFromTimespan(from: number, to: number): number };
+    const day = 24 * 3600;
+    for (const days of [0, 1, 3, 7, 30, 90, 180, 365, 730, 1095, 1460, 6000]) {
+      for (const seconds of [days * day, days * day + 1]) {
+        expect([days, feesTimespanStep(seconds)]).toEqual([days, Math.max(3600, real.getTimeRangeFromTimespan(0, seconds))]);
+      }
+    }
+  });
+
   test('the route answers 400 for a malformed window and queries the widened one', async () => {
     const bad = await request(await loopback(app)).get(prefix + 'mining/blocks/fees?from=10&to=9');
-    expect([bad.status, bad.text]).toEqual([400, 'from and to must be unix seconds with from <= to.']);
+    expect([bad.status, bad.text]).toEqual([400, 'from and to must be unix seconds with from <= to, between the first block and now.']);
     expect(m.$getBlockFeesTimespan).not.toHaveBeenCalled();
 
     expect((await request(await loopback(app)).get(prefix + 'mining/blocks/fees?from=1700000123&to=1700003700')).status).toBe(200);
     expect((await request(await loopback(app)).get(prefix + 'mining/blocks/fees?from=1700000999&to=1700004000')).status).toBe(200);
     // both windows widen to the same hours: one query
     expect(m.$getBlockFeesTimespan.mock.calls).toEqual([[1699999200, 1700006400]]);
+  });
+});
+
+describe('many windows', () => {
+  const HOUR = 3600;
+  const START = 1700002800; // a whole hour
+  const get = async (n: number, client = '203.0.113.7') =>
+    request(await loopback(app)).get(`${prefix}mining/blocks/fees?from=${START + n * HOUR}&to=${START + (n + 1) * HOUR}`).set('cf-connecting-ip', client);
+  const until = async (what: () => boolean) => {
+    for (const end = Date.now() + 3000; !what() && Date.now() < end;) { await new Promise((r) => setTimeout(r, 5)); }
+    expect(what()).toBe(true);
+  };
+
+  test('a thousand different windows keep a bounded number of answers, and no interval loses its own', async () => {
+    await request(await loopback(app)).get(prefix + 'mining/blocks/fees/1y');
+    for (let n = 0; n < 1000; n++) { expect((await get(n)).status).toBe(200); }
+    expect(m.$getBlockFeesTimespan).toHaveBeenCalledTimes(1000);
+    expect(__feesSpanEntries()).toBe(FEES_SPAN_MAX_ENTRIES);
+    await request(await loopback(app)).get(prefix + 'mining/blocks/fees/1y');
+    expect(m.$getHistoricalBlockFees).toHaveBeenCalledTimes(1);
+  });
+
+  test('while the database is slow: one query per visitor, two in all, everything else is still answered', async () => {
+    const held: Array<(v: unknown[]) => void> = [];
+    m.$getBlockFeesTimespan.mockImplementation(() => new Promise((r) => { held.push(r); }));
+    try {
+      const all = [0, 1, 2].map((n) => get(n).then((r) => r.status));
+      await until(() => held.length === 1);
+      all.push(get(10, '203.0.113.8').then((r) => r.status), get(20, '203.0.113.9').then((r) => r.status));
+      await until(() => held.length === 2);
+      await new Promise((r) => setTimeout(r, 50));
+      expect(held).toHaveLength(FEES_SPAN_LIMITS.concurrency);
+      expect(m.$getBlockFeesTimespan.mock.calls.map(([from]) => (from - START) / HOUR)).toEqual([0, 10]);
+      expect((await request(await loopback(app)).get(prefix + 'mining/blocks/fees/1w')).status).toBe(200);
+      for (let done = 0; done < 5; done++) {
+        await until(() => held.length > done);
+        held[done]([]);
+      }
+      expect(await Promise.all(all)).toEqual([200, 200, 200, 200, 200]);
+    } finally {
+      m.$getBlockFeesTimespan.mockReset().mockResolvedValue([]);
+    }
+  });
+
+  test('a visitor with too many waiting windows gets 503 with Retry-After, another visitor still finds a place', async () => {
+    const held: Array<(v: unknown[]) => void> = [];
+    m.$getBlockFeesTimespan.mockImplementation(() => new Promise((r) => { held.push(r); }));
+    try {
+      const share = FEES_SPAN_LIMITS.maxQueue / 4;
+      const mine = Array.from({ length: 1 + share + 1 }, (_, n) => get(n));
+      const refused = await Promise.race(mine);
+      expect([refused.status, refused.text, refused.headers['retry-after'], refused.headers['cache-control']]).toEqual([503, 'busy, retry shortly', '5', 'no-store']);
+      const other = get(100, '203.0.113.8');
+      await until(() => held.length === 2);
+      held[1]([]);
+      expect((await other).status).toBe(200);
+      for (let done = 0; done < 2 + share; done++) {
+        await until(() => held.length > done);
+        held[done]([]);
+      }
+      expect((await Promise.all(mine)).map((r) => r.status).sort()).toEqual([...Array(1 + share).fill(200), 503]);
+    } finally {
+      m.$getBlockFeesTimespan.mockReset().mockResolvedValue([]);
+    }
+  });
+
+  test('a failed computation gives its place back', async () => {
+    m.$getBlockFeesTimespan.mockRejectedValueOnce(new Error('ended by the database'));
+    expect((await get(0)).status).toBe(500);
+    expect((await get(0)).status).toBe(200);
   });
 });
 

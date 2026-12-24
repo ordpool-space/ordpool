@@ -1,6 +1,6 @@
 jest.mock('../../logger', () => ({ __esModule: true, default: { err: jest.fn() } }));
 
-import { SingleFlightCache } from './single-flight-cache';
+import { DEFAULT_MAX_ENTRIES, SingleFlightCache } from './single-flight-cache';
 
 describe('SingleFlightCache — single-flight + TTL + stale-while-revalidate', () => {
   afterEach(() => jest.useRealTimers());
@@ -71,5 +71,27 @@ describe('SingleFlightCache — single-flight + TTL + stale-while-revalidate', (
     await expect(cache.get('k', compute)).rejects.toThrow('db storm');
     await expect(cache.get('k', compute)).resolves.toEqual({ v: 'ok' });
     expect(compute).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps at most maxEntries values, and the one unused for longest goes first', async () => {
+    const cache = new SingleFlightCache<string>(60_000, 'test', 2);
+    const compute = jest.fn(async () => 'v');
+    await cache.get('a', compute);
+    await cache.get('b', compute);
+    await cache.get('a', compute); // used again, so b is the oldest
+    await cache.get('c', compute);
+    expect(cache.size).toBe(2);
+    expect(compute).toHaveBeenCalledTimes(3);
+    await cache.get('a', compute);
+    await cache.get('c', compute);
+    expect(compute).toHaveBeenCalledTimes(3);
+    await cache.get('b', compute);
+    expect(compute).toHaveBeenCalledTimes(4);
+  });
+
+  it('is bounded without a number of its own', async () => {
+    const cache = new SingleFlightCache<string>(60_000);
+    for (let i = 0; i < DEFAULT_MAX_ENTRIES + 5; i++) { await cache.get(String(i), async () => 'v'); }
+    expect(cache.size).toBe(DEFAULT_MAX_ENTRIES);
   });
 });

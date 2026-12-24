@@ -129,6 +129,9 @@ function auditJoin(): string {
   return config.MEMPOOL.AUDIT ? 'LEFT JOIN blocks_audits ON blocks_audits.hash = blocks.hash' : '';
 }
 
+// HACK -- Ordpool: longest run of the fees statement for a free window, in seconds.
+export const FEES_TIMESPAN_MAX_STATEMENT_S = 15;
+
 class BlocksRepository {
   static version = 1;
 
@@ -913,6 +916,13 @@ class BlocksRepository {
       }
 
       query += ` GROUP BY UNIX_TIMESTAMP(blockTimestamp) DIV ${div}`;
+
+      // HACK -- Ordpool: the visitor picks this window, so the database ends the
+      // statement itself after FEES_TIMESPAN_MAX_STATEMENT_S. A timeout in this
+      // process would leave it running there.
+      if (timespan) {
+        query = `SET STATEMENT max_statement_time=${FEES_TIMESPAN_MAX_STATEMENT_S} FOR ${query}`;
+      }
 
       const [rows]: any = await DB.query(query);
       return rows;
