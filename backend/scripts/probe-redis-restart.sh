@@ -30,6 +30,24 @@ BTC=(docker exec "$REGTEST_BITCOIND_CONTAINER" bitcoin-cli -regtest -rpcuser=ord
 WALLET=(-rpcwallet=ordpool-e2e)
 RCLI=(docker exec "$REDIS_CONTAINER" redis-cli)
 
+# However the script ends, the backend and the second Redis it started must not outlive it. Only what this
+# run started counts: a probe.pid left by another run may name a foreign process.
+BACKEND_PID=""
+SOCK_CONTAINER=""
+cleanup() {
+  local status=$?
+  if [ -n "$BACKEND_PID" ] && kill -TERM "$BACKEND_PID" 2>/dev/null; then
+    for _ in $(seq 1 100); do kill -0 "$BACKEND_PID" 2>/dev/null || break; sleep 0.1; done
+    kill -KILL "$BACKEND_PID" 2>/dev/null || true
+    echo "stopped the backend that was still running (pid $BACKEND_PID)"
+  fi
+  if [ -n "$SOCK_CONTAINER" ]; then docker rm -f "$SOCK_CONTAINER" >/dev/null || true; fi
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 write_config() {  # $1 = file, $2 = REDIS json object
   cat > "$1" <<EOF
 {
@@ -88,7 +106,8 @@ start_backend() {  # $1 = log name, $2 = config file; prints seconds until http 
   local log="$LOG_DIR/$1.log"
   local t0; t0=$(date +%s.%N)
   MEMPOOL_CONFIG_FILE="$PWD/$2" nohup node dist/index.js > "$log" 2>&1 &
-  echo $! > probe.pid
+  BACKEND_PID=$!
+  echo "$BACKEND_PID" > probe.pid
   local up="" fees="" code
   for i in $(seq 1 1200); do
     code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:${PORT}/api/v1/fees/recommended" || true)
@@ -105,9 +124,10 @@ start_backend() {  # $1 = log name, $2 = config file; prints seconds until http 
 }
 
 stop_backend() {  # $1 = TERM or KILL
-  local pid; pid=$(cat probe.pid)
+  local pid="$BACKEND_PID"
   kill "-$1" "$pid"
   while kill -0 "$pid" 2>/dev/null; do sleep 0.1; done
+  BACKEND_PID=""
   echo "stopped with SIG$1"
 }
 
@@ -160,9 +180,10 @@ done
 stop_backend TERM
 
 echo "--- 3. a Redis that only listens on a unix socket, maxmemory small"
-docker run -d --rm --name "${E2E_PREFIX}-probe-redis-sock" -v "$SOCK_DIR:/run/redis" redis:7-alpine \
+SOCK_CONTAINER="${E2E_PREFIX}-probe-redis-sock"
+docker run -d --rm --name "$SOCK_CONTAINER" -v "$SOCK_DIR:/run/redis" redis:7-alpine \
   redis-server --port 0 --unixsocket /run/redis/redis.sock --unixsocketperm 777 --save '' --appendonly no >/dev/null
-SOCK_CLI=(docker exec "${E2E_PREFIX}-probe-redis-sock" redis-cli -s /run/redis/redis.sock)
+SOCK_CLI=(docker exec "$SOCK_CONTAINER" redis-cli -s /run/redis/redis.sock)
 for i in $(seq 1 50); do "${SOCK_CLI[@]}" ping >/dev/null 2>&1 && break; sleep 0.2; done
 
 echo "--- 3a. noeviction at 2 MB: the writes that fail"
@@ -188,4 +209,5 @@ sleep 10
 counts "lru after restore" "${SOCK_CLI[@]}"
 echo "    evicted_keys: $("${SOCK_CLI[@]}" info stats | sed -n 's/^evicted_keys:\(.*\)\r$/\1/p')"
 stop_backend TERM
-docker rm -f "${E2E_PREFIX}-probe-redis-sock" >/dev/null
+docker rm -f "$SOCK_CONTAINER" >/dev/null
+SOCK_CONTAINER=""

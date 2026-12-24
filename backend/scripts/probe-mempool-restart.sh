@@ -19,6 +19,22 @@ mkdir -p "$CACHE_DIR" "$LOG_DIR"
 BTC=(docker exec "$REGTEST_BITCOIND_CONTAINER" bitcoin-cli -regtest -rpcuser=ordpool -rpcpassword=ordpool)
 WALLET=(-rpcwallet=ordpool-e2e)
 
+# However the script ends, the backend it started must not outlive it. Only what this
+# run started counts: a probe.pid left by another run may name a foreign process.
+BACKEND_PID=""
+cleanup() {
+  local status=$?
+  if [ -n "$BACKEND_PID" ] && kill -TERM "$BACKEND_PID" 2>/dev/null; then
+    for _ in $(seq 1 100); do kill -0 "$BACKEND_PID" 2>/dev/null || break; sleep 0.1; done
+    kill -KILL "$BACKEND_PID" 2>/dev/null || true
+    echo "stopped the backend that was still running (pid $BACKEND_PID)"
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 cat > probe.config.json <<EOF
 {
   "MEMPOOL": { "NETWORK": "mainnet", "BACKEND": "esplora", "HTTP_PORT": ${PORT}, "SPAWN_CLUSTER_PROCS": 0,
@@ -53,7 +69,8 @@ start_backend() {  # $1 = log name; prints seconds until fees/recommended answer
   local log="$LOG_DIR/$1.log"
   local t0; t0=$(date +%s.%N)
   MEMPOOL_CONFIG_FILE="$PWD/probe.config.json" nohup node dist/index.js > "$log" 2>&1 &
-  echo $! > probe.pid
+  BACKEND_PID=$!
+  echo "$BACKEND_PID" > probe.pid
   local up="" code
   for i in $(seq 1 1200); do
     code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:${PORT}/api/v1/fees/recommended" || true)
@@ -69,10 +86,11 @@ start_backend() {  # $1 = log name; prints seconds until fees/recommended answer
 }
 
 stop_backend() {  # SIGTERM, as systemd stops the service; prints how long the stop took
-  local pid; pid=$(cat probe.pid)
+  local pid="$BACKEND_PID"
   local t0; t0=$(date +%s.%N)
   kill -TERM "$pid"
   while kill -0 "$pid" 2>/dev/null; do sleep 0.1; done
+  BACKEND_PID=""
   echo "stop took $(python3 -c "print(round($(date +%s.%N)-$t0,2))")s"
 }
 
