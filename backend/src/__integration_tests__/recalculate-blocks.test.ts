@@ -79,7 +79,7 @@ function sourcesWith(changes: Partial<RecalculationSources> = {}): Recalculation
   return {
     lines,
     readBlock: async (hash) => structuredClone([FIRST, SECOND].find((b) => b.hash === hash) as VerboseBlock),
-    newestHash: async () => NEWEST.hash,
+    newestBlock: async () => NEWEST,
     freeBytes: async () => 400e9,
     now: () => new Date('2026-12-24T12:00:00Z'),
     log: (line) => { lines.push(line); },
@@ -101,6 +101,9 @@ const until = async (what: string, condition: () => boolean | Promise<boolean>):
 /** A statement of another connection of this user that is being executed, which here means: it waits for a row. */
 const isWaiting = async (start: string): Promise<boolean> =>
   (await query(`SELECT ID FROM information_schema.PROCESSLIST WHERE COMMAND = 'Query' AND TIME_MS > 200 AND LTRIM(INFO) LIKE ?`, [`${start}%`])).length > 0;
+
+/** The server notices the end of a run's connection a moment after the run itself. */
+const lockIsFree = (): Promise<void> => until('the lock is free', async () => (await query(`SELECT IS_FREE_LOCK(CONCAT(DATABASE(), '.ordpool_recalculation')) AS free`))[0].free === 1);
 
 // Every test fills the tables anew and some start a process; a busy machine needs more than the five seconds of jest for that.
 jest.setTimeout(30_000);
@@ -383,9 +386,9 @@ describe('recalculating stored blocks', () => {
       const sources = sourcesWith();
       let reads = 0;
       const read = sources.readBlock;
-      sources.readBlock = (hash) => { reads++; sources.newestHash = async () => found.hash; return read(hash); };
+      sources.readBlock = (hash) => { reads++; sources.newestBlock = async () => found; return read(hash); };
       const run = recalculate({ kind }, sources);
-      await until('the run waits', () => sources.lines.some((l) => l === `waiting for the backend to store the newest block ${found.hash}`));
+      await until('the run waits', () => sources.lines.some((l) => l === `waiting for the backend to store block ${found.height} ${found.hash} in ${kind === 'statistics' ? 'ordpool_stats' : 'ordpool_stats and blocks_summaries'}`));
       await new Promise((r) => setTimeout(r, 300));
       expect(reads).toBe(1);
       await insertTestBlock({ ...found, poolId: null });
@@ -395,6 +398,55 @@ describe('recalculating stored blocks', () => {
       expect(await run).toBe('complete');
       expect(reads).toBe(2);
       expect([await statisticsOf(found.hash), await summaryOf(found.hash)]).toEqual([statistics, summary]);
+    });
+
+    /** Each look at the node takes `minutes` on the clock of the run; `look` is told how many there were. */
+    const withClock = (minutes: number, look: (n: number) => Promise<{ hash: string; height: number }>): ReturnType<typeof sourcesWith> => {
+      let [looks, now] = [0, Date.UTC(2026, 11, 24, 12)];
+      return sourcesWith({ now: () => new Date(now), newestBlock: async () => { looks++; now += minutes * 60_000; return look(looks); } });
+    };
+    const later = (n: number): { hash: string; height: number } => ({ hash: `${n}`.padStart(64, 'e'), height: NEWEST.height + n });
+
+    test.each([
+      ['statistics', 'ordpool_stats'],
+      ['flags', 'ordpool_stats and blocks_summaries'],
+    ] as const)('%s: a backend that stores nothing ends the run after 30 minutes, also when the node finds further blocks', async (kind, tables) => {
+      // The first block of the run is written, from then on the backend stands still.
+      const sources = withClock(16, async (n) => n === 1 ? NEWEST : later(n));
+      await expect(recalculate({ kind }, sources)).rejects.toThrow(
+        new RegExp(`^waited 32 minutes for the backend to store block ${later(2).height} ${later(2).hash} in ${tables}\\. 1 of 2 blocks done, the last one ${FIRST.height}, ${kind}: .*The same command goes on from here$`));
+      expect(sources.lines.filter((l) => l.startsWith('waiting for 16 minutes for the backend to store block'))).toHaveLength(1);
+      // The same command goes on where it ended.
+      await lockIsFree();
+      const again = sourcesWith();
+      expect(await recalculate({ kind }, again)).toBe('complete');
+      expect(again.lines[0]).toContain('2 heights, 1 to do, 1 already done');
+    });
+
+    test('a backend that is behind and stores block by block does not end the run', async () => {
+      const sources = withClock(20, async (n) => {
+        if (n > 1) { await save(later(n - 1).hash, later(n - 1).height, await statsOf(SECOND)); }
+        return n <= 4 ? later(n) : NEWEST;
+      });
+      expect(await recalculate({}, sources)).toBe('complete');
+      expect(sources.lines.filter((l) => l.startsWith('waiting for the backend to store block'))).toHaveLength(4);
+    });
+
+    test('the daily pause does not count as waiting', async () => {
+      const sources = sourcesWith();
+      let now = new Date('2026-12-24T20:59:00Z');
+      sources.now = () => now;
+      let stored = false;
+      sources.newestBlock = async () => stored ? NEWEST : later(1);
+      const run = recalculate({}, sources);
+      await until('the run waits for the backend', () => sources.lines.some((l) => l.startsWith('waiting for the backend')));
+      now = new Date('2026-12-24T21:00:00Z');
+      await until('the run waits for the end of the pause', () => sources.lines.includes('waiting for the end of the daily pause at 01:00'));
+      now = new Date('2026-12-25T00:00:00Z');
+      await until('the run waits for the backend again', () => sources.lines.filter((l) => l.startsWith('waiting for the backend')).length === 2);
+      stored = true;
+      expect(await run).toBe('complete');
+      expect(sources.lines.filter((l) => / minutes /.test(l))).toEqual([]);
     });
 
     test.each(['statistics', 'flags'] as const)('no second run starts beside one of %s', async (kind) => {
@@ -540,7 +592,7 @@ describe('recalculating stored blocks', () => {
         req.on('end', () => {
           const { id, method, params } = JSON.parse(body);
           const block = [FIRST, SECOND].find((b) => b.hash === params[0]);
-          const result = method === 'getbestblockhash' ? NEWEST.hash : method === 'getblock' && params[1] === 2 ? block : undefined;
+          const result = method === 'getblockchaininfo' ? { bestblockhash: NEWEST.hash, blocks: NEWEST.height } : method === 'getblock' && params[1] === 2 ? block : undefined;
           res.writeHead(result ? 200 : 500, { 'content-type': 'application/json' });
           res.end(JSON.stringify(result ? { result, error: null, id } : { result: null, error: { code: -1, message: `unexpected ${method}` }, id }));
         });
@@ -614,7 +666,7 @@ describe('recalculating stored blocks', () => {
       await holder.query('ROLLBACK');
       holder.release();
       // The server notices the dead connection once the statement it waits in returns.
-      await until('the lock is free', async () => (await query(`SELECT IS_FREE_LOCK(CONCAT(DATABASE(), '.ordpool_recalculation')) AS free`))[0].free === 1);
+      await lockIsFree();
       expect(await statisticsOf(FIRST.hash)).toEqual(oldFirst);
       expect(await statisticsOf(SECOND.hash)).toEqual(oldSecond);
       expect(await recalculate()).toBe('complete');

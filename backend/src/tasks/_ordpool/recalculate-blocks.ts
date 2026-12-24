@@ -30,8 +30,11 @@
  * has the target version is left out, so the same command continues a run that
  * was stopped. The daily rows of the statistics are built after the last block:
  * when a run ends early, its blocks are new and the days they lie on still old,
- * until the same command has run to its end. New blocks come first: before each block the run waits until the
- * newest block of the node is stored.
+ * until the same command has run to its end.
+ *
+ * New blocks come first: before each block the run waits until the newest block
+ * of the node is stored. It says every five minutes what it waits for and ends
+ * itself after 30 minutes; the daily pause does not count.
  *
  * SIGTERM and SIGINT stop it after the block it is writing. It also stops, with
  * the current block rolled back, on everything it does not expect: see
@@ -107,7 +110,7 @@ async function main(): Promise<number> {
   }
   const recalculation = new Recalculation(options, {
     readBlock: (hash) => bitcoinCore.getBlock(hash, 2),
-    newestHash: () => bitcoinCore.getBestBlockHash(),
+    newestBlock: async () => { const { bestblockhash, blocks } = await bitcoinCore.getBlockchainInfo(); return { hash: bestblockhash, height: blocks }; },
     freeBytes: async (path) => { const { bavail, bsize } = await fs.promises.statfs(path); return bavail * bsize; },
     now: () => new Date(),
     log: (line) => console.log(`recalculation: ${line}`),

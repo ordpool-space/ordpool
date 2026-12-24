@@ -1,5 +1,5 @@
 import { readOptions } from './recalculate-blocks';
-import { isPaused } from './recalculation';
+import { isPaused, WaitClock } from './recalculation';
 
 jest.mock('../../database');
 
@@ -47,5 +47,43 @@ describe('the daily pause', () => {
     [midnight, '2026-12-25T23:15:00Z', false], [midnight, '2026-12-25T11:00:00Z', false],
   ])('%j at %s: %s', (pause, now, paused) => {
     expect(isPaused(pause, new Date(now))).toBe(paused);
+  });
+});
+
+describe('the wait for one thing', () => {
+  const at = (minutes: number): Date => new Date(Date.UTC(2026, 11, 24, 12, minutes));
+  const started = (): { clock: WaitClock; lines: string[]; waiting: (minutes: number) => void } => {
+    const lines: string[] = [];
+    const clock = new WaitClock((line) => lines.push(line));
+    return { clock, lines, waiting: (minutes) => clock.waiting('block 7 in ordpool_stats', '3 of 9 blocks done', at(minutes)) };
+  };
+
+  test('a line every five minutes, the end after thirty', () => {
+    const { lines, waiting } = started();
+    for (let minute = 0; minute < 30; minute++) { waiting(minute); }
+    expect(lines).toEqual([5, 10, 15, 20, 25].map((m) => `waiting for ${m} minutes for block 7 in ordpool_stats. 3 of 9 blocks done`));
+    expect(() => waiting(30)).toThrow('waited 30 minutes for block 7 in ordpool_stats. 3 of 9 blocks done. The same command goes on from here');
+  });
+
+  test('an interruption does not count, the time before and after it does', () => {
+    const { clock, lines, waiting } = started();
+    waiting(0);
+    waiting(20);
+    clock.interrupt();
+    waiting(200);
+    waiting(209);
+    expect(lines).toHaveLength(2);
+    expect(() => waiting(210)).toThrow('waited 30 minutes');
+  });
+
+  test('waiting for something else starts anew', () => {
+    const { clock, lines, waiting } = started();
+    waiting(0);
+    waiting(29);
+    clock.restart();
+    waiting(30);
+    waiting(59);
+    expect(lines).toHaveLength(2);
+    expect(() => waiting(60)).toThrow('waited 30 minutes');
   });
 });

@@ -39,8 +39,8 @@ export interface RecalculationOptions {
 export interface RecalculationSources {
   /** `getblock <hash> 2` of Bitcoin Core. */
   readBlock(hash: string): Promise<Parameters<typeof convertVerboseBlockToSimplePlus>[0]>;
-  /** `getbestblockhash` of Bitcoin Core. */
-  newestHash(): Promise<string>;
+  /** The tip of Bitcoin Core. */
+  newestBlock(): Promise<{ hash: string; height: number }>;
   freeBytes(path: string): Promise<number>;
   now(): Date;
   log(line: string): void;
@@ -59,6 +59,42 @@ const ORDPOOL_BITS = Object.values(OrdpoolTransactionFlags).reduce((all, bit) =>
 
 /** A block of the node takes seconds; a node that has not answered after this long is in trouble. */
 const READ_TIMEOUT_MS = 2 * 60 * 1000;
+
+/** The backend stores a new block within minutes. One that is still missing after this long needs a person. */
+const MAX_WAIT_MS = 30 * 60 * 1000;
+const WAIT_LINE_EVERY_MS = 5 * 60 * 1000;
+
+/** How long the run has waited for one thing. Only the time between two calls of `waiting` counts. */
+export class WaitClock {
+  private waitedMs = 0;
+  private linesWritten = 0;
+  private last: number | null = null;
+
+  constructor(private readonly log: (line: string) => void) {}
+
+  /** The run waits for something else from now on. */
+  restart(): void {
+    this.waitedMs = 0;
+    this.linesWritten = 0;
+    this.last = null;
+  }
+
+  /** The time until the next call of `waiting` does not count. */
+  interrupt(): void { this.last = null; }
+
+  /** Writes a line every five minutes and ends the run after thirty. `what` and `progress` say for what and how far the run got. */
+  waiting(what: string, progress: string, now: Date): void {
+    if (this.last !== null) { this.waitedMs += now.getTime() - this.last; }
+    this.last = now.getTime();
+    const minutes = Math.floor(this.waitedMs / 60_000);
+    if (this.waitedMs >= MAX_WAIT_MS) { throw new Error(`waited ${minutes} minutes for ${what}. ${progress}. The same command goes on from here`); }
+    const lines = Math.floor(this.waitedMs / WAIT_LINE_EVERY_MS);
+    if (lines > this.linesWritten) {
+      this.linesWritten = lines;
+      this.log(`waiting for ${minutes} minutes for ${what}. ${progress}`);
+    }
+  }
+}
 
 /** A pause whose end is the earlier time of day goes past midnight. */
 export function isPaused({ from, to }: DailyPause, now: Date): boolean {
@@ -123,6 +159,8 @@ function storedValue(column: typeof ORDPOOL_STATS_COLUMNS[number], stats: Ordpoo
  * - a stored summary does not hold exactly the transactions of the block,
  * - a daily row does not agree with its blocks,
  * - the backend gave up on a block (ordpool_stats_skipped grew),
+ * - the backend has not stored a new block after 30 minutes, the daily pause
+ *   not counted,
  * - the free disk space falls below the limit.
  */
 export class Recalculation {
@@ -167,8 +205,11 @@ export class Recalculation {
     const started = Date.now();
     const summary = (): string => `${kind}: list ${totals.list.blocks} blocks in ${totals.list.ms} ms, range ${totals.range.blocks} blocks in ${totals.range.ms} ms, ${Date.now() - started} ms with pauses`;
 
+    let last = 'none';
+    const progress = (): string => `${totals.list.blocks + totals.range.blocks} of ${open.length} blocks done, the last one ${last}, ${summary()}`;
+
     for (const block of open) {
-      if (!await this.mayContinue()) { log(`stopped, ${summary()}`); return 'stopped'; }
+      if (!await this.mayContinue(progress)) { log(`stopped, ${summary()}`); return 'stopped'; }
       const free = await this.sources.freeBytes(diskPath);
       if (free < minFreeBytes) { throw new Error(`only ${(free / 1e9).toFixed(1)} GB free on ${diskPath}, ${summary()}`); }
       if (await this.skippedCount() > skippedBefore) { throw new Error(`the backend gave up on a block, see ordpool_stats_skipped, ${summary()}`); }
@@ -185,11 +226,12 @@ export class Recalculation {
       const group = listed.has(block.height) ? 'list' : 'range';
       totals[group].blocks++;
       totals[group].ms += ms;
+      last = `${block.height}`;
       log(`block ${block.height} ${group} ${ms} ms: ${result}`);
       await this.pause(pauseMs);
     }
 
-    if (kind === 'statistics' && write && !await this.rebuildDays()) { log(`stopped, ${summary()}`); return 'stopped'; }
+    if (kind === 'statistics' && write && !await this.rebuildDays(progress)) { log(`stopped, ${summary()}`); return 'stopped'; }
     log(`complete, ${summary()}`);
     return 'complete';
   }
@@ -220,33 +262,55 @@ export class Recalculation {
     return blocks;
   }
 
-  /** Waits for the end of the daily pause and for the backend to store the newest block. False: a signal came. */
-  private async mayContinue(): Promise<boolean> {
-    let waitingFor = '';
+  /**
+   * Waits for the end of the daily pause and for the backend to store the
+   * newest block. False: a signal came. The clock runs on the first block that
+   * is missing: a backend that stores nothing is not excused by the next block
+   * the node finds, and one that catches up block by block is not cut off.
+   */
+  private async mayContinue(progress: () => string): Promise<boolean> {
+    const clock = new WaitClock(this.sources.log);
+    let awaited: { hash: string; height: number } | null = null;
+    let announced = '';
+    const announce = (reason: string): void => {
+      if (reason !== announced) { this.sources.log(`waiting for ${reason}`); }
+      announced = reason;
+    };
     for (;;) {
       if (this.stop.aborted) { return false; }
-      let reason = '';
       if (isPaused(this.options.dailyPause, this.sources.now())) {
-        reason = `the end of the daily pause at ${this.options.dailyPause.to}`;
+        clock.interrupt();
+        announce(`the end of the daily pause at ${this.options.dailyPause.to}`);
       } else {
-        const newest = await this.sources.newestHash();
-        if (!await this.isStored(newest)) { reason = `the backend to store the newest block ${newest}`; }
+        const newest = await this.sources.newestBlock();
+        const missing = await this.missingTables(newest.hash);
+        if (!missing.length) {
+          if (announced) { this.sources.log('continuing'); }
+          return true;
+        }
+        let tables: string[] = awaited ? await this.missingTables(awaited.hash) : [];
+        if (!awaited || !tables.length) {
+          awaited = newest;
+          tables = missing;
+          clock.restart();
+        }
+        const what = `the backend to store block ${awaited.height} ${awaited.hash} in ${tables.join(' and ')}`;
+        announce(what);
+        clock.waiting(what, progress(), this.sources.now());
       }
-      if (reason && reason !== waitingFor) { this.sources.log(`waiting for ${reason}`); }
-      if (!reason) {
-        if (waitingFor) { this.sources.log('continuing'); }
-        return true;
-      }
-      waitingFor = reason;
       await this.pause(5000);
     }
   }
 
-  private async isStored(hash: string): Promise<boolean> {
+  /** The tables in which the backend has not stored a block yet. */
+  private async missingTables(hash: string): Promise<string[]> {
     const [row] = await this.query<RowDataPacket[]>(`
       SELECT (EXISTS (SELECT 1 FROM ordpool_stats WHERE hash = ?) OR EXISTS (SELECT 1 FROM ordpool_stats_skipped WHERE hash = ?)) AS stats,
         EXISTS (SELECT 1 FROM blocks_summaries WHERE id = ?) AS summary`, [hash, hash, hash]);
-    return row.stats === 1 && (this.options.kind === 'statistics' || row.summary === 1);
+    return [
+      ...(row.stats === 1 ? [] : ['ordpool_stats']),
+      ...(row.summary === 1 || this.options.kind === 'statistics' ? [] : ['blocks_summaries']),
+    ];
   }
 
   private async skippedCount(): Promise<number> {
@@ -364,20 +428,22 @@ export class Recalculation {
    * Builds the daily rows of all days the heights lie on, also of those whose
    * blocks an earlier part of the run wrote. False: a signal came.
    */
-  private async rebuildDays(): Promise<boolean> {
+  private async rebuildDays(progress: () => string): Promise<boolean> {
     const days = new Set<string>();
     for (let i = 0; i < this.options.heights.length; i += 1000) {
       const rows = await this.query<RowDataPacket[]>(`SELECT DISTINCT DATE_FORMAT(blockTimestamp, '%Y-%m-%d') AS day FROM blocks WHERE stale = 0 AND height IN (?)`, [this.options.heights.slice(i, i + 1000)]);
       rows.forEach((r) => days.add(r.day));
     }
     const t0 = Date.now();
+    let built = 0;
     for (const day of [...days].sort()) {
-      if (!await this.mayContinue()) { return false; }
+      if (!await this.mayContinue(() => `${progress()}, daily rows of ${built} of ${days.size} days built`)) { return false; }
       await this.transaction(async (query) => {
         await rebuildDay(query, day, this.firstHeight);
         const differences = await findDayDifferences(query, day, this.firstHeight);
         if (differences.length) { throw new Error(`the daily rows of ${day} do not agree with the blocks: ${differences.join('; ')}`); }
       });
+      built++;
     }
     this.sources.log(`daily rows of ${days.size} days built and compared with their blocks in ${Date.now() - t0} ms`);
     return true;
