@@ -12,7 +12,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
 import * as fs from 'fs';
 import * as path from 'path';
-import { Observable, of, Subject } from 'rxjs';
+import { BehaviorSubject, Observable, of, Subject } from 'rxjs';
 import * as btc from '@scure/btc-signer';
 import { hex } from '@scure/base';
 
@@ -24,6 +24,7 @@ const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${ca
 import { fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 import { SeoService } from '../../../services/seo.service';
 import { StateService } from '../../../services/state.service';
+import { fiatOf } from '../calm-form';
 import {
   CoinScan, electrsUtxo, FakeNetwork, HARNESS_CONFIG, HARNESS_NETWORK, inputOutpoint, installLeatherSigner, oneAddressWallet, ordInscriptionAnswer, outpointOf, sdkProviders,
   separateAddressLeatherWallet, separateAddressWallet, settle, textOf,
@@ -89,6 +90,10 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
   /** The SDK config the next boot builds its services with; a spec swaps the content-scan setting. */
   let sdkConfig: Cat21SdkConfig = HARNESS_CONFIG;
 
+  /** The live rate, none until a test sends one. */
+  let conversions$: BehaviorSubject<Record<string, number> | null>;
+  beforeEach(() => { conversions$ = new BehaviorSubject<Record<string, number> | null>(null); });
+
   /**
    * Boot the page for `wallet` holding one `coin` whose two `/output` reads
    * answer `scan`, registered before the page reads anything, and settle the
@@ -110,7 +115,7 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       providers: [
         ...sdkProviders(wallet, sdkConfig),
         ...(scanPort ? [{ provide: fundingContentScan, useValue: scanPort }] : []),
-        { provide: StateService, useValue: { recommendedFees$, conversions$: of(null), fiatCurrency$: of('USD') } },
+        { provide: StateService, useValue: { recommendedFees$, conversions$, fiatCurrency$: of('USD') } },
         { provide: SeoService, useValue: { setTitle: () => undefined, setDescription: () => undefined } },
       ],
     }).overrideComponent(InscribeMintComponent, {
@@ -1288,6 +1293,16 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       fixture.detectChanges();
       expect(component.verdictFeeRate()).toBe(7);
       expect(shown()).toBe(sentence);
+    });
+
+    it('gives the amount its value in the visitor\'s currency as soon as there is a rate', async () => {
+      await boot(separateAddressWallet(), electrsUtxo('9', 600), cleanOutputFixture());
+      expect(shown()).toBe(missing().userMessage);
+      conversions$.next({ time: Math.floor(Date.now() / 1000), USD: 50_000 });
+      fixture.detectChanges();
+      const required = missing().requiredSats ?? 0;
+      expect(shown()).toBe(missing().userMessage.replace(formatSatAmount(required), `${formatSatAmount(required)}\u00a0(${fiatOf({ currency: 'USD', rate: 50_000 }, required)})`));
+      expect(shown()).toContain('($');
     });
   });
 

@@ -4,12 +4,12 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, Validators } from '@angular/forms';
 import { BehaviorSubject, catchError, combineLatest, filter, firstValueFrom, map, of, shareReplay, take, tap } from 'rxjs';
 
-import { AssetConsent, AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, CoinSentenceParts, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, bucketOf, calculateRecommendedFundingSats, expertRequiredCause, isFundingSelectionChangedError, outpointKey, singleAddressCaveat, usesSingleAddress, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, isSatAmount, shortenIdentifier, shortenOutpoint, FundingNoticePick, FundingNoticeView, expertRequiredListDetails, droppedPickLine, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE, isConsentRefusalCode, LandingRefusal, ToldSentence, historyEntryTxid, isSurelyUnsent, KnownOrdinalWalletType, signedTxOf } from 'ordpool-sdk';
+import { AssetConsent, AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, CoinSentenceParts, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, bucketOf, calculateRecommendedFundingSats, expertRequiredCause, isFundingSelectionChangedError, outpointKey, singleAddressCaveat, usesSingleAddress, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, isSatAmount, shortenIdentifier, shortenOutpoint, FundingNoticePick, FundingNoticeView, expertRequiredListDetails, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE, isConsentRefusalCode, sentenceWithFiat, LandingRefusal, ToldSentence, historyEntryTxid, isSurelyUnsent, KnownOrdinalWalletType, signedTxOf } from 'ordpool-sdk';
 import { FiatRate, fiatRate$ } from '../fiat-available';
 import { shownFeeRate } from '../shown-fee-rate';
 import { CopyText } from '../copy-text';
 import { FeeSeed } from '../fee-seed';
-import { CoinListState, coinCardOf, coinLineTestId, fiatOf, moneyOf, landingMarkOf, noticeFor, splitCaveat, trackAssetLine, trackCoin } from '../calm-form';
+import { CoinListState, coinCardOf, coinLineTestId, droppedLineOf, fiatOf, moneyOf, landingMarkOf, noticeFor, splitCaveat, trackAssetLine, trackCoin } from '../calm-form';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 import { StateService } from '../../../services/state.service';
 import { SeoService } from '../../../services/seo.service';
@@ -756,7 +756,10 @@ export class Cat21MintComponent implements OnInit {
   }
 
   /** The line for a replaced pick whose reason has no sentence of the page's own, from the SDK. */
-  readonly droppedLine = droppedPickLine;
+  readonly droppedLine = droppedLineOf;
+
+  /** A sentence of the SDK with the value of each amount in the visitor's currency, from the SDK. */
+  readonly sentence = sentenceWithFiat;
 
   /** A sat amount in the visitor's currency at the live rate, from the SDK; null without a rate. */
   readonly fiat = fiatOf;

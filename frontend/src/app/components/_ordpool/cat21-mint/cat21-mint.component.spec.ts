@@ -1299,15 +1299,17 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     fixture.detectChanges();
   }
 
-  // A pick the SDK replaced because its coin has no scan answer yet
-  // (DroppedSelection.reason 'not-scanned', ordpool-sdk ad62e0c) is worded by
-  // the SDK's droppedPickLine, never by a sentence of the page's own.
-  it('a pick replaced because its coin has not been checked yet shows the SDK sentence', async () => {
+  // A pick set aside for want of a scan answer (DroppedSelection.reason) is
+  // worded by the SDK's droppedPickLine, never by a sentence of the page's own.
+  it.each([
+    ['not-scanned', 'What the coin you picked holds has not been checked yet, so it was replaced.'],
+    ['scan-failed', 'The coin you picked could not be checked just now, so your pick was set aside. Pick it again in a moment.'],
+  ] as const)('a pick dropped as %s shows the SDK sentence', async (reason, sentence) => {
     await connectReal(dualAddr());
-    emit({ droppedSelection: { txid: 'a'.repeat(64), vout: 0, reason: 'not-scanned' } });
+    emit({ droppedSelection: { txid: 'a'.repeat(64), vout: 0, reason } });
     const line = q('[data-testid="funding-dropped-selection"]');
-    expect(line?.getAttribute('data-reason')).toBe('not-scanned');
-    expect((line?.textContent ?? '').replace(/\s+/g, ' ')).toContain('What the coin you picked holds has not been checked yet, so it was replaced.');
+    expect(line?.getAttribute('data-reason')).toBe(reason);
+    expect((line?.textContent ?? '').replace(/\s+/g, ' ')).toContain(sentence);
     expect(line?.textContent ?? '').not.toContain('can no longer be spent as picked');
   });
 
@@ -1548,11 +1550,11 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     const expected = [
       coinCardView(
         { txid: inscribed.txid, vout: inscribed.vout, value: inscribed.value, bucket: 'assets', assets: { inscriptionIds: [inscriptionId], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], moreRareSats: false, incomplete: false }, status: { confirmed: true } },
-        { feeRate: 5, recommendation, pickedOutpoint: outpoint(inscribed), fee, runeEtchingTxid: () => null },
+        { feeRate: 5, recommendation, pickedOutpoint: outpoint(inscribed), fee, runeEtchingTxid: () => null, fiat: null },
       ),
       coinCardView(
         { txid: small.txid, vout: small.vout, value: small.value, bucket: 'clean', status: { confirmed: true } },
-        { feeRate: 5, recommendation, pickedOutpoint: outpoint(inscribed), fee: { txid: small.txid, vout: small.vout, finalFeeSats: null, vsize: null, absorbedSubDustSats: null } },
+        { feeRate: 5, recommendation, pickedOutpoint: outpoint(inscribed), fee: { txid: small.txid, vout: small.vout, finalFeeSats: null, vsize: null, absorbedSubDustSats: null }, fiat: null },
       ),
     ];
     // An identifier is not a number: it sits on an ordinary space, so a narrow card can break before it.

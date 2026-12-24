@@ -1,15 +1,15 @@
 import { IconName } from '@fortawesome/fontawesome-common-types';
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { backoffTicks } from '@app/shared/ordpool-backoff';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { AbstractControl, FormControl, FormGroup, Validators } from '@angular/forms';
 import { BehaviorSubject, combineLatest, debounceTime, filter, firstValueFrom, map, shareReplay, Subject, take, tap } from 'rxjs';
 
 import { detectMimeType } from 'ordpool-parser';
-import { isSatAmount, AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, Cat21Service, CoinSentenceParts, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, AssetConsent, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, findRareSatsInOutputs, getMinimumUtxoSize, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeInputError, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, SatPickerRow, singleAddressCaveat, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, shortenOutpoint, FundingNoticePick, FundingNoticeView, expertRequiredListDetails, droppedPickLine, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE, isConsentRefusalCode, LandingRefusal, ToldSentence } from 'ordpool-sdk';
+import { isSatAmount, AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, Cat21Service, CoinSentenceParts, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, AssetConsent, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, findRareSatsInOutputs, getMinimumUtxoSize, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeInputError, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, SatPickerRow, singleAddressCaveat, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, shortenOutpoint, FundingNoticePick, FundingNoticeView, expertRequiredListDetails, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE, isConsentRefusalCode, sentenceWithFiat, parseSatAmountInput, SAT_AMOUNT_INPUT_ERROR, LandingRefusal, ToldSentence } from 'ordpool-sdk';
 import { shownFeeRate } from '../shown-fee-rate';
 import { FeeSeed } from '../fee-seed';
-import { CoinListState, coinCardOf, coinLineTestId, fiatOf, moneyOf, landingMarkOf, noticeFor, splitCaveat, trackAssetLine, trackCoin } from '../calm-form';
+import { CoinListState, coinCardOf, coinLineTestId, droppedLineOf, fiatOf, moneyOf, landingMarkOf, noticeFor, splitCaveat, trackAssetLine, trackCoin } from '../calm-form';
 import { FiatRate, fiatRate$ } from '../fiat-available';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 
@@ -287,6 +287,13 @@ export class InscribeMintComponent implements OnInit {
   recommendedFees$ = inject(StateService).recommendedFees$;
   /** The live fiat rate, or null; without one the form shows sats alone. */
   readonly fiatRate$ = fiatRate$(inject(StateService));
+  private readonly liveRate = toSignal(this.fiatRate$, { initialValue: null });
+
+  /** The snapshot's sentence for the person, each amount in it with its value at the live rate; null when there is nothing to say. */
+  private readonly userMessage = computed(() => {
+    const { userMessage, userMessageParts } = this.snap();
+    return userMessageParts.length ? sentenceWithFiat(userMessageParts, this.liveRate()) : userMessage;
+  });
 
   private readonly coinList = new CoinListState(() => this.fundingCta().kind === 'warning');
   readonly coinListOpen = this.coinList.open;
@@ -465,8 +472,9 @@ export class InscribeMintComponent implements OnInit {
       // refused (a sat source or parent coin that carries more), or the last
       // recompute failed. The SDK's sentence says which; the button stays off.
       case null: {
-        const { userMessage, userMessageCounts } = this.snap().actionInputRefusal ?? this.snap();
-        return { kind: 'blocked', message: userMessage === null ? null : { text: userMessage, counts: userMessageCounts } };
+        const refusal = this.snap().actionInputRefusal;
+        const text = refusal ? refusal.userMessage : this.userMessage();
+        return { kind: 'blocked', message: text === null ? null : { text, counts: (refusal ?? this.snap()).userMessageCounts } };
       }
     }
     const _exhaustive: never = status;
@@ -520,7 +528,7 @@ export class InscribeMintComponent implements OnInit {
   // when there is no friendlier wording), so no fallback is needed.
   readonly utxoError = computed(() =>
     this.state() === 'error' && !this.snap().successResult && !this.mintAttempted
-      ? this.snap().userMessage ?? ''
+      ? this.userMessage() ?? ''
       : '',
   );
   readonly mintLoading = computed(() => this.state() === 'minting');
@@ -529,7 +537,7 @@ export class InscribeMintComponent implements OnInit {
   );
   readonly mintError = computed(() =>
     this.state() === 'error' && this.mintAttempted
-      ? this.snap().userMessage ?? ''
+      ? this.userMessage() ?? ''
       : '',
   );
 
@@ -1725,7 +1733,7 @@ export class InscribeMintComponent implements OnInit {
   }
 
   /** The SDK's sentence when the reveal is too heavy to relay, shown before the click. */
-  readonly weightMessage = computed(() => (this.snap().revealWeight?.tooHeavy ? this.snap().userMessage : null));
+  readonly weightMessage = computed(() => (this.snap().revealWeight?.tooHeavy ? this.userMessage() : null));
 
   /**
    * The custody caveat split for the form: its first sentence is the one muted
@@ -1760,15 +1768,14 @@ export class InscribeMintComponent implements OnInit {
     return feeRateInputError(this.cfeeRate.value);
   }
 
-  /**
-   * The postage as typed: digits, with spaces between them as the page groups
-   * its own amounts. A comma, a point or an exponent is refused, not read:
-   * "600.000" is six hundred thousand to one reader and six hundred to another.
-   */
+  /** The message under the postage field while its text is no whole number, the SDK's words for every family page. */
+  readonly satAmountInputError = SAT_AMOUNT_INPUT_ERROR;
+
+  /** The postage as typed, read by the SDK's `parseSatAmountInput`: digits with spaces, never a comma, a point or an exponent. */
   onPostageInput(raw: string): void {
     this.postageDisplay = raw;
-    const digits = raw.replace(/\s/g, '');
-    this.postageControl.setValue(/^\d+$/.test(digits) ? Number(digits) : null);
+    const read = parseSatAmountInput(raw);
+    this.postageControl.setValue(read.kind === 'amount' ? read.sats : null);
   }
 
   /**
@@ -1855,7 +1862,10 @@ export class InscribeMintComponent implements OnInit {
   }
 
   /** The line for a replaced pick whose reason has no sentence of the page's own, from the SDK. */
-  readonly droppedLine = droppedPickLine;
+  readonly droppedLine = droppedLineOf;
+
+  /** A sentence of the SDK with the value of each amount in the visitor's currency, from the SDK. */
+  readonly sentence = sentenceWithFiat;
 
   /** A sat amount in the visitor's currency at the live rate, from the SDK; null without a rate. */
   readonly fiat = fiatOf;

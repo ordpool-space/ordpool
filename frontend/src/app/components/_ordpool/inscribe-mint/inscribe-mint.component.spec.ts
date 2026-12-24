@@ -547,18 +547,20 @@ describe('InscribeMintComponent', () => {
     expect(mintSpy).not.toHaveBeenCalled();
   });
 
-  // A pick the SDK replaced because its coin has no scan answer yet
-  // (DroppedSelection.reason 'not-scanned', ordpool-sdk ad62e0c) is worded by
-  // the SDK's droppedPickLine, never by a sentence of the page's own.
-  it('a pick replaced because its coin has not been checked yet shows the SDK sentence', async () => {
+  // A pick set aside for want of a scan answer (DroppedSelection.reason) is
+  // worded by the SDK's droppedPickLine, never by a sentence of the page's own.
+  it.each([
+    ['not-scanned', 'What the coin you picked holds has not been checked yet, so it was replaced.'],
+    ['scan-failed', 'The coin you picked could not be checked just now, so your pick was set aside. Pick it again in a moment.'],
+  ] as const)('a pick dropped as %s shows the SDK sentence', async (reason, sentence) => {
     walletSubject.next(wallet());
     await (component as any).handleFile(pngFile());
     await settle();
-    emit({ droppedSelection: { txid: 'a'.repeat(64), vout: 0, reason: 'not-scanned' } });
+    emit({ droppedSelection: { txid: 'a'.repeat(64), vout: 0, reason } });
     fixture.detectChanges();
     const line = (fixture.nativeElement as HTMLElement).querySelector('[data-testid="funding-dropped-selection"]');
-    expect(line?.getAttribute('data-reason')).toBe('not-scanned');
-    expect((line?.textContent ?? '').replace(/\s+/g, ' ')).toContain('What the coin you picked holds has not been checked yet, so it was replaced.');
+    expect(line?.getAttribute('data-reason')).toBe(reason);
+    expect((line?.textContent ?? '').replace(/\s+/g, ' ')).toContain(sentence);
     expect(line?.textContent ?? '').not.toContain('can no longer be spent as picked');
   });
 
@@ -1707,9 +1709,14 @@ describe('InscribeMintComponent', () => {
       expect(sentence).not.toBe((thrown as Error).message);
 
       (component as any).mintAttempted = true;
-      emit({ state: 'error', errorMessage: (thrown as Error).message, userMessage: sentence });
+      emit({ state: 'error', errorMessage: (thrown as Error).message, userMessage: sentence, userMessageParts: (thrown as InscribeInputError).userMessageParts });
+      const line = (): string => ((fixture.nativeElement as HTMLElement).querySelector('[data-testid="inscribe-error-message"]')?.textContent ?? '').trim();
       fixture.detectChanges();
-      expect(((fixture.nativeElement as HTMLElement).querySelector('[data-testid="inscribe-error-message"]')?.textContent ?? '').trim()).toBe(sentence);
+      expect(line()).toBe(sentence);
+      // 600 sats at 50,000 dollars a bitcoin.
+      conversions$.next(liveRate());
+      fixture.detectChanges();
+      expect(line().replace(/\s/g, ' ')).toBe('This coin holds 600 sats ($0.30), which does not cover the inscription and its fees.');
     });
 
     it('mintError shows the person-facing userMessage, not the developer errorMessage', () => {

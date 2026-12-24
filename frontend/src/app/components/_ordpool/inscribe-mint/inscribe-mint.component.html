@@ -497,7 +497,7 @@
           </div>
           <div class="feedback-error mint-small" role="alert" *ngIf="postageControl.invalid"
                data-testid="inscribe-postage-error">
-            <ng-container *ngIf="postageControl.hasError('required'); else postageRange">Enter whole sats without a comma or a point, for example <span class="mint-nw">21&nbsp;000</span>.</ng-container>
+            <ng-container *ngIf="postageControl.hasError('required'); else postageRange">{{ satAmountInputError }}</ng-container>
             <ng-template #postageRange>Postage must be between 546 and <span class="mint-nw">1&nbsp;000&nbsp;000&nbsp;sats</span>.</ng-template>
           </div>
           <div class="mint-small mint-muted" *ngIf="postageControl.valid && isSatAmount(postageControl.value) && fiat(x.fiat, postageControl.value) as amount"
@@ -722,7 +722,7 @@
 
             <!-- What is missing, how much and where to send it: the SDK's sentence word for word. -->
             <p *ngIf="fundingCta().kind === 'insufficient' && !utxoLoading() && insufficientFunds() as missing" data-testid="funding-insufficient">
-              <span class="mint-wrap" data-testid="funding-insufficient-message">{{ missing.userMessage }}</span>&ngsp;
+              <span class="mint-wrap" data-testid="funding-insufficient-message">{{ sentence(missing.userMessageParts, x.fiat) }}</span>&ngsp;
               <app-clipboard [button]="true" [text]="missing.paymentAddress" [class]="'btn btn-sm p-0'" data-testid="funding-insufficient-copy"></app-clipboard>&ngsp;
               <button type="button" class="mint-link" data-testid="coin-list-toggle" (click)="toggleCoinList()">See your coins</button>
             </p>

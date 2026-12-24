@@ -1,5 +1,5 @@
 import { computed, Signal, signal } from '@angular/core';
-import { CandidateFeeRow, formatFiatAmount, formatSatsWithFiat, CoinCardContentLine, CoinCardView, coinCardView, FundingNoticeOptions, FundingNoticePick, FundingNoticeView, fundingNoticeView, FundingRecommendationStatus, LandingRefusal, outpointKey, toAssetDetail, TxnOutput, usesSingleAddress, UtxoScanBucket, UtxoScanState, WalletInfo } from 'ordpool-sdk';
+import { CandidateFeeRow, formatFiatAmount, formatSatsWithFiat, CoinCardContentLine, CoinCardView, coinCardView, DroppedSelection, droppedPickLine, FundingNoticeOptions, FundingNoticePick, FundingNoticeView, fundingNoticeView, FundingRecommendationStatus, LandingRefusal, outpointKey, toAssetDetail, TxnOutput, usesSingleAddress, UtxoScanBucket, UtxoScanState, WalletInfo } from 'ordpool-sdk';
 import type { FiatRate } from './fiat-available';
 
 /**
@@ -30,6 +30,23 @@ export class CoinListState {
   show(): void { this.open.set(true); }
 }
 
+
+/**
+ * The SDK's line for a pick it set aside. Every reason is named, so one the
+ * SDK adds fails the build here instead of leaving the notice empty.
+ */
+export function droppedLineOf(dropped: Pick<DroppedSelection, 'reason'>): string | null {
+  switch (dropped.reason) {
+    case 'gone':
+    case 'below-requirement':
+    case 'contents-changed':
+    case 'not-scanned':
+    case 'scan-failed':
+      return droppedPickLine(dropped);
+  }
+  const _exhaustive: never = dropped.reason;
+  return _exhaustive;
+}
 
 /** A coin-list row as both forms build it: the coin, its scan, the bucket it reads as, and whether the SDK's simulation says it can fund the action at this rate. */
 export interface CoinRow {

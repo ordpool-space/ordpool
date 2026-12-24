@@ -25,6 +25,7 @@ const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${ca
 import { fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 import { SeoService } from '../../../services/seo.service';
 import { StateService } from '../../../services/state.service';
+import { fiatOf } from '../calm-form';
 import {
   CoinScan, electrsUtxo, FakeNetwork, inputOutpoint, installLeatherSigner, oneAddressWallet, outpointOf, sdkProviders,
   separateAddressLeatherWallet, separateAddressWallet, settle, textOf,
@@ -1030,6 +1031,14 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       fixture.detectChanges();
       expect(component.verdictFeeRate()).toBe(7);
       expect(shown()).toBe(sentence);
+    });
+
+    it('gives the amount its value in the visitor\'s currency', async () => {
+      conversions = { time: Math.floor(Date.now() / 1000), USD: 50_000 };
+      await boot(separateAddressWallet(), electrsUtxo('9', 600), cleanOutputFixture());
+      const required = missing().requiredSats ?? 0;
+      expect(shown()).toBe(missing().userMessage.replace(formatSatAmount(required), `${formatSatAmount(required)}\u00a0(${fiatOf({ currency: 'USD', rate: 50_000 }, required)})`));
+      expect(shown()).toContain('($');
     });
   });
 

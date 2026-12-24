@@ -28,6 +28,11 @@ describe('coin card fee line and the chosen fiat currency', () => {
     expect(fiatOf(eur, 954)).toContain('€');
   });
 
+  it('adds the value of the coin itself', () => {
+    expect(coinCardOf(row, snap, fee, () => null, { currency: 'USD', rate: 100_000 }).amountLabel).toBe('50\u00a0000\u00a0sats\u00a0($50.00)');
+    expect(coinCardOf(row, snap, fee, () => null, null).amountLabel).toBe('50\u00a0000\u00a0sats');
+  });
+
   it('stays in sats without a rate', () => {
     expect(coinCardOf(row, snap, fee, () => null, null)?.feeLine).toBe('Fee\u00a0954\u00a0sats');
   });
