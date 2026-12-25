@@ -1,0 +1,59 @@
+{
+    "fee": 182,
+    "locktime": 0,
+    "sigops": 1,
+    "size": 253,
+    "status": {
+        "block_hash": "0000000000000000000003c0c1934fd686a6877029a64617645baf2ba29cebe4",
+        "block_height": 981576,
+        "block_time": 1798218190,
+        "confirmed": true
+    },
+    "txid": "7e97639fbda8e7dfc6b786ca3471d57eabd21b00e446f67a22dfec0130874605",
+    "version": 2,
+    "vin": [
+        {
+            "is_coinbase": false,
+            "prevout": {
+                "scriptpubkey": "00147cae87653547b23cbd34f8d94152aec1e06131eb",
+                "scriptpubkey_address": "bc1q0jhgwef4g7ere0f5lrv5z54wc8sxzv0t7tlen8",
+                "scriptpubkey_asm": "OP_0 OP_PUSHBYTES_20 7cae87653547b23cbd34f8d94152aec1e06131eb",
+                "scriptpubkey_type": "v0_p2wpkh",
+                "value": 3662
+            },
+            "scriptsig": "",
+            "scriptsig_asm": "",
+            "sequence": 4294967293,
+            "txid": "56e9dfed6a70aa4ae41303bf9e8aa50ebc284d9b059751efaa6408cf6efb203a",
+            "vout": 0,
+            "witness": [
+                "304402203796304e96a6f8e3ee93c6b236153a57c12cee254111343cb3e285c6899e3d9702205e5750031431fd41b1b4053f905588339a89ae4cddacbdac549ab9cefe1f04f901",
+                "03a7bf833d2bfdffcbdb8323669a5ea5f17d3691f2929e0736d2b014ae105a8463"
+            ]
+        }
+    ],
+    "vout": [
+        {
+            "scriptpubkey": "6a5d0714e1a43314b710",
+            "scriptpubkey_asm": "OP_RETURN OP_PUSHNUM_13 OP_PUSHBYTES_7 14e1a43314b710",
+            "scriptpubkey_type": "op_return",
+            "value": 0
+        },
+        {
+            "scriptpubkey": "5120aed11e2447d29388899df411f14f84b34e9c32499174d047e5e6f9e80d43e64b",
+            "scriptpubkey_address": "bc1p4mg3ufz862fc3zva7sglznuykd8fcvjfj96dq3l9umu7sr2rue9sjf9zu8",
+            "scriptpubkey_asm": "OP_PUSHNUM_1 OP_PUSHBYTES_32 aed11e2447d29388899df411f14f84b34e9c32499174d047e5e6f9e80d43e64b",
+            "scriptpubkey_type": "v1_p2tr",
+            "value": 330
+        },
+        {
+            "scriptpubkey": "00141622aecf077288be8392a3269433fe474e080529",
+            "scriptpubkey_address": "bc1qzc32anc8w2ytaquj5vnfgvl7ga8qspffaxnw5z",
+            "scriptpubkey_asm": "OP_0 OP_PUSHBYTES_20 1622aecf077288be8392a3269433fe474e080529",
+            "scriptpubkey_type": "v0_p2wpkh",
+            "value": 3150
+        }
+    ],
+    "weight": 685,
+    "isOtsCommit": false
+}

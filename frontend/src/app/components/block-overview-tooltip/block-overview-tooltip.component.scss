@@ -36,6 +36,20 @@
   &.clickable {
     pointer-events: all;
   }
+
+  // HACK -- Ordpool 3D view: the walk's panel gives the place, the width and the scrolling.
+  &.docked {
+    position: static;
+    width: 100%;
+    max-width: none;
+    box-shadow: none;
+    pointer-events: all;
+
+    // A look at the content, not a page to use: a touch on it scrolls the panel.
+    ::ng-deep iframe {
+      pointer-events: none;
+    }
+  }
 }
 
 .block-overview-tooltip ::ng-deep .fixed-unit-color .symbol {

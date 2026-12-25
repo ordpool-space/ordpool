@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, inject, NgZone } from '@angular/core';
 import { TransactionStripped } from '@interfaces/node-api.interface';
 import { Transaction } from '@interfaces/electrs.interface';
+import { SharedModule } from '@app/shared/shared.module';
 import { Mempool3dComponent } from './mempool-3d.component';
 import { CubeFilter, NO_FILTER } from './mempool-cube-layout';
 import { BlockLayoutKind } from '@components/_ordpool/block-layout/block-layout';
@@ -32,15 +33,16 @@ type Fixture = { transactions: TransactionStripped[] };
     <span data-testid="e2e-tx-count">{{ transactions?.length ?? 0 }}</span>
     <div #host class="e2e-host" [class.fills-screen]="screen.on" [class.pinned]="screen.byHand" data-testid="mempool-3d-e2e-host">
       @if (transactions) {
-        <app-mempool-3d [transactions]="transactions" [loadTransaction]="loadTransaction" [filter]="filter" [layout]="layout" [fullscreenElement]="host" (fullscreenChange)="screen = $event" (txHover)="record('hover', $event)" (txClick)="record('click', $event)"
+        <app-mempool-3d [transactions]="transactions" [loadTransaction]="loadTransaction" [filter]="filter" [layout]="layout" [fullscreenElement]="host" (fullscreenChange)="screen = $event" [walkTooltip]="walkTooltip" (txHover)="record('hover', $event)" (txClick)="record('click', $event)"
           data-testid="mempool-3d"></app-mempool-3d>
+        <ng-template #walkTooltip let-tx><app-block-overview-tooltip [docked]="true" [tx]="tx"></app-block-overview-tooltip></ng-template>
       } @else {
         <div data-testid="mempool-3d-e2e-missing-fixture">No fixture: set window.__mempool3dFixture before navigation.</div>
       }
     </div>
   `,
   styleUrls: ['./mempool-3d-e2e.component.scss'],
-  imports: [Mempool3dComponent],
+  imports: [Mempool3dComponent, SharedModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   standalone: true,
 })

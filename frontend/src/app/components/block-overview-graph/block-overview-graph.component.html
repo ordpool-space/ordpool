@@ -26,12 +26,25 @@
         [layout]="blockLayoutService.layout$ | async"
         [fullscreenElement]="cubeScreen"
         (fullscreenChange)="cubeFullscreen = $event"
+        [walkTooltip]="walkTooltip"
         (txHover)="cubeHover = $event"
         (txClick)="onCubeClick($event)"
         (unsupported)="fallBackToClassic()"
         (loadFailed)="fallBackToClassic()"
         (contextLost)="fallBackToClassic()"
         data-testid="block-cube-field"></app-mempool-3d>
+      <ng-template #walkTooltip let-walkTx>
+        <app-block-overview-tooltip
+          [docked]="true"
+          [tx]="walkTx"
+          [auditEnabled]="auditHighlighting"
+          [blockConversion]="blockConversion"
+          [filterFlags]="activeFilterFlags"
+          [filterMode]="filterMode"
+          [blockHeight]="blockHeight"
+          [relativeTime]="relativeTime"
+        ></app-block-overview-tooltip>
+      </ng-template>
     }
     @if (!disableSpinner) {
       <div class="loader-wrapper" [class.hidden]="!isLoading && !unavailable">

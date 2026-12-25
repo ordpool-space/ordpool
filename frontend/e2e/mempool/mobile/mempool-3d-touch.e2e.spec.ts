@@ -8,7 +8,7 @@
  * Proves: a reader with only a touch screen can walk the field: a tap starts the walk, the sticks
  *         appear, the left stick walks forward, the right stick turns the view, the jump button
  *         jumps, a tap leads back to the view; and a phone starts on the low quality tier. The
- *         info panel tells about the cube in front or the tapped one, clear of every control, and
+ *         transaction tooltip tells about the cube in front or the tapped one, clear of every control, and
  *         neither steering nor looking around chooses a cube. The walk takes the whole screen and
  *         gives it back, by the browser and, as on an iPhone, pinned by hand; upright and lying,
  *         the longest panel covers no control.
@@ -16,10 +16,10 @@
 import { CDPSession, expect, Page, test } from '@playwright/test';
 import { OrdpoolTransactionFlags } from 'ordpool-parser';
 import runeMint from '../../../src/app/components/_ordpool/cube-world/fixtures/tx-rune-mint.json';
+import runeMintSssss from '../../../src/app/components/_ordpool/cube-world/fixtures/tx-rune-mint-sssss.json';
 import runeTransfer from '../../../src/app/components/_ordpool/cube-world/fixtures/tx-rune-transfer.json';
-import runeEtching from '../../../src/app/components/_ordpool/cube-world/fixtures/tx-rune-etching.json';
 
-interface Tx { txid: string; fee: number; vsize: number; value: number }
+interface Tx { txid: string; fee: number; vsize: number; value: number; rate: number; flags: string }
 interface Hook {
   state: 'orbit' | 'fly-in' | 'walk' | 'fly-out';
   layout: unknown;
@@ -48,7 +48,8 @@ const txid = (n: number) => n.toString(16).padStart(8, '0').repeat(8);
 function blockSet(count: number): Tx[] {
   return Array.from({ length: count }, (_, i) => {
     const vsize = i % 40 === 0 ? 20_000 : 140 + (i % 7) * 60;
-    return { txid: txid(i + 1), fee: Math.round(vsize * (1 + (i % 23) * 2.5)), vsize, value: 10_000 };
+    const rate = 1 + (i % 23) * 2.5;
+    return { txid: txid(i + 1), fee: Math.round(vsize * rate), vsize, value: 10_000, rate, flags: '0' };
   });
 }
 
@@ -208,7 +209,7 @@ test.describe('the block cube field on a phone', () => {
       await standAt(page, BIG);
       await expect(panel(page)).toHaveAttribute('data-txid', BIG);
       expect((await target(page))?.tapped).toBe(false);
-      await expect(page.getByTestId('walk-panel-title')).toHaveText('Transaction');
+      await expect(page.getByTestId('walk-panel-content')).toContainText('Virtual size');
       const rect = async (selector: string) => {
         const b = await page.locator(selector).boundingBox();
         if (!b) throw new Error(`${selector} has no bounding box`);
@@ -279,56 +280,64 @@ test.describe('the block cube field on a phone', () => {
   });
 });
 
-test('a rune mint in the mempool: name, symbol and amount, as an attempt, asked for once', async ({ page }) => {
+const CORS = { 'access-control-allow-origin': '*' };
+/** ord's entry of SSSSS•BTC•SSSSS, as our ord instance answered on 2026-12-25. */
+const SSSSS = '{"entry":{"block":840289,"burned":4199986,"divisibility":3,"etching":"41ebbd1a59fa7ea04db26c56c75990407a1bd0e371932d4e9893a16cacbc1569","mints":74766,"number":6606,"premine":1999999999999,"spaced_rune":"SSSSS•BTC•SSSSS","symbol":"𓋡","terms":{"amount":299999,"cap":500000,"height":[null,null],"offset":[null,null]},"timestamp":1713754938,"turbo":false},"id":"840289:2103","mintable":true,"parent":null}';
+
+/** The field with `full`, still unconfirmed, as its largest cube; the tooltip and the faces both load it. */
+async function openWith(page: Page, full: { txid: string; fee: number }, flags: bigint): Promise<void> {
   const set = blockSet(400);
-  // As large as the set's largest, so its cube carries faces and loads the transaction for them as well.
-  const mint = { ...set[0], txid: runeMint.txid, fee: runeMint.fee, flags: String(OrdpoolTransactionFlags.ordpool_rune | OrdpoolTransactionFlags.ordpool_rune_mint) };
-  const full = { ...runeMint, status: { confirmed: false } };
-  await page.addInitScript(`window.__mempool3dFixture = ${JSON.stringify({ transactions: [...set.slice(1), mint] })};
-    window.__asked = [];
-    window.__mempool3dFullTxs = new Proxy({ '${mint.txid}': ${JSON.stringify(full)} }, { get(t, k) { window.__asked.push(k); return t[k]; } });`);
-  // ord's entry of UNCOMMON•GOODS, as our ord instance answered on 2026-12-25.
-  const cors = { 'access-control-allow-origin': '*' };
-  await page.route('**/rune/1:0', (r) => r.fulfill({ headers: cors, contentType: 'application/json', body: '{"entry":{"block":1,"burned":24214,"divisibility":0,"etching":"0000000000000000000000000000000000000000000000000000000000000000","mints":186698439,"number":0,"premine":0,"spaced_rune":"UNCOMMON•GOODS","symbol":"⧉","terms":{"amount":1,"cap":340282366920938463463374607431768211455,"height":[840000,1050000],"offset":[null,null]},"timestamp":0,"turbo":true},"id":"1:0","mintable":true,"parent":null}' }));
-  await page.route('**/blockheight', (r) => r.fulfill({ headers: cors, contentType: 'application/json', body: '981559' }));
+  const waiting = { ...full, status: { confirmed: false } };
+  await page.route('**/api/tx/*', (r) => {
+    const id = new URL(r.request().url()).pathname.split('/').pop() as string;
+    return id === full.txid ? r.fulfill({ headers: CORS, json: waiting }) : r.fulfill({ status: 404, headers: CORS, body: '' });
+  });
+  await page.route('**/blockheight', (r) => r.fulfill({ headers: CORS, contentType: 'application/json', body: '981559' }));
+  await page.addInitScript(`window.__mempool3dFixture = ${JSON.stringify({ transactions: [...set.slice(1), { ...set[0], txid: full.txid, fee: full.fee, flags: String(flags) }] })};
+    window.__mempool3dFullTxs = ${JSON.stringify({ [full.txid]: waiting })};`);
   await page.goto('/e2e/mempool-3d');
   await page.addStyleTag({ content: '.e2e-host { width: 100% !important; }' });
   await page.waitForFunction(() => (window as unknown as Win).__mempool3d?.layout != null, undefined, { polling: 100 });
   await startWalk(page);
+}
+const goTo = async (page: Page, id: string) => {
+  expect(await page.evaluate((i) => (window as unknown as Win).__mempool3d?.standAt(i), id)).toBe(true);
+  await expect(page.getByTestId('walk-panel')).toHaveAttribute('data-txid', id);
+};
+const MINT = OrdpoolTransactionFlags.ordpool_rune | OrdpoolTransactionFlags.ordpool_rune_mint;
+
+test('UNCOMMON•GOODS shows its symbol without an answer from ord, and the next cube shows nothing of it', async ({ page }) => {
+  await page.route('**/rune/*', (r) => r.abort());
+  await openWith(page, runeMint, MINT);
+  const content = page.getByTestId('walk-panel-content');
   for (let round = 0; round < 2; round++) {
-    expect(await page.evaluate((id) => (window as unknown as Win).__mempool3d?.standAt(id), mint.txid)).toBe(true);
-    await expect(page.getByTestId('walk-panel-name')).toHaveText('UNCOMMON•GOODS');
-    await expect(page.getByTestId('walk-panel-title')).toHaveText('Rune mint attempt');
-    await expect(page.getByTestId('walk-panel-line')).toHaveText('Will mint 1\u00a0⧉ once the transaction confirms in a block before 1050000.');
-    await expect(page.getByTestId('walk-panel-picture')).toHaveText('⧉');
-    // The cube's own faces draw from the same transaction.
-    await page.waitForFunction((id) => (window as unknown as Win).__mempool3d?.faces.cubes.some((c) => c.id === id && c.detailed), mint.txid, { polling: 100 });
-    // Off to another cube, then back.
-    expect(await page.evaluate((id) => (window as unknown as Win).__mempool3d?.standAt(id), txid(41))).toBe(true);
-    await expect(page.getByTestId('walk-panel')).toHaveAttribute('data-txid', txid(41));
+    await goTo(page, runeMint.txid);
+    await expect(content.locator('.artifact-box')).toContainText('1 ⧉ UNCOMMON•GOODS');
+    await goTo(page, txid(41));
+    await expect(content).not.toContainText('GOODS');
+    await expect(content).toContainText('Virtual size');
   }
-  const asked = await page.evaluate(() => (window as unknown as { __asked: string[] }).__asked);
-  expect(asked.filter((id) => id === mint.txid)).toHaveLength(1);
 });
 
-test('an inscription beside a rune etching: the panel names the rune', async ({ page }) => {
-  const set = blockSet(400);
-  const both = { ...set[0], txid: runeEtching.txid, fee: runeEtching.fee, flags: String(OrdpoolTransactionFlags.ordpool_inscription | OrdpoolTransactionFlags.ordpool_rune | OrdpoolTransactionFlags.ordpool_rune_etch) };
-  const full = { ...runeEtching, status: { confirmed: false } };
-  await page.route('**/blockheight', (r) => r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: '981559' }));
-  await page.addInitScript(`window.__mempool3dFixture = ${JSON.stringify({ transactions: [...set.slice(1), both] })};
-    window.__mempool3dFullTxs = ${JSON.stringify({ [both.txid]: full })};`);
-  await page.goto('/e2e/mempool-3d');
-  await page.addStyleTag({ content: '.e2e-host { width: 100% !important; }' });
-  await page.waitForFunction(() => (window as unknown as Win).__mempool3d?.layout != null, undefined, { polling: 100 });
-  await startWalk(page);
-  expect(await page.evaluate((id) => (window as unknown as Win).__mempool3d?.standAt(id), both.txid)).toBe(true);
-  await expect(page.getByTestId('walk-panel-title')).toHaveText('Inscription');
-  await expect(page.getByTestId('walk-panel-row').last()).toHaveText('Also carries Rune etching: DOG•GO•TO•THE•MOON');
+test('any other rune shows the symbol ord names', async ({ page }) => {
+  await page.route('**/rune/840289:2103', (r) => r.fulfill({ headers: CORS, contentType: 'application/json', body: SSSSS }));
+  await openWith(page, runeMintSssss, MINT);
+  await goTo(page, runeMintSssss.txid);
+  await expect(page.getByTestId('walk-panel-content').locator('.artifact-box')).toContainText(/𓋡\s+SSSSS•BTC•SSSSS/);
+});
+
+test('a transaction that cannot be loaded says so, beside what the block tells of it', async ({ page }) => {
+  await page.route(/blockstream\.info|blockchain\.info/, (r) => r.abort());
+  await openWith(page, runeMint, MINT);
+  await page.unroute('**/api/tx/*');
+  await page.route('**/api/tx/*', (r) => r.fulfill({ status: 404, headers: CORS, body: '' }));
+  await goTo(page, runeMint.txid);
+  await expect(page.getByTestId('walk-panel-content')).toContainText('Error while loading');
+  await expect(page.getByTestId('walk-panel-content')).toContainText('Virtual size');
 });
 
 test.describe('the cube field in fullscreen on a phone', () => {
-  // The highest panel there is: a rune's longest name on two lines, and two outputs.
+  // The tooltip at its longest: a rune with the longest name there is, moved by edicts.
   const NAME = 'AAAAAAAAAAAAAAABDURLAILOUOB';
   const set = blockSet(400);
   const transfer = { ...set[0], txid: runeTransfer.txid, fee: runeTransfer.fee, flags: String(OrdpoolTransactionFlags.ordpool_rune) };
@@ -337,7 +346,8 @@ test.describe('the cube field in fullscreen on a phone', () => {
     const cors = { 'access-control-allow-origin': '*' };
     await page.setViewportSize(size);
     await page.route('**/blockheight', (r) => r.fulfill({ headers: cors, contentType: 'application/json', body: '981559' }));
-    await page.route('**/output/*', (r) => r.fulfill({ headers: cors, contentType: 'application/json', body: `{"indexed":true,"spent":false,"runes":{"${NAME}":{"amount":7329185000000,"divisibility":6,"symbol":null}}}` }));
+    await page.route('**/api/tx/*', (r) => r.fulfill({ headers: cors, json: runeTransfer }));
+    await page.route('**/rune/*', (r) => r.fulfill({ headers: cors, contentType: 'application/json', body: SSSSS.replace('SSSSS•BTC•SSSSS', NAME) }));
     await page.addInitScript(`window.__mempool3dFixture = ${JSON.stringify({ transactions: [...set.slice(1), transfer] })};
       window.__mempool3dFullTxs = ${JSON.stringify({ [transfer.txid]: runeTransfer })};`);
     await page.goto('/e2e/mempool-3d');
@@ -352,7 +362,7 @@ test.describe('the cube field in fullscreen on a phone', () => {
       await startWalk(page);
       await expect.poll(() => stage(page)).toEqual(BROWSER);
       expect(await page.evaluate((id) => (window as unknown as Win).__mempool3d?.standAt(id), transfer.txid)).toBe(true);
-      await expect(page.getByTestId('walk-panel-name')).toHaveText(NAME);
+      await expect(page.getByTestId('walk-panel-content')).toContainText(NAME);
       const boxes = await page.evaluate(() => {
         const box = (e: Element | null | undefined) => { const b = (e as Element).getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
         const zone = box(document.querySelector('app-mempool-3d .touch-joy-zone-left'));
@@ -371,6 +381,9 @@ test.describe('the cube field in fullscreen on a phone', () => {
         expect(c.l < panel.r && c.r > panel.l && c.t < panel.b && c.b > panel.t, `the panel covers ${name}: ${JSON.stringify(boxes)}`).toBe(false);
       }
       expect([panel.l >= 0, panel.t >= 0, panel.r <= size.width, panel.b <= size.height], `the panel is on the screen: ${JSON.stringify(panel)}`).toEqual([true, true, true, true]);
+      // The figure, and the cube it faces, stand in the stage's middle: upright the panel ends above them, lying it stands beside them.
+      const upright = size.height > size.width;
+      expect(upright ? panel.b : size.width - panel.l, 'the panel covers the figure').toBeLessThan(upright ? size.height * 0.5 : size.width / 2);
       // The way to the transaction shows without scrolling, however little room there is.
       const button = await page.getByTestId('walk-panel-open').boundingBox();
       expect((button?.y ?? Infinity) + (button?.height ?? 0)).toBeLessThanOrEqual(panel.b);

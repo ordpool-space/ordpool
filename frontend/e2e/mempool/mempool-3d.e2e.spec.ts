@@ -44,7 +44,7 @@ function mempoolSet(count: number): Tx[] {
   for (let i = 0; i < count; i++) {
     const vsize = i % 50 === 0 ? 20_000 : 140 + (i % 7) * 60;
     const rate = 1 + (i % 23) * 2.5;
-    txs.push({ txid: txid(i + 1), fee: Math.round(vsize * rate), vsize, value: 0 });
+    txs.push({ txid: txid(i + 1), fee: Math.round(vsize * rate), vsize, value: 0, rate, flags: '0' });
   }
   return txs;
 }
@@ -212,8 +212,9 @@ test.describe('mempool 3D walk', () => {
     if (!p || !stage || !t) throw new Error('the panel, the stage or the toggle has no bounding box');
     expect(p.x).toBeGreaterThanOrEqual(stage.x);
     expect(p.y).toBeGreaterThanOrEqual(stage.y);
-    expect(p.x + p.width).toBeLessThan(stage.x + stage.width);
+    expect(p.x + p.width, 'the panel covers the figure, which stands in the middle').toBeLessThan(stage.x + stage.width / 2);
     expect(p.y + p.height, 'the panel covers the way back').toBeLessThanOrEqual(t.y);
+    await expect(panel).toContainText('Virtual size');
     await toggle.click();
     await expect(panel).toHaveCount(0);
     expect(errors).toEqual([]);

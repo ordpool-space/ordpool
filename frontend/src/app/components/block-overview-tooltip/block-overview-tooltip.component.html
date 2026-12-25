@@ -2,6 +2,7 @@
   #tooltip
   class="block-overview-tooltip"
   [class.clickable]="clickable"
+  [class.docked]="docked"
   [style.visibility]="tx ? 'visible' : 'hidden'"
   [style.left]="getTooltipLeftPosition()"
   [style.top]="tooltipPosition.y + 'px'"

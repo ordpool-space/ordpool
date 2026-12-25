@@ -47,12 +47,16 @@ import { detectWebGL2, initialMempoolView, MEMPOOL_VIEW_PREFERENCE, MempoolView 
         [blockVSize]="stateService.blockVSize"
         [filter]="activeFilter"
         [layout]="blockLayout.layout$ | async"
+        [walkTooltip]="walkTooltip"
         (txHover)="hover = $event"
         (txClick)="openTx($event)"
         (unsupported)="fallBack()"
         (loadFailed)="fallBack()"
         (contextLost)="fallBack()"
         data-testid="mempool-3d"></app-mempool-3d>
+      <ng-template #walkTooltip let-tx>
+        <app-block-overview-tooltip [docked]="true" [tx]="tx" [filterFlags]="activeFilter.flags" [filterMode]="activeFilter.mode"></app-block-overview-tooltip>
+      </ng-template>
       <app-block-overview-tooltip
         [tx]="hover?.tx"
         [cursorPosition]="hover?.position"

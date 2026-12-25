@@ -1,4 +1,5 @@
-import { AfterViewInit, ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, EventEmitter, HostBinding, inject, Injector, Input, NgZone, OnDestroy, Output, ViewChild } from '@angular/core';
+import { AfterViewInit, ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, EventEmitter, HostBinding, inject, Injector, Input, NgZone, OnDestroy, Output, TemplateRef, ViewChild } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { environment } from '@environments/environment';
 import { TransactionStripped } from '@interfaces/node-api.interface';
 import { Transaction } from '@interfaces/electrs.interface';
@@ -14,12 +15,9 @@ import { isCoinbasePlaceholder } from '@components/_ordpool/block-layout/coinbas
 import { CubeFilter, cubeColor, hexToRgb, layoutMempoolCubes, MempoolCubeLayout, NO_FILTER, Rgb as CubeRgb } from './mempool-cube-layout';
 import { FullscreenIconComponent } from '@components/_ordpool/cube-world/fullscreen-icon.component';
 import { StageFullscreen } from '@components/_ordpool/cube-world/stage-fullscreen';
-import { WalkPanelComponent, WalkPanelPlace, WalkPanelView } from './walk-panel.component';
-import type { PanelContent } from './walk-panel-content';
-import { cachedTransactions, WalkPanelLoader } from './walk-panel-loader';
+import { WalkPanelComponent, WalkPanelPlace } from './walk-panel.component';
+import { cachedTransactions } from './cached-transactions';
 import { ElectrsApiService } from '@app/services/electrs-api.service';
-import { DigitalArtifactType } from 'ordpool-parser';
-import { factRows, feeRateOf, mayCarryArtifact, protocolOf, protocolsOf } from '@components/_ordpool/cube-world/cube-face-content';
 import type { TargetBox } from '@components/_ordpool/cube-world/walk-target';
 import { firstValueFrom } from 'rxjs';
 import { BlockLayoutKind, DEFAULT_BLOCK_LAYOUT, vbytesPerUnit } from '@components/_ordpool/block-layout/block-layout';
@@ -41,10 +39,8 @@ export interface CubeHover {
 /** Below this vsize a cube is too small to show a recognisable image (the 2D drawing's threshold). */
 const IMAGE_MIN_VSIZE = 250;
 
-/** The panel waits this long on a cube before it loads the full transaction. */
-const PANEL_LOAD_DELAY_MS = 250;
-/** The height the panel needs below the stage, for its longest usual content. */
-const PANEL_ROOM_PX = 310;
+/** The room the page gives the panel below the stage; a longer one scrolls with the page. */
+const PANEL_ROOM_PX = 440;
 /** The site's header stays at the top of the window while the page scrolls. */
 const HEADER_PX = 64;
 /** How often the walk looks for the cube in front. */
@@ -82,7 +78,11 @@ const CLICK_SLOP_PX = 6;
           @if (walking) { <span i18n="mempool-3d.leave-walk">Back to the view</span> } @else { <span i18n="mempool-3d.walk">Walk</span> }
         </button>
       </div>
-      @if (panel) { <app-walk-panel [view]="panel" [place]="panelPlace" (open)="openPanelTx($event)"></app-walk-panel> }
+      @if (panel) {
+        <app-walk-panel [txid]="panel.txid" [place]="panelPlace" (open)="openPanelTx($event)">
+          <ng-container [ngTemplateOutlet]="walkTooltip" [ngTemplateOutletContext]="{ $implicit: panel }"></ng-container>
+        </app-walk-panel>
+      }
     </div>`,
   styles: [`
     :host { display: block; width: 100%; aspect-ratio: 1 / 1; }
@@ -94,7 +94,7 @@ const CLICK_SLOP_PX = 6;
     .fullscreen-toggle { width: 32px; padding: 6px; }
     .view-buttons .walk-toggle.active { background: var(--primary); border-color: var(--primary); color: #000; }
   `],
-  imports: [WalkOverlayComponent, WalkPanelComponent, FullscreenIconComponent],
+  imports: [NgTemplateOutlet, WalkOverlayComponent, WalkPanelComponent, FullscreenIconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   standalone: true,
 })
@@ -167,8 +167,13 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
   /** The reader is walking, or on the way in. */
   walking = false;
 
-  /** The walk's info panel, about the cube in front or the tapped one; null without one. */
-  panel: WalkPanelView | null = null;
+  /**
+   * The owner's transaction tooltip, docked: the walk shows it for the cube in front
+   * or the tapped one, so a transaction reads the same as under the pointer.
+   */
+  @Input({ required: true }) walkTooltip!: TemplateRef<{ $implicit: TransactionStripped }>;
+  /** The transaction the walk's tooltip is about; null without one. */
+  panel: TransactionStripped | null = null;
   /** The panel hangs over the page below the stage, whose own controls (Bootstrap's pagination, for one) are raised up to 3. */
   @HostBinding('style.zIndex') get stacking(): number | null { return this.panel ? 4 : null; }
   /** The reader steers by touch, so the panel keeps clear of the sticks. */
@@ -234,8 +239,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
   }
 
   openPanelTx(keyModifier: boolean): void {
-    const tx = this.latest?.find((t) => t.txid === this.panel?.txid);
-    if (tx) this.openTx(tx, keyModifier);
+    if (this.panel) this.openTx(this.panel, keyModifier);
   }
 
   /** The transaction's page replaces this one, unless it goes to a new tab: the fullscreen ends with this page. */
@@ -466,52 +470,13 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
     const target = new WalkTarget();
     const outline = new CubeOutline(THREE, field.group, orange);
     undo.push(() => outline.dispose());
-    const panelLoader = this.injector.get(WalkPanelLoader);
     let lookedAt = 0;
-    let panelTimer: ReturnType<typeof setTimeout> | undefined;
-    undo.push(() => clearTimeout(panelTimer));
-    const showPanel = (panel: WalkPanelView | null) => this.zone.run(() => {
+    const showPanel = (panel: TransactionStripped | null) => this.zone.run(() => {
       this.panel = panel;
       this.touchUi = this.overlay.root.nativeElement.classList.contains('touch-on');
       this.cd.markForCheck();
     });
-    /** The rows every panel has, from the summary: what it costs, for a plain transaction what it moves, and what it carries beside the content's protocol. */
-    const panelRows = (id: string, content: PanelContent | null | undefined): WalkPanelView['rows'] => {
-      const tx = faceHost.tx(id);
-      if (!tx) return [];
-      const protocols = protocolsOf(tx.flags, faceHost.height(), faceHost.network());
-      const others = protocols.filter((p) => p !== (content?.protocol ?? protocols[0])).map((p) => (p === protocolOf(DigitalArtifactType.Runestone) ? content?.runeBeside ?? p : p));
-      const [rate, unit] = faceHost.rate(feeRateOf(tx));
-      const rows = factRows(tx, faceHost.height(), faceHost.network(), (sats) => faceHost.fiat(sats));
-      return [
-        ...rows.filter((r) => r.label === 'Fee' || (!protocols.length && r.label === 'Value')),
-        { label: 'Fee rate', value: `${rate} ${unit}` },
-        ...(others.length ? [{ label: 'Also carries', value: others.join(', ') }] : []),
-      ];
-    };
-    const tellAbout = (id: string | null) => {
-      clearTimeout(panelTimer);
-      const tx = id === null ? null : faceHost.tx(id);
-      if (!tx || id === null) { showPanel(null); return; }
-      const height = faceHost.height();
-      const title = protocolsOf(tx.flags, height, faceHost.network())[0] ?? 'Transaction';
-      const carries = mayCarryArtifact(tx.flags, height, faceHost.network());
-      showPanel({ txid: tx.txid, title, content: null, state: carries ? 'loading' : 'ready', rows: panelRows(id, undefined) });
-      if (!carries) return;
-      const settle = (change: Partial<WalkPanelView>) => {
-        // The walker may be at another cube by now.
-        if (this.panel?.txid === tx.txid) showPanel({ ...this.panel, ...change });
-      };
-      panelTimer = setTimeout(() => {
-        panelLoader.load(tx.txid, height, loadTransaction).then(
-          (content) => settle({ content, state: 'ready', rows: panelRows(id, content) }),
-          () => settle({ state: 'failed' }),
-        );
-      }, PANEL_LOAD_DELAY_MS);
-    };
-    undo.push(faceHost.watchFiat(() => {
-      if (this.panel) showPanel({ ...this.panel, rows: panelRows(this.panel.txid, this.panel.content) });
-    }));
+    const tellAbout = (id: string | null) => showPanel(id === null ? null : this.latest?.find((t) => t.txid === id) ?? null);
     /** Scrolls the page just far enough to have the whole stage on the screen, and `below` it the room for the panel. */
     const bringIntoView = (below: number) => {
       const r = hostEl.getBoundingClientRect();
