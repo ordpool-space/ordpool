@@ -8,7 +8,7 @@ import { LEATHER, textFile, visit } from './form-harness';
 /**
  * Real:   /cat21-mint and /inscribe on `ng serve -c ordpool-e2e`, the SDK's orchestrators and its Leather signer; the transactions are really signed
  * Faked:  the network answers (form-harness), and a node that takes every transaction while the index does not know it yet
- * Proves: after a sent transaction the same page asks to wait for the block instead of offering the spent coin, or the change no block holds yet, for a second one
+ * Proves: after a sent transaction the same page asks to wait for the block instead of offering the spent coin, or the change no block holds yet, for a second one; the change picked by hand ends the wait
  */
 const SHOTS = path.resolve(__dirname, '../../test-results/second-in-a-row');
 /** The private key behind the harness wallet's payment address. */
@@ -85,6 +85,17 @@ for (const width of [1280, 390]) {
         expect(box.page, JSON.stringify(box)).toBeLessThanOrEqual(box.viewport);
         expect(sent).toHaveLength(form.name === 'mint' ? 1 : 2);
         await page.screenshot({ path: `${SHOTS}/${width}-${form.name}-${listed === 'the change' ? 'change' : 'spent'}.png`, fullPage: true });
+
+        if (listed === 'the change') {
+          // Picking the change by hand is the person's own decision: nothing is waited for any more.
+          await page.getByTestId('coin-list-toggle').click();
+          await page.getByTestId('utxo-row-pick').click();
+          await expect(message).toHaveCount(0);
+          // ord cannot read the change yet, so the form asks about its contents instead.
+          await expect(page.getByText('I know that the contents of this coin could not be checked')).toBeVisible();
+          await expect(page.getByTestId(form.button)).toBeDisabled();
+          await page.screenshot({ path: `${SHOTS}/${width}-${form.name}-change-picked.png`, fullPage: true });
+        }
       });
     }
   }
