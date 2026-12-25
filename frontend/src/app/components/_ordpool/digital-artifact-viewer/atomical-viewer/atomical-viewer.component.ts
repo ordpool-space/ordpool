@@ -3,6 +3,8 @@ import { ChangeDetectionStrategy, Component, Input } from '@angular/core';
 import { ATOMICAL_OPERATION_LABELS, AtomicalFile, AtomicalOperation, ParsedAtomical } from 'ordpool-parser';
 
 import { OrdpoolCountPipe } from '../../formats.pipe';
+import { ListPagerComponent, pageOf } from '../list-pager/list-pager.component';
+import { printValue } from '../printable-value';
 import { ArtifactOutcomeNoteComponent } from '../artifact-outcome-note/artifact-outcome-note.component';
 
 /**
@@ -21,7 +23,7 @@ import { ArtifactOutcomeNoteComponent } from '../artifact-outcome-note/artifact-
   styleUrls: ['./atomical-viewer.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
   standalone: true,
-  imports: [OrdpoolCountPipe, NgIf, ArtifactOutcomeNoteComponent],
+  imports: [OrdpoolCountPipe, NgIf, ArtifactOutcomeNoteComponent, ListPagerComponent],
 })
 export class AtomicalViewerComponent {
 
@@ -33,6 +35,11 @@ export class AtomicalViewerComponent {
   filePreviews: { file: AtomicalFile; isImage: boolean; dataUri: string | undefined }[] = [];
   payloadSize = 0;
 
+  // A payload may hold any number of arguments and files; each list shows one page of them.
+  argsPage = 1;
+  filesPage = 1;
+  readonly pageOf = pageOf;
+
   @Input() showDetails = false;
 
   @Input()
@@ -41,6 +48,8 @@ export class AtomicalViewerComponent {
       return;
     }
     this._atomical = parsedAtomical;
+    this.argsPage = 1;
+    this.filesPage = 1;
     if (!parsedAtomical) {
       this.operation = undefined;
       this.operationLabel = '';
@@ -56,7 +65,7 @@ export class AtomicalViewerComponent {
 
     const args = parsedAtomical.getArgs();
     this.argEntries = args
-      ? Object.entries(args).map(([key, value]) => ({ key, value: formatArgValue(value) }))
+      ? Object.entries(args).map(([key, value]) => ({ key, value: printValue(value) }))
       : [];
 
     this.files = parsedAtomical.getFiles();
@@ -65,18 +74,4 @@ export class AtomicalViewerComponent {
       return { file, isImage, dataUri: isImage ? file.getDataUri() : undefined };
     });
   }
-}
-
-function formatArgValue(value: unknown): string {
-  if (value === null || value === undefined) return '';
-  if (typeof value === 'string') return value;
-  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return String(value);
-  // Uint8Array / objects: stringify as JSON. Show byte arrays as hex preview.
-  if (value instanceof Uint8Array) {
-    const preview = Array.from(value.slice(0, 32))
-      .map(b => b.toString(16).padStart(2, '0'))
-      .join('');
-    return value.length <= 32 ? preview : `${preview}... (${value.length} bytes)`;
-  }
-  try { return JSON.stringify(value); } catch { return String(value); }
 }
