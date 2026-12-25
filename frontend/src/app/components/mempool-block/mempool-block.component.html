@@ -26,7 +26,7 @@
             </tr>
             <tr>
               <td i18n="block.total-fees|Total fees in a block">Total fees</td>
-              <td><app-amount [satoshis]="mempoolBlock.totalFees" [digitsInfo]="'1.2-3'" [noFiat]="true"></app-amount> <span class="fiat"><app-fiat [value]="mempoolBlock.totalFees" digitsInfo="1.0-0"></app-fiat></span></td>
+              <td><app-amount [satoshis]="mempoolBlock.totalFees" [forceSats]="mempoolBlock.totalFees | btcForceSats" [digitsInfo]="mempoolBlock.totalFees | btcAmountDigits" [noFiat]="true"></app-amount> <span class="fiat"><app-fiat [value]="mempoolBlock.totalFees" digitsInfo="1.0-0"></app-fiat></span></td>
             </tr>
             <tr>
               <td i18n="mempool-block.transactions">Transactions</td>

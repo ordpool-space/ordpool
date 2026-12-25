@@ -180,7 +180,7 @@
         <tr>
           <td i18n="block.total-fees|Total fees in a block">Total fees</td>
           <td *ngIf="network !== 'liquid' && network !== 'liquidtestnet'; else liquidTotalFees">
-            <app-amount [satoshis]="block.extras.totalFees" digitsInfo="1.2-3" [noFiat]="true"></app-amount>
+            <app-amount [satoshis]="block.extras.totalFees" [forceSats]="block.extras.totalFees | btcForceSats" [digitsInfo]="block.extras.totalFees | btcAmountDigits" [noFiat]="true"></app-amount>
             <span class="fiat">
               <app-fiat [blockConversion]="blockConversion" [value]="block.extras.totalFees" digitsInfo="1.0-0"></app-fiat>
             </span>
@@ -513,7 +513,7 @@
       <tr>
         <td i18n="block.total-fees|Total fees in a block">Total fees</td>
         <td>
-          <app-amount [satoshis]="blockAudit.expectedFees" digitsInfo="1.2-3" [noFiat]="true"></app-amount>
+          <app-amount [satoshis]="blockAudit.expectedFees" [forceSats]="blockAudit.expectedFees | btcForceSats: block.extras.totalFees" [digitsInfo]="blockAudit.expectedFees | btcAmountDigits: block.extras.totalFees" [noFiat]="true"></app-amount>
         </td>
       </tr>
       <tr>
@@ -534,7 +534,7 @@
       <tr>
         <td i18n="block.total-fees|Total fees in a block">Total fees</td>
         <td class="text-wrap">
-          <app-amount [satoshis]="block.extras.totalFees" digitsInfo="1.2-3" [noFiat]="true"></app-amount>
+          <app-amount [satoshis]="block.extras.totalFees" [forceSats]="block.extras.totalFees | btcForceSats: blockAudit.expectedFees" [digitsInfo]="block.extras.totalFees | btcAmountDigits: blockAudit.expectedFees" [noFiat]="true"></app-amount>
           <span *ngIf="oobFees" class="oobFees" i18n-ngbTooltip="Acceleration Fees" ngbTooltip="Acceleration fees paid out-of-band">
              <app-amount [satoshis]="oobFees" digitsInfo="1.8-8" [noFiat]="true" [addPlus]="true"></app-amount>
           </span>
@@ -571,7 +571,7 @@
       <tr>
         <td i18n="block.total-fees|Total fees in a block">Total fees</td>
         <td>
-          <app-amount [satoshis]="staleStats.totalFees" digitsInfo="1.2-3" [noFiat]="true"></app-amount>
+          <app-amount [satoshis]="staleStats.totalFees" [forceSats]="staleStats.totalFees | btcForceSats: canonicalStats?.totalFees" [digitsInfo]="staleStats.totalFees | btcAmountDigits: canonicalStats?.totalFees" [noFiat]="true"></app-amount>
           @if (staleStats.feeDelta && (canonicalStats.feeDelta >= 100 || canonicalStats.feeDelta <= -100)) {
             <span class="difference" [class.positive]="staleStats.feeDelta > 0" [class.negative]="staleStats.feeDelta <= 0">
               {{ staleStats.feeDelta > 0 ? '+' : '' }}{{ (staleStats.feeDelta * 100) | amountShortener: 2 }}%
@@ -610,7 +610,7 @@
       <tr>
         <td i18n="block.total-fees|Total fees in a block">Total fees</td>
         <td class="text-wrap">
-          <app-amount [satoshis]="canonicalStats.totalFees" digitsInfo="1.2-3" [noFiat]="true"></app-amount>
+          <app-amount [satoshis]="canonicalStats.totalFees" [forceSats]="canonicalStats.totalFees | btcForceSats: staleStats?.totalFees" [digitsInfo]="canonicalStats.totalFees | btcAmountDigits: staleStats?.totalFees" [noFiat]="true"></app-amount>
           @if (canonicalStats.feeDelta && canonicalStats.feeDelta < 100 && canonicalStats.feeDelta > -100) {
             <span class="difference" [class.positive]="canonicalStats.feeDelta > 0" [class.negative]="canonicalStats.feeDelta <= 0">
               {{ canonicalStats.feeDelta > 0 ? '+' : '' }}{{ (canonicalStats.feeDelta * 100) | amountShortener: 2 }}%
