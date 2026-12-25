@@ -50,8 +50,9 @@ describe('InscribeMintComponent dropped selection (real ordpool-sdk)', () => {
   let component: InscribeMintComponent;
   let wallet: WalletInfo;
   let leather: ReturnType<typeof installLeatherSigner>;
-  const small = electrsUtxo('a', SMALL);
-  const large = electrsUtxo('b', LARGE);
+  let small: TxnOutput;
+  let large: TxnOutput;
+  beforeEach(() => { small = electrsUtxo('a', SMALL); large = electrsUtxo('b', LARGE); });
   const realFetch = globalThis.fetch;
 
   afterEach(() => {

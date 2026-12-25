@@ -339,9 +339,13 @@ export class Cat21MintComponent implements OnInit {
     | { kind: 'notice'; assets: UtxoAssetDetail | undefined }
     | { kind: 'warning'; cause: ExpertRequiredCause | null; assets: UtxoAssetDetail | undefined }
     | { kind: 'insufficient' }
+    | { kind: 'waiting' }
     | { kind: 'scanning' }
     | { kind: 'blocked'; message: ToldSentence }
   >(() => {
+    // The change of a transaction sent from this page pays for this one, once a
+    // block holds it: the SDK's sentence stands for whatever the status is.
+    if (this.snap().insufficientFunds?.kind === 'waiting-for-block') { return { kind: 'waiting' }; }
     const status = this.snap().resolvedFundingStatus;
     switch (status) {
       case 'ready': return { kind: 'ready' };
@@ -378,7 +382,7 @@ export class Cat21MintComponent implements OnInit {
     return this.snap().previewUpToDate && (kind === 'ready' || kind === 'notice');
   });
 
-  /** What is missing when no coin pays: the SDK's sentence with the amount and the address, or null. */
+  /** What is missing when no coin pays, or what to wait for: the SDK's sentence, or null. */
   readonly insufficientFunds = computed(() => this.snap().insufficientFunds);
 
   /** Why the `warning` state blocks (`ExpertRequiredCause`); only `unknown-content` offers another scan. Null outside the `warning` state. */
@@ -481,8 +485,7 @@ export class Cat21MintComponent implements OnInit {
 
   // We've-already-tried-to-mint marker so the error gets attributed to
   // the right alert (utxo loading error vs mint error). Flipped on
-  // mint() click; never reset (a successful mint route resets state
-  // wholesale via orchestrator.reset() if the user mints again).
+  // mint() click, and back when the person mints another cat.
   private mintAttempted = false;
   private isMintingFlow(): boolean { return this.mintAttempted; }
 
@@ -808,9 +811,21 @@ export class Cat21MintComponent implements OnInit {
     return this.runeResolver.resolved().get(name) ?? null;
   }
 
-  /** The success-panel "mint another" action: reload for a fresh mint. */
+  /**
+   * The success-panel "mint another" action: a fresh form on the same page.
+   * The page stays loaded, because the SDK keeps the coins this page has spent
+   * for as long as it is, and the index may still list them as free. The fee
+   * rate in the field stands, so the orchestrator gets it again.
+   */
   mintAnother(): void {
-    location.reload();
+    this.newAttempt();
+    this.mintAttempted = false;
+    this.attemptSignedOutside.set(false);
+    this.fundingReconfirm.set(null);
+    this.coinList.open.set(false);
+    this.orchestrator.reset();
+    if (this.cfeeRate.value && this.cfeeRate.valid) { this.orchestrator.setFeeRate(this.cfeeRate.value); }
+    this.cd.markForCheck();
   }
 
   toNumber(n: bigint): number {

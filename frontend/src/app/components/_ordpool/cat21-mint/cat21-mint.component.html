@@ -203,10 +203,11 @@
               <i class="spinner-border spinner-border-sm" aria-hidden="true"></i> Checking your coins…
             </p>
 
-            <!-- What is missing, how much and where to send it: the SDK's sentence word for word. -->
-            <p *ngIf="fundingCta().kind === 'insufficient' && !utxoLoading() && insufficientFunds() as missing" data-testid="funding-insufficient">
+            <!-- What is missing, how much and where to send it, or that the next block
+                 brings the coin: the SDK's sentence word for word. Waiting needs no address. -->
+            <p *ngIf="(fundingCta().kind === 'insufficient' || fundingCta().kind === 'waiting') && !utxoLoading() && insufficientFunds() as missing" data-testid="funding-insufficient">
               <span class="mint-wrap" data-testid="funding-insufficient-message">{{ sentence(missing.userMessageParts, x.fiat) }}</span>&ngsp;
-              <app-clipboard [button]="true" [text]="missing.paymentAddress" [class]="'btn btn-sm p-0'" data-testid="funding-insufficient-copy"></app-clipboard>&ngsp;
+              <app-clipboard *ngIf="fundingCta().kind === 'insufficient'" [button]="true" [text]="missing.paymentAddress" [class]="'btn btn-sm p-0'" data-testid="funding-insufficient-copy"></app-clipboard>&ngsp;
               <button type="button" class="mint-link" data-testid="coin-list-toggle" (click)="toggleCoinList()">See your coins</button>
             </p>
 

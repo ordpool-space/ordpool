@@ -452,9 +452,13 @@ export class InscribeMintComponent implements OnInit {
     | { kind: 'notice'; assets: UtxoAssetDetail | undefined }
     | { kind: 'warning'; cause: ExpertRequiredCause | null; assets: UtxoAssetDetail | undefined }
     | { kind: 'insufficient' }
+    | { kind: 'waiting' }
     | { kind: 'scanning' }
     | { kind: 'blocked'; message: ToldSentence | null }
   >(() => {
+    // The change of a transaction sent from this page pays for this one, once a
+    // block holds it: the SDK's sentence stands for whatever the status is.
+    if (this.snap().insufficientFunds?.kind === 'waiting-for-block') { return { kind: 'waiting' }; }
     const status = this.snap().resolvedFundingStatus;
     switch (status) {
       case 'ready': return { kind: 'ready' };
@@ -2230,6 +2234,7 @@ export class InscribeMintComponent implements OnInit {
 
   inscribeAnother(): void {
     this.fundingReconfirm.set(null);
+    this.coinList.open.set(false);
     // A reveal that is not in a mempool yet stays: its commit is paid for and
     // only this reveal can spend it.
     if (this.revealResendState() === 'sent') {
@@ -2239,6 +2244,8 @@ export class InscribeMintComponent implements OnInit {
       this.revealResendError.set(null);
     }
     this.orchestrator.reset();
+    // The fee rate in the field stands, so the orchestrator gets it again.
+    if (this.cfeeRate.value && this.cfeeRate.valid) { this.orchestrator.setFeeRate(this.cfeeRate.value); }
     this.dropFile();
     this.fileError = '';
     this.mintGateError = '';

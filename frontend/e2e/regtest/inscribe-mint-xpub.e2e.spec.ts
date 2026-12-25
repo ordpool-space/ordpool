@@ -2,7 +2,7 @@
  * @test-kind e2e
  * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, no extension: a watch-only tpub from makeWatchOnlyTestAccount (ordpool-sdk), its PSBT signed outside the browser with that account's key
  * Faked:  in the two tests with a held-back reveal the two answers that keep the reveal off the network (the package submit and the single sends); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs)
- * Proves: the /inscribe page connects a pasted tpub as Taproot, exports the commit PSBT, accepts it signed and broadcasts commit and reveal: both confirm with locktime 21 and the on-chain body is br/gzip-compressed and decodes byte-identical to the fixture; with only the commit on the network and the page reloaded, the stored reveal goes out by itself and confirms; without a reload a click on "Send the reveal again" sends exactly that reveal once and it confirms; the rare-sat scan names a coin in the mempool as unchecked and never says the wallet holds no rare sat, and after a block that coin is checked
+ * Proves: the /inscribe page connects a pasted tpub as Taproot, exports the commit PSBT, accepts it signed and broadcasts commit and reveal: both confirm with locktime 21 and the on-chain body is br/gzip-compressed and decodes byte-identical to the fixture; two inscriptions right after one another on the same page, the second at a higher fee rate, spend different coins and both confirm; with only the commit on the network and the page reloaded, the stored reveal goes out by itself and confirms; without a reload a click on "Send the reveal again" sends exactly that reveal once and it confirms; the rare-sat scan names a coin in the mempool as unchecked and never says the wallet holds no rare sat, and after a block that coin is checked
  */
 /* eslint-disable no-console */
 import { test, expect, BrowserContext, Page } from '@playwright/test';
@@ -30,6 +30,7 @@ import {
   waitForOrdStockSync,
   waitForOrdSync,
 } from 'ordpool-sdk/e2e';
+import { connectedWalletButton } from './payment-address';
 import { connectWatchOnly } from './watch-only-page';
 
 /**
@@ -312,6 +313,52 @@ async function connectFundedAccount(): Promise<{ page: Page; account: ReturnType
   await connectWatchOnly(page, account);
   return { page, account };
 }
+
+/** One inscription of the fixture at `feeRate`, signed outside the browser, up to the success panel. Returns its two txids. */
+async function inscribeOnce(page: Page, account: ReturnType<typeof makeWatchOnlyTestAccount>, feeRate: string): Promise<{ commitTxId: string; revealTxId: string }> {
+  await page.getByTestId('inscribe-file-input').setInputFiles(FIXTURE_PATH);
+  await page.getByTestId('inscribe-fee-rate').fill(feeRate);
+  await page.getByTestId('inscribe-fee-rate').press('Tab');
+  await expect(page.getByTestId('inscribe-btn')).toBeEnabled();
+  await page.getByTestId('inscribe-btn').click();
+  const unsigned = await page.getByTestId('psbt-export-unsigned').inputValue();
+  await page.getByTestId('psbt-export-signed').fill(account.signExportedPsbt(unsigned.trim()));
+  await page.getByTestId('psbt-export-submit').click();
+  await expect(page.getByTestId('inscribe-success')).toBeVisible();
+  const commitTxId = (await page.getByTestId('inscribe-commit-txid').getAttribute('title'))!; // why: the success panel always names its commit
+  const revealTxId = (await page.getByTestId('inscribe-reveal-txid').getAttribute('title'))!; // why: and its reveal
+  return { commitTxId, revealTxId };
+}
+
+// The page stays loaded in between and no block comes. The second one pays more,
+// so on the same coin it would push the first out of the mempool.
+test('two inscriptions right after one another, the second at a higher fee rate, are both on the chain in the end', async () => {
+  const { page, account } = await connectFundedAccount();
+  const secondCoinSats = 60_000;
+  await fundCommonSats(account.addressAt(0), secondCoinSats / 1e8);
+  await waitForUtxoAt(account.addressAt(0), secondCoinSats);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(connectedWalletButton(page)).toBeVisible();
+
+  const first = await inscribeOnce(page, account, '1');
+  await page.getByTestId('inscribe-another').click();
+  const second = await inscribeOnce(page, account, '5');
+  await shot(page, '09-second-success');
+
+  const all = [first.commitTxId, first.revealTxId, second.commitTxId, second.revealTxId];
+  expect(new Set(all).size).toBe(4);
+  expect(mempool()).toEqual(expect.arrayContaining(all));
+
+  await waitForElectrsSync(mineBlocks(1));
+  for (const { commitTxId, revealTxId } of [first, second]) {
+    await waitForTxConfirmed(commitTxId);
+    await waitForTxConfirmed(revealTxId);
+    const reveal = await getTx(revealTxId) as unknown as { vin: { witness: string[] }[] };
+    const [inscription, ...rest] = InscriptionParserService.parse({ txid: revealTxId, vin: [{ witness: reveal.vin[0].witness }] });
+    expect(rest).toEqual([]);
+    expect(Buffer.from(await inscription.getData(), 'base64').equals(EXPECTED_BODY)).toBe(true);
+  }
+});
 
 interface HeldBack { page: Page; commitTxId: string; revealTxId: string; revealHex: string }
 

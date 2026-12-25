@@ -1033,6 +1033,79 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       expect(link?.getAttribute('rel')).toBe('noopener');
     });
   });
+  // An index lists a spent coin as free until it has read the transaction that
+  // spends it. The page knows better (ordpool-sdk own-spends.ts), and keeps
+  // knowing it from one mint to the next.
+  describe('a second mint right after the first', () => {
+    const WAIT = 'A transaction you sent from this page is not confirmed yet, and your other coins do not cover this one. Wait for the next block, then try again.';
+    let leather: ReturnType<typeof installLeatherSigner>;
+    afterEach(() => leather.uninstall());
+
+    const signedCoins = (): string[] => leather.requests.map((r) => inputOutpoint(r.psbt, r.signAtIndex));
+
+    /** One mint from the click to the success panel. */
+    async function send(): Promise<void> {
+      mintButton().click();
+      await settle(() => fixture.detectChanges(), () => component.mintCat21Success() !== undefined || component.mintCat21Error() !== '');
+      expect(component.mintCat21Error()).toBe('');
+    }
+
+    /** The success panel's button, then the form again with its funding settled. */
+    async function startAgain(): Promise<void> {
+      const again = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button')).find((b) => textOf(b) === 'Mint another cat');
+      if (!again) { throw new Error('no way to mint again'); }
+      again.click();
+      await settle(() => fixture.detectChanges(), () => component.fundingCta().kind !== 'scanning' && !component.utxoLoading());
+    }
+
+    it('spends the other coin, although the index still lists the first as free', async () => {
+      leather = installLeatherSigner();
+      const first = electrsUtxo('e', COVERING_SCANNED);
+      const second = electrsUtxo('f', COVERING_SCANNED + 5_000);
+      await boot(separateAddressLeatherWallet(), [[first, cleanOutputFixture()], [second, cleanOutputFixture()]], null);
+      await send();
+      expect(signedCoins()).toEqual([outpointOf(first)]);
+
+      await startAgain();
+      expect(component.resolvedFundingCoin()).toMatchObject({ txid: second.txid, vout: second.vout });
+      await send();
+      expect(signedCoins()).toEqual([outpointOf(first), outpointOf(second)]);
+      expect(net.broadcasts).toHaveLength(2);
+    });
+
+    it('waits for the block when no other coin covers it: the SDK\'s sentence, no address, the button closed', async () => {
+      leather = installLeatherSigner();
+      await boot(separateAddressLeatherWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      await send();
+      await startAgain();
+      expect(component.insufficientFunds()?.kind).toBe('waiting-for-block');
+      expect(q('[data-testid="funding-insufficient-message"]')?.textContent).toBe(WAIT);
+      expect(q('[data-testid="funding-insufficient-copy"]')).toBeNull();
+      expect(mintButton().disabled).toBe(true);
+      expect(signedCoins()).toHaveLength(1);
+    });
+
+    // The change is listed before a block holds it, and ord reads no coin that
+    // is in no block. The sentence stands instead of a warning about the coin.
+    it('waits as well when the only coin is the change ord cannot read yet, without a warning about it', async () => {
+      leather = installLeatherSigner();
+      const wallet = separateAddressLeatherWallet();
+      await boot(wallet, electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      await send();
+      const sent = btc.Transaction.fromRaw(hex.decode(net.broadcasts[0]));
+      const change = { ...electrsUtxo('a', Number(sent.getOutput(sent.outputsLength - 1).amount)), txid: sent.id, vout: sent.outputsLength - 1 };
+      net.utxosByAddress.set(wallet.paymentAddress, [change]);
+      net.scans.set(outpointOf(change), 'ord-unavailable');
+
+      await startAgain();
+      expect(component.fundingStatus()).toBe('expert-required');
+      expect(q('[data-testid="funding-insufficient-message"]')?.textContent).toBe(WAIT);
+      expect(q('[data-testid="funding-warning"]')).toBeNull();
+      expect(component.showCoinList()).toBe(false);
+      expect(mintButton().disabled).toBe(true);
+    });
+  });
+
   // When no coin pays, the line is the SDK's sentence word for word, with the
   // amount its verdict was computed at. An empty fee field never reaches the
   // orchestrator, so the amount stays the one of the last valid rate and is
