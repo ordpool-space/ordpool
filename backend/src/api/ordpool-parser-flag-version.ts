@@ -21,6 +21,11 @@
  *      generation (DDL changes also bump it), but every generation bump
  *      must be paired with a migration block.
  *
+ * Raising it makes the backend compute every stored block below the new number
+ * again by itself, right after its next start (`$classifyBlocks`).
+ * `tasks/_ordpool/recalculate-blocks.ts` does the same for chosen blocks and
+ * needs no higher number here.
+ *
  * Generation history (paired migration version in parens):
  *   1 -- initial flag set                                       (migration v1)
  *   2 -- stamps-family (counterparty / src721 / src101 / ...)   (migration v5)
