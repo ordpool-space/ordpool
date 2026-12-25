@@ -276,7 +276,11 @@ export class TransactionRawComponent implements OnInit, OnDestroy {
     });
 
     const txHeight = this.transaction.status?.block_height || (this.stateService.latestBlockHeight >= 0 ? this.stateService.latestBlockHeight + 1 : null);
-    this.transaction.flags = await getTransactionFlags(this.transaction, this.cpfpInfo, null, txHeight, this.stateService.network, this.otsKnowledge);
+    // HACK -- Ordpool: the parser and the calendar lookup take their time
+    tx.flags = await getTransactionFlags(tx, this.cpfpInfo, null, txHeight, this.stateService.network, this.otsKnowledge);
+    if (this.transaction !== tx) {
+      return; // the form was cleared, or another transaction was decoded and has its own run
+    }
     this.filters = this.transaction.flags ? toFilters(this.transaction.flags).filter(f => f.txPage) : [];
 
     this.setupGraph();
