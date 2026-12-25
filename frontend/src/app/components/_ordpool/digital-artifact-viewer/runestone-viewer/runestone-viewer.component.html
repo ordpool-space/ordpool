@@ -324,7 +324,7 @@
                       Output <a [routerLink]="['/tx/' | relativeUrl, transactionId]" fragment="flow=&vout={{ output.vout }}">{{ output.vout }}</a> received:
                       <ul class="mb-1">
                         @for (pile of output.piles; track $index) {
-                          <li data-testid="rune-edict-received-pile">{{ pile }}</li>
+                          <li data-testid="rune-edict-received-pile"><bdi>{{ pile.amount }}</bdi> {{ pile.name }}</li>
                         }
                       </ul>
                     } @else if (output.kind === 'none') {

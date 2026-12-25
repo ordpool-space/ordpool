@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, Input, OnChanges, SimpleChanges } from '@angular/core';
 import { RuneEtchingSpec, runeIdKey } from '@app/services/ord-api.service';
+import { isolateText } from '@components/_ordpool/isolate-text';
 
 import { ParsedInscription, RunestoneSpec } from 'ordpool-parser';
 
@@ -20,6 +21,7 @@ export class OrdDataComponent implements OnChanges {
   @Input() type: 'vin' | 'vout';
 
   toNumber = (value: bigint): number => Number(value);
+  isolateText = isolateText; // HACK -- Ordpool: any character may be a symbol, so it stays apart from the name
 
   // Inscriptions
   inscriptionsData: { [key: string]: { count: number, totalSize: number, text?: string; json?: JSON; tag?: string; delegate?: string } };
