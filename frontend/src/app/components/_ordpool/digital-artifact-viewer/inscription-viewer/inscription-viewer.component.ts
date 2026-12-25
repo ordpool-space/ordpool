@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, inject, Input } from '@angular/core';
 import { bytesToHex, DecodeFailureReason, InscriptionParserService, InscriptionPreviewService, InscriptionProperties, ParsedInscription } from 'ordpool-parser';
 import { bitmapClaimFitsHeight, bitmapClaimNumber } from './bitmap-claim';
+import { LIST_PAGE_SIZE, pageOf } from '../list-pager/list-pager.component';
 import { catchError, map, Observable, of, shareReplay, startWith, switchMap } from 'rxjs';
 
 import { ElectrsApiService } from '../../../../services/electrs-api.service';
@@ -93,12 +94,13 @@ export class InscriptionViewerComponent {
   // getProperties is also async.
   properties$: Promise<InscriptionProperties | undefined> | undefined;
 
-  // Gallery pager. Galleries are unbounded in the protocol -- the wild has
-  // 10k-item PFP collections in a single gallery. Rendering all <li> rows
-  // at once stalls the tx page. Same ngb-pagination pattern as the multi-
-  // artifact pager on transaction.component.html.
+  // Galleries and traits are unbounded in the protocol -- the wild has
+  // 10k-item PFP collections in a single gallery. Rendering all rows at once
+  // stalls the tx page, so both show one page of rows.
   galleryPage = 1;
-  readonly GALLERY_PAGE_SIZE = 20;
+  traitsPage = 1;
+  readonly LIST_PAGE_SIZE = LIST_PAGE_SIZE;
+  readonly pageOf = pageOf;
 
   // Bitmap claim height parsed from inscription text content. Drives the
   // side-by-side layout (preview left, bitmap render right) and the
@@ -164,6 +166,7 @@ export class InscriptionViewerComponent {
 
     this.properties$ = inscription.getProperties();
     this.galleryPage = 1;
+    this.traitsPage = 1;
 
     // ord reads only the first delegate field; a malformed one means no
     // delegate, and later fields are ignored (mapping FLD-08)

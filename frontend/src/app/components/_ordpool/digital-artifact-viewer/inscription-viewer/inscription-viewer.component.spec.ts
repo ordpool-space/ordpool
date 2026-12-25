@@ -1,10 +1,12 @@
-import { NO_ERRORS_SCHEMA, Pipe, PipeTransform } from '@angular/core';
-import { TestBed } from '@angular/core/testing';
+import { ChangeDetectorRef, NO_ERRORS_SCHEMA, Pipe, PipeTransform } from '@angular/core';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { HttpErrorResponse } from '@angular/common/http';
 import { defer, Observable, of, throwError } from 'rxjs';
 import { InscriptionParserService, ParsedInscription } from 'ordpool-parser';
 
 import { InscriptionViewerComponent } from './inscription-viewer.component';
+import { ListPagerComponent } from '../list-pager/list-pager.component';
+import { OrdpoolCountPipe } from '../../formats.pipe';
 import { ElectrsApiService } from '../../../../services/electrs-api.service';
 import { OrdApiService } from '../../../../services/ordinals/ord-api.service';
 
@@ -37,6 +39,8 @@ const BODY = '00' + '02' + hex('hi');
 /** What our ord answers: the inscription's number (`null`: 404), `'down'`, and the height it has indexed. */
 interface OrdWorld { number?: number | null | 'down'; indexedHeight?: number }
 
+let lastFixture: ComponentFixture<InscriptionViewerComponent>;
+
 function render(
   inscription: ParsedInscription,
   blockHeight = 900000,
@@ -45,6 +49,7 @@ function render(
 ): HTMLElement {
   TestBed.configureTestingModule({
     declarations: [InscriptionViewerComponent, RelativeUrlStubPipe, BytesStubPipe, PropertiesStubPipe],
+    imports: [ListPagerComponent, OrdpoolCountPipe],
     providers: [{ provide: ElectrsApiService, useValue: {
       getTransaction$: delegateTx,
     } }, { provide: OrdApiService, useValue: {
@@ -53,7 +58,7 @@ function render(
     } }],
     schemas: [NO_ERRORS_SCHEMA],
   });
-  const fixture = TestBed.createComponent(InscriptionViewerComponent);
+  const fixture = lastFixture = TestBed.createComponent(InscriptionViewerComponent);
   fixture.componentInstance.showDetails = true;
   fixture.componentInstance.parsedInscription = inscription;
   fixture.detectChanges();
@@ -203,5 +208,31 @@ describe('InscriptionViewerComponent: the inscription the transaction created or
     fixture.componentInstance.parsedInscription = inscriptionWith('', BODY);
     fixture.detectChanges();
     expect(sentence(fixture.nativeElement as HTMLElement)).toBe('');
+  });
+});
+
+describe('InscriptionViewerComponent properties (tag 17) in pages', () => {
+  afterEach(() => TestBed.resetTestingModule());
+
+  /** What the parser returns for tag 17, on an inscription that carries nothing else. */
+  const withTraits = (id: string, n: number): ParsedInscription => {
+    const inscription = inscriptionWith('', BODY);
+    return { ...inscription, uniqueId: id, getProperties: () => Promise.resolve({ title: 'T', traits: Array.from({ length: n }, (_, i) => [`${id} ${i}`, 'v']) }) } as unknown as ParsedInscription;
+  };
+  const page = (root: HTMLElement, label: string): HTMLElement => Array.from(root.querySelectorAll<HTMLElement>('app-list-pager a.page-link')).find((a) => a.textContent?.trim().startsWith(label))!;
+  const names = (root: HTMLElement): string[] => Array.from(root.querySelectorAll('td > code')).map((e) => e.textContent ?? '');
+
+  it('thousands of traits show one page of rows, the next page the next ones, another inscription its first', async () => {
+    const root = render(withTraits('a', 5000));
+    const fixture = lastFixture;
+    const settle = async () => { fixture.componentRef.injector.get(ChangeDetectorRef).markForCheck(); fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges(); };
+    await settle();
+    expect(names(root)).toEqual(Array.from({ length: 20 }, (_, i) => `a ${i}`));
+    page(root, '2').click();
+    await settle();
+    expect(names(root)).toEqual(Array.from({ length: 20 }, (_, i) => `a ${20 + i}`));
+    fixture.componentInstance.parsedInscription = withTraits('b', 30);
+    await settle();
+    expect(names(root)[0]).toBe('b 0');
   });
 });

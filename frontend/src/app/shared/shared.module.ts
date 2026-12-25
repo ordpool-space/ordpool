@@ -183,6 +183,7 @@ import { CapitalizeFirstPipe } from '@components/_ordpool/digital-artifact-viewe
 import { JsonViewerComponent } from '@components/_ordpool/digital-artifact-viewer/json-viewer/json-viewer.component';
 import { CodeViewerComponent } from '@components/_ordpool/digital-artifact-viewer/code-viewer/code-viewer.component';
 import { MetadataViewerComponent } from '@components/_ordpool/digital-artifact-viewer/metadata-viewer/metadata-viewer.component';
+import { ListPagerComponent } from '@components/_ordpool/digital-artifact-viewer/list-pager/list-pager.component';
 import { WalletConnectComponent } from '@components/_ordpool/wallet-connect/wallet-connect.component';
 import { Cat21MintComponent } from '@components/_ordpool/cat21-mint/cat21-mint.component';
 import { PsbtExportPromptComponent } from '@components/_ordpool/psbt-export-prompt/psbt-export-prompt.component';
@@ -389,6 +390,7 @@ import { HighlightModule } from 'ngx-highlightjs';
     ReactiveFormsModule,
     NgbNavModule,
     NgbTooltipModule,
+    ListPagerComponent,
     NgbPaginationModule,
     NgbTypeaheadModule,
     NgbDropdownModule,

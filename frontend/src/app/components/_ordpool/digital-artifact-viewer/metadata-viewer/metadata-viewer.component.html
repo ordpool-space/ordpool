@@ -1,18 +1,44 @@
-<div *ngIf="data" class="metadata-container hljs">
-  <div *ngFor="let key of getObjectKeys(data); let i = index; odd as isOdd" [ngClass]="{'odd-row': isOdd}" class="row-item">
-    <span class="key">
-      <span class="hljs-attr">{{ key }}</span>
-      <span class="hljs-punctuation">:</span>
-    </span>
-    <span *ngIf="isPrimitive(data[key])" class="value hljs-string">{{ data[key] }}</span>
-    <div *ngIf="isObject(data[key])" class="nested-object">
-      <app-metadata-viewer [data]="data[key]"></app-metadata-viewer>
-    </div>
-    <ul *ngIf="isArray(data[key])" class="list-unstyled">
-      <li *ngFor="let item of data[key]">
-        <app-metadata-viewer *ngIf="isObject(item) || isArray(item)" [data]="item"></app-metadata-viewer>
-        <span *ngIf="isPrimitive(item)">{{ item }}</span>
+<ng-template #nestedValue let-row>
+  @if (isOpen(row)) {
+    <app-metadata-viewer [data]="row.nested" [plainList]="!plainList && row.isList"></app-metadata-viewer>
+  } @else {
+    <button type="button" class="btn btn-sm btn-outline-light" data-testid="metadata-open" (click)="open(row)">Show {{ row.size | ordpoolCount }} {{ row.size === 1 ? 'entry' : 'entries' }}</button>
+  }
+</ng-template>
+
+@if (single !== null) {
+  <span class="hljs-string single-value">{{ single }}</span>
+} @else if (plainList) {
+  <ul class="list-unstyled">
+    @for (row of rows; track row.key) {
+      <li>
+        @if (row.text !== null) {
+          <span>{{ row.text }}</span>
+        } @else {
+          <ng-container *ngTemplateOutlet="nestedValue; context: { $implicit: row }"></ng-container>
+        }
       </li>
-    </ul>
+    }
+  </ul>
+} @else {
+  <div class="metadata-container hljs">
+    @for (row of rows; track row.key; let isOdd = $odd) {
+      <div [class.odd-row]="isOdd" class="row-item">
+        <span class="key">
+          <span class="hljs-attr">{{ row.key }}</span>
+          <span class="hljs-punctuation">:</span>
+        </span>
+        @if (row.text !== null) {
+          <span class="value hljs-string">{{ row.text }}</span>
+        } @else {
+          <div class="nested-object">
+            <ng-container *ngTemplateOutlet="nestedValue; context: { $implicit: row }"></ng-container>
+          </div>
+        }
+      </div>
+    }
   </div>
-</div>
+}
+@if (size > pageSize) {
+  <app-list-pager [size]="size" [page]="page" (pageChange)="goTo($event)" label="Metadata pages"></app-list-pager>
+}
