@@ -11,7 +11,7 @@ describe('the settings of a recalculation', () => {
   test('range and list become one ascending list in which each height stands once', () => {
     expect(read({ HEIGHTS_FILE: 'x' }, '900000\n856501\n\n800000\n')).toEqual({
       kind: 'statistics', write: false, heights: [800000, 856500, 856501, 856502, 900000], listed: new Set([900000, 856501, 800000]),
-      pauseMs: 250, dailyPause: { from: '12:00', to: '12:30' }, minFreeBytes: 300e9, diskPath: '/data',
+      pauseMs: 250, dailyPause: { from: '12:00', to: '12:30' }, minFreeBytes: 300e9, diskPath: '/data', flagLog: null,
     });
   });
 
@@ -28,6 +28,17 @@ describe('the settings of a recalculation', () => {
     ['START', '767429'], ['PAUSE_MS', undefined], ['PAUSE_MS', '-1'], ['PAUSE_FROM', undefined], ['PAUSE_TO', undefined], ['PAUSE_FROM', '24:00'], ['PAUSE_TO', '9:30'], ['PAUSE_TO', '12:00'], ['MIN_FREE_GB', undefined], ['MIN_FREE_GB', ''], ['DISK_PATH', undefined],
   ])('%s=%s is refused', (name, value) => {
     expect(() => read({ [name]: value })).toThrow();
+  });
+
+  test.each([['flags', 'write'], ['flags-undo', 'write'], ['flags-undo', 'dry-run']])('KIND=%s MODE=%s needs FLAG_LOG', (KIND, MODE) => {
+    expect(read({ KIND, MODE, FLAG_LOG: '/logs/x' })).toMatchObject({ kind: KIND, write: MODE === 'write', flagLog: '/logs/x' });
+    expect(() => read({ KIND, MODE })).toThrow('FLAG_LOG is missing');
+    expect(() => read({ KIND, MODE, FLAG_LOG: '' })).toThrow('FLAG_LOG is missing');
+  });
+
+  test.each([['flags', 'dry-run'], ['statistics', 'write'], ['statistics', 'dry-run']])('KIND=%s MODE=%s refuses FLAG_LOG, it would log nothing', (KIND, MODE) => {
+    expect(read({ KIND, MODE }).flagLog).toBeNull();
+    expect(() => read({ KIND, MODE, FLAG_LOG: '/logs/x' })).toThrow('keeps no log');
   });
 
   test('neither range nor list is refused, as is a list with anything but heights', () => {

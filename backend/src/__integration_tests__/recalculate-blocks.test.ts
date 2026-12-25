@@ -22,7 +22,8 @@ import { TransactionClassified, TransactionFlags } from '../mempool.interfaces';
 import BlocksSummariesRepository from '../repositories/BlocksSummariesRepository';
 import OrdpoolBlocksRepository, { ORDPOOL_SATELLITE_TABLES } from '../repositories/OrdpoolBlocksRepository';
 import OrdpoolSkippedBlocksRepository from '../repositories/OrdpoolSkippedBlocksRepository';
-import { Recalculation, RecalculationOptions, RecalculationSources } from '../tasks/_ordpool/recalculation';
+import { FlagLogEntry, FlagLogWriter, sha256 } from '../tasks/_ordpool/flag-log';
+import { openFlagLog, Recalculation, RecalculationOptions, RecalculationSources } from '../tasks/_ordpool/recalculation';
 import { cleanupOrdpoolStats, cleanupTestData, insertTestBlock, insertTestPool, setupOrdpoolTestDatabase, waitForDatabase } from './test-helpers';
 
 type VerboseBlock = Parameters<typeof convertVerboseBlockToSimplePlus>[0];
@@ -83,14 +84,29 @@ function sourcesWith(changes: Partial<RecalculationSources> = {}): Recalculation
     newestBlock: async () => NEWEST,
     freeBytes: async () => 400e9,
     now: () => new Date('2026-12-24T12:00:00Z'),
+    flagLog: null,
     log: (line) => { lines.push(line); },
     ...changes,
   };
 }
 const optionsWith = (changes: Partial<RecalculationOptions> = {}): RecalculationOptions =>
-  ({ kind: 'statistics', write: true, heights: HEIGHTS, listed: new Set([FIRST.height]), pauseMs: 0, dailyPause: { from: '22:00', to: '01:00' }, minFreeBytes: 300e9, diskPath: '/', ...changes });
-const recalculate = (options: Partial<RecalculationOptions> = {}, sources = sourcesWith(), stop = new AbortController()): Promise<string> =>
-  new Recalculation(optionsWith(options), sources, stop.signal).run();
+  ({ kind: 'statistics', write: true, heights: HEIGHTS, listed: new Set([FIRST.height]), pauseMs: 0, dailyPause: { from: '22:00', to: '01:00' }, minFreeBytes: 300e9, diskPath: '/', flagLog: null, ...changes });
+const LOGS = fs.mkdtempSync(path.join(os.tmpdir(), 'flag-log-'));
+let logs = 0;
+const newLog = (): string => path.join(LOGS, `${++logs}.ndjson`);
+/** As the program does it: the log is opened first. A run that writes flags and names no log gets one of its own. */
+async function recalculate(changes: Partial<RecalculationOptions> = {}, sources = sourcesWith(), stop = new AbortController()): Promise<string> {
+  const options = optionsWith(changes);
+  if (options.kind === 'flags' && options.write && options.flagLog === null) { options.flagLog = newLog(); }
+  sources.flagLog = await openFlagLog(options);
+  try {
+    const result = await new Recalculation(options, sources, stop.signal).run();
+    await lockIsFree();
+    return result;
+  } finally {
+    await sources.flagLog?.close();
+  }
+}
 
 const until = async (what: string, condition: () => boolean | Promise<boolean>): Promise<void> => {
   for (let i = 0; i < 600; i++) {
@@ -156,6 +172,7 @@ describe('recalculating stored blocks', () => {
     await cleanupTestData();
     await cleanupOrdpoolStats();
     await DB.query('DELETE FROM ordpool_stats_daily');
+    fs.rmSync(LOGS, { recursive: true });
   });
 
   describe('nothing starts it but the command', () => {
@@ -349,6 +366,368 @@ describe('recalculating stored blocks', () => {
       await recalculate({ kind: 'flags' }, sources);
       expect(await summaryOf(FIRST.hash)).toEqual(before);
       expect(sources.lines).toContain('left to the backend, nothing current is stored: 867441');
+    });
+  });
+
+  describe('the parser and the outputs a block spends', () => {
+    /** The transactions as the run hands them to the parser, each input with a prevout that cannot be read. */
+    const withUnreadablePrevouts = (block: VerboseBlock): ReturnType<typeof convertVerboseBlockToSimplePlus> => {
+      const transactions = convertVerboseBlockToSimplePlus(block);
+      for (const vin of transactions.flatMap((tx) => tx.vin)) {
+        Object.defineProperty(vin, 'prevout', { enumerable: true, get: () => { throw new Error('the parser reads a prevout'); } });
+      }
+      return transactions;
+    };
+
+    test('flags and statistics need none of them, the answer of the node does not hold them', async () => {
+      const failures: unknown[] = [];
+      const options = { onArtifactError: (e: unknown): void => { failures.push(e); } };
+      for (const block of [FIRST, SECOND]) {
+        const [plain, unreadable] = [convertVerboseBlockToSimplePlus(block), withUnreadablePrevouts(block)];
+        expect(() => (unreadable[1].vin[0] as { prevout?: unknown }).prevout).toThrow('the parser reads a prevout');
+        expect(block.tx.flatMap((tx) => tx.vin).filter((vin) => 'prevout' in vin)).toEqual([]);
+        for (const [i, tx] of unreadable.entries()) {
+          expect(await DigitalArtifactAnalyserService.analyseTransaction(tx, 0n, options)).toBe(await DigitalArtifactAnalyserService.analyseTransaction(plain[i], 0n));
+        }
+        expect(await DigitalArtifactAnalyserService.analyseTransactions(unreadable, options)).toEqual(await DigitalArtifactAnalyserService.analyseTransactions(plain));
+      }
+      expect(failures).toEqual([]);
+      // An etching is the one artifact whose rules look at the output it spends.
+      expect((await statsOf(FIRST)).runes.runeEtchAttempts.length + (await statsOf(SECOND)).runes.runeEtchAttempts.length).toBeGreaterThan(0);
+    });
+  });
+
+  describe('the log of the flags and the way back', () => {
+    const FIFTH = ORDPOOL_PARSER_FLAG_GENERATION;
+    const entriesOf = (file: string): FlagLogEntry[] => fs.readFileSync(file, 'utf8').split('\n').filter((l) => l !== '' && l !== '{"cut":true}').map((l) => JSON.parse(l));
+    const run = (flagLog: string, changes: Partial<RecalculationOptions> = {}, sources = sourcesWith()): Promise<string> => recalculate({ kind: 'flags', flagLog, ...changes }, sources);
+    const undo = async (flagLog: string, changes: Partial<RecalculationOptions> = {}): Promise<string[]> => {
+      const sources = sourcesWith();
+      expect(await recalculate({ kind: 'flags-undo', flagLog, ...changes }, sources)).toBe('complete');
+      return sources.lines;
+    };
+    const store = (block: VerboseBlock, txs: TransactionClassified[]): Promise<void> => BlocksSummariesRepository.$saveTransactions(block.height, block.hash, txs, FIFTH);
+    const setText = (hash: string, text: string, version: number): Promise<unknown> => DB.query('UPDATE blocks_summaries SET transactions = ?, version = ? WHERE id = ?', [text, version, hash]);
+    /** The run ends after the line of the first block is on disk and before the block is committed. */
+    const breakBeforeCommit = async (file: string): Promise<void> => {
+      const append = FlagLogWriter.prototype.append;
+      const spy = jest.spyOn(FlagLogWriter.prototype, 'append').mockImplementation(async function (this: FlagLogWriter, entry) { await append.call(this, entry); throw new Error('killed'); });
+      await expect(run(file)).rejects.toThrow('killed');
+      spy.mockRestore();
+      await lockIsFree();
+    };
+    /** Every block of the new version is in the log with the text it has. */
+    const expectAllLogged = async (file: string): Promise<void> => {
+      const logged = entriesOf(file).map((e) => `${e.hash} ${e.after}`);
+      const rows = await query('SELECT id, transactions FROM blocks_summaries WHERE version = ?', [RECALCULATED_FLAG_GENERATION]);
+      expect(rows.map((r) => `${r.id} ${sha256(r.transactions)}`).filter((r) => !logged.includes(r))).toEqual([]);
+    };
+
+    test('every block is logged with exactly what changed, and the way back restores every character', async () => {
+      const txs = summaryTxs(FIRST);
+      // A number as the flags, as older versions of the backend stored them.
+      (txs[2] as unknown as { flags: number }).flags = Number(TransactionFlags.v2);
+      await store(FIRST, txs);
+      // The second block already has the flags the run arrives at, so nothing in it changes.
+      await run(newLog(), { heights: [SECOND.height] });
+      await setText(SECOND.hash, (await summaryOf(SECOND.hash)).transactions, FIFTH);
+      const before = await everything();
+      const [first, second] = [await summaryOf(FIRST.hash), await summaryOf(SECOND.hash)];
+      const file = newLog();
+
+      expect(await run(file)).toBe('complete');
+
+      const [a, b] = entriesOf(file);
+      const after = await summaryOf(FIRST.hash);
+      const now = JSON.parse(after.transactions) as TransactionClassified[];
+      expect(a).toEqual({
+        height: FIRST.height, hash: FIRST.hash, from: FIFTH, to: RECALCULATED_FLAG_GENERATION, before: sha256(first.transactions), after: sha256(after.transactions),
+        changes: txs.map((tx, i) => [tx.txid, tx.flags, now[i].flags]).filter(([, old, next]) => old !== next),
+      });
+      expect(a.changes.map((c) => typeof c[1])).toEqual(expect.arrayContaining(['string', 'number']));
+      expect(b).toEqual({ height: SECOND.height, hash: SECOND.hash, from: FIFTH, to: RECALCULATED_FLAG_GENERATION, before: sha256(second.transactions), after: sha256(second.transactions), changes: [] });
+      expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+      expect(await everything()).not.toEqual(before);
+
+      const lines = await undo(file);
+      expect(await everything()).toEqual(before);
+      expect(lines).toContain('2 restored, 0 skipped, 0 built anew by the backend, 0 without a row');
+      // Twice changes nothing.
+      expect(await undo(file)).toContain('0 restored, 2 skipped, 0 built anew by the backend, 0 without a row');
+      expect(await everything()).toEqual(before);
+    });
+
+    test('a break after the line is on disk and before the commit: skipped on the way back, computed when the run goes on', async () => {
+      const before = await everything();
+      const file = newLog();
+      await breakBeforeCommit(file);
+      expect(await everything()).toEqual(before);
+      expect(entriesOf(file).map((e) => e.hash)).toEqual([FIRST.hash]);
+      expect(await undo(file)).toContain('0 restored, 1 skipped, 0 built anew by the backend, 0 without a row');
+
+      expect(await run(file)).toBe('complete');
+      expect(entriesOf(file).map((e) => e.hash)).toEqual([FIRST.hash, FIRST.hash, SECOND.hash]);
+      await undo(file);
+      expect(await everything()).toEqual(before);
+    });
+
+    test.each([
+      ['in the middle of a line', (line: string) => line.slice(0, line.length / 2), 1],
+      ['between the line break and the mark of the cut', (line: string) => `${line.slice(0, line.length / 2)}\n`, 1],
+      ['in the middle of the mark', (line: string) => `${line.slice(0, line.length / 2)}\n{"cut"`, 1],
+      ['before the line break of a whole line', (line: string) => line, 1],
+    ])('a file that ends %s is gone on with, nothing in it is overwritten', async (_name, cut, marks) => {
+      const before = await everything();
+      const file = newLog();
+      await run(file, { heights: [FIRST.height] });
+      const line = fs.readFileSync(file, 'utf8').trimEnd();
+      const whole = `${line}\n`;
+      fs.appendFileSync(file, cut(line.replace(FIRST.hash, SECOND.hash)));
+      const broken = fs.readFileSync(file, 'utf8');
+      // Without the next run the end of the file is allowed to be unreadable.
+      await undo(file, { heights: [FIRST.height] });
+      expect(await everything()).toEqual(before);
+
+      expect(await run(file)).toBe('complete');
+      const text = fs.readFileSync(file, 'utf8');
+      expect(text.startsWith(broken) && broken.startsWith(whole)).toBe(true);
+      expect(text.split('\n').filter((l) => l === '{"cut":true}')).toHaveLength(marks);
+      await undo(file);
+      expect(await everything()).toEqual(before);
+    });
+
+    test('a last line longer than one read is told apart from a cut one', async () => {
+      const file = newLog();
+      const changes = Array.from({ length: 1000 }, (_, i) => [i.toString(16).padStart(64, '0'), '1', '2']);
+      const line = `${JSON.stringify({ height: 1, hash: 'aa'.repeat(32), from: 5, to: 6, before: 'bb'.repeat(32), after: 'cc'.repeat(32), changes })}\n`;
+      expect(line.length).toBeGreaterThan(70_000);
+      fs.writeFileSync(file, line + line, { mode: 0o600 });
+      await run(file);
+      expect(fs.readFileSync(file, 'utf8')).not.toContain('cut');
+      expect(entriesOf(file)).toHaveLength(4);
+      await undo(file);
+    });
+
+    test.each([
+      ['an unreadable line', (line: string) => `{"height":8\n${line}\n`],
+      ['an unreadable line and a mark that does not follow it', (line: string) => `{"height":8\n${line}\n{"cut":true}\n`],
+      ['a line that is JSON but no entry', (line: string) => `{"height":867441}\n${line}\n`],
+    ])('%s in the middle of the file ends the way back before the first block', async (_name, change) => {
+      const file = newLog();
+      await run(file);
+      const before = await everything();
+      fs.writeFileSync(file, change(fs.readFileSync(file, 'utf8').trimEnd()));
+      await expect(undo(file)).rejects.toThrow(/^line 1 of .* cannot be read$/);
+      expect(await everything()).toEqual(before);
+    });
+
+    test('a block that left the best chain after the run is taken back by its hash, the new block at its height stays', async () => {
+      const before = await summaryOf(FIRST.hash);
+      const file = newLog();
+      await run(file);
+      await DB.query('UPDATE blocks SET stale = 1 WHERE hash = ?', [FIRST.hash]);
+      const next = { hash: '12'.repeat(32), height: FIRST.height };
+      await insertTestBlock({ ...next, poolId: null });
+      await BlocksSummariesRepository.$saveTransactions(next.height, next.hash, summaryTxs(SECOND), FIFTH);
+      const stored = await summaryOf(next.hash);
+      await undo(file);
+      expect(await summaryOf(FIRST.hash)).toEqual(before);
+      expect(await summaryOf(next.hash)).toEqual(stored);
+    });
+
+    test.each([
+      ['the new version with another text', (text: string) => [text.replace('"vsize":141.25', '"vsize":141.5'), RECALCULATED_FLAG_GENERATION]],
+      ['another version', (text: string) => [text, RECALCULATED_FLAG_GENERATION + 1]],
+      ['a version below', (text: string) => [text, FIFTH - 1]],
+    ] as [string, (text: string) => [string, number]][])('%s ends the way back, the block stays as it is', async (_name, change) => {
+      const file = newLog();
+      await run(file);
+      await setText(FIRST.hash, ...change((await summaryOf(FIRST.hash)).transactions));
+      const before = await everything();
+      await expect(undo(file)).rejects.toThrow(/^block 867441 .*a text the log does not know/);
+      expect(await everything()).toEqual(before);
+    });
+
+    test.each([
+      ['names a transaction the block does not hold', (e: FlagLogEntry) => { e.changes[0][0] = 'ee'.repeat(32); }, /which the summary does not hold/],
+      ['names other new flags', (e: FlagLogEntry) => { e.changes[0][2] = '1'; }, /not "1" as logged/],
+      ['names other old flags', (e: FlagLogEntry) => { e.changes[0][1] = '1'; }, /the restored summary is not the one that was logged/],
+    ])('a log that %s ends the way back, the block stays as it is', async (_name, change, message) => {
+      const file = newLog();
+      await run(file);
+      const before = await everything();
+      const entries = entriesOf(file);
+      change(entries[0]);
+      fs.writeFileSync(file, entries.map((e) => `${JSON.stringify(e)}\n`).join(''));
+      await expect(undo(file)).rejects.toThrow(message);
+      expect(await everything()).toEqual(before);
+    });
+
+    test('a disk that is full while the line is written ends the run, no block of the new version is missing in the log', async () => {
+      const file = newLog();
+      const before = await summaryOf(SECOND.hash);
+      const append = FlagLogWriter.prototype.append;
+      let lines = 0;
+      jest.spyOn(FlagLogWriter.prototype, 'append').mockImplementation(async function (this: FlagLogWriter, entry) {
+        if (++lines === 2) {
+          fs.appendFileSync(file, JSON.stringify(entry).slice(0, 100));
+          throw Object.assign(new Error('ENOSPC: no space left on device, write'), { errno: -28, code: 'ENOSPC' });
+        }
+        await append.call(this, entry);
+      });
+      await expect(run(file)).rejects.toThrow(/^block 896246 .*ENOSPC/);
+      expect((await summaryOf(FIRST.hash)).version).toBe(RECALCULATED_FLAG_GENERATION);
+      expect(await summaryOf(SECOND.hash)).toEqual(before);
+      // Only the lines that were written whole count.
+      const whole = fs.readFileSync(file, 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l) as FlagLogEntry);
+      const rows = await query('SELECT id, transactions FROM blocks_summaries WHERE version = ?', [RECALCULATED_FLAG_GENERATION]);
+      expect(rows.map((row) => [row.id, sha256(row.transactions)])).toEqual(whole.map((e) => [e.hash, e.after]));
+    });
+
+    test('too little space where the log lies ends the run, nothing is written', async () => {
+      const before = await everything();
+      const sources = sourcesWith({ freeBytes: async (place) => place === LOGS ? 299e9 : 400e9 });
+      await expect(run(newLog(), {}, sources)).rejects.toThrow(`only 299.0 GB free on ${LOGS}`);
+      expect(await everything()).toEqual(before);
+    });
+
+    test('the line is on disk before the block is committed', async () => {
+      const file = newLog();
+      const append = FlagLogWriter.prototype.append;
+      const seen: [number, number][] = [];
+      jest.spyOn(FlagLogWriter.prototype, 'append').mockImplementation(async function (this: FlagLogWriter, entry) {
+        await append.call(this, entry);
+        seen.push([entriesOf(file).length, (await summaryOf(entry.hash)).version]);
+      });
+      await run(file);
+      expect(seen).toEqual([[1, FIFTH], [2, FIFTH]]);
+      await expectAllLogged(file);
+    });
+
+    test('a dry run of both changes neither table nor file', async () => {
+      const file = newLog();
+      await run(file, { heights: [FIRST.height] });
+      const [before, log] = [await everything(), fs.readFileSync(file, 'utf8')];
+      expect(await recalculate({ kind: 'flags', write: false })).toBe('complete');
+      expect(await undo(file, { write: false })).toContain('1 restored, 0 skipped, 0 built anew by the backend, 0 without a row');
+      expect(await everything()).toEqual(before);
+      expect(fs.readFileSync(file, 'utf8')).toBe(log);
+    });
+
+    test.each([true, false])('a text that cannot be restored to the character ends the run, write: %s', async (write) => {
+      const text = (await summaryOf(FIRST.hash)).transactions;
+      await setText(FIRST.hash, text.replace('"vsize":141.25', '"vsize":141.250'), FIFTH);
+      const before = await everything();
+      const file = newLog();
+      await expect(recalculate({ kind: 'flags', write, flagLog: write ? file : null })).rejects.toThrow(/^block 867441 .*could not be restored to the character/);
+      expect(await everything()).toEqual(before);
+      expect(write ? fs.readFileSync(file, 'utf8') : '').toBe('');
+    });
+
+    test.each([
+      ['another fee rate', (tx: TransactionClassified) => ({ ...tx, rate: 1.5 }), 2],
+      // The run replaces the ordpool bits, so both lines of the log lead to the same new text.
+      ['other ordpool bits', (tx: TransactionClassified) => ({ ...tx, flags: (BigInt(tx.flags) & ~OLD_BIT).toString() }), 1],
+    ])('a row the backend built anew with %s after a break: the way back restores that one when the run went on', async (_name, change, texts) => {
+      const file = newLog();
+      await breakBeforeCommit(file);
+      await store(FIRST, summaryTxs(FIRST).map(change));
+      const before = await everything();
+      expect(await run(file)).toBe('complete');
+      expect(new Set(entriesOf(file).filter((e) => e.hash === FIRST.hash).map((e) => e.after)).size).toBe(texts);
+      await undo(file);
+      expect(await everything()).toEqual(before);
+    });
+
+    test('a row the backend built anew after a break is left alone and named when the run did not go on', async () => {
+      const file = newLog();
+      await breakBeforeCommit(file);
+      await store(FIRST, summaryTxs(FIRST).map((tx) => ({ ...tx, rate: 1.5 })));
+      const before = await everything();
+      const lines = await undo(file);
+      expect(lines).toContainEqual(expect.stringMatching(new RegExp(`^block 867441 .*the backend built ${FIRST.hash} anew`)));
+      expect(lines).toContain('0 restored, 0 skipped, 1 built anew by the backend, 0 without a row');
+      expect(await everything()).toEqual(before);
+    });
+
+    test('run, back, run into the same file, back: both times every character is as before the first run', async () => {
+      const before = await everything();
+      const file = newLog();
+      for (let i = 1; i <= 2; i++) {
+        await run(file);
+        expect(await everything()).not.toEqual(before);
+        expect(entriesOf(file)).toHaveLength(2 * i);
+        await undo(file);
+        expect(await everything()).toEqual(before);
+      }
+    });
+
+    test('a block without a row is named, the others are taken back', async () => {
+      const file = newLog();
+      const second = await summaryOf(SECOND.hash);
+      await run(file);
+      await DB.query('DELETE FROM blocks_summaries WHERE id = ?', [FIRST.hash]);
+      const lines = await undo(file);
+      expect(lines).toContainEqual(expect.stringContaining(`${FIRST.hash} has no row any more`));
+      expect(lines).toContain('1 restored, 0 skipped, 0 built anew by the backend, 1 without a row');
+      expect(await summaryOf(SECOND.hash)).toEqual(second);
+    });
+
+    test('only the wanted heights are taken back', async () => {
+      const first = await summaryOf(FIRST.hash);
+      const file = newLog();
+      await run(file);
+      const second = await summaryOf(SECOND.hash);
+      await undo(file, { heights: [FIRST.height, OTHER.height] });
+      expect(await summaryOf(FIRST.hash)).toEqual(first);
+      expect(await summaryOf(SECOND.hash)).toEqual(second);
+    });
+
+    test('the way back does not start beside a run', async () => {
+      const file = newLog();
+      await run(file);
+      const holder = await (await DB.getPool()).getConnection();
+      await holder.query(`SELECT GET_LOCK(CONCAT(DATABASE(), '.ordpool_recalculation'), 0)`);
+      try {
+        await expect(undo(file)).rejects.toThrow('another recalculation is running');
+      } finally {
+        holder.destroy();
+        await lockIsFree();
+      }
+    });
+
+    test('a second start beside a run does not touch its log', async () => {
+      const file = newLog();
+      fs.writeFileSync(file, '{"height":8', { mode: 0o600 });
+      const holder = await (await DB.getPool()).getConnection();
+      await holder.query(`SELECT GET_LOCK(CONCAT(DATABASE(), '.ordpool_recalculation'), 0)`);
+      try {
+        await expect(run(file)).rejects.toThrow('another recalculation is running');
+        expect(fs.readFileSync(file, 'utf8')).toBe('{"height":8');
+      } finally {
+        holder.destroy();
+        await lockIsFree();
+      }
+    });
+
+    test('the backend neither classifies nor rewrites a block that was taken back', async () => {
+      const settings = { ...config.MEMPOOL };
+      Object.assign(config.MEMPOOL, { BLOCKS_SUMMARIES_INDEXING: true, GOGGLES_INDEXING: true, BACKEND: 'esplora' });
+      try {
+        const file = newLog();
+        await run(file);
+        await undo(file);
+        const before = await everything();
+        const spy = jest.spyOn(bitcoinApi, '$getTxsForBlock').mockResolvedValue([]);
+        jest.spyOn(blocks, 'getCurrentBlockHeight').mockReturnValue(NEWEST.height);
+        expect(await BlocksSummariesRepository.$getSummariesBelowVersion(FIFTH)).toEqual([]);
+        expect(await blocks.$getStrippedBlockTransactions(FIRST.hash)).toEqual(JSON.parse((await summaryOf(FIRST.hash)).transactions));
+        await blocks.$classifyBlocks();
+        expect(spy).not.toHaveBeenCalled();
+        expect(await everything()).toEqual(before);
+      } finally {
+        Object.assign(config.MEMPOOL, settings);
+      }
     });
   });
 
@@ -707,6 +1086,28 @@ describe('recalculating stored blocks', () => {
       holder.release();
       expect(await statisticsOf(FIRST.hash)).toEqual(oldFirst);
       expect(await statisticsOf(SECOND.hash)).toEqual(oldSecond);
+    }, 60_000);
+
+    test.each([
+      ['no log', () => ({}), /FLAG_LOG is missing/],
+      ['a log in a folder that does not exist', () => ({ FLAG_LOG: path.join(LOGS, 'none', 'x') }), /ENOENT/],
+      ['a log that others can read', () => { const file = newLog(); fs.writeFileSync(file, '', { mode: 0o644 }); return { FLAG_LOG: file }; }, /permissions 600/],
+    ] as [string, () => Record<string, string>, RegExp][])('flags with %s are refused before anything is read', async (_name, settings, message) => {
+      const before = await everything();
+      const { exit, output } = start({ KIND: 'flags', ...settings() });
+      expect([await exit, output()]).toEqual([2, expect.stringMatching(message)]);
+      expect(await everything()).toEqual(before);
+    }, 60_000);
+
+    test('flags and the way back as programs', async () => {
+      const before = await everything();
+      const file = newLog();
+      const there = start({ KIND: 'flags', FLAG_LOG: file });
+      expect([await there.exit, there.output()]).toEqual([0, expect.stringContaining('recalculation: complete, flags: list 1 blocks')]);
+      expect(await everything()).not.toEqual(before);
+      const back = start({ KIND: 'flags-undo', FLAG_LOG: file });
+      expect([await back.exit, back.output()]).toEqual([0, expect.stringContaining('recalculation: 2 restored, 0 skipped')]);
+      expect(await everything()).toEqual(before);
     }, 60_000);
 
     test('without its settings it says how it is used and does nothing', async () => {
