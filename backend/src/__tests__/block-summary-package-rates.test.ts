@@ -111,6 +111,7 @@ describe('a block summary stored without CPFP data carries package rates', () =>
     const block = await (BlocksRepository as any).formatDbBlockIntoExtendedBlock(row);
     expectPackageRates(storedRates());
     expect(block.extras.medianFeeAmt).toBe(PERCENTILES[3]);
+    expect(mockSaveTransactions.mock.calls[0][3]).toBe(ORDPOOL_PARSER_FLAG_GENERATION);
     expect(mockGetTxsForBlock).toHaveBeenCalledWith(HASH, false);
   });
 });

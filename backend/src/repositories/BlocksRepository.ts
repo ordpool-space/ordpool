@@ -18,6 +18,7 @@ import blocks from '../api/blocks';
 import { isSv2Coinbase, parseDATUMTemplateCreator, parseDMNDTemplateCreator } from '../utils/bitcoin-script';
 import poolsUpdater from '../tasks/pools-updater';
 import OrdpoolBlocksRepository, { OrdpoolDatabaseBlock, ORDPOOL_ACTIVITY_DB_FIELDS, ORDPOOL_BLOCK_DB_FIELDS } from '../repositories/OrdpoolBlocksRepository';
+import { ORDPOOL_PARSER_FLAG_GENERATION } from '../api/ordpool-parser-flag-version'; // HACK -- Ordpool
 import { LoopYielder } from '../api/_ordpool/loop-yielder'; // HACK -- Ordpool: chunked loops in the hourly indexer
 
 interface DatabaseBlock extends OrdpoolDatabaseBlock {
@@ -1425,7 +1426,9 @@ class BlocksRepository {
           summary = blocks.summarizeBlockTransactions(dbBlk.id, dbBlk.height, txs);
           */
           summary = await blocks.$summarizeBlockWithPackageRates(dbBlk.id, dbBlk.height, dbBlk.stale);
-          summaryVersion = 1;
+          // HACK -- Ordpool: the version says which flags the row carries, and they are ours here too.
+          // summaryVersion = 1;
+          summaryVersion = ORDPOOL_PARSER_FLAG_GENERATION;
         } else {
           // Call Core RPC
           const block = await bitcoinClient.getBlock(dbBlk.id, 2);
