@@ -41,7 +41,7 @@
         <app-iso-cube [feeRate]="block.extras?.medianFee" [filled]="block.weight" [capacity]="stateService.env.BLOCK_WEIGHT_UNITS">
           <ng-container ngProjectAs="[iso-top]">
             <ng-container *ngIf="!minimal && block?.extras">
-              ~<app-fee-rate [fee]="block.extras.medianFee" unitClass="" rounding="1.0-0"></app-fee-rate>
+              ~<app-fee-rate [fee]="block.extras.medianFee" unitClass="" [rounding]="block.extras.medianFee >= 10 ? '1.0-0' : null"></app-fee-rate>
             </ng-container>
           </ng-container>
           <ng-container ngProjectAs="[iso-left]">
@@ -86,7 +86,7 @@
         <div class="block-body">
           <ng-container *ngIf="!minimal">
             <div *ngIf="block?.extras; else emptyfees" [attr.data-cy]="'bitcoin-block-offset=' + offset + '-index-' + i + '-fees'" class="fees">
-              ~<app-fee-rate [fee]="block?.extras?.medianFee" unitClass="" rounding="1.0-0"></app-fee-rate>
+              ~<app-fee-rate [fee]="block?.extras?.medianFee" unitClass="" [rounding]="block?.extras?.medianFee >= 10 ? '1.0-0' : null"></app-fee-rate>
             </div>
             <ng-template #emptyfees>
               <div [attr.data-cy]="'bitcoin-block-offset=' + offset + '-index-' + i + '-fees'" class="fees">

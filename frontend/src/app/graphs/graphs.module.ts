@@ -111,6 +111,10 @@ import { AddressPagerComponent } from '@components/_ordpool/address-paging/addre
   exports: [
     NgxEchartsModule,
     ActiveAccelerationBox,
+    // HACK --- Ordpool: exported so the testHooks-only block-layout-tap mount
+    // (e2e/block-layout-tap) can render the real graph and prove its SVG does
+    // not overflow onto the "?" link beneath it at phone width.
+    FeeDistributionGraphComponent,
   ],
 })
 export class GraphsModule { }

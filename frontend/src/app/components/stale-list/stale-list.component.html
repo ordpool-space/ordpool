@@ -35,7 +35,7 @@
                 </div>
                 <div class="block-body">
                   <div *ngIf="chainTip.stale?.extras; else emptyStaleBlockFees" class="fees">
-                    ~<app-fee-rate [fee]="chainTip.stale.extras.medianFee" unitClass="" rounding="1.0-0"></app-fee-rate>
+                    ~<app-fee-rate [fee]="chainTip.stale.extras.medianFee" unitClass="" [rounding]="chainTip.stale.extras.medianFee >= 10 ? '1.0-0' : null"></app-fee-rate>
                   </div>
                   <ng-template #emptyStaleBlockFees>
                     <div class="fees">
@@ -85,7 +85,7 @@
                 </app-iso-cube>
                 <div class="block-body">
                   <div *ngIf="chainTip.canonical?.extras; else emptyCanonicalBlockFees" class="fees">
-                    ~<app-fee-rate [fee]="chainTip.canonical.extras.medianFee" unitClass="" rounding="1.0-0"></app-fee-rate>
+                    ~<app-fee-rate [fee]="chainTip.canonical.extras.medianFee" unitClass="" [rounding]="chainTip.canonical.extras.medianFee >= 10 ? '1.0-0' : null"></app-fee-rate>
                   </div>
                   <ng-template #emptyCanonicalBlockFees>
                     <div class="fees">
@@ -224,7 +224,7 @@
 <!-- HACK -- Ordpool: iso cube faces shared by the stale and the winning block above -->
 <ng-template #isoTop let-b>
   <ng-container *ngIf="b?.extras">
-    ~<app-fee-rate [fee]="b.extras.medianFee" unitClass="" rounding="1.0-0"></app-fee-rate>
+    ~<app-fee-rate [fee]="b.extras.medianFee" unitClass="" [rounding]="b.extras.medianFee >= 10 ? '1.0-0' : null"></app-fee-rate>
   </ng-container>
 </ng-template>
 <ng-template #isoLeft let-b>
