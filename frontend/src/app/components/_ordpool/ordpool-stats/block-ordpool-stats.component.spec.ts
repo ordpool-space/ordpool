@@ -168,6 +168,8 @@ describe('BlockOrdpoolStatsComponent values', () => {
     const { root } = render(stats);
     const links = Array.from(root.querySelectorAll('[data-testid="ordpool-etching"]'));
     expect(links.map((a) => (a.textContent ?? '').replace(/\s+/g, ' ').trim())).toEqual(['\u{1f31e} YANG', '\u{1f71a} Unnamed (981332:1131)', 'Unnamed']);
+    // the symbol stays apart from the name behind it
+    expect(links.map((a) => a.querySelector('strong > bdi')?.textContent)).toEqual(['\u{1f31e}', '\u{1f71a}', '']);
   });
 });
 

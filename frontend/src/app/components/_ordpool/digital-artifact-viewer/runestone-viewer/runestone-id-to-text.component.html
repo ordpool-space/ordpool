@@ -8,8 +8,7 @@
 
     @if (lookup.rune; as runeDetails) {
       <strong data-testid="rune-id-text">
-        {{ runeDetails.entry.symbol }} 
-        {{ runeDetails.entry.spaced_rune.replace(runesSpacer, runesSpacer + zeroWidthSpace) }}
+        <bdi>{{ runeDetails.entry.symbol }}</bdi> {{ runeDetails.entry.spaced_rune.replace(runesSpacer, runesSpacer + zeroWidthSpace) }}
       </strong>
     } @else if (lookup.rune === null) {
       <span data-testid="unknown-rune-id">{{ _block }}:{{ _tx }} (no such rune)</span>

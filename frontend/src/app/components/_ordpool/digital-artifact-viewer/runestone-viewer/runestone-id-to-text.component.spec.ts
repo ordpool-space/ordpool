@@ -35,4 +35,11 @@ describe('RunestoneIdToTextComponent', () => {
     expect(text).toContain('A•\u200BB•C');
     expect(text).not.toContain('B•\u200BC');
   });
+
+  // An etcher picks any character as the symbol, a direction override included.
+  it('keeps the symbol apart from the name, so it cannot change how the name reads', () => {
+    const root = render(() => of({ rune: { entry: { symbol: '\u202E', spaced_rune: 'A•B' } } } as never));
+    expect(root.querySelector('[data-testid="rune-id-text"] > bdi')?.textContent).toBe('\u202E');
+    expect(root.querySelector('[data-testid="rune-id-text"]')?.textContent?.trim()).toBe('\u202E A•\u200BB');
+  });
 });

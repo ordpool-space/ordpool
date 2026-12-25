@@ -335,6 +335,8 @@ describe('RunestoneViewerComponent: what the edict outputs received, in the tens
     // one rune per line
     expect(Array.from(root.querySelectorAll('[data-testid="rune-edict-received-pile"]')).map((e) => e.textContent?.trim()))
       .toEqual([`888${NBSP}⧈ RSIC•GENESIS•RUNE`, `2042.069${NBSP}P PUPS•WORLD•PEACE`]);
+    // the symbol stays apart from the name behind it
+    expect(Array.from(root.querySelectorAll('[data-testid="rune-edict-received-pile"] > bdi')).map((e) => e.textContent)).toEqual([`888${NBSP}⧈`, `2042.069${NBSP}P`]);
   });
 
   it('ord does not answer for an output: that line says so', () => {

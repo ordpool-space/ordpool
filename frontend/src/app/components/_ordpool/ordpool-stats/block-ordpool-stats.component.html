@@ -176,7 +176,7 @@
               <li *ngFor="let runeEtchAttempt of ordpoolStats.runes.runeEtchAttempts">
                 <!-- An etching may leave the name out; ord then gives the rune a reserved one, which only its index knows. -->
                 <a [routerLink]="['/tx/' | relativeUrl, runeEtchAttempt.txId]" data-testid="ordpool-etching">
-                  <strong>{{ runeEtchAttempt.symbol }} {{ runeEtchAttempt.runeName || (runeEtchAttempt.runeId ? 'Unnamed (' + runeEtchAttempt.runeId + ')' : 'Unnamed') }}</strong>
+                  <strong><bdi>{{ runeEtchAttempt.symbol }}</bdi> {{ runeEtchAttempt.runeName || (runeEtchAttempt.runeId ? 'Unnamed (' + runeEtchAttempt.runeId + ')' : 'Unnamed') }}</strong>
                 </a>
               </li>
             </ul>

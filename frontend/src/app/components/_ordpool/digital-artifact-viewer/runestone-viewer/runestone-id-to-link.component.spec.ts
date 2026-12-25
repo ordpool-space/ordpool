@@ -34,4 +34,11 @@ describe('RunestoneIdToLinkComponent (mapping B-09)', () => {
     const root = render(() => of({ rune: null }));
     expect(root.querySelector('[data-testid="unknown-rune-id"]')?.textContent?.trim()).toBe('840000:65 (no such rune)');
   });
+
+  // An etcher picks any character as the symbol, a direction override included.
+  it('keeps the symbol apart from the name, so it cannot change how the name reads', () => {
+    const root = render(() => of({ rune: { entry: { symbol: '\u202E', spaced_rune: 'A•B', etching: 'ab' } } } as never));
+    expect(root.querySelector('strong > bdi')?.textContent).toBe('\u202E');
+    expect(root.querySelector('strong')?.textContent).toBe('\u202E A•B');
+  });
 });
