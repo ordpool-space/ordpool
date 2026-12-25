@@ -2,6 +2,8 @@ import { test, expect, Page, Route } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+import { serveInscriptionAssets } from '../shared/inscription-assets';
+
 /**
  * The block graph's hover tooltip on the test bench (/dev/tooltip-bench), at
  * phone, tablet and desktop size. The bench renders the real tooltip for every
@@ -40,22 +42,6 @@ const panelWidth = (viewport: number): number => Math.min(360, viewport - 20);
 const MAX_PANEL_HEIGHT = 700;
 const PLACEMENTS = ['top-left', 'top', 'top-right', 'left', 'center', 'right', 'bottom-left', 'bottom', 'bottom-right'];
 const TOLERANCE = 0.5;
-
-/**
- * The inscription previews load the preview stylesheets from
- * /resources/inscription-assets/ inside a sandboxed iframe, a cross-site
- * request. ordpool.space answers it (Cloudflare Pages); the Angular dev server
- * refuses cross-site no-cors requests with 403. The files are served from the
- * same source directory the build ships, as production serves them.
- */
-async function serveInscriptionAssets(page: Page): Promise<void> {
-  const dir = path.join(FRONTEND, 'src/resources/inscription-assets');
-  await page.route(/\/resources\/inscription-assets\/[^/?]+$/, (route: Route) => {
-    const file = path.join(dir, path.basename(new URL(route.request().url()).pathname));
-    const type = file.endsWith('.css') ? 'text/css' : 'application/javascript';
-    return route.fulfill({ status: 200, contentType: type, body: fs.readFileSync(file) });
-  });
-}
 
 /**
  * Our backend's answers to /preview/<id> and /content/<id> for the
