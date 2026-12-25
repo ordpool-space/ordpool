@@ -166,11 +166,16 @@ export class OrdApiService {
     }
 
     // Fetch data from the API and cache it
-    return this.getOrdJson<OrdApiRune>(`/rune/${blockHeight}:${transactionNumber}`, { lossless: true }).pipe(
+    return this.askRune(blockHeight, transactionNumber).pipe(
       tap(rune => {
         this.runeCache.set(cacheKey, { timestamp: now, rune });
       })
     );
+  }
+
+  /** ord's entry of a rune (`/rune/<id>`), asked for anew at every call. */
+  protected askRune(block: number | bigint, tx: number): Observable<OrdApiRune> {
+    return this.getOrdJson<OrdApiRune>(`/rune/${block}:${tx}`, { lossless: true });
   }
 
   private runeDetailsMap: Map<string, Observable<OrdApiRune>> = new Map();
@@ -215,7 +220,7 @@ export class OrdApiService {
    * a mint was within the cap can only be read from a count of that block or later.
    */
   getRuneLookup(block: number | bigint, tx: number, options: { fresh?: boolean } = {}): Observable<RuneLookup> {
-    const rune$ = options.fresh ? this.getOrdJson<OrdApiRune>(`/rune/${block}:${tx}`, { lossless: true }) : this.getRuneDetails(block, tx);
+    const rune$ = options.fresh ? this.askRune(block, tx) : this.getRuneDetails(block, tx);
     return rune$.pipe(
       map((rune): RuneLookup => ({ rune })),
       catchError((e: unknown) => e instanceof HttpErrorResponse && e.status === 404
