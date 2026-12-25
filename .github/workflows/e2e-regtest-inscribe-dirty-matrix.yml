@@ -271,18 +271,19 @@ jobs:
         working-directory: sdk
         run: npx playwright install --with-deps chromium
 
-      # Cache the unpacked Xverse extension keyed by the version pinned
-      # in the SDK's playwright-bootstrap.sh. First run downloads .crx
-      # from the SDK repo's release mirror; subsequent runs are a hit.
-      - name: Cache unpacked Xverse extension
+      # Cache the signed .crx keyed by the version pinned in the SDK's
+      # playwright-bootstrap.sh. The bootstrap step runs every time: it
+      # verifies the sha256 and the Chrome Web Store signing key, then
+      # unpacks into e2e/extensions/<wallet>. A cache hit only spares the
+      # download from the SDK repo's release mirror, never the verify+unpack.
+      - name: Cache Xverse .crx
         id: xverse-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: sdk/e2e/extensions/xverse
-          key: xverse-extension-v2.3.2
+          path: sdk/e2e/extensions/.crx/xverse
+          key: xverse-crx-v2.3.2
 
       - name: Download + unpack Xverse from SDK release mirror
-        if: steps.xverse-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         working-directory: sdk
@@ -291,14 +292,13 @@ jobs:
       # Unisat — a non-native regtest wallet. Onboards inline (no seed
       # vault), so we only need the unpacked .crx. Proves the SDK
       # connector's mainnet→bcrt address shim works page-driven.
-      - name: Cache unpacked Unisat extension
+      - name: Cache Unisat .crx
         id: unisat-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: sdk/e2e/extensions/unisat
-          key: unisat-extension-v1.7.15
+          path: sdk/e2e/extensions/.crx/unisat
+          key: unisat-crx-v1.7.15
       - name: Download + unpack Unisat from SDK release mirror
-        if: steps.unisat-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         working-directory: sdk
@@ -306,14 +306,13 @@ jobs:
 
       # Wizz — a non-native regtest wallet (Unisat-family). Onboards
       # inline; the connector shim rewrites its mainnet address to bcrt1.
-      - name: Cache unpacked Wizz extension
+      - name: Cache Wizz .crx
         id: wizz-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: sdk/e2e/extensions/wizz
-          key: wizz-extension-v2.13.4
+          path: sdk/e2e/extensions/.crx/wizz
+          key: wizz-crx-v2.13.4
       - name: Download + unpack Wizz from SDK release mirror
-        if: steps.wizz-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         working-directory: sdk
@@ -321,14 +320,13 @@ jobs:
 
       # Leather — a non-native regtest wallet. Onboards inline; the
       # connector shim rewrites its mainnet address to bcrt1.
-      - name: Cache unpacked Leather extension
+      - name: Cache Leather .crx
         id: leather-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: sdk/e2e/extensions/leather
-          key: leather-extension-v6.102.0
+          path: sdk/e2e/extensions/.crx/leather
+          key: leather-crx-v6.102.0
       - name: Download + unpack Leather from SDK release mirror
-        if: steps.leather-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         working-directory: sdk
@@ -337,14 +335,13 @@ jobs:
       # OKX — a non-native regtest wallet. Onboards inline (multi-iframe,
       # anti-bot CDP flow); the connector shim rewrites its mainnet
       # address to bcrt1.
-      - name: Cache unpacked OKX extension
+      - name: Cache OKX .crx
         id: okx-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: sdk/e2e/extensions/okx
-          key: okx-extension-v4.1.0
+          path: sdk/e2e/extensions/.crx/okx
+          key: okx-crx-v4.1.0
       - name: Download + unpack OKX from SDK release mirror
-        if: steps.okx-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         working-directory: sdk
@@ -353,14 +350,13 @@ jobs:
       # Alby — a NATIVE-regtest wallet (returns bcrt1 directly, no
       # address shim). Signing is seeded + fired through Alby's SW
       # directly by the spec (its popup confirm never resolves headless).
-      - name: Cache unpacked Alby extension
+      - name: Cache Alby .crx
         id: alby-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: sdk/e2e/extensions/alby
-          key: alby-extension-v3.14.2
+          path: sdk/e2e/extensions/.crx/alby
+          key: alby-crx-v3.14.2
       - name: Download + unpack Alby from SDK release mirror
-        if: steps.alby-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         working-directory: sdk

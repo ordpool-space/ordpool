@@ -190,7 +190,7 @@ test('a pair the browser cannot save is not sent, and the page says why', async 
     };
   });
   await inscribe(page);
-  await expect(page.getByTestId('inscribe-error-message')).toHaveText('Your browser could not save the second transaction, so nothing was sent. Free up storage for this site or leave private browsing, then try again.');
+  await expect(page.getByTestId('inscribe-error-message')).toHaveText('Your browser could not save the second transaction, so nothing was sent. If you inscribed a lot in the last hour, wait until that has six confirmations. In a private window, use a normal one. Then try again. Do not clear the data of this site: it may hold transactions you still need.');
   expect(node.revealHex).toBe('');
   expect(node.resent).toEqual([]);
 });

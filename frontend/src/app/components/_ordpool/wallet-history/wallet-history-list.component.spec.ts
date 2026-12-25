@@ -93,7 +93,10 @@ describe('WalletHistoryListComponent', () => {
       if (txid) {
         if (lookupDown) { return answer(503, 'busy'); }
         const at = where.get(txid);
-        return status ? answer(200, { confirmed: at === 'confirmed' }) : at ? answer(200, { txid, status: { confirmed: at === 'confirmed' } }) : answer(404, 'Transaction not found');
+        // A confirmed transaction reports its block height (here deep below the tip of 100), so the SDK sees it is six confirmations down and settles the entry.
+        return status ? answer(200, { confirmed: at === 'confirmed' })
+          : at ? answer(200, { txid, status: at === 'confirmed' ? { confirmed: true, block_height: 90 } : { confirmed: false } })
+            : answer(404, 'Transaction not found');
       }
       if (/\/outspend\//.test(path)) { return lookupDown ? answer(503, 'busy')
         : answer(200, spentBy ? { spent: true, txid: spentBy.txid, vin: 0, status: spentBy.height === null ? { confirmed: false } : { confirmed: true, block_height: spentBy.height } } : { spent: false }); }

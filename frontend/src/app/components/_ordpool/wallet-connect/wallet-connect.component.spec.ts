@@ -302,7 +302,10 @@ describe('WalletConnectComponent picker: platform + install-state detection', ()
     const view = viewNow();
     const opts = lastOptions();
     expect(opts.win).toBe(window);
-    expect(opts.currentUrl).toBe('/cat21-mint');
+    // The full address, so the SDK can build the wallet deep link back to this
+    // page with its query string intact; the SDK encodes it, the component does
+    // not. `router.url` (the bare path, set above) is only the SSR fallback.
+    expect(opts.currentUrl).toBe(window.location.href);
     // No local platform detection: deriving it here (e.g. from a viewport
     // breakpoint) is exactly what b508ec9's detectWalletPlatform(win) replaces.
     expect(opts.platform).toBeUndefined();

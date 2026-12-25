@@ -195,7 +195,7 @@ export class WalletConnectComponent implements OnDestroy {
     return {
       win: typeof window !== 'undefined' ? window : undefined,
       capability: this.pageAction,
-      currentUrl: this.router.url,
+      currentUrl: typeof window !== 'undefined' ? window.location.href : this.router.url,
     };
   }
 

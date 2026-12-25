@@ -9,7 +9,7 @@ import { hex } from '@scure/base';
 import { Transaction } from '@scure/btc-signer';
 import { broadcastCommitAndReveal, Cat21Service, InscribeInputError, inscribeHistoryRecord, InscribeRevealPendingError, KnownOrdinalWalletType, Network, SignedCommitAndReveal, WalletHistoryEntry } from 'ordpool-sdk';
 import { bitcoinNetwork } from '../../../services/ordinals/sdk-tokens';
-import { NOT_CHECKED_AFTER_MS, RECHECK_AFTER_MS, WATCH_EVERY_MS, WalletHistoryService } from './wallet-history.service';
+import { CONFIRMED_WATCH_EVERY_MS, NOT_CHECKED_AFTER_MS, RECHECK_AFTER_MS, WATCH_EVERY_MS, WalletHistoryService } from './wallet-history.service';
 
 const NODE = 'http://node.test.invalid';
 const KEY = 'ordpool-wallet-history-regtest';
@@ -40,6 +40,10 @@ const ok = (body: unknown): Answer => ({ status: 200, body: typeof body === 'str
 function stubNode() {
   const node = {
     where: new Map<string, 'mempool' | 'confirmed'>(),
+    /** The chain tip the node reports; raise it to push a confirmed block deeper. */
+    tip: 900,
+    /** Block height of a confirmed txid; absent means deep enough to have settled (six+ confirmations). */
+    heights: new Map<string, number>(),
     calls: [] as string[],
     sent: [] as string[],
     /** What storage held at the moment of the first send. */
@@ -59,7 +63,7 @@ function stubNode() {
       node.beforeLookup();
       const at = node.where.get(txid);
       if (status) { return ok({ confirmed: at === 'confirmed' }); }
-      return node.lookup ?? (at ? ok({ txid, status: { confirmed: at === 'confirmed' } }) : { status: 404, body: 'Transaction not found' });
+      return node.lookup ?? (at ? ok({ txid, status: at === 'confirmed' ? { confirmed: true, block_height: node.heights.get(txid) ?? 1 } : { confirmed: false } }) : { status: 404, body: 'Transaction not found' });
     }
     const spent = /^\/tx\/([0-9a-f]{64})\/outspend\/(\d+)$/.exec(path);
     if (spent) { return node.spenders.get(`${spent[1]}:${spent[2]}`) ?? ok({ spent: false }); }
@@ -67,7 +71,7 @@ function stubNode() {
     if (path === '/txs/test') { return ok(node.check(JSON.parse(body))); }
     node.storedAtSend ??= localStorage.getItem(KEY);
     if (path === '/txs/package') { return { status: 500, body: 'no answer' }; }
-    if (path === '/blocks/tip/height') { return ok('900'); }
+    if (path === '/blocks/tip/height') { return ok(String(node.tip)); }
     if (path !== '/tx') { throw new Error(`unexpected request in spec: ${path}`); }
     node.sent.push(body);
     return node.single;
@@ -98,7 +102,7 @@ const revealsStored = (): string[] => stored().map((r) => r.reveal.txid);
 /** A pair as it lies under the earlier key. */
 const recordOf = (pair: SignedCommitAndReveal) => inscribeHistoryRecord(
   { commit: { txid: pair.commitTxId, hex: pair.commitHex }, reveal: { txid: pair.revealTxId, hex: pair.revealHex } }, [`${pair.revealTxId}i0`], 1_000);
-const PAIR_NOT_SAVED = 'Your browser could not save the second transaction, so nothing was sent. Free up storage for this site or leave private browsing, then try again.';
+const PAIR_NOT_SAVED = 'Your browser could not save the second transaction, so nothing was sent. If you inscribed a lot in the last hour, wait until that has six confirmations. In a private window, use a normal one. Then try again. Do not clear the data of this site: it may hold transactions you still need.';
 const toSend = ({ commitTxId, revealTxId, revealHex }: SignedCommitAndReveal) => ({ commitTxId, revealTxId, revealHex });
 
 /** The browser refuses the writes `refuses` picks. */
@@ -336,6 +340,70 @@ describe('WalletHistoryService: the signed reveal is kept until it confirms', ()
     refuseWrites((_key, value) => value.length > room);
     await send(load(), pairs[12]);
     expect(new Set(revealsStored())).toEqual(new Set(pairs.filter((_, i) => i !== 1).map((p) => p.revealTxId)));
+  });
+
+  describe('confirmed is not settled until the block is six deep', () => {
+    it('on the next load, entries confirmed but not yet six deep keep their signed transactions, and drop them once the blocks arrive', async () => {
+      const node = stubNode();
+      const pairs = [pairOf(1), pairOf(2)];
+      for (const p of pairs) { await send(load(), p); }
+      // Both reveals are in a block, but only one block deep: still kept.
+      for (const p of pairs) { node.where.set(p.revealTxId, 'confirmed'); node.heights.set(p.revealTxId, node.tip); }
+      expect(await load().sendMissing()).toBe(false);
+      expect(stored().every((r) => r.reveal.hex !== null)).toBe(true);
+      // Six confirmations later: the signed bytes are no longer needed, so space is freed.
+      node.tip += 6;
+      expect(await load().sendMissing()).toBe(true);
+      expect(stored().every((r) => r.reveal.hex === null)).toBe(true);
+    });
+
+    it('on an open page, a confirmed entry is looked at again every few minutes, and freed once its block is deep', async () => {
+      const node = stubNode();
+      const pair = pairOf(1);
+      await send(load(), pair);
+      node.where.set(pair.revealTxId, 'confirmed'); node.heights.set(pair.revealTxId, node.tip);
+      jest.useFakeTimers();
+      const page = load();
+      void page.start();
+      await jest.advanceTimersByTimeAsync(RECHECK_AFTER_MS.reduce((a, b) => a + b, 0) + 1);
+      expect(stored()[0].reveal.hex).not.toBeNull(); // confirmed shallow: still kept
+      node.tip += 6;
+      await jest.advanceTimersByTimeAsync(CONFIRMED_WATCH_EVERY_MS + WATCH_EVERY_MS);
+      expect(stored()[0].reveal.hex).toBeNull(); // the next confirmed-watch round frees it
+    });
+
+    it('the block is replaced: on the next load the node no longer has the reveal, and the kept transaction goes out again', async () => {
+      const node = stubNode();
+      const pair = pairOf(1);
+      await send(load(), pair);
+      // Confirmed one block deep, so its signed bytes are still held.
+      node.where.set(pair.revealTxId, 'confirmed'); node.heights.set(pair.revealTxId, node.tip);
+      await load().sendMissing();
+      node.sent.length = 0;
+      node.single = ok(pair.revealTxId);
+      // The block drops out: the node knows only the payment, not the reveal.
+      node.where.delete(pair.revealTxId);
+      node.where.set(pair.commitTxId, 'mempool');
+      await load().sendMissing();
+      expect(node.sent).toEqual([pair.revealHex]);
+    });
+
+    it('the block is replaced: an open page notices and re-sends the kept reveal without a reload', async () => {
+      const node = stubNode();
+      const pair = pairOf(1);
+      await send(load(), pair);
+      node.where.set(pair.revealTxId, 'confirmed'); node.heights.set(pair.revealTxId, node.tip);
+      node.single = ok(pair.revealTxId);
+      jest.useFakeTimers();
+      const page = load();
+      void page.start();
+      await jest.advanceTimersByTimeAsync(RECHECK_AFTER_MS.reduce((a, b) => a + b, 0) + 1);
+      node.sent.length = 0;
+      node.where.delete(pair.revealTxId);
+      node.where.set(pair.commitTxId, 'mempool');
+      await jest.advanceTimersByTimeAsync(CONFIRMED_WATCH_EVERY_MS + WATCH_EVERY_MS);
+      expect(node.sent).toEqual([pair.revealHex]);
+    });
   });
 
   describe('a pair under the earlier key', () => {

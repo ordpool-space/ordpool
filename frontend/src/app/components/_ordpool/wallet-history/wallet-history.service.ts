@@ -1,6 +1,6 @@
 import { computed, DestroyRef, inject, Injectable, signal } from '@angular/core';
 import {
-  browserInscribeHistory, Cat21Service, esploraHistoryNode, esploraInscribeTransport, HistoryFinding, historyEntryTxid, HistoryNodePorts,
+  browserInscribeHistory, Cat21Service, esploraHistoryNode, esploraInscribeTransport, HistoryFinding, historyEntryTxid, HistoryNodePorts, isSettledEntry,
   InscribeBroadcastTransport, InscribeInputError, loadWalletHistory, refreshWalletHistory, removeFromWalletHistory, resendFromWalletHistory,
   TxFailureFieldsSet, WalletHistoryEntry, WalletHistoryRefresh, WalletHistoryStores,
 } from 'ordpool-sdk';
@@ -16,6 +16,13 @@ export const RECHECK_AFTER_MS = [10_000, 30_000, 60_000];
 /** How often an open page asks for a pair whose first transaction can still arrive, or has arrived alone. */
 export const WATCH_EVERY_MS = 60_000;
 
+/**
+ * How often an open page looks again at an entry that is in a block but not yet
+ * six deep. These are not urgent: the look only notices a dropped block (so the
+ * kept reveal goes out again) and frees browser space once the block settles.
+ */
+export const CONFIRMED_WATCH_EVERY_MS = 5 * 60_000;
+
 /** How long a node may take before an entry it never answered for is shown as not checked. */
 export const NOT_CHECKED_AFTER_MS = 2_000;
 
@@ -28,8 +35,12 @@ export interface RevealToSend {
 
 type SignedReveal = NonNullable<InscribeInputError['signedPair']>['reveal'];
 
-/** After one of these nothing is left to look up during this visit. */
-const SETTLED: readonly HistoryFinding[] = ['waiting', 'confirmed', 'not-sent', 'replaced-confirmed', 'exported-obsolete'];
+/**
+ * After one of these nothing is left to look up during this visit. `confirmed`
+ * is NOT among them: a confirmed entry still holds its signed transactions
+ * until its block is six deep, so it is settled only when `isSettledEntry`.
+ */
+const SETTLED: readonly HistoryFinding[] = ['waiting', 'not-sent', 'replaced-confirmed', 'exported-obsolete'];
 
 /** Handed to a wallet that can send the commit by itself, or the commit is out alone: only this browser holds the reveal. */
 const needsWatching = ({ status }: WalletHistoryEntry): boolean => status === 'exported' || status === 'commit-only';
@@ -45,6 +56,8 @@ export class WalletHistoryService {
   private readonly network = inject(bitcoinNetwork);
   private readonly endpoints = [`${inject(Cat21Service).mempoolApiUrl}/api`];
   private started = false;
+  /** When `watch` last looked at confirmed-but-not-settled entries, so it does so at most once every `CONFIRMED_WATCH_EVERY_MS`. */
+  private lastConfirmedSweep = 0;
 
   /** The round of `sendMissing` that is on its way. Whoever asks meanwhile gets its answer. */
   private round: Promise<boolean> | null = null;
@@ -142,7 +155,17 @@ export class WalletHistoryService {
    */
   private async watch(): Promise<void> {
     const listed = this.followers.size > 0 && !document.hidden;
-    if (listed || (await loadWalletHistory(this.stores)).entries.some(needsWatching)) { await this.sendMissing(); }
+    const { entries } = await loadWalletHistory(this.stores);
+    if (listed || entries.some(needsWatching)) { await this.sendMissing(); return; }
+    // A confirmed entry still holds its signed transactions until its block is
+    // six deep. Keep looking so a dropped block is noticed (the kept reveal goes
+    // out again) and a full browser frees space once the block settles. These
+    // are not urgent, so at most one round every CONFIRMED_WATCH_EVERY_MS.
+    const confirmedPending = entries.some((e) => e.status === 'confirmed' && !isSettledEntry(e));
+    if (confirmedPending && Date.now() - this.lastConfirmedSweep >= CONFIRMED_WATCH_EVERY_MS) {
+      this.lastConfirmedSweep = Date.now();
+      await this.sendMissing();
+    }
   }
 
   /** A list says whether it shows an entry that can still change. As long as one does, `watch` asks for it. */
@@ -173,7 +196,7 @@ export class WalletHistoryService {
 
   private async checkAll(): Promise<boolean> {
     const before = await this.load();
-    if (before.every((e) => e.status === 'confirmed')) { return true; }
+    if (before.every(isSettledEntry)) { return true; }
     const slow = setTimeout(() => this.notChecked(before), NOT_CHECKED_AFTER_MS);
     const refreshed = await refreshWalletHistory(this.stores, this.node).finally(() => clearTimeout(slow));
     const { entries, checked, saveError } = refreshed;
@@ -186,7 +209,12 @@ export class WalletHistoryService {
       ...entries.flatMap((e) => (e.kind === 'inscribe' && e.reveal.hex !== null && checked[e.commit.txid]?.finding === 'commit-only'
         ? [{ commitTxId: e.commit.txid, revealTxId: e.reveal.txid, revealHex: e.reveal.hex }] : [])),
     ]);
-    return Object.values(checked).every(({ finding }) => SETTLED.includes(finding));
+    // A `confirmed` finding covers an entry still six blocks shy of settling as
+    // well as one that has settled: only `isSettledEntry` tells them apart, so a
+    // round is done only once every confirmed entry has settled too.
+    const settledTxids = new Set(entries.filter(isSettledEntry).map(historyEntryTxid));
+    return Object.entries(checked).every(([txid, { finding }]) =>
+      finding === 'confirmed' ? settledTxids.has(txid) : SETTLED.includes(finding));
   }
 
   /** The SDK gave up sending this reveal: it is offered on every page until it is out. */
