@@ -70,6 +70,17 @@ describe('WalkTarget', () => {
     expect([t.id, t.tapped]).toEqual(['a', false]);
   });
 
+  it('keeps a tapped cube that an update of the block moves away, and still lets go when the walker leaves it behind', () => {
+    const t = new WalkTarget();
+    t.tap('b', 0);
+    run(t, boxes, at(), 0, 500);
+    const moved = field(a, cube('b', 30, -1.4));
+    run(t, moved, at(), 600, 3000);
+    expect([t.id, t.tapped]).toEqual(['b', true]);
+    run(t, moved, at(-3), 3100, 5000);
+    expect([t.id, t.tapped]).toEqual([null, false]);
+  });
+
   it('lets go at once of a cube that left the block, tapped or not', () => {
     const t = new WalkTarget();
     t.tap('b', 0);

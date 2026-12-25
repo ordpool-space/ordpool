@@ -69,11 +69,14 @@ export class WalkTarget {
   private candidate: string | null = null;
   private since = 0;
   private nearest = Infinity;
+  /** Where the chosen cube stood at the last look. */
+  private stood: { x: number; z: number } | null = null;
 
   /** The reader tapped cube `id`, or (null) somewhere without one: the walker's own view decides again. */
   tap(id: string | null, now: number): void {
     this.tapped = id !== null;
     this.nearest = Infinity;
+    this.stood = null;
     this.id = id;
     this.candidate = id;
     this.since = now;
@@ -95,7 +98,10 @@ export class WalkTarget {
     }
     if (this.tapped && box) {
       const d = distanceToBox(walker.x, walker.y, walker.z, box);
-      this.nearest = Math.min(this.nearest, d);
+      // An update of the block moves its cubes; only the walker's own steps lead away from one.
+      const moved = this.stood !== null && (this.stood.x !== box.minX || this.stood.z !== box.minZ);
+      this.stood = { x: box.minX, z: box.minZ };
+      this.nearest = moved ? d : Math.min(this.nearest, d);
       if (d <= this.nearest + WALKED_AWAY) return before !== this.id;
       this.tapped = false;
     }
