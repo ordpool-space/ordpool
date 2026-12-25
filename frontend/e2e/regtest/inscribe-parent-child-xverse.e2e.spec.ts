@@ -28,7 +28,6 @@ import {
   waitForTxConfirmed,
   waitForUtxoAt,
 } from 'ordpool-sdk/e2e';
-import { serveInscriptionAssets } from '../shared/inscription-assets';
 import { readOrdinalsAddress, readPaymentAddress } from './payment-address';
 import { openConnectedXverse, reloadConnectedXverse, unlockXverse } from './xverse-page';
 
@@ -222,7 +221,6 @@ test('the transaction page: a parent ord lists is a parent, the same id merely n
   ];
   for (const [url, json] of answers) { await page.route(url, (r) => r.fulfill({ json })); }
   await page.route(/\/preview\//, (r) => r.fulfill({ contentType: 'text/html', body: '' }));
-  await serveInscriptionAssets(page);
 
   for (const [txid, shown, absent, label] of [
     [childTxid, 'parents-listed', 'parents-claimed', 'Parent Inscription'],

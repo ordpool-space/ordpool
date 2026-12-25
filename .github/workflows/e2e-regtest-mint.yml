@@ -548,7 +548,8 @@ jobs:
             let f = path.join(root, p);
             if (!f.startsWith(root) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) f = path.join(root, 'index.html');
             const ext = f.split('.').pop() ?? '';
-            res.writeHead(200, { 'content-type': types[ext] ?? 'application/octet-stream' });
+            // As ordpool.space answers: a sandboxed preview has the origin null, so its scripts are cross-origin.
+            res.writeHead(200, { 'content-type': types[ext] ?? 'application/octet-stream', 'access-control-allow-origin': '*' });
             fs.createReadStream(f).pipe(res);
           }).listen(port, () => console.log(`spa-server on :${port} root=${root}`));
           EOF
