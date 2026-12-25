@@ -129,7 +129,7 @@ export class MempoolBlockViewSwitchComponent implements OnInit, OnChanges, OnDes
       });
       this.transactions = null;
       this.filtersAvailable = false;
-        this.track();
+      this.track();
     }
   }
 

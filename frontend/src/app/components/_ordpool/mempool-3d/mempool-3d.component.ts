@@ -568,6 +568,8 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         byId.set(tx.txid, tx);
       }
       pointerDirty = true;
+      // A tap while the cubes still moved may have chosen one that leaves now.
+      hoverCheckedIn = null;
       const firstLayout = layout === null;
       layout = next;
       field.setLayout(next.slots, colors, performance.now());
@@ -596,6 +598,8 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
     let hoveredId: string | null = null;
     let pinned = false;
     let pressedAt: { x: number; y: number } | null = null;
+    /** The list the hovered cube was last looked up in; a different one may no longer hold it. */
+    let hoverCheckedIn: readonly TransactionStripped[] | null = null;
     const emitHover = (h: CubeHover | null) => this.zone.run(() => this.txHover.emit(h));
     const setHover = (id: string | null, at: { clientX: number; clientY: number } | null, pin: boolean) => {
       if (id === hoveredId && pin === pinned && !pin) return;
@@ -634,6 +638,8 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         // A tap shows the tooltip and pins it, as in the 2D drawing; a tap
         // on the same cube or on empty floor lets it go.
         setHover(id === hoveredId && pinned ? null : id, pointer, id !== null);
+        // A lifted finger points at nothing: no cube that moves here later is hovered.
+        pointer = null;
         return;
       }
       const tx = id ? byId.get(id) : undefined;
@@ -750,6 +756,11 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         // where they came to rest.
         sun.markShadowsDirty();
         if (!moving && !cameraMoving) stage.settle();
+      }
+      // Another block, or the transaction left this one: its tooltip goes, a pinned one too.
+      if (hoveredId !== null && (!this.latest || hoverCheckedIn !== this.latest)) {
+        hoverCheckedIn = this.latest;
+        if (!this.latest?.some((t) => t.txid === hoveredId)) setHover(null, null, false);
       }
       // Hover follows the pointer, and the cubes or the view moving under a still one.
       // One pick per frame at most, only in the overview.

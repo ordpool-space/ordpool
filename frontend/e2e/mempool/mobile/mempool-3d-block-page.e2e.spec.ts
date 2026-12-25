@@ -12,6 +12,8 @@ import { visit } from '../../form/form-harness';
 
 const BLOCK = JSON.parse(fs.readFileSync(path.join(__dirname, '../../form/fixtures/block-981332.json'), 'utf8'));
 const TXS = Array.from({ length: 400 }, (_, i) => ({ txid: (i + 1).toString(16).padStart(64, '0'), fee: 500 + i, vsize: 2000, value: 100_000, rate: 1 + (i % 9), flags: 0, time: 0 }));
+/** The block after the next one: none of its transactions is in `TXS`. */
+const TXS_AFTER = TXS.map((t) => ({ ...t, txid: `f${t.txid.slice(1)}` }));
 const FULL_TX = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../src/app/components/_ordpool/cube-world/fixtures/tx-rune-mint-sssss.json'), 'utf8'));
 const TOGGLE = 'mempool3d-fullscreen-toggle';
 
@@ -33,12 +35,13 @@ async function open(page: Page, where: Where): Promise<(delta: object) => void> 
       let sequence = 1;
       change = (delta) => ws.send(JSON.stringify({ 'projected-block-transactions': { index: 0, sequence: ++sequence, delta } }));
       ws.onMessage((m) => {
-        if (JSON.parse(String(m))['track-mempool-block'] !== 0) return;
-        ws.send(JSON.stringify({ 'projected-block-transactions': { index: 0, sequence: 1,
-          blockTransactions: TXS.map((t) => [t.txid, t.fee, t.vsize, t.value, t.rate, t.flags, t.time]) } }));
+        const index = JSON.parse(String(m))['track-mempool-block'];
+        if (index !== 0 && index !== 1) return;
+        ws.send(JSON.stringify({ 'projected-block-transactions': { index, sequence: 1,
+          blockTransactions: (index === 0 ? TXS : TXS_AFTER).map((t) => [t.txid, t.fee, t.vsize, t.value, t.rate, t.flags, t.time]) } }));
       });
-      ws.send(JSON.stringify({ loadingIndicators: {}, 'mempool-blocks': [
-        { blockSize: 1_000_000, blockVSize: 800_000, nTx: TXS.length, medianFee: 5, totalFees: 279_800, feeRange: [1, 2, 3, 5, 7, 8, 9] }] }));
+      const block = { blockSize: 1_000_000, blockVSize: 800_000, nTx: TXS.length, medianFee: 5, totalFees: 279_800, feeRange: [1, 2, 3, 5, 7, 8, 9] };
+      ws.send(JSON.stringify({ loadingIndicators: {}, 'mempool-blocks': [block, block] }));
     });
   }
   await page.goto(where === 'block page' ? `/block/${BLOCK.id}` : '/mempool-block/0');
@@ -204,3 +207,67 @@ test('next block page: a transaction that leaves the block takes its tooltip alo
   await expect(page.getByTestId('mempool3d-walk-toggle')).toHaveText('Back to the view');
   expect(uncaught).toEqual([]);
 });
+
+/** From the next block's page to the one after it, as the router does it: the page stays, its block changes. */
+async function toTheBlockAfter(page: Page): Promise<void> {
+  await page.evaluate(() => { history.pushState(null, '', '/mempool-block/1'); dispatchEvent(new PopStateEvent('popstate')); });
+  await expect(page.locator('h1')).toHaveText('Mempool block 2');
+}
+
+test('next block page: the walk goes on in another block, and tells of its cubes only', async ({ page }) => {
+  await open(page, 'next block page');
+  await page.getByTestId('mempool3d-walk-toggle').tap();
+  await tapACube(page);
+  const panel = page.getByTestId('walk-panel');
+  const gone = await panel.getAttribute('data-txid') as string;
+  await toTheBlockAfter(page);
+  await expect(page.locator(`[data-testid="walk-panel"][data-txid="${gone}"]`)).toHaveCount(0);
+  await tapACube(page);
+  expect(TXS_AFTER.map((t) => t.txid)).toContain(await panel.getAttribute('data-txid'));
+  await expect(page.getByTestId('mempool3d-walk-toggle')).toHaveText('Back to the view');
+});
+
+/** In the overview: taps the stage until a cube's tooltip is pinned, and returns its transaction. */
+async function pinACube(page: Page): Promise<string> {
+  const link = page.locator('[data-testid="cube-stage"] .block-overview-tooltip:visible a[href*="/tx/"]');
+  await expect(async () => {
+    const stage = await page.getByTestId('mempool3d-host').boundingBox();
+    if (!stage) throw new Error('no stage');
+    for (const [fx, fy] of [[0.5, 0.5], [0.4, 0.5], [0.6, 0.5], [0.5, 0.6]]) {
+      await page.touchscreen.tap(stage.x + stage.width * fx, stage.y + stage.height * fy);
+      if (await link.count()) return;
+    }
+    expect(await link.count()).toBe(1);
+  }).toPass();
+  return (await link.getAttribute('href') as string).slice(-64);
+}
+
+for (const way of ['the transaction leaves the block', 'the reader goes to another block'] as const) {
+  test(`next block page: ${way}: the pinned tooltip goes, and one tap shows a cube of the block that is there`, async ({ page }) => {
+    const change = await open(page, 'next block page');
+    const tooltip = page.locator('[data-testid="cube-stage"] .block-overview-tooltip:visible');
+    const gone = await pinACube(page);
+    expect(TXS.map((t) => t.txid)).toContain(gone);
+    if (way === 'the transaction leaves the block') {
+      change({ added: [['ab'.repeat(32), 900, 2000, 100_000, 9, 0, 0]], removed: [gone], changed: [] });
+    } else {
+      await toTheBlockAfter(page);
+    }
+    await expect(tooltip).toHaveCount(0);
+    // The changed block stands and its cubes rest, then a single tap is enough: nothing is pinned any more.
+    const arrived = way === 'the transaction leaves the block' ? 'ab'.repeat(32) : TXS_AFTER[0].txid;
+    await page.waitForFunction((txid) => {
+      const field = (window as unknown as { __mempool3d: { moving: boolean; target(txid: string): unknown } }).__mempool3d;
+      return field.target(txid) !== null && !field.moving;
+    }, arrived, { polling: 100 });
+    // Another block's page starts at its top, the field below the screen.
+    await page.getByTestId(TOGGLE).scrollIntoViewIfNeeded();
+    const stage = await page.getByTestId('mempool3d-host').boundingBox();
+    if (!stage) throw new Error('no stage');
+    await page.touchscreen.tap(stage.x + stage.width / 2, stage.y + stage.height / 2);
+    await expect(tooltip).toHaveCount(1);
+    const now = (await tooltip.locator('a[href*="/tx/"]').getAttribute('href') as string).slice(-64);
+    expect(now).not.toBe(gone);
+    if (way === 'the reader goes to another block') expect(TXS_AFTER.map((t) => t.txid)).toContain(now);
+  });
+}
