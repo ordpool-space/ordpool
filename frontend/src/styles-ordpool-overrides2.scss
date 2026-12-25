@@ -307,11 +307,14 @@ body .bitcoin-block:has(app-iso-cube) .block-height {
 }
 
 // ─── Pending pulse ─────────────────────────────────────────────────
-// Upstream breathes the mempool strip (and loading blocks) between
-// opacity 0.7 and 1.0, dimming the whole pending side by a third every
-// two seconds. With the cubes' own glow a lighter breath is enough to
-// read as "pending". !important because upstream's `.flashing` is a
-// view-encapsulated selector we can't outrank from here.
+// The waiting strip reads as "pending" through a light breath that sits
+// on the small, filter-free fee/size text inside each cube, not on the
+// `.flashing` wrapper. That wrapper holds every iso-cube (SVG with
+// drop-shadow, color-mix, clip-path and matrix transforms), so breathing
+// its opacity as one GPU-promoted layer is heavy on mobile. The cubes
+// stay at opacity 1, and `will-change` / `translateZ(0)` come off the
+// wrapper so no promoted layer is left behind. !important because
+// `.flashing` is a view-encapsulated selector we can't outrank from here.
 @keyframes ordpool-cube-pulse {
   0% { opacity: 0.85; }
   50% { opacity: 1; }
@@ -319,7 +322,12 @@ body .bitcoin-block:has(app-iso-cube) .block-height {
 }
 app-mempool-blocks .flashing,
 app-blockchain-blocks .flashing {
-  animation-name: ordpool-cube-pulse !important;
+  animation: none !important;
+  will-change: auto !important;
+  transform: none !important;
+}
+app-mempool-blocks .flashing app-iso-cube .iso-lines {
+  animation: ordpool-cube-pulse 2s ease-in-out infinite;
 }
 
 // The .time-ltr path (mempool's "newest blocks on the right" preference)

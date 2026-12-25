@@ -34,8 +34,14 @@ export class FeeDistributionGraphComponent implements OnInit, OnChanges, OnDestr
   rateUnitSub: Subscription;
   weightMode: boolean = false;
   mempoolVsizeFeesOptions: any;
+  // The grid is 210 tall at top 22, plus the "% Weight" axis name below it, so
+  // ~265 holds the whole plot. Without an explicit height echarts draws its SVG
+  // at the 400 default, which is taller than this host box; where the
+  // mempool-block columns stack (mobile), the overflow lies invisibly over the
+  // row beneath and swallows taps meant for the "Block order" help link.
   mempoolVsizeFeesInitOptions = {
-    renderer: 'svg'
+    renderer: 'svg',
+    height: 265,
   };
 
   constructor(
