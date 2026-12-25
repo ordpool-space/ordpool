@@ -61,8 +61,6 @@ export class InscriptionViewerComponent {
 
   /** The creation sentence; `undefined` while loading. */
   creation$: Observable<InscriptionCreation | undefined> = of(undefined);
-  /** False for the delegate's own viewer: that inscription was not created by this transaction. */
-  @Input() describeCreation = true;
   /** False for the delegate's own viewer: a delegate is one step, as in ord, and then the target's own content. */
   @Input() followDelegate = true;
 

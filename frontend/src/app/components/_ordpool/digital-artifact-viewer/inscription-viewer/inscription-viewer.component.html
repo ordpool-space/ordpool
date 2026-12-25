@@ -1,5 +1,5 @@
 <ng-template #creationSentence>
-  @if (showDetails && describeCreation) {
+  @if (showDetails) {
     <p data-testid="inscription-creation">
       @let creation = creation$ | async;
       @if (!creation) {
@@ -32,28 +32,28 @@
 @if (_parsedInscription) {
   @if (followDelegate && delegates.length) {
 
-    <div *ngFor="let delegate of delegates">
-      <strong>◉ Delegate Inscription:</strong>
-      <ng-container *ngTemplateOutlet="creationSentence"></ng-container>
+    <strong>◉ Delegate Inscription:</strong>
+    <ng-container *ngTemplateOutlet="creationSentence"></ng-container>
 
+    <div *ngFor="let delegate of delegateInscriptions">
       <p class="smaller-text mt-2">
-        <a *ngFor="let delegate of delegates" class="address" [routerLink]="['/tx/' | relativeUrl, delegate.split('i')[0]]" title="{{ delegate }}">
-          <app-truncate [text]="delegate" [lastChars]="10"></app-truncate>
+        <a class="address" [routerLink]="['/tx/' | relativeUrl, delegate.txId]" title="{{ delegate.inscriptionId }}">
+          <app-truncate [text]="delegate.inscriptionId" [lastChars]="10"></app-truncate>
         </a>
       </p>
 
-      <div *ngFor="let delegateInscription of delegateInscriptions" class="ms-4">
-        @if (delegateInscription.allInscriptionsInTheTxn$ | async; as load) {
+      <!-- As on ord's page only the content is the delegate's. Its details stand on its own page, behind the link. -->
+      <div class="ms-4">
+        @if (delegate.allInscriptionsInTheTxn$ | async; as load) {
           @if (load.failed) {
             <span class="smaller-text" data-testid="delegate-unavailable">The delegate inscription could not be loaded.</span>
           } @else {
-            <ng-container *ngFor="let inscription of load.inscriptions; index as i">
+            <ng-container *ngFor="let inscription of load.inscriptions">
 
-              <app-inscription-viewer 
-                *ngIf="inscription.inscriptionId === delegateInscription.inscriptionId"
-                [describeCreation]="false"
+              <app-inscription-viewer
+                *ngIf="inscription.inscriptionId === delegate.inscriptionId"
                 [followDelegate]="false"
-                [showDetails]="showDetails"
+                [showDetails]="false"
                 [parsedInscription]="inscription"
               />
 
@@ -117,130 +117,130 @@
       }
     </div>
 
-    @if (showDetails) {
-      @let parents = parents$ | async;
-      @if (parents) {
-        @if (parents.listed.length) {
-          <div class="mt-2" data-testid="parents-listed">
-            <span data-testid="parents-label">{{ parents.listed.length === 1 ? 'Parent Inscription' : 'Parent Inscriptions' }}</span>
-            <ng-container *ngTemplateOutlet="parentLinks; context: { $implicit: pageOf(parents.listed, listedParentsPage), start: (listedParentsPage - 1) * LIST_PAGE_SIZE + 1 }"></ng-container>
-            <app-list-pager [size]="parents.listed.length" [(page)]="listedParentsPage" label="Parent pages"></app-list-pager>
-          </div>
-        }
-        @if (parents.claimed.length) {
-          <div class="mt-2" data-testid="parents-claimed">
-            <span data-testid="parents-label">{{ parents.claimed.length === 1 ? 'Claims parent (not verified)' : 'Claims parents (not verified)' }}</span>
-            <fa-icon class="ms-1 smaller-text" [icon]="['fas', 'info-circle']" [fixedWidth]="true"
-              ngbTooltip="Anyone can name any inscription as parent. Only a parent that ord lists is verified."
-            ></fa-icon>
-            <ng-container *ngTemplateOutlet="parentLinks; context: { $implicit: pageOf(parents.claimed, claimedParentsPage), start: (claimedParentsPage - 1) * LIST_PAGE_SIZE + 1 }"></ng-container>
-            <app-list-pager [size]="parents.claimed.length" [(page)]="claimedParentsPage" label="Claimed parent pages"></app-list-pager>
-          </div>
-        }
-      } @else if (parents === undefined) {
-        <p class="mt-2" data-testid="parents-loading"><span class="skeleton-loader"></span></p>
-      }
-    }
+  }
 
-    <div class="mt-2" *ngIf="showDetails && _parsedInscription.getMetadata() as metadata">
-      Metadata:
-      <app-metadata-viewer [data]="metadata" />
+  @if (showDetails) {
+    @let parents = parents$ | async;
+    @if (parents) {
+      @if (parents.listed.length) {
+        <div class="mt-2" data-testid="parents-listed">
+          <span data-testid="parents-label">{{ parents.listed.length === 1 ? 'Parent Inscription' : 'Parent Inscriptions' }}</span>
+          <ng-container *ngTemplateOutlet="parentLinks; context: { $implicit: pageOf(parents.listed, listedParentsPage), start: (listedParentsPage - 1) * LIST_PAGE_SIZE + 1 }"></ng-container>
+          <app-list-pager [size]="parents.listed.length" [(page)]="listedParentsPage" label="Parent pages"></app-list-pager>
+        </div>
+      }
+      @if (parents.claimed.length) {
+        <div class="mt-2" data-testid="parents-claimed">
+          <span data-testid="parents-label">{{ parents.claimed.length === 1 ? 'Claims parent (not verified)' : 'Claims parents (not verified)' }}</span>
+          <fa-icon class="ms-1 smaller-text" [icon]="['fas', 'info-circle']" [fixedWidth]="true"
+            ngbTooltip="Anyone can name any inscription as parent. Only a parent that ord lists is verified."
+          ></fa-icon>
+          <ng-container *ngTemplateOutlet="parentLinks; context: { $implicit: pageOf(parents.claimed, claimedParentsPage), start: (claimedParentsPage - 1) * LIST_PAGE_SIZE + 1 }"></ng-container>
+          <app-list-pager [size]="parents.claimed.length" [(page)]="claimedParentsPage" label="Claimed parent pages"></app-list-pager>
+        </div>
+      }
+    } @else if (parents === undefined) {
+      <p class="mt-2" data-testid="parents-loading"><span class="skeleton-loader"></span></p>
+    }
+  }
+
+  <div class="mt-2" *ngIf="showDetails && _parsedInscription.getMetadata() as metadata">
+    Metadata:
+    <app-metadata-viewer [data]="metadata" />
+  </div>
+
+  <ng-container *ngIf="showDetails && properties$ && (properties$ | async) as properties">
+    <div class="mt-3" *ngIf="properties.title || properties.traits">
+      <strong>Properties (tag 17)</strong>
+      <table class="mt-2 table table-borderless table-striped">
+        <tbody>
+          <tr *ngIf="properties.title">
+            <td>Title</td>
+            <td>{{ properties.title }}</td>
+          </tr>
+          <!-- HACK -- Ordpool: traits are ordered [name, value] pairs in the
+               creator's byte order (as ord renders them). Iterate the array
+               directly; the keyvalue pipe would re-sort them alphabetically. -->
+          <tr *ngFor="let trait of pageOf(properties.traits, traitsPage)">
+            <td><code>{{ trait[0] }}</code></td>
+            <td>{{ trait[1] }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <app-list-pager [size]="properties.traits?.length ?? 0" [(page)]="traitsPage" label="Trait pages"></app-list-pager>
     </div>
 
-    <ng-container *ngIf="showDetails && properties$ && (properties$ | async) as properties">
-      <div class="mt-3" *ngIf="properties.title || properties.traits">
-        <strong>Properties (tag 17)</strong>
-        <table class="mt-2 table table-borderless table-striped">
-          <tbody>
-            <tr *ngIf="properties.title">
-              <td>Title</td>
-              <td>{{ properties.title }}</td>
-            </tr>
-            <!-- HACK -- Ordpool: traits are ordered [name, value] pairs in the
-                 creator's byte order (as ord renders them). Iterate the array
-                 directly; the keyvalue pipe would re-sort them alphabetically. -->
-            <tr *ngFor="let trait of pageOf(properties.traits, traitsPage)">
-              <td><code>{{ trait[0] }}</code></td>
-              <td>{{ trait[1] }}</td>
-            </tr>
-          </tbody>
-        </table>
-        <app-list-pager [size]="properties.traits?.length ?? 0" [(page)]="traitsPage" label="Trait pages"></app-list-pager>
-      </div>
+    <div class="mt-3" *ngIf="properties.gallery && properties.gallery.length">
+      <strong>Gallery ({{ properties.gallery.length | ordpoolCount }})</strong>
+      <fa-icon class="ms-1 smaller-text" [icon]="['fas', 'info-circle']" [fixedWidth]="true"
+        ngbTooltip="A curated list of inscription IDs referenced from this inscription's tag 17. Galleries are permissionless. Inclusion does NOT imply provenance."
+      ></fa-icon>
+      <ol class="smaller-text mt-2" [attr.start]="(galleryPage - 1) * LIST_PAGE_SIZE + 1">
+        <li *ngFor="let item of pageOf(properties.gallery, galleryPage)" class="mb-1">
+          <a class="address" [routerLink]="['/tx/' | relativeUrl, item.inscriptionId.split('i')[0]]" title="{{ item.inscriptionId }}">
+            <app-truncate [text]="item.inscriptionId" [lastChars]="10"></app-truncate>
+          </a>
+          <span *ngIf="item.title" class="ms-2">{{ item.title }}</span>
+        </li>
+      </ol>
 
-      <div class="mt-3" *ngIf="properties.gallery && properties.gallery.length">
-        <strong>Gallery ({{ properties.gallery.length | ordpoolCount }})</strong>
-        <fa-icon class="ms-1 smaller-text" [icon]="['fas', 'info-circle']" [fixedWidth]="true"
-          ngbTooltip="A curated list of inscription IDs referenced from this inscription's tag 17. Galleries are permissionless. Inclusion does NOT imply provenance."
-        ></fa-icon>
-        <ol class="smaller-text mt-2" [attr.start]="(galleryPage - 1) * LIST_PAGE_SIZE + 1">
-          <li *ngFor="let item of pageOf(properties.gallery, galleryPage)" class="mb-1">
-            <a class="address" [routerLink]="['/tx/' | relativeUrl, item.inscriptionId.split('i')[0]]" title="{{ item.inscriptionId }}">
-              <app-truncate [text]="item.inscriptionId" [lastChars]="10"></app-truncate>
-            </a>
-            <span *ngIf="item.title" class="ms-2">{{ item.title }}</span>
-          </li>
-        </ol>
+      <app-list-pager [size]="properties.gallery.length" [(page)]="galleryPage" label="Gallery pages"></app-list-pager>
+    </div>
+  </ng-container>
 
-        <app-list-pager [size]="properties.gallery.length" [(page)]="galleryPage" label="Gallery pages"></app-list-pager>
-      </div>
-    </ng-container>
-
-    <table class="mt-2 table table-borderless table-striped w-50" *ngIf="showDetails">
-      <tbody>
-        <tr *ngIf="_parsedInscription.getMetaprotocol() as metaprotocol">
-          <td>Metaprotocol</td>
-          <td>{{ metaprotocol }}</td>
-        </tr>
-        <tr *ngIf="_parsedInscription.getContentEncoding() as contentEncoding">
-          <td>Content Encoding</td>
-          <td>{{ contentEncoding }}</td>
-        </tr>
-        <tr *ngIf="note">
-          <td>
-            Note (tag 15)
-            <fa-icon class="ms-1 smaller-text" [icon]="['fas', 'info-circle']" [fixedWidth]="true"
-              ngbTooltip="Tag 15 (Tag::Note in ord). Free-form note attached to the inscription. The reference indexer stores it but does not display it."
-            ></fa-icon>
-          </td>
-          <td><code class="smaller-text">{{ note }}</code></td>
-        </tr>
-        <tr *ngIf="runeCommitmentHex">
-          <td>
-            Rune commitment (tag 13)
-            <fa-icon class="ms-1 smaller-text" [icon]="['fas', 'info-circle']" [fixedWidth]="true"
-              ngbTooltip="Little-endian bytes of the rune's u128 value with trailing zeros stripped. Used by the rune protocol to commit to an etching from inside an inscription; the etching tx must spend this inscription's UTXO."
-            ></fa-icon>
-          </td>
-          <td><code class="smaller-text">{{ runeCommitmentHex }}</code></td>
-        </tr>
-        <tr>
-          <td>Content size</td>
-          @if (_parsedInscription.hasBody) {
-            <td data-testid="inscription-content-size" [innerHTML]="'&lrm;' + (_parsedInscription.contentSize | bytes: 2)"></td>
-          } @else {
-            <!-- ord: no body is content_length null, which is not 0 bytes (mapping FLD-02) -->
-            <td data-testid="inscription-content-size">No body</td>
-          }
-        </tr>
-        <tr>
-          <td>Envelope size</td>
-          <td [innerHTML]="'&lrm;' + (_parsedInscription.envelopeSize | bytes: 2)"></td>
-        </tr>
-        <tr>
-          <td>Preview</td>
-          <td><a href="/preview/{{ _parsedInscription.inscriptionId }}" target="_blank">Link</a></td>
-        </tr>
-        <tr>
-          <td>Raw Content</td>
-          <td><a href="/content/{{ _parsedInscription.inscriptionId }}" target="_blank">Link</a></td>
-        </tr>
-        <tr *ngIf="_parsedInscription.getPointer() !== undefined">
-          <td>Pointer</td>
-          <td>{{ _parsedInscription.getPointer() }}</td>
-        </tr>
-      </tbody>
-    </table>
-
-  }
+  <table class="mt-2 table table-borderless table-striped w-50" *ngIf="showDetails">
+    <tbody>
+      <tr *ngIf="_parsedInscription.getMetaprotocol() as metaprotocol">
+        <td>Metaprotocol</td>
+        <td>{{ metaprotocol }}</td>
+      </tr>
+      <tr *ngIf="_parsedInscription.getContentEncoding() as contentEncoding">
+        <td>Content Encoding</td>
+        <td>{{ contentEncoding }}</td>
+      </tr>
+      <tr *ngIf="note">
+        <td>
+          Note (tag 15)
+          <fa-icon class="ms-1 smaller-text" [icon]="['fas', 'info-circle']" [fixedWidth]="true"
+            ngbTooltip="Tag 15 (Tag::Note in ord). Free-form note attached to the inscription. The reference indexer stores it but does not display it."
+          ></fa-icon>
+        </td>
+        <td><code class="smaller-text">{{ note }}</code></td>
+      </tr>
+      <tr *ngIf="runeCommitmentHex">
+        <td>
+          Rune commitment (tag 13)
+          <fa-icon class="ms-1 smaller-text" [icon]="['fas', 'info-circle']" [fixedWidth]="true"
+            ngbTooltip="Little-endian bytes of the rune's u128 value with trailing zeros stripped. Used by the rune protocol to commit to an etching from inside an inscription; the etching tx must spend this inscription's UTXO."
+          ></fa-icon>
+        </td>
+        <td><code class="smaller-text">{{ runeCommitmentHex }}</code></td>
+      </tr>
+      <tr>
+        <td>Content size</td>
+        @if (_parsedInscription.hasBody) {
+          <td data-testid="inscription-content-size" [innerHTML]="'&lrm;' + (_parsedInscription.contentSize | bytes: 2)"></td>
+        } @else {
+          <!-- ord: no body is content_length null, which is not 0 bytes (mapping FLD-02) -->
+          <td data-testid="inscription-content-size">No body</td>
+        }
+      </tr>
+      <tr>
+        <td>Envelope size</td>
+        <td [innerHTML]="'&lrm;' + (_parsedInscription.envelopeSize | bytes: 2)"></td>
+      </tr>
+      <tr>
+        <td>Preview</td>
+        <td><a href="/preview/{{ _parsedInscription.inscriptionId }}" target="_blank">Link</a></td>
+      </tr>
+      <tr>
+        <td>Raw Content</td>
+        <td><a href="/content/{{ _parsedInscription.inscriptionId }}" target="_blank">Link</a></td>
+      </tr>
+      <tr *ngIf="_parsedInscription.getPointer() !== undefined">
+        <td>Pointer</td>
+        <td>{{ _parsedInscription.getPointer() }}</td>
+      </tr>
+    </tbody>
+  </table>
 }

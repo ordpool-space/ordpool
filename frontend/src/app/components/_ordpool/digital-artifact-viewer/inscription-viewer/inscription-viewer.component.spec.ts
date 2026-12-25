@@ -1,5 +1,6 @@
 import { ChangeDetectorRef, NO_ERRORS_SCHEMA, Pipe, PipeTransform } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { HttpErrorResponse } from '@angular/common/http';
 import { defer, NEVER, Observable, of, throwError } from 'rxjs';
 import { InscriptionParserService, ParsedInscription } from 'ordpool-parser';
@@ -109,9 +110,123 @@ describe('InscriptionViewerComponent delegates, as ord (mapping B-03, FLD-08)', 
     }));
     expect(root.querySelectorAll('app-inscription-viewer').length).toBe(1);
     expect(root.querySelectorAll('a[title]').length).toBe(1);
-    expect(root.querySelector('[data-testid="inscription-content-size"]')?.innerHTML).toContain('2 B');
+    const shown = lastFixture.debugElement.query(By.css('app-inscription-viewer')).componentInstance as InscriptionViewerComponent;
+    expect(shown._parsedInscription?.inscriptionId).toBe(`${TARGET}i0`);
+    expect(shown._parsedInscription?.contentSize).toBe(2);
     expect(asked.filter((txid) => txid === TARGET)).toEqual([TARGET]);
     expect(asked).not.toContain('1f'.repeat(32));
+  });
+});
+
+// ord's inscription page: every detail is the inscription's own, only /preview and /content follow the delegate.
+describe('InscriptionViewerComponent: an inscription\'s own details beside the content of its delegate', () => {
+  afterEach(() => TestBed.resetTestingModule());
+
+  const push = (h: string): string => (h.length / 2).toString(16).padStart(2, '0') + h;
+  const cborText = (t: string): string => (0x60 + t.length).toString(16) + hex(t);
+  const idOf = (n: string): string => n.repeat(32) + 'i0';
+  const parent = (n: string): string => '0103' + push(n.repeat(32));
+  /** Every field the page shows a detail of: parent, metadata, title, trait, gallery, metaprotocol, note, rune, pointer, encoding. */
+  const details = (who: string, n: string): string => parent(n)
+    + '0105' + push('a1' + cborText('Artist') + cborText(`${who} meta`))
+    + '0111' + push('a2' + '0081' + 'a1' + '0058' + '20' + n.repeat(32) + '01a2' + '00' + cborText(`${who} title`) + '01a1' + cborText(`${who} trait`) + cborText('v'))
+    + '0107' + push(hex(`${who} protocol`))
+    + '010f' + push(hex(`${who} note`))
+    + '010d' + push(n)
+    + '0102' + push(n);
+  const target = (fields: string, body = BODY, contentType = 'text/html') => {
+    const parsed = '0063' + '03' + hex('ord') + '0101' + push(hex(contentType)) + fields + body + '68';
+    return (txid: string) => of(txid === TARGET
+      ? { txid, vin: [{ witness: [parsed, 'c0' + '11'.repeat(32)] }], vout: [], status: { confirmed: true, block_height: 800000 } }
+      : { vin: [], vout: [], status: { confirmed: true, block_height: 900000 } });
+  };
+  const settled = async (root: HTMLElement): Promise<HTMLElement> => {
+    for (let i = 0; i < 3; i++) {
+      await new Promise((done) => setTimeout(done));
+      lastFixture.debugElement.queryAll(By.directive(InscriptionViewerComponent)).forEach((e) => e.injector.get(ChangeDetectorRef).markForCheck());
+      lastFixture.componentRef.injector.get(ChangeDetectorRef).markForCheck();
+      lastFixture.detectChanges();
+    }
+    return root;
+  };
+  const metadata = (): unknown[] => lastFixture.debugElement.queryAll(By.css('app-metadata-viewer')).map((e) => e.nativeElement.data);
+  const link = `a[title="${TARGET}i0"]`;
+  const OWN = ['own title', 'own trait', 'own protocol', 'own note'];
+  const THEIRS = ['its title', 'its trait', 'its protocol', 'its note'];
+  const listAll = { parents: [idOf('12'), idOf('34')] };
+
+  it('the fields of the fixtures are details the page shows', async () => {
+    const root = await settled(render(inscriptionWith(details('its', '34'), BODY), 900000, undefined, listAll));
+    THEIRS.forEach((text) => expect(root.textContent).toContain(text));
+    expect(metadata()).toEqual([{ Artist: 'its meta' }]);
+    expect(root.querySelector('[data-testid="parents-listed"] a')?.getAttribute('title')).toBe(idOf('34'));
+    expect(root.querySelectorAll(`a[title="${idOf('34')}"]`).length).toBe(2); // the parent and the gallery item
+  });
+
+  it('nothing of the delegate but its content and the link to it', async () => {
+    const root = await settled(render(inscriptionWith(VALID_DELEGATE, ''), 900000, target(details('its', '34')), listAll));
+    THEIRS.forEach((text) => expect(root.textContent).not.toContain(text));
+    expect(metadata()).toEqual([]);
+    expect(root.querySelector('[data-testid^="parents-"]')).toBeNull();
+    expect(Array.from(root.querySelectorAll('a[title]')).map((a) => a.getAttribute('title'))).toEqual([`${TARGET}i0`]);
+    expect(root.querySelectorAll('app-preview-viewer').length).toBe(1);
+    expect(root.querySelector('app-inscription-viewer app-preview-viewer')).not.toBeNull();
+    expect(root.querySelector('[data-testid="inscription-content-size"]')?.textContent?.trim()).toBe('No body');
+  });
+
+  it('all of its own, and still nothing of the delegate', async () => {
+    const root = await settled(render(inscriptionWith(VALID_DELEGATE + details('own', '12'), ''), 900000, target(details('its', '34')), listAll));
+    OWN.forEach((text) => expect(root.textContent).toContain(text));
+    THEIRS.forEach((text) => expect(root.textContent).not.toContain(text));
+    // The type of the content shown, which is the delegate's.
+    expect(Array.from(root.querySelectorAll('span[title="Content Type"]')).map((e) => e.textContent)).toEqual(['text/html']);
+    expect(metadata()).toEqual([{ Artist: 'own meta' }]);
+    expect(Array.from(root.querySelectorAll('[data-testid="parents-listed"] a')).map((a) => a.getAttribute('title'))).toEqual([idOf('12')]);
+    expect(root.querySelector(`a[title="${idOf('34')}"]`)).toBeNull();
+    expect(root.querySelectorAll('table a[href^="/content/"]').length).toBe(1);
+    expect(root.querySelector('table a[href^="/content/"]')?.getAttribute('href')).toBe(`/content/${'ab'.repeat(32)}i0`);
+    expect(root.querySelector('table a[href^="/preview/"]')?.getAttribute('href')).toBe(`/preview/${'ab'.repeat(32)}i0`);
+  });
+
+  it('a parent of its own that ord does not list is a claim, whatever parent the delegate has', async () => {
+    const root = await settled(render(inscriptionWith(VALID_DELEGATE + parent('12'), ''), 900000, target(parent('34')), { parents: [idOf('34')] }));
+    expect(root.querySelector('[data-testid="parents-listed"]')).toBeNull();
+    expect(root.querySelector('[data-testid="parents-claimed"] a')?.getAttribute('title')).toBe(idOf('12'));
+  });
+
+  it('its own details stand there while the delegate loads, and when it cannot be read', async () => {
+    for (const delegate of [NEVER, throwError(() => new HttpErrorResponse({ status: 404 }))]) {
+      const root = await settled(render(inscriptionWith(VALID_DELEGATE + details('own', '12'), ''), 900000,
+        (txid) => txid === TARGET ? delegate : of({ vin: [], vout: [], status: { confirmed: true, block_height: 900000 } }), listAll));
+      OWN.forEach((text) => expect(root.textContent).toContain(text));
+      expect(metadata()).toEqual([{ Artist: 'own meta' }]);
+      expect(root.querySelector('[data-testid="parents-listed"] a')?.getAttribute('title')).toBe(idOf('12'));
+      expect(root.querySelector(link)).not.toBeNull();
+      TestBed.resetTestingModule();
+    }
+  });
+
+  it('a body of its own is not shown as content, as ord\'s /content answers with the delegate\'s', async () => {
+    const root = await settled(render(inscriptionWith(VALID_DELEGATE, '00' + push(hex('840000.bitmap'))), 900000, target('')));
+    expect(root.querySelectorAll('app-preview-viewer, app-code-viewer, app-json-viewer').length).toBe(1);
+    expect(root.querySelector('app-inscription-viewer app-preview-viewer')).not.toBeNull();
+    expect(root.querySelector('app-bitmap-viewer')).toBeNull();
+    expect(root.querySelector('[data-testid="inscription-content-size"]')?.innerHTML).toContain('13 B');
+  });
+
+  it('a bitmap claim of the delegate is not one of this inscription', async () => {
+    const root = await settled(render(inscriptionWith(VALID_DELEGATE, ''), 900000, target('', '00' + push(hex('790000.bitmap')), 'text/plain')));
+    expect(root.querySelector('[data-testid="bitmap-claim"], app-bitmap-viewer')).toBeNull();
+  });
+
+  it('without details there is the content and the link, nothing else', async () => {
+    const root = render(inscriptionWith(VALID_DELEGATE + details('own', '12'), ''), 900000, target(details('its', '34')), listAll);
+    lastFixture.componentInstance.showDetails = false;
+    await settled(root);
+    [...OWN, ...THEIRS].forEach((text) => expect(root.textContent).not.toContain(text));
+    expect(root.querySelector('table, app-metadata-viewer, [data-testid^="parents-"]')).toBeNull();
+    expect(root.querySelector('app-inscription-viewer app-preview-viewer')).not.toBeNull();
+    expect(root.querySelector(link)).not.toBeNull();
   });
 });
 
