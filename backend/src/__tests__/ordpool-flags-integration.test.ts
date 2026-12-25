@@ -1,4 +1,5 @@
 import { DigitalArtifactAnalyserService, OrdpoolTransactionFlags } from 'ordpool-parser';
+import { brotliCompressSync, gzipSync } from 'zlib';
 
 import { Common } from '../api/common';
 import { TransactionExtended, TransactionFlags } from '../mempool.interfaces';
@@ -221,5 +222,65 @@ describe('Common.getTransactionFlags: what is stored is the parser\'s answer', (
     const minted = createMockTx({ txid: 'lab-mint', status: { confirmed: true, block_height: 908_100 } } as any);
     (minted as any).flags = labitbu.toString();
     expect(BigInt(await Common.getTransactionFlags(minted)) & labitbu).toBe(labitbu);
+  });
+});
+
+describe('a transaction whose content takes its time to read, and one that does not', () => {
+  const { ordpool_inscription_json: JSON_FLAG, ordpool_cat21: CAT_FLAG } = OrdpoolTransactionFlags;
+  const flagsOf = (tx: { flags?: string | number }): [boolean, boolean] =>
+    [JSON_FLAG, CAT_FLAG].map((flag) => (BigInt(tx.flags ?? 0) & flag) === flag) as [boolean, boolean];
+
+  const push = (data: Buffer): Buffer => Buffer.concat([Buffer.from([0x4c, data.length]), data]);
+  /** The witness of an inscription of JSON behind a content encoding. */
+  const witnessOf = (encoding: string, body: Buffer): string[] => [
+    '00'.repeat(64),
+    Buffer.concat([
+      Buffer.from([0x20]), Buffer.alloc(32, 1), Buffer.from([0xac, 0x00, 0x63, 0x03]), Buffer.from('ord'),
+      Buffer.from([0x01, 0x01]), push(Buffer.from('application/json')),
+      Buffer.from([0x01, 0x09]), push(Buffer.from(encoding)),
+      Buffer.from([0x00]), push(body), Buffer.from([0x68]),
+    ]).toString('hex'),
+    'c0' + '01'.repeat(32),
+  ];
+  const json = Buffer.from('{"p":"example","n":1}');
+
+  describe.each([
+    ['br', brotliCompressSync(json)],
+    ['gzip', gzipSync(json)],
+  ])('content encoding %s', (encoding, body) => {
+    const slow = (): TransactionExtended => createMockTx({
+      txid: 'a'.repeat(64),
+      vin: [{ is_coinbase: false, scriptsig: '', witness: witnessOf(encoding, body), prevout: { scriptpubkey: '', scriptpubkey_type: 'v1_p2tr', value: 10000 } }] as unknown as TransactionExtended['vin'],
+    });
+    const quick = (): TransactionExtended => createMockTx({ txid: 'b'.repeat(64), locktime: 21 });
+
+    // The parser pauses before compressed content when its last pause is longer ago than 20 ms.
+    beforeEach(() => new Promise((resolve) => setTimeout(resolve, 30)));
+
+    it('in one block: each keeps its place and its own flags, and other work runs in between', async () => {
+      const txs = [slow(), quick()];
+      let done = false;
+      let ranBefore = false;
+      setTimeout(() => { ranBefore = !done; }, 0);
+      const classified = await Common.classifyTransactions(txs, 840000);
+      done = true;
+      expect(ranBefore).toBe(true);
+      expect(classified.map(({ txid }) => txid)).toEqual(txs.map(({ txid }) => txid));
+      expect(classified.map(flagsOf)).toEqual([[true, false], [false, true]]);
+      expect(txs.map(flagsOf)).toEqual([[true, false], [false, true]]);
+    });
+
+    it('from two callers at once: the quick one is through first, each has its own flags', async () => {
+      const txs = [slow(), quick()];
+      const through: string[] = [];
+      const classified = await Promise.all(txs.map(async (tx) => {
+        const answer = await Common.classifyTransaction(tx, 840000);
+        through.push(tx.txid);
+        return answer;
+      }));
+      expect(through).toEqual([txs[1].txid, txs[0].txid]);
+      expect(classified.map(flagsOf)).toEqual([[true, false], [false, true]]);
+      expect(txs.map(flagsOf)).toEqual([[true, false], [false, true]]);
+    });
   });
 });
