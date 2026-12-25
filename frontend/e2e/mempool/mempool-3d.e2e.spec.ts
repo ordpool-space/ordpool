@@ -24,6 +24,7 @@ interface Hook {
   sceneExtentNdc: { x: number; y: number };
   tick(frames?: number, dt?: number): void;
   setKey(code: string, down: boolean): void;
+  standAt(txid: string, gap?: number): boolean;
 }
 type PointerEvt = { kind: 'hover' | 'click'; txid: string | null; pinned?: boolean; keyModifier?: boolean; position?: { x: number; y: number } };
 type Win = {
@@ -195,6 +196,27 @@ test.describe('mempool 3D walk', () => {
     await expect(toggle).toHaveAttribute('aria-pressed', 'false');
     const e = (await hook(page))?.extent ?? { x: 2, y: 2 };
     expect(Math.max(e.x, e.y)).toBeLessThanOrEqual(1);
+  });
+
+  test('the info panel on a desktop sits in the upper left of the view, clear of the way back', async ({ page }) => {
+    await countPointerLockRequests(page);
+    const errors = await mount(page, mempoolSet(200));
+    await settled(page);
+    const toggle = page.getByTestId('mempool3d-walk-toggle');
+    await toggle.click();
+    await page.waitForFunction(() => (window as unknown as Win).__mempool3d?.state === 'walk', undefined, { polling: 100 });
+    expect(await page.evaluate((id) => (window as unknown as Win).__mempool3d?.standAt(id), txid(1))).toBe(true);
+    const panel = page.getByTestId('walk-panel');
+    await expect(panel).toHaveAttribute('data-txid', txid(1));
+    const [p, stage, t] = await Promise.all([panel, page.getByTestId('mempool3d-host'), toggle].map((l) => l.boundingBox()));
+    if (!p || !stage || !t) throw new Error('the panel, the stage or the toggle has no bounding box');
+    expect(p.x).toBeGreaterThanOrEqual(stage.x);
+    expect(p.y).toBeGreaterThanOrEqual(stage.y);
+    expect(p.x + p.width).toBeLessThan(stage.x + stage.width);
+    expect(p.y + p.height, 'the panel covers the way back').toBeLessThanOrEqual(t.y);
+    await toggle.click();
+    await expect(panel).toHaveCount(0);
+    expect(errors).toEqual([]);
   });
 });
 

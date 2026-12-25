@@ -19,3 +19,5 @@ export { addSunLighting, createSunLighting } from './sun-lighting';
 export { createTronGrid } from './tron-grid';
 export { BoxGridCollider, OctreeCollider } from './walk-collider';
 export { FOV_WALK } from './walk-controller';
+export { CubeOutline } from './cube-outline';
+export { TapWatch, WalkTarget } from './walk-target';

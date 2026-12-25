@@ -83,6 +83,12 @@ const TYPE_FLAG: Record<DigitalArtifactType, OrdpoolFlagKey> = {
   [DigitalArtifactType.Src101]: 'ordpool_src101',
 };
 
+/** The label of the protocol an artifact belongs to, as protocolsOf names it. */
+export function protocolOf(type: DigitalArtifactType): string {
+  const flag = TYPE_FLAG[type];
+  return PROTOCOLS.find(([key]) => key === flag)?.[1] ?? type;
+}
+
 /** The artifacts that can exist at `height`, in the parser's order. */
 export function artifactsShownAt<T extends { type: DigitalArtifactType }>(artifacts: readonly T[], height: number | null | undefined, network: string): T[] {
   return artifacts.filter((a) => isOrdpoolFlagShownAt(TYPE_FLAG[a.type], height, network));

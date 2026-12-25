@@ -210,9 +210,13 @@ export class OrdApiService {
    * 840000, tx 0f37c664…d196 mints `8400000:1` (a typo of 840000:1). ord mints
    * nothing for it and answers 404 on `/rune/<id>`. That 404 is the answer
    * "no such rune", so it becomes `rune: null`; any other failure still errors.
+   *
+   * `fresh` asks ord again: the mint count changes with every block, and whether
+   * a mint was within the cap can only be read from a count of that block or later.
    */
-  getRuneLookup(block: number | bigint, tx: number): Observable<RuneLookup> {
-    return this.getRuneDetails(block, tx).pipe(
+  getRuneLookup(block: number | bigint, tx: number, options: { fresh?: boolean } = {}): Observable<RuneLookup> {
+    const rune$ = options.fresh ? this.getOrdJson<OrdApiRune>(`/rune/${block}:${tx}`, { lossless: true }) : this.getRuneDetails(block, tx);
+    return rune$.pipe(
       map((rune): RuneLookup => ({ rune })),
       catchError((e: unknown) => e instanceof HttpErrorResponse && e.status === 404
         ? of<RuneLookup>({ rune: null })
@@ -226,12 +230,15 @@ export class OrdApiService {
    * The rune a transaction etched, as ord's `/tx/<txid>` names it, or `null`
    * when it etched none. Display read: ord decides whether an etching was
    * accepted, and for an unnamed etching this is the reserved name it got.
+   * A name is kept, `null` is not: ord also answers `null` for a transaction
+   * whose block it has not indexed yet.
    */
   getTxEtching(txid: string): Observable<string | null> {
     let etching$ = this.txEtchingMap.get(txid);
     if (!etching$) {
       etching$ = this.getOrdJson<{ etching: string | null }>(`/tx/${txid}`).pipe(
         map((tx) => tx.etching ?? null),
+        tap((etching) => { if (etching === null) this.txEtchingMap.delete(txid); }),
         shareReplay({ refCount: false, bufferSize: 1 }),
       );
       this.txEtchingMap.set(txid, etching$);
