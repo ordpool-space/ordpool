@@ -21,6 +21,8 @@ export function pageOf<T>(list: readonly T[], page: number): T[] {
         [page]="page" (pageChange)="pageChange.emit($event)" [boundaryLinks]="true" [attr.aria-label]="label"></ngb-pagination>
     }
   `,
+  // In a narrow column (nested metadata on a phone) the buttons go on in a second row.
+  styles: ':host ::ng-deep .pagination { flex-wrap: wrap; }',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ListPagerComponent {
