@@ -14,6 +14,7 @@ on:
     paths:
       - '.github/workflows/e2e-tooltip-bench.yml'
       - 'frontend/e2e/tooltip/**'
+      - 'frontend/e2e/shared/**'
       - 'frontend/playwright.config.ts'
       - 'frontend/package.json'
       - 'frontend/package-lock.json'
@@ -26,6 +27,7 @@ on:
     paths:
       - '.github/workflows/e2e-tooltip-bench.yml'
       - 'frontend/e2e/tooltip/**'
+      - 'frontend/e2e/shared/**'
       - 'frontend/playwright.config.ts'
       - 'frontend/package.json'
       - 'frontend/package-lock.json'
