@@ -11,9 +11,6 @@ function languageOf(contentType: string): CodeLanguage | 'yaml' {
   return 'javascript';
 }
 
-/** One list per language: the highlight directive fails when its list changes and its text does not. */
-const ONLY = { javascript: ['javascript'], css: ['css'], yaml: ['yaml'] };
-
 /** `text` laid out for reading, or as it is when that fails: the inscribed code is shown either way. */
 function readable(text: string, language: CodeLanguage): string {
   try {
@@ -35,7 +32,7 @@ export class CodeViewerComponent {
 
   public formatedText = '';
   /** What the highlighter reads the text as; a guess of its own would take minified CSS for YAML. */
-  public languages: string[] = ONLY.yaml;
+  public language: CodeLanguage | 'yaml' = 'yaml';
   /** Whether the text is laid out and coloured, or shown plain for its size. */
   public highlighted = true;
 
@@ -50,7 +47,7 @@ export class CodeViewerComponent {
       return;
     }
     const language = languageOf(t.contentType);
-    this.languages = ONLY[language];
+    this.language = language;
     this.formatedText = language === 'yaml' ? text : readable(text, language);
   }
 }

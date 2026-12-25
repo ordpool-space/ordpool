@@ -39,7 +39,6 @@ import { cat21Config, bitcoinNetwork, contentScanFor } from '@app/services/ordin
 import { environment } from '@environments/environment';
 import { BlockstreamApiService } from '@app/services/ordinals/blockstream-api.service';
 
-import { HIGHLIGHT_OPTIONS } from 'ngx-highlightjs';
 
 const providers = [
   ElectrsApiService,
@@ -98,17 +97,6 @@ const providers = [
   { provide: Cat21Service, useFactory: () => new Cat21Service(inject(cat21Config), inject(bitcoinNetwork)) },
   // HACK -- HttpRetryInterceptor
   { provide: HTTP_INTERCEPTORS, useClass: HttpRetryInterceptor, multi: true },
-  { provide: HIGHLIGHT_OPTIONS,
-    useValue: {
-      coreLibraryLoader: () => import('highlight.js/lib/core'),
-      languages: {
-        json: () => import('highlight.js/lib/languages/json'),
-        yaml: () => import('highlight.js/lib/languages/yaml'),
-        javascript: () => import('highlight.js/lib/languages/javascript'),
-        css: () => import('highlight.js/lib/languages/css'),
-      },
-    }
-  }
 ];
 
 @NgModule({
