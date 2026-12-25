@@ -57,6 +57,9 @@ describe('StageFullscreen', () => {
     expect(document.body.style.overflow).toBe('hidden');
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
     expect(screen.on).toBe(true);
+    // A video's fullscreen elsewhere on the page ends: the stage stays pinned.
+    browserSays(null);
+    expect(screen.on).toBe(true);
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     expect([screen.on, screen.byHand]).toEqual([false, false]);
     expect(document.body.style.overflow).toBe('clip');

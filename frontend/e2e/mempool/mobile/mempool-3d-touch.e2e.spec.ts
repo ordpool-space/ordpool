@@ -370,7 +370,7 @@ test.describe('the cube field in fullscreen on a phone', () => {
       for (const [name, c] of Object.entries(controls)) {
         expect(c.l < panel.r && c.r > panel.l && c.t < panel.b && c.b > panel.t, `the panel covers ${name}: ${JSON.stringify(boxes)}`).toBe(false);
       }
-      expect([panel.l >= 0, panel.t >= 0, panel.r <= size.width]).toEqual([true, true, true]);
+      expect([panel.l >= 0, panel.t >= 0, panel.r <= size.width, panel.b <= size.height], `the panel is on the screen: ${JSON.stringify(panel)}`).toEqual([true, true, true, true]);
       // The way to the transaction shows without scrolling, however little room there is.
       const button = await page.getByTestId('walk-panel-open').boundingBox();
       expect((button?.y ?? Infinity) + (button?.height ?? 0)).toBeLessThanOrEqual(panel.b);
