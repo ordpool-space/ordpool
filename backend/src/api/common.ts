@@ -692,7 +692,7 @@ export class Common {
       // sighash flags
       if (vin.prevout?.scriptpubkey_type === 'v1_p2tr') {
         flags |= this.setSchnorrSighashFlags(flags, vin.witness);
-      } else if (vin.witness) {
+      } else if (vin.witness?.length) { // HACK -- Ordpool: Core's transactions carry an empty list where esplora has no field
         flags |= this.setSegwitSighashFlags(flags, vin.witness);
       } else if (vin.scriptsig?.length) {
         flags |= this.setLegacySighashFlags(flags, vin.scriptsig_asm || transactionUtils.convertScriptSigAsm(vin.scriptsig));
