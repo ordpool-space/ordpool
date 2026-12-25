@@ -189,7 +189,7 @@
 
 
     <span data-testid="rune-mint-effect">
-      @let mintEntry = isGoods(mint) ? null : (runeEntry(mint.block, mint.tx) | async);
+      @let mintEntry = isGoods(mint) ? null : (mintedRuneEntry(mint.block, mint.tx) | async);
       @let mintFacts = facts$ | async;
       @if (mintFacts && (isGoods(mint) || mintEntry)) {
         @let effect = isGoods(mint) ? effects.uncommonGoodsMintEffect(mintFacts.position) : effects.mintEffect(mintEntry?.answer, mintFacts.position);
@@ -428,7 +428,7 @@
     </div>
   }
   @if (cenotaph.mint; as mint) {
-    @let cenotaphMintEntry = isGoods(mint) ? null : (runeEntry(mint.block, mint.tx) | async);
+    @let cenotaphMintEntry = isGoods(mint) ? null : (mintedRuneEntry(mint.block, mint.tx) | async);
     <div class="mb-2" data-testid="rune-cenotaph-mint">
       @if (cenotaphFacts && (isGoods(mint) || cenotaphMintEntry)) {
         @let cenotaphMint = isGoods(mint) ? effects.uncommonGoodsMintEffect(cenotaphFacts.position) : effects.mintEffect(cenotaphMintEntry?.answer, cenotaphFacts.position);

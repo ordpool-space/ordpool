@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, Input, inject } from '@angular/core';
 import { Cenotaph, ParsedRunestone, RunestoneSpec } from 'ordpool-parser';
-import { OrdApiService, RuneEntry } from '../../../../services/ordinals/ord-api.service';
+import { OrdApiService, RuneEntry, RuneLookup } from '../../../../services/ordinals/ord-api.service';
 import { ElectrsApiService } from '../../../../services/electrs-api.service';
 import { catchError, combineLatest, forkJoin, map, Observable, of, shareReplay, startWith, switchMap } from 'rxjs';
 import {
@@ -92,6 +92,13 @@ export class RunestoneViewerComponent {
   /** Loaded once per transaction; the effect rules need the height, the outputs and ord's verdict. */
   facts$: Observable<RunestoneTxFacts | undefined> = of(undefined);
 
+  /**
+   * The height ord has indexed, asked for once per runestone and before
+   * whatever that height judges: an answer read earlier can come from before
+   * ord had the transaction's block.
+   */
+  private ordHeight$: Observable<number | null> = of(null);
+
   private entryCache = new Map<string, Observable<{ answer: RuneEntryAnswer } | undefined>>();
 
   readonly effects = { attemptVerb, cenotaphMintBurnClause, createdRuneName, effectTense, mintEffect, uncommonGoodsMintEffect, etchingOutcome, pendingDecisionText, edictDestination, isEtchedRuneRef, runeAmountText, capOrZero, etchingAmountText, edictAmountText };
@@ -115,6 +122,11 @@ export class RunestoneViewerComponent {
     }
 
     this._runestone = parsedRunestone;
+    this.entryCache.clear();
+    this.ordHeight$ = this.ordApiService.getIndexedHeight().pipe(
+      catchError(() => of(null)),
+      shareReplay({ refCount: false, bufferSize: 1 }),
+    );
 
     if (parsedRunestone) {
       this.runestone = parsedRunestone.runestone;
@@ -171,9 +183,9 @@ export class RunestoneViewerComponent {
       })),
       catchError(() => of({ height: null, outputCount: null, opReturnVouts: new Set<number>() })),
     );
-    const ordHeight$ = this.ordApiService.getIndexedHeight().pipe(catchError(() => of(null)));
+    const ordHeight$ = this.ordHeight$;
     const ordEtching$: Observable<string | null | undefined> = etches
-      ? this.ordApiService.getTxEtching(parsed.transactionId).pipe(catchError(() => of(undefined)))
+      ? ordHeight$.pipe(switchMap(() => this.ordApiService.getTxEtching(parsed.transactionId)), catchError(() => of(undefined)))
       : of(undefined);
     return combineLatest([tx$, ordHeight$, ordEtching$]).pipe(
       map(([tx, ordHeight, ordEtching]): RunestoneTxFacts => ({
@@ -193,10 +205,23 @@ export class RunestoneViewerComponent {
    * keeps its subscription across change detection.
    */
   runeEntry(block: number | bigint, tx: number): Observable<{ answer: RuneEntryAnswer } | undefined> {
-    const key = `${block}:${tx}`;
+    return this.cachedEntry(`${block}:${tx}`, () => this.ordApiService.getRuneLookup(block, tx));
+  }
+
+  /**
+   * ord's entry for the rune a mint names, read after ord's height and never
+   * from the kept answers: its mint count tells whether the mint was within
+   * the cap only when it is from the transaction's block or later.
+   */
+  mintedRuneEntry(block: number | bigint, tx: number): Observable<{ answer: RuneEntryAnswer } | undefined> {
+    return this.cachedEntry(`mint ${block}:${tx}`, () => this.ordHeight$.pipe(
+      switchMap(() => this.ordApiService.getRuneLookup(block, tx, { fresh: true }))));
+  }
+
+  private cachedEntry(key: string, ask: () => Observable<RuneLookup>): Observable<{ answer: RuneEntryAnswer } | undefined> {
     let entry$ = this.entryCache.get(key);
     if (!entry$) {
-      entry$ = this.ordApiService.getRuneLookup(block, tx).pipe(
+      entry$ = ask().pipe(
         map((lookup) => ({ answer: lookup.rune ? toRuneEntryFacts(lookup.rune.entry) : null })),
         catchError(() => of({ answer: undefined })),
         startWith(undefined),

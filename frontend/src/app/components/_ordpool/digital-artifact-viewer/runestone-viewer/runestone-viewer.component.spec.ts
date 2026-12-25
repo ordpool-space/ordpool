@@ -10,7 +10,7 @@ jest.mock('ordpool-sdk', () => ({
 import { NO_ERRORS_SCHEMA, Pipe, PipeTransform } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { HttpErrorResponse } from '@angular/common/http';
-import { NEVER, Observable, of, throwError } from 'rxjs';
+import { NEVER, Observable, of, Subject, throwError } from 'rxjs';
 import { DigitalArtifactType, ParsedRunestone } from 'ordpool-parser';
 
 import { COMPACT_EDICT_ROWS, RunestoneViewerComponent } from './runestone-viewer.component';
@@ -438,5 +438,78 @@ describe('RunestoneViewerComponent: deliberate cosmetic differences (mapping D-0
   it('IDX-18: shows a missing symbol as "None", where ord shows ¤', () => {
     const root = render({ etching: { runeName: 'R', divisibility: 0 } } as never, null, { height: 840000, ordEtching: 'R' });
     expect(root.textContent?.replace(/[ \t\r\n]+/g, ' ')).toContain('Symbol None');
+  });
+});
+
+describe('RunestoneViewerComponent: ord answers in the order that makes them true', () => {
+  /** Our ord instance around the moment it indexes block 840000; the height answer arrives when `height` is told to. */
+  function setUp(runestone: ParsedRunestone['runestone']) {
+    const asked: string[] = [];
+    const ord = { height: new Subject<number>(), etching: null as string | null, mints: 5 };
+    TestBed.configureTestingModule({
+      imports: [...ORDPOOL_FORMAT_PIPES],
+      declarations: [RunestoneViewerComponent, RunestoneIdToLinkComponent, RelativeUrlStubPipe, NumberSuffixStubPipe],
+      providers: [
+        { provide: OrdApiService, useValue: {
+          getIndexedHeight: () => { asked.push('height'); return ord.height; },
+          getTxEtching: () => { asked.push('etching'); return of(ord.etching); },
+          getRuneLookup: (block: bigint, tx: number, options?: { fresh?: boolean }) => {
+            if (options?.fresh) asked.push(`fresh ${block}:${tx}`);
+            // The plain lookup answers what was kept: a count from before the cap was reached.
+            return of({ rune: rune({ mints: options?.fresh ? ord.mints : 5, terms: { amount: 210n, cap: 6n, height: [null, null], offset: [null, null] } }) });
+          },
+        } },
+        { provide: ElectrsApiService, useValue: { getTransaction$: () => of({ status: { confirmed: true, block_height: 840000 }, vout: [{}, {}] }) } },
+      ],
+      schemas: [NO_ERRORS_SCHEMA],
+    });
+    const show = (uniqueId: string) => {
+      const fixture = TestBed.createComponent(RunestoneViewerComponent);
+      fixture.componentInstance.showDetails = true;
+      fixture.componentInstance.parsedRunestone = { type: DigitalArtifactType.Runestone, uniqueId, transactionId: TXID, runestone, cenotaph: undefined } as ParsedRunestone;
+      fixture.detectChanges();
+      return { fixture, root: fixture.nativeElement as HTMLElement };
+    };
+    const tell = (fixture: ComponentFixture<RunestoneViewerComponent>, height: number) => {
+      ord.height.next(height);
+      ord.height.complete();
+      fixture.detectChanges();
+      fixture.detectChanges();
+    };
+    return { ord, asked, show, tell };
+  }
+
+  it('an etching in a block ord has only just indexed is not called rejected', () => {
+    const { ord, asked, show, tell } = setUp({ etching: { runeName: 'FRESH•RUNE', divisibility: 0 } } as never);
+    const { fixture, root } = show('a');
+    // ord has not answered its height yet, and nothing it judges is read before that.
+    expect(asked).toEqual(['height']);
+    ord.etching = 'FRESH•RUNE';
+    tell(fixture, 840000);
+    expect(asked).toEqual(['height', 'etching']);
+    expect(text(root, 'rune-etching-outcome')).toBe('This runestone etched the Rune FRESH•RUNE with the following properties:');
+  });
+
+  it('waits for ord while its block is missing, and says the outcome at the next look', () => {
+    const { ord, show, tell } = setUp({ etching: { runeName: 'FRESH•RUNE', divisibility: 0 } } as never);
+    const early = show('a');
+    tell(early.fixture, 839999);
+    expect(text(early.root, 'rune-etching-outcome')).toContain('ord decides whether the etching is valid once it has indexed this transaction.');
+    ord.height = new Subject<number>();
+    ord.etching = 'FRESH•RUNE';
+    const later = show('b');
+    tell(later.fixture, 840000);
+    expect(text(later.root, 'rune-etching-outcome')).toBe('This runestone etched the Rune FRESH•RUNE with the following properties:');
+  });
+
+  it('a mint is judged by a mint count read after ord\'s height, not by the kept one', () => {
+    const { ord, asked, show, tell } = setUp({ mint: { block: 840000n, tx: 65 } } as never);
+    const { fixture, root } = show('a');
+    expect(asked).toEqual(['height']);
+    // The last mint under the cap went to someone else.
+    ord.mints = 6;
+    tell(fixture, 840000);
+    expect(asked).toEqual(['height', 'fresh 840000:65']);
+    expect(root.textContent).toContain('The rune has reached its cap since, so whether this mint was within it is unknown.');
   });
 });
