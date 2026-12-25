@@ -548,13 +548,14 @@ export class Common {
     }
 
     // p2wsh could be almost anything, but ends with a script which
-    // probably doesn't match a valid taproot control block length (32 + 33m)
+    // probably doesn't match a valid taproot control block length (33 + 32m)
     if (!isNotTaproot
       && vin.witness.length >= 2
     ) {
       const hasAnnex = vin.witness[vin.witness.length - 1].startsWith('50');
       const controlBlock = vin.witness[vin.witness.length - (hasAnnex ? 2 : 1)];
-      if ((controlBlock.length - 66) % 64 === 0) {
+      // HACK -- Ordpool: BIP 341, any other length is no control block
+      if ((controlBlock.length - 66) % 64 !== 0) {
         isNotTaproot = true;
       }
     }
@@ -565,7 +566,7 @@ export class Common {
     //  3) control block (length 33 + 32m)
     if (!isTaproot
       && vin.witness.length >= 3
-      && vin.witness[0].length === 128 || vin.witness[0].length === 130
+      && (vin.witness[0].length === 128 || vin.witness[0].length === 130) // HACK -- Ordpool: both lengths need the three items
       && (vin.witness[2].length - 66) % 64 === 0
     ) {
       isTaproot = true;
