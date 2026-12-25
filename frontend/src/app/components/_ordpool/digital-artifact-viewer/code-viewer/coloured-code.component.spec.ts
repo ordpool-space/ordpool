@@ -78,7 +78,19 @@ describe('coloured code', () => {
     const second = show('2', 'json');
     hands[1].onerror!({ message: 'no file' });
     expect([second.code().textContent, hands[1].ended]).toEqual(['2', true]);
-    expect(report).toHaveBeenCalledWith(expect.any(String), 'no file');
+    expect(report).toHaveBeenLastCalledWith(expect.any(String), 'no file');
+    // A file that is not there comes as an event without a message.
+    show('3', 'json');
+    hands[2].onerror!({} as { message: string });
+    expect(report).toHaveBeenLastCalledWith(expect.any(String), 'the worker did not load');
+  });
+
+  it('keeps the text plain and reports it when the browser allows no worker', () => {
+    const report = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    jest.mocked(workers.createHighlightWorker).mockImplementation(() => { throw new Error('forbidden'); });
+    const { code } = show('let a=1;', 'javascript');
+    expect([code().textContent, code().children.length]).toEqual(['let a=1;', 0]);
+    expect(report).toHaveBeenCalledWith(expect.any(String), 'forbidden');
   });
 
   it('asks no worker for text without a language', () => {

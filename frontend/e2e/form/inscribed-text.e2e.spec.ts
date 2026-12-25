@@ -57,3 +57,13 @@ test('text the highlighter does not finish in time is shown whole and plain', as
   // The layout ends the code with a line break.
   expect(await viewer.locator('code').evaluate((e) => [e.textContent?.trimEnd().length, e.children.length])).toEqual([text.length, 0]);
 });
+
+test('without the worker file, as in a tab older than the last release, an inscribed script stays plain', async ({ page }) => {
+  let refused = 0;
+  await page.route(/highlight[^/]*worker/, (r) => { refused++; return r.fulfill({ status: 404, body: 'Not Found' }); });
+  const report = page.waitForEvent('console', (m) => m.type() === 'error' && m.text().startsWith('Could not colour the code, showing it plain'));
+  const viewer = await open(page, 'function meow(){return "cat"}', 'text/javascript');
+  await report;
+  expect(refused).toBe(1);
+  expect(await viewer.locator('code').evaluate((e) => [e.textContent, e.children.length])).toEqual(['function meow(){return "cat"}', 0]);
+});

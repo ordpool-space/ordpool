@@ -277,7 +277,10 @@ describe('InscriptionViewerComponent parents: listed by ord, or claimed', () => 
   });
 
   it('without an answer from ord every parent is a claim, and before it none is called anything', () => {
-    expect(group(render(claiming(0x12), 900000, undefined, { parents: 'down' }), 'claimed')?.ids).toEqual([id(0x12)]);
+    const down = render(claiming(0x12), 900000, undefined, { parents: 'down' });
+    expect(group(down, 'claimed')?.ids).toEqual([id(0x12)]);
+    // True whether ord denied the parent, did not answer, or does not know the inscription yet.
+    expect(down.querySelector('[data-testid="parents-claimed"] fa-icon')?.getAttribute('ngbTooltip')).toBe('Anyone can name any inscription as parent. Only a parent that ord lists is verified.');
     TestBed.resetTestingModule();
     const loading = render(claiming(0x12), 900000, undefined, { parents: 'loading' });
     expect(loading.querySelector('[data-testid="parents-loading"]')).not.toBeNull();

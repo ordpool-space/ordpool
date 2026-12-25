@@ -131,7 +131,7 @@
           <div class="mt-2" data-testid="parents-claimed">
             <span data-testid="parents-label">{{ parents.claimed.length === 1 ? 'Claims parent (not verified)' : 'Claims parents (not verified)' }}</span>
             <fa-icon class="ms-1 smaller-text" [icon]="['fas', 'info-circle']" [fixedWidth]="true"
-              ngbTooltip="Anyone can name any inscription as parent. ord does not list this one as a parent."
+              ngbTooltip="Anyone can name any inscription as parent. Only a parent that ord lists is verified."
             ></fa-icon>
             <ng-container *ngTemplateOutlet="parentLinks; context: { $implicit: pageOf(parents.claimed, claimedParentsPage), start: (claimedParentsPage - 1) * LIST_PAGE_SIZE + 1 }"></ng-container>
             <app-list-pager [size]="parents.claimed.length" [(page)]="claimedParentsPage" label="Claimed parent pages"></app-list-pager>
