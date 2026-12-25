@@ -493,8 +493,8 @@ function expectedSatelliteRows(stats: OrdpoolStats): Record<typeof ORDPOOL_SATEL
     ordpool_stats_src20_mint: stats.src20.src20MintActivity.length,
     ordpool_stats_cat21_mint: stats.cat21.cat21MintActivity?.length ?? 0,
     ordpool_stats_rune_etch: distinct(stats.runes.runeEtchAttempts, (e) => [e.runeId ?? e.txId]),
-    ordpool_stats_brc20_deploy: distinct(stats.brc20.brc20DeployAttempts, (e) => [e.ticker, e.txId]),
-    ordpool_stats_src20_deploy: distinct(stats.src20.src20DeployAttempts, (e) => [e.ticker, e.txId]),
+    ordpool_stats_brc20_deploy: stats.brc20.brc20DeployAttempts.length,
+    ordpool_stats_src20_deploy: stats.src20.src20DeployAttempts.length,
     ordpool_stats_atomical_op: distinct(stats.atomicals.atomicalOps, (e) => [e.txId, e.operation]),
     ordpool_stats_counterparty: distinct(stats.counterparty.counterpartyMessages, (e) => [e.txId]),
   };

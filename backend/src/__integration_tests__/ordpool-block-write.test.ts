@@ -12,6 +12,8 @@ const HEIGHT = 856_500;
 const hashOf = (height: number): string => height.toString(16).padStart(64, '0');
 const txid = (i: number): string => i.toString(16).padStart(64, 'e');
 const OLD_SCHEMA_VERSION = 14;
+const SCHEMA_VERSION = 16;
+const DEPLOY_TABLES = ['ordpool_stats_brc20_deploy', 'ordpool_stats_src20_deploy'];
 
 /** One entry in each satellite table except cat21_mint, told apart by `n`. */
 function statsOf(n: number, tickers: string[] = [`tk${n}`]): OrdpoolStats {
@@ -89,6 +91,44 @@ async function feeAnswers(): Promise<{ block: Record<string, unknown>; charts: {
     }
   }
   return { block: { ...block?.extras.ordpoolStats?.fees }, charts };
+}
+
+type Deploy = OrdpoolStats['brc20']['brc20DeployAttempts'][number];
+const deploy = (terms: Partial<Deploy>): Deploy => ({ txId: txid(1), ticker: 'abcd', maxSupply: '21000000', mintLimit: '1000', decimals: '8', ...terms });
+
+function statsWithDeploys(deploys: Deploy[]): OrdpoolStats {
+  const stats = statsOf(3);
+  stats.amounts.brc20Deploy = stats.amounts.src20Deploy = deploys.length;
+  stats.brc20.brc20DeployAttempts = deploys;
+  stats.src20.src20DeployAttempts = deploys as OrdpoolStats['src20']['src20DeployAttempts'];
+  return stats;
+}
+
+/** The deploy lists of the block at HEIGHT and the names of its incomplete lists, as the API returns them. */
+async function readDeploys(): Promise<{ brc20: unknown; src20: unknown; incomplete: unknown }> {
+  const stats = (await BlocksRepository.$getBlockByHash(hashOf(HEIGHT)))?.extras.ordpoolStats as OrdpoolStats & { incompleteLists?: string[] };
+  return { brc20: stats.brc20.brc20DeployAttempts, src20: stats.src20.src20DeployAttempts, incomplete: stats.incompleteLists };
+}
+
+async function insertBlock(): Promise<void> {
+  await cleanupTestData();
+  await insertTestBlock({ height: HEIGHT, hash: hashOf(HEIGHT), poolId: await insertTestPool({ name: 'Unknown', slug: 'unknown' }) });
+}
+
+/** The deploy tables as schema version 15 has them. */
+async function withoutDeployIndex(): Promise<void> {
+  for (const table of DEPLOY_TABLES) {
+    await DB.query(`ALTER TABLE ${table} DROP KEY hash_deploy, DROP COLUMN deploy_index, DROP COLUMN terms_cut, ADD UNIQUE KEY hash (hash, ticker, txid)`);
+  }
+}
+
+/** The unique key of each deploy table with its columns. */
+async function deployKeys(): Promise<string[]> {
+  const [rows] = await DB.query(
+    `SELECT CONCAT(INDEX_NAME, '(', GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX), ')') AS uniqueKey FROM information_schema.STATISTICS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (?) AND NON_UNIQUE = 0 AND INDEX_NAME <> 'PRIMARY'
+      GROUP BY TABLE_NAME, INDEX_NAME ORDER BY TABLE_NAME, INDEX_NAME`, [DEPLOY_TABLES]);
+  return (rows as { uniqueKey: string }[]).map((r) => r.uniqueKey);
 }
 
 describe('writing the ordpool stats of a block', () => {
@@ -318,10 +358,191 @@ describe('writing the ordpool stats of a block', () => {
       `EXPLAIN SELECT ${ORDPOOL_ACTIVITY_DB_FIELDS} FROM (SELECT ? AS hash) blocks`, [hashOf(HEIGHT)]);
     const lists = (plan as { table: string; type: string; key: string | null }[]).filter((r) => /_(mint|etch|deploy)$/.test(r.table ?? ''));
     expect(lists.map((r) => r.table).sort()).toEqual([
-      'brc20_deploy', 'brc20_mint', 'cat21_mint', 'rune_etch', 'rune_mint', 'src20_deploy', 'src20_mint']);
+      'brc20_deploy', 'brc20_deploy', 'brc20_mint', 'cat21_mint', 'rune_etch', 'rune_mint', 'src20_deploy', 'src20_deploy', 'src20_mint']);
     for (const row of lists) {
       expect([row.table, row.type, row.key?.startsWith('hash')]).toEqual([row.table, 'ref', true]);
     }
+  });
+
+  describe('the deploys of a block', () => {
+    beforeEach(insertBlock);
+
+    test('two deploys of one ticker in one transaction both come back, in their order', async () => {
+      const deploys = [deploy({ maxSupply: '21000000' }), deploy({ maxSupply: '5', mintLimit: '1', decimals: '0' }), deploy({ txId: txid(2) })];
+      await save(HEIGHT, statsWithDeploys(deploys));
+      for (const table of DEPLOY_TABLES) {
+        expect((await rowsOf(table)).map((r) => [r.txid, r.deploy_index, r.max_supply])).toEqual([[txid(1), 0, '21000000'], [txid(1), 1, '5'], [txid(2), 0, '21000000']]);
+      }
+      expect(await readDeploys()).toEqual({ brc20: deploys, src20: deploys, incomplete: undefined });
+    });
+
+    test('two deploys that are the same in every field both come back', async () => {
+      const deploys = [deploy({}), deploy({})];
+      await save(HEIGHT, statsWithDeploys(deploys));
+      expect(await readDeploys()).toEqual({ brc20: deploys, src20: deploys, incomplete: undefined });
+    });
+
+    test('zeros in front of a number are not stored, everything else is', async () => {
+      const long = '0'.repeat(45);
+      const inscribed: [string, string, string][] = [
+        [`${long}21000000`, `${long}1000`, '000018'],
+        ['000', '00.50', '0'],
+        ['0', '10', '00'],
+        ['0.000', '100.', '8'],
+        ['ERROR', '0x10', ''],
+      ];
+      await save(HEIGHT, statsWithDeploys(inscribed.map(([maxSupply, mintLimit, decimals], i) => deploy({ txId: txid(i), maxSupply, mintLimit, decimals }))));
+      for (const table of DEPLOY_TABLES) {
+        expect((await rowsOf(table)).map((r) => [r.max_supply, r.mint_limit, r.decimals, r.terms_cut])).toEqual([
+          ['21000000', '1000', '18', 0], ['0', '0.50', '0', 0], ['0', '10', '0', 0], ['0.000', '100.', '8', 0], ['ERROR', '0x10', '', 0]]);
+      }
+      expect((await readDeploys()).incomplete).toBeUndefined();
+    });
+
+    test('terms that are missing stay apart from terms that are empty', async () => {
+      const stats = statsWithDeploys([deploy({ txId: txid(1), decimals: undefined }), deploy({ txId: txid(2), decimals: '' })]);
+      stats.brc20.brc20DeployAttempts = [deploy({ txId: txid(1), mintLimit: undefined }), deploy({ txId: txid(2), mintLimit: '' })];
+      await save(HEIGHT, stats);
+      expect((await rowsOf('ordpool_stats_brc20_deploy')).map((r) => r.mint_limit)).toEqual([null, '']);
+      expect((await rowsOf('ordpool_stats_src20_deploy')).map((r) => r.decimals)).toEqual([null, '']);
+    });
+
+    test.each(['brc20', 'src20'] as const)('%s: a list with terms longer than their column is named as incomplete, the other one is not', async (kind) => {
+      const fits = `1.${'3'.repeat(48)}`;
+      const other = [deploy({})];
+      const stats = statsWithDeploys(other);
+      const deploys = [deploy({ txId: txid(1), maxSupply: fits, decimals: '00012' }), deploy({ txId: txid(2), maxSupply: `${fits}3` })];
+      stats[kind][`${kind}DeployAttempts` as 'brc20DeployAttempts'] = deploys;
+      await save(HEIGHT, stats);
+      expect((await rowsOf(`ordpool_stats_${kind}_deploy`)).map((r) => [r.max_supply, r.decimals, r.terms_cut])).toEqual([[fits, '12', 0], [fits, '8', 1]]);
+      const read = await readDeploys();
+      expect(read.incomplete).toEqual([`${kind}DeployAttempts`]);
+      expect(read[kind]).toHaveLength(2);
+      expect(read[kind === 'brc20' ? 'src20' : 'brc20']).toEqual(other);
+    });
+
+    test('terms are measured in characters, as their column does, and never cut inside one', async () => {
+      const fits = '🏩'.repeat(50);
+      await save(HEIGHT, statsWithDeploys([
+        deploy({ txId: txid(1), maxSupply: fits, decimals: '🏩'.repeat(5) }),
+        deploy({ txId: txid(2), maxSupply: `x${fits}`, decimals: '8' }),
+      ]));
+      for (const table of DEPLOY_TABLES) {
+        expect((await rowsOf(table)).map((r) => [r.max_supply, r.decimals, r.terms_cut])).toEqual([
+          [fits, '🏩'.repeat(5), 0], [`x${'🏩'.repeat(49)}`, '8', 1]]);
+      }
+    });
+
+    test('250 deploys are written in three statements per table and come back in their order', async () => {
+      const deploys = Array.from({ length: 250 }, (_, i) => deploy({ txId: txid(i % 7), ticker: `t${i % 3}`, maxSupply: String(i + 1) }));
+      const statements: string[] = [];
+      await DB.$transaction((query) => OrdpoolBlocksRepository.writeBlockOrdpoolStats(
+        ((sql: string, params: unknown[]) => { statements.push(sql); return query(sql, params as never); }) as typeof query, hashOf(HEIGHT), HEIGHT, statsWithDeploys(deploys)));
+      for (const table of DEPLOY_TABLES) {
+        expect([table, statements.filter((sql) => sql.includes(`INSERT INTO ${table}`)).length]).toEqual([table, 3]);
+      }
+      expect(await readDeploys()).toEqual({ brc20: deploys, src20: deploys, incomplete: undefined });
+    });
+  });
+
+  describe('a database of the schema version before deploy_index', () => {
+    const migrate = (): Promise<void> => ordpoolDatabaseMigration.$initializeOrMigrateDatabase();
+    const BEFORE = ['hash(hash,ticker,txid)', 'hash(hash,ticker,txid)'];
+    const AFTER = ['hash_deploy(hash,ticker,txid,deploy_index)', 'hash_deploy(hash,ticker,txid,deploy_index)'];
+    async function schemaVersion(): Promise<number> {
+      const [rows] = await DB.query(`SELECT number FROM state WHERE name = 'ordpool_schema_version'`);
+      return (rows as { number: number }[])[0].number;
+    }
+    /** The statement schema version 15 writes a deploy with. */
+    async function insertAsBefore(terms: Partial<Deploy>): Promise<void> {
+      const { txId, ticker, maxSupply, mintLimit, decimals } = deploy(terms);
+      for (const table of DEPLOY_TABLES) {
+        await DB.query(
+          `INSERT INTO ${table} (hash, height, txid, ticker, max_supply, mint_limit, decimals) VALUES (?, ?, ?, LEFT(?, 20), LEFT(?, 50), LEFT(?, 50), LEFT(?, 5))
+           ON DUPLICATE KEY UPDATE max_supply = VALUES(max_supply), mint_limit = VALUES(mint_limit), decimals = VALUES(decimals)`,
+          [hashOf(HEIGHT), HEIGHT, txId, ticker, maxSupply, mintLimit, decimals]);
+      }
+    }
+
+    const save15 = (height: number, version: number): Promise<unknown> =>
+      DB.query('INSERT INTO ordpool_stats (hash, height, analyser_version) VALUES (?, ?, ?)', [hashOf(height), height, version]);
+
+    beforeEach(async () => {
+      await insertBlock();
+      await save15(HEIGHT, 1);
+      await withoutDeployIndex();
+      await DB.query(`UPDATE state SET number = ${SCHEMA_VERSION - 1} WHERE name = 'ordpool_schema_version'`);
+      expect(await deployKeys()).toEqual(BEFORE);
+    });
+    afterEach(migrate);
+
+    test('keeps its deploys through the migration, and the statements of that version still write and read after it', async () => {
+      await insertAsBefore({ maxSupply: '1' });
+      await migrate();
+      expect([await deployKeys(), await schemaVersion()]).toEqual([AFTER, SCHEMA_VERSION]);
+      expect(await readDeploys()).toEqual({ brc20: [deploy({ maxSupply: '1' })], src20: [deploy({ maxSupply: '1' })], incomplete: undefined });
+
+      // A second deploy of the ticker in the transaction takes the place of the first, no error.
+      await insertAsBefore({ maxSupply: '2' });
+      await insertAsBefore({ maxSupply: '3', ticker: 'ABCD' });
+      for (const table of DEPLOY_TABLES) {
+        expect((await rowsOf(table)).map((r) => [r.ticker, r.max_supply, r.deploy_index, r.terms_cut])).toEqual([['abcd', '2', 0, 0], ['ABCD', '3', 0, 0]]);
+        const [rows] = await DB.query(`SELECT GROUP_CONCAT(DISTINCT CONCAT(ticker, '|', max_supply) ORDER BY id ASC) AS list FROM ${table} WHERE hash = ?`, [hashOf(HEIGHT)]);
+        expect((rows as { list: string }[])[0].list).toBe('abcd|2,ABCD|3');
+      }
+    });
+
+    test('marks the blocks of version 2 for the recalculation, once, and changes nothing else', async () => {
+      await save15(HEIGHT + 1, 0);
+      await save15(HEIGHT + 2, 2);
+      await insertAsBefore({});
+      await DB.query('INSERT INTO blocks_summaries (height, id, transactions, version) VALUES (?, ?, ?, 2)', [HEIGHT + 2, hashOf(HEIGHT + 2), '[]']);
+      const stats = async (): Promise<Record<string, unknown>[]> => (await DB.query('SELECT * FROM ordpool_stats ORDER BY height'))[0] as Record<string, unknown>[];
+      const summaries = async (): Promise<unknown> => (await DB.query('SELECT * FROM blocks_summaries'))[0];
+      const [before, summariesBefore] = [await stats(), await summaries()];
+      expect(before.map((r) => r.analyser_version)).toEqual([1, 0, 2]);
+
+      const spy = jest.spyOn(DB, 'query');
+      await migrate();
+      const statements = spy.mock.calls.map(([q]) => (typeof q === 'string' ? q : q.sql)).filter((sql) => /^(ALTER TABLE|UPDATE ordpool_stats)/.test(sql));
+      spy.mockRestore();
+      expect(statements.map((sql) => sql.split(' ')[0])).toEqual(['ALTER', 'ALTER', 'UPDATE']);
+      expect(await stats()).toEqual(before.map((r) => ({ ...r, analyser_version: r.analyser_version === 2 ? 1 : r.analyser_version })));
+      expect(await summaries()).toEqual(summariesBefore);
+
+      // A block written from now on keeps its version, also through the next start.
+      await save(HEIGHT + 3, { ...statsOf(3), version: 2 });
+      const after = await stats();
+      await migrate();
+      expect(await stats()).toEqual(after);
+      expect(after.map((r) => r.analyser_version)).toEqual([1, 0, 1, 2]);
+    });
+
+    test('changes each table in one statement that leaves it readable and writable, and a second run changes nothing', async () => {
+      const spy = jest.spyOn(DB, 'query');
+      await migrate();
+      const alters = spy.mock.calls.map(([q]) => (typeof q === 'string' ? q : q.sql)).filter((sql) => /ALTER TABLE/i.test(sql));
+      spy.mockRestore();
+      expect(alters.map((sql) => /^ALTER TABLE (\w+) WAIT 10\s[^;]*ADD UNIQUE KEY[^;]*DROP KEY[^;]*LOCK=NONE;$/.exec(sql)?.[1])).toEqual(DEPLOY_TABLES);
+      await DB.query(`UPDATE state SET number = ${SCHEMA_VERSION - 1} WHERE name = 'ordpool_schema_version'`);
+      await migrate();
+      expect([await deployKeys(), await schemaVersion()]).toEqual([AFTER, SCHEMA_VERSION]);
+    });
+
+    test('the schema version only rises once both tables are done', async () => {
+      const holder = await (await DB.getPool()).getConnection();
+      try {
+        await holder.beginTransaction();
+        await holder.query('SELECT COUNT(*) FROM ordpool_stats_src20_deploy');
+        await expect(migrate()).rejects.toThrow(/Lock wait timeout exceeded/);
+      } finally {
+        await holder.rollback();
+        holder.release();
+      }
+      expect([await deployKeys(), await schemaVersion()]).toEqual([[AFTER[0], BEFORE[1]], SCHEMA_VERSION - 1]);
+      await migrate();
+      expect([await deployKeys(), await schemaVersion()]).toEqual([AFTER, SCHEMA_VERSION]);
+    }, 60000);
   });
 
   describe('a database of the schema version before ticker_key', () => {
@@ -392,6 +613,7 @@ describe('writing the ordpool stats of a block', () => {
     }
 
     beforeEach(async () => {
+      await withoutDeployIndex();
       for (const [table, column, type] of COLUMNS) {
         await DB.query(`ALTER TABLE ${table} ${column === 'identifier' ? 'DROP INDEX hash_ticker_key, DROP COLUMN ticker_key, ' : ''}
           MODIFY COLUMN ${column} ${type} CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci ${table === 'ordpool_stats_atomical_op' ? 'DEFAULT NULL' : 'NOT NULL'}`);
@@ -411,7 +633,7 @@ describe('writing the ordpool stats of a block', () => {
       await insertAsBefore('Ordi', 5);
       await migrate();
       expect(await collations()).toEqual(COLUMNS.map(() => 'utf8mb4_nopad_bin'));
-      expect(await schemaVersion()).toBe(OLD_SCHEMA_VERSION + 1);
+      expect(await schemaVersion()).toBe(SCHEMA_VERSION);
 
       await insertAsBefore('pepe', 1);
       await insertAsBefore('pepe', 2);
@@ -438,6 +660,10 @@ describe('writing the ordpool stats of a block', () => {
     });
 
     test('the API answers fees with the same values and types before and after', async () => {
+      // The block is written and read with the statements of this version, which name the columns of both deploy tables.
+      for (const table of DEPLOY_TABLES) {
+        await DB.query(`ALTER TABLE ${table} ADD COLUMN deploy_index INT UNSIGNED NOT NULL DEFAULT 0, ADD COLUMN terms_cut BOOLEAN NOT NULL DEFAULT FALSE`);
+      }
       await storeBlockWithFees(4_000_000_000);
       const before = await feeAnswers();
       expect(Object.values(before.block)).toEqual(Array(10).fill(4_000_000_000));
@@ -466,7 +692,7 @@ describe('writing the ordpool stats of a block', () => {
       const alters = spy.mock.calls.map(([q]) => (typeof q === 'string' ? q : q.sql)).filter((sql) => /ALTER TABLE/i.test(sql));
       spy.mockRestore();
       expect(alters.map((sql) => /^ALTER TABLE (\w+) WAIT 10\s/.exec(sql)?.[1])).toEqual([
-        ...COLUMNS.map(([table]) => table), 'ordpool_stats_rune_mint', 'ordpool_stats_cat21_mint', 'ordpool_stats']);
+        ...COLUMNS.map(([table]) => table), 'ordpool_stats_rune_mint', 'ordpool_stats_cat21_mint', 'ordpool_stats', ...DEPLOY_TABLES]);
     });
 
     test('a table held by another connection ends the start with an error, the next start finishes', async () => {
@@ -485,7 +711,7 @@ describe('writing the ordpool stats of a block', () => {
         'utf8mb4_nopad_bin', 'utf8mb4_nopad_bin', 'utf8mb4_general_ci', 'utf8mb4_general_ci', 'utf8mb4_general_ci']);
 
       await migrate();
-      expect(await schemaVersion()).toBe(OLD_SCHEMA_VERSION + 1);
+      expect(await schemaVersion()).toBe(SCHEMA_VERSION);
       expect(await collations()).toEqual(COLUMNS.map(() => 'utf8mb4_nopad_bin'));
       expect((await rowsOf('ordpool_stats_brc20_mint')).map((r) => [r.identifier, r.count])).toEqual([['Ordi', 5]]);
     }, 60000);

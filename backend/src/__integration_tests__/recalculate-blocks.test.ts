@@ -13,6 +13,7 @@ import {
 import bitcoinApi from '../api/bitcoin/bitcoin-api-factory';
 import blocks from '../api/blocks';
 import { buildUpsertQuery } from '../api/explorer/_ordpool/ordpool-stats-daily';
+import ordpoolDatabaseMigration from '../api/ordpool-database-migration';
 import ordpoolOtsTxidSet from '../api/ordpool-ots-txid-set';
 import { ORDPOOL_PARSER_FLAG_GENERATION, RECALCULATED_FLAG_GENERATION } from '../api/ordpool-parser-flag-version';
 import config from '../config';
@@ -190,6 +191,29 @@ describe('recalculating stored blocks', () => {
         expect.stringMatching(/^block 896246 range \d+ ms: version 1 -> 2, 5 txs, /),
       ]);
       expect(sources.lines.at(-1)).toMatch(/^complete, statistics: list 1 blocks in \d+ ms, range 1 blocks in \d+ ms, /);
+    });
+
+    test('a block the migration marked is taken again and ends as the backend writes it', async () => {
+      await save(FIRST.hash, FIRST.height, await statsOf(FIRST));
+      await save(SECOND.hash, SECOND.height, await statsOf(SECOND));
+      await DB.query(`UPDATE state SET number = 15 WHERE name = 'ordpool_schema_version'`);
+      await ordpoolDatabaseMigration.$initializeOrMigrateDatabase();
+      const sources = sourcesWith();
+      expect(await recalculate({}, sources)).toBe('complete');
+      expect(sources.lines[0]).toContain('2 heights, 2 to do, 0 already done');
+      expect(await statisticsOf(FIRST.hash)).toEqual(newFirst);
+      expect(await statisticsOf(SECOND.hash)).toEqual(newSecond);
+    });
+
+    test('a transaction that deploys one ticker twice ends with both deploys stored', async () => {
+      const [{ txId }] = (await statsOf(FIRST)).brc20.brc20DeployAttempts;
+      const twice = structuredClone(FIRST);
+      const tx = twice.tx.find((t) => t.txid === txId)!; // why: the deploy came out of this block
+      tx.vin.push(structuredClone(tx.vin[0]));
+      const sources = sourcesWith({ readBlock: async () => structuredClone(twice) });
+      expect(await recalculate({ heights: [FIRST.height] }, sources)).toBe('complete');
+      const stored = (await statisticsOf(FIRST.hash)).ordpool_stats_brc20_deploy as { txid: string; deploy_index: number }[];
+      expect(stored.map((r) => [r.txid, r.deploy_index])).toEqual([[txId, 0], [txId, 1]]);
     });
 
     test('a dry run computes and compares every block and leaves the database as it is', async () => {

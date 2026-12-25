@@ -15,7 +15,7 @@ class OrdpoolDatabaseMigration {
   // counters move on different cadences but every generation bump must
   // come with a matching migration block; see
   // src/api/ordpool-parser-flag-version.ts for the linkage.
-  private static currentVersion = 15;
+  private static currentVersion = 16;
 
   private queryTimeout = 3600_000;
 
@@ -827,6 +827,27 @@ class OrdpoolDatabaseMigration {
       // columns do not make it readable.
       queries.push(`DELETE FROM ordpool_stats_skipped
         WHERE last_error LIKE 'Data too long for column%' OR last_error LIKE 'Out of range value for column%' OR last_error LIKE 'Duplicate entry%';`);
+    }
+
+    // A transaction can deploy one ticker several times: deploy_index, the place
+    // of a deploy among those of its transaction, gives each its own row.
+    // terms_cut marks a row whose max, limit or decimals did not fit the column.
+    // Old and new key change in one statement, so the table always has one, and
+    // LOCK=NONE refuses the change if it would block readers or writers. The
+    // defaults let a version that does not know the columns go on writing.
+    if (version <= 15) {
+      for (const table of ['ordpool_stats_brc20_deploy', 'ordpool_stats_src20_deploy']) {
+        queries.push(`ALTER TABLE ${table} WAIT 10
+          ADD COLUMN IF NOT EXISTS deploy_index INT UNSIGNED NOT NULL DEFAULT 0,
+          ADD COLUMN IF NOT EXISTS terms_cut BOOLEAN NOT NULL DEFAULT FALSE,
+          ADD UNIQUE KEY IF NOT EXISTS hash_deploy (hash, ticker, txid, deploy_index),
+          DROP KEY IF EXISTS hash,
+          LOCK=NONE;`);
+      }
+      // Statistics of version 2 have every deploy in a row of its own. Whether a
+      // stored block does cannot be read off its rows, the new columns hold their
+      // defaults, so tasks/_ordpool/recalculate-blocks.ts has to take it again.
+      queries.push('UPDATE ordpool_stats SET analyser_version = 1 WHERE analyser_version = 2;');
     }
 
     return queries;
