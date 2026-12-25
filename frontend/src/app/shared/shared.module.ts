@@ -35,7 +35,7 @@ import { Hex2asciiPipe } from '@app/shared/pipes/hex2ascii/hex2ascii.pipe';
 import { Decimal2HexPipe } from '@app/shared/pipes/decimal2hex/decimal2hex.pipe';
 import { FeeRoundingPipe } from '@app/shared/pipes/fee-rounding/fee-rounding.pipe';
 import { MedianFeeRoundingPipe } from '@app/shared/pipes/fee-rounding/ordpool-median-fee-rounding.pipe';
-import { BtcForceSatsPipe, BtcAmountDigitsPipe } from '@app/shared/pipes/btc-amount/ordpool-btc-amount.pipe';
+import { BtcForceSatsPipe, BtcAmountDigitsPipe, BtcTableDigitsPipe } from '@app/shared/pipes/btc-amount/ordpool-btc-amount.pipe';
 import { AsmStylerPipe } from '@app/shared/pipes/asm-styler/asm-styler.pipe';
 import { AsmComponent } from '@app/shared/components/asm/asm.component';
 import { AbsolutePipe } from '@app/shared/pipes/absolute/absolute.pipe';
@@ -244,6 +244,7 @@ import { ColouredCodeComponent } from '@components/_ordpool/digital-artifact-vie
     MedianFeeRoundingPipe,
     BtcForceSatsPipe,
     BtcAmountDigitsPipe,
+    BtcTableDigitsPipe,
     FiatCurrencyPipe,
     HttpErrorPipe,
     ColoredPriceDirective,
@@ -435,6 +436,7 @@ import { ColouredCodeComponent } from '@components/_ordpool/digital-artifact-vie
     MedianFeeRoundingPipe,
     BtcForceSatsPipe,
     BtcAmountDigitsPipe,
+    BtcTableDigitsPipe,
   ],
   exports: [
     OrdpoolCountPipe,
@@ -483,6 +485,7 @@ import { ColouredCodeComponent } from '@components/_ordpool/digital-artifact-vie
     MedianFeeRoundingPipe,
     BtcForceSatsPipe,
     BtcAmountDigitsPipe,
+    BtcTableDigitsPipe,
     ColoredPriceDirective,
     BrowserOnlyDirective,
     ServerOnlyDirective,

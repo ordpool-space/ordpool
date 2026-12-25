@@ -96,6 +96,12 @@ export class WalletConnectComponent implements OnDestroy {
   // never a silently closing modal. Worded by connectFailure(); reset on open().
   connectError: string | null = null;
 
+  /** The in-flight connectWallet() subscription. Torn down when a new attempt
+   *  supersedes it, on open, on close or dismiss (open() wires modalRef.result)
+   *  and on destroy, so a late result from a superseded attempt cannot surface
+   *  in a reopened dialog or re-enable that dialog's button. */
+  private connectSub?: Subscription;
+
   // Scan-review step (shared UX doc: "show which address was auto-picked and
   // let the user override"). The paste form scans the account key, then this
   // holds the derived receive window + the SDK's auto-picks so the user can
@@ -193,6 +199,7 @@ export class WalletConnectComponent implements OnDestroy {
   ngOnDestroy(): void {
     // Abort any in-flight watch-only scan (scanAbort) and drop its subscription
     // if the component is torn down mid-scan.
+    this.connectSub?.unsubscribe();
     this.resetXpub();
   }
 
@@ -229,6 +236,8 @@ export class WalletConnectComponent implements OnDestroy {
     WalletConnectComponent.connectModalOpen = true;
     this.connectButtonDisabled = false;
     this.connectError = null;
+    this.connectSub?.unsubscribe();
+    this.connectSub = undefined;
     this.resetXpub();
 
     this.modalRef = this.modalService.open(this.connectTemplateRef, {
@@ -239,7 +248,14 @@ export class WalletConnectComponent implements OnDestroy {
     // tear down any in-flight watch-only scan. result resolves on close, rejects
     // on dismiss (X button, ESC, backdrop click); without this a scan started
     // then dismissed leaves scanAbort un-aborted.
-    const onClosed = () => { WalletConnectComponent.connectModalOpen = false; this.resetXpub(); };
+    const onClosed = () => {
+      WalletConnectComponent.connectModalOpen = false;
+      // Drop any in-flight connect attempt so its late result cannot surface in
+      // a reopened dialog or re-enable that dialog's button.
+      this.connectSub?.unsubscribe();
+      this.connectSub = undefined;
+      this.resetXpub();
+    };
     this.modalRef.result.then(onClosed, onClosed);
   }
 
@@ -390,7 +406,9 @@ export class WalletConnectComponent implements OnDestroy {
     }
     this.connectError = null;
 
-    this.walletService.connectWallet(key).pipe().subscribe({
+    // Supersede any still-in-flight attempt, so only the newest one resolves.
+    this.connectSub?.unsubscribe();
+    this.connectSub = this.walletService.connectWallet(key).subscribe({
       next: () => this.close(),
       error: (err) => {
         // Surface the failure in the dialog instead of closing it silently: the

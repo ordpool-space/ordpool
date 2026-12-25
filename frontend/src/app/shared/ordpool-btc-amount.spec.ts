@@ -1,4 +1,4 @@
-import { btcAmountForceSats, btcAmountDigits, btcAmountPairForceSats, btcAmountPairDigits } from './ordpool-btc-amount';
+import { btcAmountForceSats, btcAmountDigits, btcTableDigits, btcAmountPairForceSats, btcAmountPairDigits, btcTablePairDigits } from './ordpool-btc-amount';
 
 describe('btcAmountForceSats', () => {
 
@@ -48,6 +48,48 @@ describe('pair helpers (side-by-side comparison share one unit)', () => {
     expect(btcAmountPairDigits(12_345_678, 12_345_678)).toBe('1.2-3');
   });
 
+});
+
+describe('btcTableDigits (full sats in tables)', () => {
+  // A forced-sats value gets 1.8-8, the digitsInfo at which app-amount prints
+  // the whole number ("45,000 sats") instead of amountShortener's "45.0k sats".
+  it('uses the full-sats digitsInfo when the value renders as sats', () => {
+    expect(btcTableDigits(49_999)).toBe('1.8-8');
+    expect(btcTableDigits(100_000 * SATS())).toBe('1.8-8'); // huge
+  });
+
+  it('uses the BTC magnitude digits when the value renders as BTC', () => {
+    expect(btcTableDigits(12_345_678)).toBe('1.2-3');
+    expect(btcTableDigits(100 * SATS())).toBe('1.2-2');
+  });
+
+  it('keeps 3-decimal BTC for zero and for a missing value', () => {
+    expect(btcTableDigits(0)).toBe('1.2-3');
+    expect(btcTableDigits(null)).toBe('1.2-3');
+    expect(btcTableDigits(undefined)).toBe('1.2-3');
+  });
+
+  it('pair: full sats when either is tiny, else the larger BTC magnitude', () => {
+    expect(btcTablePairDigits(49_999, 12_345_678)).toBe('1.8-8');
+    expect(btcTablePairDigits(12_345_678, 100 * SATS())).toBe('1.2-2');
+    expect(btcTablePairDigits(12_345_678, undefined)).toBe('1.2-3');
+  });
+});
+
+describe('missing values (undefined / null)', () => {
+  // totalFees can be undefined (block?.extras.totalFees); a missing value is not
+  // a tiny one, so it stays BTC with the former 3-decimal default, never '1.0-0'.
+  it('never forces a missing value to sats', () => {
+    expect(btcAmountForceSats(undefined)).toBe(false);
+    expect(btcAmountForceSats(null)).toBe(false);
+    expect(btcAmountForceSats(NaN)).toBe(false);
+  });
+
+  it('keeps the 3-decimal default for a missing value (not 1.0-0)', () => {
+    expect(btcAmountDigits(undefined)).toBe('1.2-3');
+    expect(btcAmountDigits(null)).toBe('1.2-3');
+    expect(btcAmountDigits(NaN)).toBe('1.2-3');
+  });
 });
 
 function SATS(): number { return 100_000_000; }
