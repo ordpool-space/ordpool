@@ -33,22 +33,31 @@ export class ColouredCodeComponent implements OnChanges, OnDestroy {
     this.html = null;
     // A page rendered on a server has no workers.
     if (this.language === null || typeof Worker === 'undefined') { return; }
-    const worker = this.worker = createHighlightWorker();
+    let worker: Worker;
+    try {
+      worker = this.worker = createHighlightWorker();
+    } catch (error) {
+      // A browser may forbid workers.
+      this.stayPlain((error as Error).message);
+      return;
+    }
     worker.onmessage = ({ data }: MessageEvent<HighlightAnswer>) => {
       this.stop();
       this.html = data;
       this.cd.markForCheck();
     };
-    worker.onerror = (event) => {
-      this.stop();
-      console.error('Could not colour the code, showing it plain', event.message);
-    };
+    worker.onerror = (event) => this.stayPlain(event.message ?? 'the worker did not load');
     this.timer = setTimeout(() => this.stop(), HIGHLIGHT_TIME_MS);
     worker.postMessage({ text: this.text, language: this.language } satisfies HighlightRequest);
   }
 
   ngOnDestroy(): void {
     this.stop();
+  }
+
+  private stayPlain(reason: string): void {
+    this.stop();
+    console.error('Could not colour the code, showing it plain', reason);
   }
 
   /** Ends the worker, also in the middle of its work. */

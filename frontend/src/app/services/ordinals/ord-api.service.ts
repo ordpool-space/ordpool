@@ -59,13 +59,13 @@ export interface CachedOrdApiRune {
 }
 
 
+/** How many pages of an inscription's parents are read to check its claims. */
+const MAX_PARENT_PAGES = 10;
+
 /**
  * Service to interact with the Ordinals Explorer REST API.
  * Ord Server must run with --enable-json-api
  */
-/** How many pages of an inscription's parents are read to check its claims. */
-const MAX_PARENT_PAGES = 10;
-
 @Injectable({
   providedIn: 'root'
 })
