@@ -326,16 +326,6 @@ test('any other rune shows the symbol ord names', async ({ page }) => {
   await expect(page.getByTestId('walk-panel-content').locator('.artifact-box')).toContainText(/𓋡\s+SSSSS•BTC•SSSSS/);
 });
 
-test('a transaction that cannot be loaded says so, beside what the block tells of it', async ({ page }) => {
-  await page.route(/blockstream\.info|blockchain\.info/, (r) => r.abort());
-  await openWith(page, runeMint, MINT);
-  await page.unroute('**/api/tx/*');
-  await page.route('**/api/tx/*', (r) => r.fulfill({ status: 404, headers: CORS, body: '' }));
-  await goTo(page, runeMint.txid);
-  await expect(page.getByTestId('walk-panel-content')).toContainText('Error while loading');
-  await expect(page.getByTestId('walk-panel-content')).toContainText('Virtual size');
-});
-
 test.describe('the cube field in fullscreen on a phone', () => {
   // The tooltip at its longest: a rune with the longest name there is, moved by edicts.
   const NAME = 'AAAAAAAAAAAAAAABDURLAILOUOB';

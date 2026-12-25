@@ -11,7 +11,7 @@ jest.mock('@app/services/ordinals/digital-artifacts-fetcher.service', () => ({
 
 import { ChangeDetectorRef, NgZone } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { of } from 'rxjs';
+import { Observable, of, throwError } from 'rxjs';
 
 import { DigitalArtifactsFetcherService } from '@app/services/ordinals/digital-artifacts-fetcher.service';
 import { BlockOverviewTooltipComponent } from './block-overview-tooltip.component';
@@ -173,10 +173,10 @@ describe('BlockOverviewTooltipComponent docked in the walk\'s panel', () => {
   const RUNE = OrdpoolTransactionFlags.ordpool_rune.toString();
   const txOf = (id: string) => ({ txid: id.repeat(32), fee: 500, vsize: 100, value: 1_000, rate: 5, flags: RUNE });
 
-  function create(docked: boolean) {
+  function create(docked: boolean, answer: (txid: string) => Observable<unknown> = (txid) => of([{ uniqueId: txid }])) {
     const asked: string[] = [];
     TestBed.configureTestingModule({ providers: [
-      { provide: DigitalArtifactsFetcherService, useValue: { fetchArtifacts: (txid: string) => { asked.push(txid); return of([{ uniqueId: txid }]); } } },
+      { provide: DigitalArtifactsFetcherService, useValue: { fetchArtifacts: (txid: string) => { asked.push(txid); return answer(txid); } } },
       { provide: StateService, useValue: { network: '' } },
     ] });
     const tooltip = TestBed.runInInjectionContext(() => new BlockOverviewTooltipComponent({ markForCheck: jest.fn() } as unknown as ChangeDetectorRef, { run: (fn: () => void) => fn() } as unknown as NgZone));
@@ -206,6 +206,15 @@ describe('BlockOverviewTooltipComponent docked in the walk\'s panel', () => {
     expect(passing).toEqual([undefined]);
     expect(staying).toEqual([undefined, [{ uniqueId: 'bb'.repeat(32) }]]);
     expect(asked).toEqual(['bb'.repeat(32)]);
+  });
+
+  it('a transaction that cannot be loaded ends in the error the template shows (null), not in a loader', () => {
+    jest.useFakeTimers();
+    const { show } = create(true, () => throwError(() => new Error('down')));
+    const seen: unknown[] = [];
+    show('aa').subscribe((a) => seen.push(a));
+    jest.advanceTimersByTime(250);
+    expect(seen).toEqual([undefined, null]);
   });
 
   it('under the pointer it loads at once', () => {
