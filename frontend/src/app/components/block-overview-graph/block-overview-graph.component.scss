@@ -1,5 +1,3 @@
-@use '../_ordpool/cube-world/stage-fullscreen' as *; // HACK -- Ordpool 3D view
-
 .block-overview-graph {
   position: relative;
   width: 100%;
@@ -84,11 +82,11 @@
   visibility: hidden;
 }
 
-// HACK -- Ordpool 3D view: the cube field covers the square of the drawing.
+// HACK -- Ordpool 3D view: the cube field covers the square of the drawing. No
+// z-index: its tooltip has to rise above the whole page.
 .ordpool-cube-field {
   position: absolute;
   inset: 0;
-  z-index: 1;
 }
 
 // HACK -- Ordpool block layout: the drawing fills its column, so its edges
@@ -97,13 +95,4 @@
 // the rest; Ordpool's layouts scale every block into its square anyway.
 .grid-align {
   display: block;
-}
-
-// HACK -- Ordpool 3D view: the box fills the screen with the cube field.
-.block-overview-graph.ordpool-fills-screen {
-  padding-bottom: 0;
-  @include stage-fills-screen;
-}
-.block-overview-graph.ordpool-pinned {
-  @include stage-pinned;
 }

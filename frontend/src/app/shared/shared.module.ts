@@ -138,6 +138,7 @@ import { MempoolBlockViewComponent } from '@components/mempool-block-view/mempoo
 import { MempoolBlockOverviewComponent } from '@components/mempool-block-overview/mempool-block-overview.component';
 import { Mempool3dComponent } from '@components/_ordpool/mempool-3d/mempool-3d.component'; // HACK -- Ordpool
 import { WalkOverlayComponent } from '@components/_ordpool/cube-world/walk-overlay.component'; // HACK -- Ordpool
+import { CubeStageComponent } from '@components/_ordpool/mempool-3d/cube-stage.component'; // HACK -- Ordpool
 import { MempoolBlockViewSwitchComponent } from '@components/_ordpool/mempool-3d/mempool-block-view-switch.component'; // HACK -- Ordpool
 import { BlockLayoutSwitchComponent } from '@components/_ordpool/block-layout/block-layout-switch.component'; // HACK -- Ordpool
 import { SegmentedSwitchComponent } from '@components/_ordpool/segmented-switch/segmented-switch.component'; // HACK -- Ordpool
@@ -319,6 +320,7 @@ import { ColouredCodeComponent } from '@components/_ordpool/digital-artifact-vie
     MempoolBlockViewComponent,
     MempoolBlockOverviewComponent,
     MempoolBlockViewSwitchComponent, // HACK -- Ordpool
+    CubeStageComponent, // HACK -- Ordpool
     ClockchainComponent,
     ClockComponent,
     ClockFaceComponent,
@@ -557,6 +559,7 @@ import { ColouredCodeComponent } from '@components/_ordpool/digital-artifact-vie
 
     MempoolBlockOverviewComponent,
     MempoolBlockViewSwitchComponent, // HACK -- Ordpool
+    CubeStageComponent, // HACK -- Ordpool
     ClockchainComponent,
     ClockComponent,
     ClockFaceComponent,

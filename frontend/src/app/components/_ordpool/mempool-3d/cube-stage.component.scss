@@ -1,0 +1,12 @@
+@use '../cube-world/stage-fullscreen' as *;
+
+// Positioned, or its z-index (see `stacking`) would not count.
+:host {
+  display: block;
+  position: relative;
+}
+
+.stage {
+  &.fills-screen { @include stage-fills-screen; }
+  &.pinned { @include stage-pinned; }
+}

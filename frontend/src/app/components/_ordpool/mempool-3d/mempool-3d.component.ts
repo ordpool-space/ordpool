@@ -174,8 +174,8 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
   @Input({ required: true }) walkTooltip!: TemplateRef<{ $implicit: TransactionStripped }>;
   /** The transaction the walk's tooltip is about; null without one. */
   panel: TransactionStripped | null = null;
-  /** The panel hangs over the page below the stage, whose own controls (Bootstrap's pagination, for one) are raised up to 3. */
-  @HostBinding('style.zIndex') get stacking(): number | null { return this.panel ? 4 : null; }
+  /** The walk's tooltip appeared or went: with touch it hangs below the stage, over whatever the page has there. */
+  @Output() panelShown = new EventEmitter<boolean>();
   /** The reader steers by touch, so the panel keeps clear of the sticks. */
   private touchUi = false;
   /** With touch the panel hangs below the stage; where the stage fills the screen there is no below. */
@@ -472,6 +472,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
     undo.push(() => outline.dispose());
     let lookedAt = 0;
     const showPanel = (panel: TransactionStripped | null) => this.zone.run(() => {
+      if (!!panel !== !!this.panel) this.panelShown.emit(!!panel);
       this.panel = panel;
       this.touchUi = this.overlay.root.nativeElement.classList.contains('touch-on');
       this.cd.markForCheck();

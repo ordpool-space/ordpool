@@ -100,7 +100,7 @@ async function startWalk(page: Page): Promise<void> {
 
 /** How the stage stands on the screen: the browser's fullscreen, pinned by hand, or in its place on the page. */
 const stage = (page: Page) => page.evaluate(() => {
-  const host = document.querySelector('.e2e-host') as HTMLElement;
+  const host = document.querySelector('[data-testid="cube-stage"]') as HTMLElement;
   const b = (document.querySelector('app-mempool-3d .mempool3d-host') as HTMLElement).getBoundingClientRect();
   return {
     browser: document.fullscreenElement === host,

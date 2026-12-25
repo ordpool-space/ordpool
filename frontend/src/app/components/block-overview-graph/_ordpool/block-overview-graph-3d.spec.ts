@@ -17,7 +17,6 @@ function graph(view: '3d' | 'classic', showFilters = true) {
     ngZone: { runOutsideAngular: jest.fn() },
     blockLayoutService: { layout: 'block' },
     cubeTransactions: null,
-    cubeHover: null,
     activeFilterFlags: null,
     filterMode: 'and',
     storageService: { getValue: (k: string) => store.get(k) ?? null, setValue: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) },
