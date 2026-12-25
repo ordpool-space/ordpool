@@ -1,7 +1,7 @@
 import { ChangeDetectorRef, NO_ERRORS_SCHEMA, Pipe, PipeTransform } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { HttpErrorResponse } from '@angular/common/http';
-import { defer, Observable, of, throwError } from 'rxjs';
+import { defer, NEVER, Observable, of, throwError } from 'rxjs';
 import { InscriptionParserService, ParsedInscription } from 'ordpool-parser';
 
 import { InscriptionViewerComponent } from './inscription-viewer.component';
@@ -36,8 +36,8 @@ const MALFORMED_DELEGATE = '010b' + '05' + '0102030405';
 const VALID_DELEGATE = '010b' + '20' + Buffer.from(TARGET, 'hex').reverse().toString('hex');
 const BODY = '00' + '02' + hex('hi');
 
-/** What our ord answers: the inscription's number (`null`: 404), `'down'`, and the height it has indexed. */
-interface OrdWorld { number?: number | null | 'down'; indexedHeight?: number }
+/** What our ord answers: the inscription's number (`null`: 404), `'down'`, the height it has indexed, and the parents it lists. */
+interface OrdWorld { number?: number | null | 'down'; indexedHeight?: number; parents?: string[] | 'down' | 'loading' }
 
 let lastFixture: ComponentFixture<InscriptionViewerComponent>;
 
@@ -55,6 +55,8 @@ function render(
     } }, { provide: OrdApiService, useValue: {
       getInscriptionNumber: () => (ord.number === 'down' ? throwError(() => new HttpErrorResponse({ status: 503 })) : of(ord.number === undefined ? 7 : ord.number)),
       getIndexedHeight: () => of(ord.indexedHeight ?? 979348),
+      getListedParents: (_id: string, claimed: string[]) => ord.parents === 'loading' ? NEVER
+        : ord.parents === 'down' ? throwError(() => new HttpErrorResponse({ status: 503 })) : of(claimed.filter((c) => (ord.parents ?? []).includes(c))),
     } }],
     schemas: [NO_ERRORS_SCHEMA],
   });
@@ -234,5 +236,60 @@ describe('InscriptionViewerComponent properties (tag 17) in pages', () => {
     fixture.componentInstance.parsedInscription = withTraits('b', 30);
     await settle();
     expect(names(root)[0]).toBe('b 0');
+  });
+});
+
+// Anyone can write any id into the parent field. ord lists a parent only when
+// the transaction moved or created it, and only then the page calls it one.
+describe('InscriptionViewerComponent parents: listed by ord, or claimed', () => {
+  afterEach(() => TestBed.resetTestingModule());
+
+  /** Tag 3 with the txid of `n` in every byte, index 0. */
+  const field = (n: number): string => '0103' + '20' + n.toString(16).padStart(2, '0').repeat(32);
+  const id = (n: number): string => n.toString(16).padStart(2, '0').repeat(32) + 'i0';
+  const claiming = (...ns: number[]): ParsedInscription => inscriptionWith(ns.map(field).join(''), BODY);
+  const group = (root: HTMLElement, name: string) => {
+    const e = root.querySelector(`[data-testid="parents-${name}"]`);
+    return e && { label: e.querySelector('[data-testid="parents-label"]')?.textContent?.trim(), ids: Array.from(e.querySelectorAll('a[title]')).map((a) => a.getAttribute('title')) };
+  };
+
+  it('one parent ord lists is the parent', () => {
+    const root = render(claiming(0x12), 900000, undefined, { parents: [id(0x12)] });
+    expect(group(root, 'listed')).toEqual({ label: 'Parent Inscription', ids: [id(0x12)] });
+    expect(group(root, 'claimed')).toBeNull();
+  });
+
+  it('a parent ord does not list is a claim', () => {
+    const root = render(claiming(0x12), 900000, undefined, { parents: [] });
+    expect(group(root, 'listed')).toBeNull();
+    expect(group(root, 'claimed')).toEqual({ label: 'Claims parent (not verified)', ids: [id(0x12)] });
+    expect(root.textContent).not.toContain('Parent Inscription');
+  });
+
+  it('listed and claimed parents stand apart, a parent named twice once', () => {
+    const root = render(claiming(0x12, 0x34, 0x12, 0x56), 900000, undefined, { parents: [id(0x34), id(0x12)] });
+    expect(group(root, 'listed')).toEqual({ label: 'Parent Inscriptions', ids: [id(0x12), id(0x34)] });
+    expect(group(root, 'claimed')).toEqual({ label: 'Claims parent (not verified)', ids: [id(0x56)] });
+  });
+
+  it('several claims', () => {
+    expect(group(render(claiming(0x12, 0x34), 900000, undefined, { parents: [] }), 'claimed')).toEqual({ label: 'Claims parents (not verified)', ids: [id(0x12), id(0x34)] });
+  });
+
+  it('without an answer from ord every parent is a claim, and before it none is called anything', () => {
+    expect(group(render(claiming(0x12), 900000, undefined, { parents: 'down' }), 'claimed')?.ids).toEqual([id(0x12)]);
+    TestBed.resetTestingModule();
+    const loading = render(claiming(0x12), 900000, undefined, { parents: 'loading' });
+    expect(loading.querySelector('[data-testid="parents-loading"]')).not.toBeNull();
+    expect(loading.querySelector('[data-testid^="parents-l"] a, [data-testid="parents-claimed"]')).toBeNull();
+  });
+
+  it('hundreds of claims show one page of them', () => {
+    const root = render(claiming(...Array.from({ length: 200 }, (_, i) => i + 1)), 900000, undefined, { parents: [] });
+    expect(group(root, 'claimed')?.ids).toEqual(Array.from({ length: 20 }, (_, i) => id(i + 1)));
+  });
+
+  it('an inscription without a parent field shows nothing about parents', () => {
+    expect(render(claiming()).querySelector('[data-testid^="parents-"]')).toBeNull();
   });
 });

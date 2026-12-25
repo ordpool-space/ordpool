@@ -19,6 +19,16 @@
   }
 </ng-template>
 
+<ng-template #parentLinks let-ids let-start="start">
+  <ol class="smaller-text pb-2 mt-2" [attr.start]="start">
+    <li *ngFor="let id of ids" class="ps-2">
+      <a class="address" [routerLink]="['/tx/' | relativeUrl, id.split('i')[0]]" [title]="id">
+        <app-truncate [text]="id" [lastChars]="10"></app-truncate>
+      </a>
+    </li>
+  </ol>
+</ng-template>
+
 @if (_parsedInscription) {
   @if (followDelegate && delegates.length) {
 
@@ -107,18 +117,30 @@
       }
     </div>
 
-    <ng-container *ngIf="showDetails && _parsedInscription.getParents() as parents">
-      <div class="mt-2" *ngIf="parents.length > 1">
-        Parent Inscriptions:
-        <ol class="smaller-text pb-2 mt-2">
-          <li *ngFor="let parent of parents" class="ps-2">
-            <a class="address" [routerLink]="['/tx/' | relativeUrl, parent.split('i')[0]]" title="{{ parent }}">
-              <app-truncate [text]="parent" [lastChars]="10"></app-truncate>
-            </a>
-          </li>
-        </ol>
-      </div>
-    </ng-container>
+    @if (showDetails) {
+      @let parents = parents$ | async;
+      @if (parents) {
+        @if (parents.listed.length) {
+          <div class="mt-2" data-testid="parents-listed">
+            <span data-testid="parents-label">{{ parents.listed.length === 1 ? 'Parent Inscription' : 'Parent Inscriptions' }}</span>
+            <ng-container *ngTemplateOutlet="parentLinks; context: { $implicit: pageOf(parents.listed, listedParentsPage), start: (listedParentsPage - 1) * LIST_PAGE_SIZE + 1 }"></ng-container>
+            <app-list-pager [size]="parents.listed.length" [(page)]="listedParentsPage" label="Parent pages"></app-list-pager>
+          </div>
+        }
+        @if (parents.claimed.length) {
+          <div class="mt-2" data-testid="parents-claimed">
+            <span data-testid="parents-label">{{ parents.claimed.length === 1 ? 'Claims parent (not verified)' : 'Claims parents (not verified)' }}</span>
+            <fa-icon class="ms-1 smaller-text" [icon]="['fas', 'info-circle']" [fixedWidth]="true"
+              ngbTooltip="Anyone can name any inscription as parent. ord does not list this one as a parent."
+            ></fa-icon>
+            <ng-container *ngTemplateOutlet="parentLinks; context: { $implicit: pageOf(parents.claimed, claimedParentsPage), start: (claimedParentsPage - 1) * LIST_PAGE_SIZE + 1 }"></ng-container>
+            <app-list-pager [size]="parents.claimed.length" [(page)]="claimedParentsPage" label="Claimed parent pages"></app-list-pager>
+          </div>
+        }
+      } @else if (parents === undefined) {
+        <p class="mt-2" data-testid="parents-loading"><span class="skeleton-loader"></span></p>
+      }
+    }
 
     <div class="mt-2" *ngIf="showDetails && _parsedInscription.getMetadata() as metadata">
       Metadata:
@@ -166,16 +188,6 @@
 
     <table class="mt-2 table table-borderless table-striped w-50" *ngIf="showDetails">
       <tbody>
-        <ng-container *ngIf="_parsedInscription.getParents() as parents">
-          <tr *ngIf="parents.length === 1">
-            <td>Parent Inscription</td>
-            <td>
-              <a class="address smaller-text" [routerLink]="['/tx/' | relativeUrl, parents[0].split('i')[0]]" title="{{ parents[0] }}">
-                <app-truncate [text]="parents[0]" [lastChars]="10"></app-truncate>
-              </a>
-            </td>
-          </tr>
-        </ng-container>
         <tr *ngIf="_parsedInscription.getMetaprotocol() as metaprotocol">
           <td>Metaprotocol</td>
           <td>{{ metaprotocol }}</td>
