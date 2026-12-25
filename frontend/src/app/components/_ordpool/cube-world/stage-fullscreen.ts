@@ -25,6 +25,7 @@ export class StageFullscreen {
    */
   private walkOwns = false;
   private bodyOverflow = '';
+  private disposed = false;
 
   /** `changed` is called after every change of `on`, the browser's own included (Escape, a phone's back button). */
   constructor(private readonly element: () => HTMLElement | null | undefined, private readonly changed: () => void) {
@@ -39,7 +40,7 @@ export class StageFullscreen {
     } else if (document.fullscreenElement === el) {
       void document.exitFullscreen?.();
     } else {
-      void el.requestFullscreen();
+      this.ask(el, () => !this.on);
     }
   }
 
@@ -63,7 +64,7 @@ export class StageFullscreen {
     const el = this.element();
     if (!el || !walkStartsWithTouchUi() || document.fullscreenElement) return false;
     this.walkOwns = true;
-    if (typeof el.requestFullscreen === 'function') void el.requestFullscreen();
+    if (typeof el.requestFullscreen === 'function') this.ask(el, () => this.walkOwns && !this.on);
     else this.setByHand(true);
     return true;
   }
@@ -73,10 +74,24 @@ export class StageFullscreen {
     if (this.walkOwns) this.leave();
   }
 
-  /** A stage that goes while it is pinned would otherwise leave the document unscrollable. */
+  /**
+   * The stage's view goes, for good. It ends the fullscreen of either kind:
+   * the element that fills the screen may outlive the view, and would keep
+   * the reader there without a button. `changed` is not called: whoever took
+   * the view away knows, and is in the middle of its own update.
+   */
   dispose(): void {
+    this.disposed = true;
     document.removeEventListener('fullscreenchange', this.onBrowserChange);
-    this.setByHand(false);
+    this.leave();
+    this.on = false;
+  }
+
+  /** Asks the browser; where it refuses, the stage is pinned by hand, if it is `wanted` then. */
+  private ask(el: HTMLElement, wanted: () => boolean): void {
+    Promise.resolve(el.requestFullscreen()).catch(() => {
+      if (!this.disposed && wanted()) this.setByHand(true);
+    });
   }
 
   private setByHand(on: boolean): void {
@@ -92,7 +107,7 @@ export class StageFullscreen {
       document.body.style.overflow = this.bodyOverflow;
       document.removeEventListener('keydown', this.onKey);
     }
-    this.changed();
+    if (!this.disposed) this.changed();
   }
 
   private readonly onKey = (e: KeyboardEvent): void => {

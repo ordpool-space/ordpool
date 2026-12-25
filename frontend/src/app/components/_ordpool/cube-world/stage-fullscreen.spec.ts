@@ -93,6 +93,51 @@ describe('StageFullscreen', () => {
     expect(exit).not.toHaveBeenCalled();
   });
 
+  describe('where the browser refuses', () => {
+    const refusing = () => {
+      let refuse!: () => void;
+      (el as unknown as { requestFullscreen: unknown }).requestFullscreen = () => new Promise<void>((_, reject) => { refuse = () => reject(new TypeError('refused')); });
+      return async () => { refuse(); await Promise.resolve(); await Promise.resolve(); };
+    };
+
+    it('pins the stage by hand, for the button and for the walk, which ends its own', async () => {
+      let refuse = refusing();
+      screen.toggle();
+      await refuse();
+      expect([screen.on, screen.byHand]).toEqual([true, true]);
+      screen.leave();
+      refuse = refusing();
+      screen.enterForWalk();
+      await refuse();
+      expect([screen.on, screen.byHand]).toEqual([true, true]);
+      screen.endWalk();
+      expect(screen.on).toBe(false);
+    });
+
+    it('leaves the page alone when the walk or the stage is over by then', async () => {
+      const refuse = refusing();
+      screen.enterForWalk();
+      screen.endWalk();
+      await refuse();
+      expect(screen.on).toBe(false);
+      const refuseLater = refusing();
+      screen.toggle();
+      screen.dispose();
+      await refuseLater();
+      expect([screen.on, document.body.style.overflow]).toEqual([false, 'clip']);
+    });
+  });
+
+  it('a stage that goes ends the browser\'s fullscreen too, and says nothing to its owner', () => {
+    withApi();
+    browserSays(el);
+    changed.mockClear();
+    screen.dispose();
+    expect(exit).toHaveBeenCalledTimes(1);
+    expect(screen.on).toBe(false);
+    expect(changed).not.toHaveBeenCalled();
+  });
+
   it('leaves whichever kind it is in, and a stage that goes leaves the page scrollable', () => {
     withApi();
     browserSays(el);

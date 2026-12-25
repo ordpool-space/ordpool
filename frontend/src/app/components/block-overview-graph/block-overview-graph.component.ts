@@ -329,6 +329,7 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
     MEMPOOL_VIEW_PREFERENCE.write(this.storageService, view);
     this.view = view;
     this.cubeHover = null;
+    this.cubeFullscreen = { on: false, byHand: false };
     if (this.cubesShown && this.animationFrameRequest) {
       cancelAnimationFrame(this.animationFrameRequest);
       this.animationFrameRequest = null;
@@ -350,6 +351,7 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
   // HACK -- Ordpool 3D view: 3D could not run here; the classic drawing takes over for this visit.
   fallBackToClassic(): void {
     this.view = 'classic';
+    this.cubeFullscreen = { on: false, byHand: false };
     this.cubeHover = null;
     this.cubeTransactions = null;
     this.scene?.setLayout(this.blockLayoutService.layout);

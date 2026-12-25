@@ -97,5 +97,36 @@ for (const api of [true, false]) {
       await expect(page).toHaveURL(new RegExp(`/tx/${txid}`));
       expect(await page.evaluate(() => ({ full: document.fullscreenElement === null, scrolls: getComputedStyle(document.body).overflowY !== 'hidden' }))).toEqual({ full: true, scrolls: true });
     });
+
+    test('a lost WebGL context hands the page back: no fullscreen, no class, and it scrolls', async ({ page }) => {
+      const uncaught: string[] = [];
+      page.on('pageerror', (e) => uncaught.push(e.message));
+      await page.getByTestId(TOGGLE).tap();
+      await expect.poll(() => look(page)).toEqual(FULL);
+      await page.locator('app-mempool-3d .mempool3d-host > canvas').evaluate((canvas) => {
+        const ext = ((canvas as HTMLCanvasElement).getContext('webgl2'))?.getExtension('WEBGL_lose_context');
+        if (!ext) throw new Error('no WEBGL_lose_context');
+        ext.loseContext();
+      });
+      await expect(page.locator('app-mempool-3d')).toHaveCount(0);
+      await expect.poll(() => page.evaluate(() => ({
+        browser: document.fullscreenElement !== null,
+        classes: document.querySelectorAll('.ordpool-fills-screen, .ordpool-pinned').length,
+        scrolls: getComputedStyle(document.body).overflowY !== 'hidden',
+      }))).toEqual({ browser: false, classes: 0, scrolls: true });
+      expect(uncaught).toEqual([]);
+    });
   });
 }
+
+test('a browser that refuses fullscreen: the walk pins the stage by hand, without an uncaught error', async ({ page }) => {
+  const uncaught: string[] = [];
+  page.on('pageerror', (e) => uncaught.push(e.message));
+  await page.addInitScript(() => { Element.prototype.requestFullscreen = () => Promise.reject(new TypeError('refused')); });
+  await openBlock(page);
+  await page.getByTestId('mempool3d-walk-toggle').tap();
+  await expect.poll(() => look(page)).toEqual({ browser: false, covers: true, size: true, scrolls: false });
+  await page.getByTestId('mempool3d-walk-toggle').tap();
+  await expect.poll(() => look(page)).toEqual(ON_PAGE);
+  expect(uncaught).toEqual([]);
+});
