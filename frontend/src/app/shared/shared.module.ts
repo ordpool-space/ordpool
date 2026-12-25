@@ -206,7 +206,7 @@ import { OrdpoolCountPipe, OrdpoolFeeRatePipe, OrdpoolShortIdPipe } from '@compo
 import { OrdpoolMomentComponent } from '@components/_ordpool/moment.component';
 import { IsoCubeComponent } from '@components/_ordpool/iso-cube/iso-cube.component';
 import { OrdpoolFeesBoxClickableComponent } from '@components/_ordpool/ordpool-fees-box-clickable/ordpool-fees-box-clickable.component';
-import { HighlightModule } from 'ngx-highlightjs';
+import { ColouredCodeComponent } from '@components/_ordpool/digital-artifact-viewer/code-viewer/coloured-code.component';
 
 @NgModule({
   declarations: [
@@ -400,7 +400,7 @@ import { HighlightModule } from 'ngx-highlightjs';
     // HACK -- ordpool standalone components/pipes/modules
     NgbModalModule,
     NgbPopoverModule,
-    HighlightModule,
+    ColouredCodeComponent,
     PreviewViewerComponent,
     AtomicalViewerComponent,
     ArtifactOutcomeNoteComponent,

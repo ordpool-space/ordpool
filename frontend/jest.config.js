@@ -10,10 +10,14 @@ module.exports = {
   // Path aliases from tsconfig.app.json -- Jest doesn't read them automatically.
   // Without these, tests importing @components/* or @app/* fail with TS2307.
   moduleNameMapper: {
+    // Jest has no workers; the double runs the worker's own code
+    '^@app/components/_ordpool/digital-artifact-viewer/code-viewer/create-highlight-worker$': '<rootDir>/src/app/components/_ordpool/digital-artifact-viewer/code-viewer/create-highlight-worker.jest.ts',
     '^@app/(.*)$': '<rootDir>/src/app/$1',
     '^@components/(.*)$': '<rootDir>/src/app/components/$1',
     '^@environments/(.*)$': '<rootDir>/src/environments/$1',
     '^@interfaces/(.*)$': '<rootDir>/src/app/interfaces/$1',
+    // highlight.js's CommonJS languages have no default export; its ESM ones, which the bundler takes, do
+    '^highlight\\.js/lib/languages/(.*)$': '<rootDir>/node_modules/highlight.js/es/languages/$1.js',
     // base58-js (under sats-connect, which ordpool-sdk/core reaches) exports
     // only an `import` condition, which Jest's CommonJS resolver cannot match.
     // Its ESM is transformed below like the rest of the wallet chain.
@@ -31,6 +35,6 @@ module.exports = {
     // `export` syntax goes through ts-jest's transformer instead of
     // hitting Node's CJS require() and exploding with "Cannot use
     // import statement outside a module".
-    'node_modules/(?!(.*\\.mjs$|@angular/common/locales/.*\\.js$|@noble/.*|@scure/.*|sats-connect|@sats-connect/.*|bitcoin-address-validation|base58-js|ordpool-sdk))',
+    'node_modules/(?!(.*\\.mjs$|@angular/common/locales/.*\\.js$|@noble/.*|@scure/.*|sats-connect|@sats-connect/.*|bitcoin-address-validation|base58-js|highlight.js/es/.*|ordpool-sdk))',
   ],
 };
