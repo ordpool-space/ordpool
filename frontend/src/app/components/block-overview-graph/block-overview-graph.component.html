@@ -12,7 +12,8 @@
       ariaLabel="Block view" i18n-ariaLabel="mempool-block.view-switch"></app-segmented-switch>
   </div>
   <app-block-filters *ngIf="webGlEnabled && showFilters && filtersAvailable" [excludeFilters]="excludeFilters" [blockHeight]="blockHeight" [cssWidth]="cssWidth" (onFilterChanged)="setFilterFlags($event)"></app-block-filters>
-  <div class="block-overview-graph">
+  <!-- HACK -- Ordpool 3D view: the box that fills the screen with the cubes, their tooltip inside it -->
+  <div class="block-overview-graph" #cubeScreen [class.ordpool-fills-screen]="cubeFullscreen.on" [class.ordpool-pinned]="cubeFullscreen.byHand">
     <!-- HACK -- Ordpool 3D view: [class.ordpool-under-cubes] hides the idle drawing beneath the cube field -->
     <canvas *browserOnly class="block-overview-canvas" [class.clickable]="!!hoverTx" [class.ordpool-under-cubes]="cubesShown" #blockCanvas></canvas>
     <!-- HACK -- Ordpool 3D view: the cube field in place of the drawing, which does not render meanwhile -->
@@ -23,6 +24,8 @@
         [blockVSize]="stateService.blockVSize"
         [filter]="cubeFilter"
         [layout]="blockLayoutService.layout$ | async"
+        [fullscreenElement]="cubeScreen"
+        (fullscreenChange)="cubeFullscreen = $event"
         (txHover)="cubeHover = $event"
         (txClick)="onCubeClick($event)"
         (unsupported)="fallBackToClassic()"

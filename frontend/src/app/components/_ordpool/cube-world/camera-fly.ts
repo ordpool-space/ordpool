@@ -51,6 +51,11 @@ export class CameraFly {
     this.duration = Math.max(1, durationMs);
   }
 
+  /** Lands at `pos` instead, for a stage that changes shape on the way; `pos` lies in the same direction from what the sweep looks at. */
+  landAt(pos: Vector3): void {
+    this.toPos.copy(pos);
+  }
+
   /** Moves the camera to its pose at `now`; true once it has arrived. */
   step(now: number): boolean {
     const t = Math.min(1, Math.max(0, (now - this.startedAt) / this.duration));

@@ -1,3 +1,5 @@
+@use '../_ordpool/cube-world/stage-fullscreen' as *; // HACK -- Ordpool 3D view
+
 .block-overview-graph {
   position: relative;
   width: 100%;
@@ -95,4 +97,13 @@
 // the rest; Ordpool's layouts scale every block into its square anyway.
 .grid-align {
   display: block;
+}
+
+// HACK -- Ordpool 3D view: the box fills the screen with the cube field.
+.block-overview-graph.ordpool-fills-screen {
+  padding-bottom: 0;
+  @include stage-fills-screen;
+}
+.block-overview-graph.ordpool-pinned {
+  @include stage-pinned;
 }

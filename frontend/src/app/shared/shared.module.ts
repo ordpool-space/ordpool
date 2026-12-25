@@ -173,6 +173,7 @@ import { OtsPendingQueueComponent } from '@components/_ordpool/ots-stamp-verify/
 import { RunestoneViewerComponent } from '@components/_ordpool/digital-artifact-viewer/runestone-viewer/runestone-viewer.component';
 import { AlkanesViewerComponent } from '@components/_ordpool/digital-artifact-viewer/alkanes-viewer/alkanes-viewer.component';
 import { BitmapViewerComponent } from '@components/_ordpool/digital-artifact-viewer/bitmap-viewer/bitmap-viewer.component';
+import { FullscreenIconComponent } from '@components/_ordpool/cube-world/fullscreen-icon.component'; // HACK -- Ordpool
 import { Bitmap3dRendererComponent } from '@components/_ordpool/digital-artifact-viewer/bitmap-viewer/bitmap-3d-renderer.component';
 import { RunestoneIdToLinkComponent } from '@components/_ordpool/digital-artifact-viewer/runestone-viewer/runestone-id-to-link.component';
 import { RunestoneIdToTextComponent } from '@components/_ordpool/digital-artifact-viewer/runestone-viewer/runestone-id-to-text.component';
@@ -408,6 +409,7 @@ import { ColouredCodeComponent } from '@components/_ordpool/digital-artifact-vie
     IsoCubeComponent,
     Mempool3dComponent,
     WalkOverlayComponent,
+    FullscreenIconComponent,
     BlockLayoutSwitchComponent,
     SegmentedSwitchComponent,
     CapitalizeFirstPipe,

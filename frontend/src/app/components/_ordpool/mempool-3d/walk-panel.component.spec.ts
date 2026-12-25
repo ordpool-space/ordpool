@@ -1,15 +1,15 @@
 import { TestBed } from '@angular/core/testing';
-import { WalkPanelComponent, WalkPanelView } from './walk-panel.component';
+import { WalkPanelComponent, WalkPanelPlace, WalkPanelView } from './walk-panel.component';
 
 const TXID = '3880d1b53218d21bfc0c4ee6fcda3b82be3ef37f7074f5169f830d9d65814c01';
 const view = (change: Partial<WalkPanelView> = {}): WalkPanelView => ({
   txid: TXID, title: 'Rune', content: null, state: 'ready', rows: [{ label: 'Fee', value: '172 sats', fiat: '$0.09' }, { label: 'Fee rate', value: '1.24 sat/vB' }], ...change,
 });
 
-function render(v: WalkPanelView, below = false) {
+function render(v: WalkPanelView, place: WalkPanelPlace = 'corner') {
   const f = TestBed.createComponent(WalkPanelComponent);
   f.componentRef.setInput('view', v);
-  f.componentRef.setInput('below', below);
+  f.componentRef.setInput('place', place);
   f.detectChanges();
   const el = f.nativeElement as HTMLElement;
   return { f, el, get: (id: string) => el.querySelector<HTMLElement>(`[data-testid="${id}"]`) };

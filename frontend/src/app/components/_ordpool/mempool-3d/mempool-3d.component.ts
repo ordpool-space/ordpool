@@ -12,7 +12,9 @@ import { WebGLUnavailableError } from '@components/_ordpool/cube-world/webgl-una
 import { WalkOverlayComponent } from '@components/_ordpool/cube-world/walk-overlay.component';
 import { isCoinbasePlaceholder } from '@components/_ordpool/block-layout/coinbase-placeholder';
 import { CubeFilter, cubeColor, hexToRgb, layoutMempoolCubes, MempoolCubeLayout, NO_FILTER, Rgb as CubeRgb } from './mempool-cube-layout';
-import { WalkPanelComponent, WalkPanelView } from './walk-panel.component';
+import { FullscreenIconComponent } from '@components/_ordpool/cube-world/fullscreen-icon.component';
+import { StageFullscreen } from '@components/_ordpool/cube-world/stage-fullscreen';
+import { WalkPanelComponent, WalkPanelPlace, WalkPanelView } from './walk-panel.component';
 import type { PanelContent } from './walk-panel-content';
 import { cachedTransactions, WalkPanelLoader } from './walk-panel-loader';
 import { ElectrsApiService } from '@app/services/electrs-api.service';
@@ -68,20 +70,31 @@ const CLICK_SLOP_PX = 6;
   template: `
     <div #host class="mempool3d-host" data-testid="mempool3d-host">
       <app-walk-overlay #overlay></app-walk-overlay>
-      <button type="button" class="btn btn-sm walk-toggle" (click)="toggleWalk()" [class.active]="walking"
-        [attr.aria-pressed]="walking" data-testid="mempool3d-walk-toggle">
-        @if (walking) { <span i18n="mempool-3d.leave-walk">Back to the view</span> } @else { <span i18n="mempool-3d.walk">Walk</span> }
-      </button>
-      @if (panel) { <app-walk-panel [view]="panel" [below]="panelBelow" (open)="openPanelTx($event)"></app-walk-panel> }
+      <div class="view-buttons">
+        @if (fullscreenElement) {
+          <button type="button" class="btn btn-sm fullscreen-toggle" (click)="screen.toggle()"
+            [attr.aria-label]="fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'" data-testid="mempool3d-fullscreen-toggle">
+            <app-fullscreen-icon [active]="fullscreen"></app-fullscreen-icon>
+          </button>
+        }
+        <button type="button" class="btn btn-sm walk-toggle" (click)="toggleWalk()" [class.active]="walking"
+          [attr.aria-pressed]="walking" data-testid="mempool3d-walk-toggle">
+          @if (walking) { <span i18n="mempool-3d.leave-walk">Back to the view</span> } @else { <span i18n="mempool-3d.walk">Walk</span> }
+        </button>
+      </div>
+      @if (panel) { <app-walk-panel [view]="panel" [place]="panelPlace" (open)="openPanelTx($event)"></app-walk-panel> }
     </div>`,
   styles: [`
     :host { display: block; width: 100%; aspect-ratio: 1 / 1; }
     .mempool3d-host { position: relative; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; }
     .mempool3d-host > canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important; display: block; }
-    .walk-toggle { position: absolute; right: 8px; bottom: 8px; z-index: 5; background: var(--panel-bg); border: 1px solid var(--panel-border); color: #fff; }
-    .walk-toggle.active { background: var(--primary); border-color: var(--primary); color: #000; }
+    :host(.fills-screen) { aspect-ratio: auto; height: 100%; }
+    .view-buttons { position: absolute; right: 8px; bottom: 8px; z-index: 5; display: flex; gap: 8px; }
+    .view-buttons .btn { background: var(--panel-bg); border: 1px solid var(--panel-border); color: #fff; }
+    .fullscreen-toggle { width: 32px; padding: 6px; }
+    .view-buttons .walk-toggle.active { background: var(--primary); border-color: var(--primary); color: #000; }
   `],
-  imports: [WalkOverlayComponent, WalkPanelComponent],
+  imports: [WalkOverlayComponent, WalkPanelComponent, FullscreenIconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   standalone: true,
 })
@@ -97,6 +110,15 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
 
   @ViewChild('host', { static: true }) host!: ElementRef<HTMLDivElement>;
   @ViewChild('overlay', { static: true }) overlay!: WalkOverlayComponent;
+
+  /**
+   * What fills the screen in fullscreen: the box around this view that also
+   * holds the reader's tooltip, as the browser shows nothing outside it.
+   * Null: the view offers no fullscreen.
+   */
+  @Input() fullscreenElement: HTMLElement | null = null;
+  /** The fullscreen began or ended; the owner of `fullscreenElement` gives it its size (stage-fullscreen.scss). */
+  @Output() fullscreenChange = new EventEmitter<{ on: boolean; byHand: boolean }>();
 
   /** Virtual bytes of a full block, for the cube sizes. */
   @Input() blockVSize = 1_000_000;
@@ -149,8 +171,21 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
   panel: WalkPanelView | null = null;
   /** The panel hangs over the page below the stage, whose own controls (Bootstrap's pagination, for one) are raised up to 3. */
   @HostBinding('style.zIndex') get stacking(): number | null { return this.panel ? 4 : null; }
-  /** The reader steers by touch: the panel hangs below the stage. */
-  panelBelow = false;
+  /** The reader steers by touch, so the panel keeps clear of the sticks. */
+  private touchUi = false;
+  /** With touch the panel hangs below the stage; where the stage fills the screen there is no below. */
+  get panelPlace(): WalkPanelPlace {
+    if (!this.touchUi) return 'corner';
+    return this.fullscreen ? 'top' : 'below';
+  }
+
+  readonly screen = new StageFullscreen(() => this.fullscreenElement, () => {
+    this.fullscreenChange.emit({ on: this.screen.on, byHand: this.screen.byHand });
+    // Back on the page mid-walk: the stage and its panel need their room there.
+    if (!this.screen.on && this.walking) requestAnimationFrame(() => { if (this.walking) this.bringWalkIntoView?.(); });
+    this.cd.markForCheck();
+  });
+  @HostBinding('class.fills-screen') get fullscreen(): boolean { return this.screen.on; }
 
   /** Hands the newest transactions to the scene; set once it is built. */
   private apply: (() => void) | null = null;
@@ -160,6 +195,8 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
   private recolour: (() => void) | null = null;
   /** Starts or ends the walk; set once the scene is built. */
   private setWalk: ((on: boolean) => void) | null = null;
+  /** Scrolls the page to the stage and the room its panel needs; set once the scene is built. */
+  private bringWalkIntoView: (() => void) | null = null;
   private cleanup: (() => void) | null = null;
   private destroyed = false;
 
@@ -183,17 +220,31 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.destroyed = true;
+    this.walking = false;
+    this.screen.dispose();
     this.teardown();
   }
 
   toggleWalk(): void {
     this.walking = !this.walking;
+    const fills = this.walking && this.screen.enterForWalk();
+    if (!this.walking) this.screen.endWalk();
     this.setWalk?.(this.walking);
+    if (this.walking && !fills) this.bringWalkIntoView?.();
   }
 
   openPanelTx(keyModifier: boolean): void {
     const tx = this.latest?.find((t) => t.txid === this.panel?.txid);
-    if (tx) this.txClick.emit({ tx, keyModifier });
+    if (tx) this.openTx(tx, keyModifier);
+  }
+
+  /** The transaction's page replaces this one, unless it goes to a new tab: the fullscreen ends with this page. */
+  private openTx(tx: TransactionStripped, keyModifier: boolean): void {
+    if (!keyModifier && this.fullscreen) {
+      this.walking = false;
+      this.screen.leave();
+    }
+    this.txClick.emit({ tx, keyModifier });
   }
 
   private teardown(): void {
@@ -201,6 +252,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
     this.applySoon = null;
     this.recolour = null;
     this.setWalk = null;
+    this.bringWalkIntoView = null;
     const c = this.cleanup;
     this.cleanup = null;
     c?.();
@@ -357,8 +409,14 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
       camera.far = isoDistance * 100;
       camera.updateProjectionMatrix();
     };
+    /** The direction from the orbit's centre to the camera as the walk ended, for a reader who had moved the view. */
+    const ownDir = new THREE.Vector3();
+    /** Where the flight back from the walk ends: the reader's own direction or the iso view, at the distance that fits. */
+    const orbitPose = () => userMoved ? ownDir.clone().setLength(isoDistance).add(controls.target) : isoPose;
     const reframe = () => {
       fitIso();
+      // Leaving the walk ends its fullscreen, so the stage changes shape during the flight back.
+      if (state === 'fly-out') fly.landAt(orbitPose());
       if (state !== 'orbit') return;
       isoPlanes();
       // A reader who moved the camera keeps their view.
@@ -414,7 +472,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
     undo.push(() => clearTimeout(panelTimer));
     const showPanel = (panel: WalkPanelView | null) => this.zone.run(() => {
       this.panel = panel;
-      this.panelBelow = this.overlay.root.nativeElement.classList.contains('touch-on');
+      this.touchUi = this.overlay.root.nativeElement.classList.contains('touch-on');
       this.cd.markForCheck();
     });
     /** The rows every panel has, from the summary: what it costs, for a plain transaction what it moves, and what it carries beside the content's protocol. */
@@ -468,7 +526,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         const feet = walk.capsule.start;
         const changed = target.update(panelBoxes, { x: feet.x, y: feet.y - walk.capsule.radius, z: feet.z, yaw: walk.yaw }, now);
         if (changed || this.panel?.txid !== (target.id ?? undefined)) tellAbout(target.id);
-        else if (this.panel && this.panelBelow !== this.overlay.root.nativeElement.classList.contains('touch-on')) showPanel(this.panel);
+        else if (this.panel && this.touchUi !== this.overlay.root.nativeElement.classList.contains('touch-on')) showPanel(this.panel);
       }
       field.setHighlight(target.id);
       outline.show(target.id === null ? null : field.boxOf(target.id, now), camera.position);
@@ -479,6 +537,8 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
       outline.show(null, camera.position);
       tellAbout(null);
     };
+
+    this.bringWalkIntoView = () => bringIntoView(walk.startsWithTouchUi ? PANEL_ROOM_PX : 0);
 
     const FLY_MS = reducedMotion ? 1 : 1500;
     const fly = new CameraFly(THREE, camera);
@@ -491,7 +551,6 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         const view = walk.spawnView();
         figure.show();
         fly.start(view.position, view.lookAt, new THREE.Vector3(0, 1, 0), FOV_WALK, FLY_MS, performance.now());
-        bringIntoView(walk.startsWithTouchUi ? PANEL_ROOM_PX : 0);
         // Mouse look is asked for inside the click's user gesture.
         walk.request();
         state = 'fly-in';
@@ -499,7 +558,8 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         walk.end();
         dropTarget();
         fitIso();
-        fly.start(userMoved ? camera.position.clone().sub(controls.target).setLength(isoDistance).add(controls.target) : isoPose,
+        ownDir.copy(camera.position).sub(controls.target);
+        fly.start(orbitPose(),
           userMoved ? controls.target : isoTarget, new THREE.Vector3(0, 1, 0), FOV_ISO, FLY_MS, performance.now());
         state = 'fly-out';
       }
@@ -614,7 +674,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
       // The coinbase placeholder shows its note on hover, but is no transaction to open.
       if (tx && !isCoinbasePlaceholder(tx.txid)) {
         const keyModifier = e.shiftKey || e.ctrlKey || e.metaKey || e.button === 1;
-        this.zone.run(() => this.txClick.emit({ tx, keyModifier }));
+        this.zone.run(() => this.openTx(tx, keyModifier));
       }
     };
     canvas.addEventListener('pointermove', onPointerMove);
@@ -753,7 +813,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
 
     if (environment.testHooks) {
       // The component's walk switch, for the hook's methods (whose `this` is the hook).
-      const walkTo = (on: boolean) => { this.walking = on; this.setWalk?.(on); };
+      const walkTo = (on: boolean) => { this.walking = on; this.setWalk?.(on); if (on) this.bringWalkIntoView?.(); };
       const hook = {
         get state() { return state; },
         get cubes() { return field.count; },

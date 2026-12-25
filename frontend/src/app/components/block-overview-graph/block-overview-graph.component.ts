@@ -140,6 +140,8 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
   /** The drawn transactions in their order, for the cube field; null while the classic drawing shows. */
   cubeTransactions: TransactionStripped[] | null = null;
   cubeHover: CubeHover | null = null;
+  /** The cube field fills the screen, pinned by hand where the browser cannot. */
+  cubeFullscreen = { on: false, byHand: false };
 
   constructor(
     readonly ngZone: NgZone,

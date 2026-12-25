@@ -441,6 +441,9 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
       const before = finalCamera.distanceTo(controls.target);
       finalCamera.copy(isoDir).multiplyScalar(isoDistance()).add(controls.target);
       startCamera.copy(topDir).multiplyScalar(topDistance()).add(controls.target);
+      // Leaving the walk ends its fullscreen, so the stage changes shape
+      // during the flight back: it lands at the fit of the new shape.
+      if (state === 'fly-to-iso') flyEndPos.copy(flyAfterIso === 'exit' ? startCamera : finalCamera);
       // A reader orbiting keeps their angle and their own zoom; the distance
       // scales with the fit, so the land fills the new shape as it filled
       // the old one.

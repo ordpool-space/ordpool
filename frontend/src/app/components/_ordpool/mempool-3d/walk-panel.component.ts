@@ -16,16 +16,23 @@ export interface WalkPanelView {
 }
 
 /**
+ * `corner`: the stage's upper left. `below`: under the stage. `top`: over the upper part
+ * of a stage that fills the screen, clear of the sticks and buttons in its lower part.
+ */
+export type WalkPanelPlace = 'corner' | 'below' | 'top';
+
+/**
  * The walk's info panel: the transaction of the cube the walker faces, or of
  * the one the reader tapped, in plain HTML. With touch it hangs below the
  * stage, clear of the sticks, the jump button and the walk switch, which
- * take the stage's lower half; without, it sits in the stage's upper left
+ * take the stage's lower half, and over its top where the stage fills the
+ * screen; without, it sits in the stage's upper left
  * corner. Names and texts from the chain are bound as text only.
  */
 @Component({
   selector: 'app-walk-panel',
   template: `
-    <section class="walk-panel" [class.below]="below" aria-live="polite" data-testid="walk-panel" [attr.data-txid]="view.txid">
+    <section class="walk-panel" [class.below]="place === 'below'" [class.top]="place === 'top'" aria-live="polite" data-testid="walk-panel" [attr.data-txid]="view.txid">
       @if (view.content?.picture; as picture) {
         <div class="picture" [class.large]="picture.kind !== 'symbol'" data-testid="walk-panel-picture">
           @switch (picture.kind) {
@@ -60,6 +67,10 @@ export interface WalkPanelView {
       user-select: text; -webkit-user-select: text; touch-action: auto;
     }
     .walk-panel.below { top: 100%; left: 0; width: 100%; }
+    /* The jump button's upper edge is 134px above the stage's lower one, the move stick's
+       60px above the middle of its lower half. What does not fit scrolls inside the panel. */
+    .walk-panel.top { right: 8px; left: auto; max-height: min(calc(100% - 150px), calc(75% - 76px)); overflow-y: auto; overscroll-behavior: contain; }
+    .walk-panel.top .foot { position: sticky; bottom: -10px; padding: 4px 0 10px; margin-bottom: -10px; background: var(--panel-bg); }
     .picture { flex: none; width: 56px; }
     .picture.large { width: 128px; }
     /* A look at the content, not a page to use: a touch on it belongs to the panel. */
@@ -80,8 +91,7 @@ export interface WalkPanelView {
 })
 export class WalkPanelComponent {
   @Input({ required: true }) view!: WalkPanelView;
-  /** Below the stage instead of in its corner: the reader steers by touch. */
-  @Input() below = false;
+  @Input({ required: true }) place!: WalkPanelPlace;
   /** The reader asked for the transaction's page; true asks for a new tab. */
   @Output() open = new EventEmitter<boolean>();
 }
