@@ -1,7 +1,7 @@
 import { NO_ERRORS_SCHEMA, Pipe, PipeTransform } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Observable, of, throwError } from 'rxjs';
+import { defer, Observable, of, throwError } from 'rxjs';
 import { InscriptionParserService, ParsedInscription } from 'ordpool-parser';
 
 import { InscriptionViewerComponent } from './inscription-viewer.component';
@@ -85,6 +85,26 @@ describe('InscriptionViewerComponent delegates, as ord (mapping B-03, FLD-08)', 
     const root = render(inscriptionWith(VALID_DELEGATE + second, BODY));
     expect(root.querySelectorAll('a[title]').length).toBe(1);
     expect(root.querySelector('a[title]')?.getAttribute('title')).toBe(`${TARGET}i0`);
+  });
+
+  // The way ord and our backend resolve a delegate: one step, then the target's own body.
+  it.each([
+    ['delegates to itself', TARGET],
+    ['delegates again', '1f'.repeat(32)],
+  ])('a delegate that %s shows its own content', (_, next) => {
+    const ct = hex('text/plain');
+    const field = '010b' + '20' + Buffer.from(next, 'hex').reverse().toString('hex');
+    const script = '0063' + '03' + hex('ord') + '0101' + (ct.length / 2).toString(16).padStart(2, '0') + ct + field + BODY + '68';
+    const asked: string[] = [];
+    const root = render(inscriptionWith(VALID_DELEGATE, ''), 900000, (txid) => defer(() => {
+      asked.push(txid); // counted when it is subscribed to, which is when the request goes out
+      return of({ txid, vin: [{ witness: [script, 'c0' + '11'.repeat(32)] }], vout: [], status: { confirmed: true, block_height: 800000 } });
+    }));
+    expect(root.querySelectorAll('app-inscription-viewer').length).toBe(1);
+    expect(root.querySelectorAll('a[title]').length).toBe(1);
+    expect(root.querySelector('[data-testid="inscription-content-size"]')?.innerHTML).toContain('2 B');
+    expect(asked.filter((txid) => txid === TARGET)).toEqual([TARGET]);
+    expect(asked).not.toContain('1f'.repeat(32));
   });
 });
 
