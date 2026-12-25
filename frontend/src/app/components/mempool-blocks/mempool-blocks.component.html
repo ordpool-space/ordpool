@@ -17,7 +17,7 @@
           <app-iso-cube [feeRate]="projectedBlock.medianFee" [filled]="projectedBlock.blockVSize" [capacity]="stateService.blockVSize">
             <ng-container ngProjectAs="[iso-top]">
               <ng-container *ngIf="!minimal">
-                ~<app-fee-rate [fee]="projectedBlock.medianFee" unitClass="" [rounding]="projectedBlock.medianFee >= 10 ? '1.0-0' : null"></app-fee-rate>
+                ~<app-fee-rate [fee]="projectedBlock.medianFee" unitClass="" [rounding]="projectedBlock.medianFee | medianFeeRounding"></app-fee-rate>
               </ng-container>
             </ng-container>
             <ng-container ngProjectAs="[iso-left]">
@@ -53,7 +53,7 @@
           <div class="block-body">
             <ng-container *ngIf="!minimal">
               <div [attr.data-cy]="'mempool-block-' + i + '-fees'" class="fees">
-                ~<app-fee-rate [fee]="projectedBlock.medianFee" unitClass="" [rounding]="projectedBlock.medianFee >= 10 ? '1.0-0' : null"></app-fee-rate>
+                ~<app-fee-rate [fee]="projectedBlock.medianFee" unitClass="" [rounding]="projectedBlock.medianFee | medianFeeRounding"></app-fee-rate>
               </div>
               <div [attr.data-cy]="'mempool-block-' + i + '-fee-span'" class="fee-span">
                 <app-fee-rate [fee]="projectedBlock.feeRange[0]" [showUnit]="false" unitClass=""></app-fee-rate>
