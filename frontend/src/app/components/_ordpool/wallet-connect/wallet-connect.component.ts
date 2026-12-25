@@ -10,6 +10,7 @@ import {
   KnownOrdinalWallets,
   KnownOrdinalWalletType,
   WalletInfo,
+  WalletRequestError,
 } from 'ordpool-sdk';
 import {
   WalletCapability,
@@ -32,6 +33,18 @@ import { StateService } from '@app/services/state.service';
 import { moneyOf } from '../calm-form';
 import { fiatRate$ } from '../fiat-available';
 import { WalletHistoryService } from '../wallet-history/wallet-history.service';
+
+/**
+ * The message shown when a wallet connection fails. The wallet's own words come
+ * from a WalletRequestError's `walletMessage` (what the wallet itself said,
+ * never a bare code and never JSON); any other error, or a null walletMessage,
+ * yields the plain "Connection failed." The raw `Error.message` is never shown
+ * to the user: it is for logs and `describeTxFailure`, not a connect dialog.
+ */
+export function connectFailure(err: unknown): string {
+  const words = err instanceof WalletRequestError ? err.walletMessage : null;
+  return words ? `Connection failed: ${words}` : 'Connection failed.';
+}
 
 @Component({
   selector: 'app-wallet-connect',
@@ -78,6 +91,10 @@ export class WalletConnectComponent implements OnDestroy {
   xpubScriptTypeNeeded = false;
   xpubConnecting = false;
   xpubError: string | null = null;
+
+  // Shown in the connect dialog when connecting a wallet fails, so a failure is
+  // never a silently closing modal. Worded by connectFailure(); reset on open().
+  connectError: string | null = null;
 
   // Scan-review step (shared UX doc: "show which address was auto-picked and
   // let the user override"). The paste form scans the account key, then this
@@ -211,6 +228,7 @@ export class WalletConnectComponent implements OnDestroy {
     if (WalletConnectComponent.connectModalOpen) { return; }
     WalletConnectComponent.connectModalOpen = true;
     this.connectButtonDisabled = false;
+    this.connectError = null;
     this.resetXpub();
 
     this.modalRef = this.modalService.open(this.connectTemplateRef, {
@@ -370,12 +388,17 @@ export class WalletConnectComponent implements OnDestroy {
     if (key !== KnownOrdinalWalletType.leather) { // leather has no cancel event
       this.connectButtonDisabled = true;
     }
+    this.connectError = null;
 
     this.walletService.connectWallet(key).pipe().subscribe({
       next: () => this.close(),
       error: (err) => {
-        console.log('*** Error while connecting ***', err);
-        this.close(); }
+        // Surface the failure in the dialog instead of closing it silently: the
+        // user stays in the picker, sees why, and can try another wallet.
+        this.connectError = connectFailure(err);
+        this.connectButtonDisabled = false;
+        this.cd.markForCheck();
+      }
     });
   }
 

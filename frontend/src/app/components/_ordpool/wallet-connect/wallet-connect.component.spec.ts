@@ -13,6 +13,11 @@ jest.mock('ordpool-sdk', () => ({
   walletPickerView: jest.fn(jest.requireActual(
     require('path').join(require.resolve('ordpool-sdk/core'), '..', 'wallet', 'wallet-picker.js'),
   ).walletPickerView),
+  // The real WalletRequestError class, so connectFailure()'s `instanceof` check
+  // and `walletMessage` read run against the shape the component imports.
+  WalletRequestError: jest.requireActual(
+    require('path').join(require.resolve('ordpool-sdk/core'), '..', 'wallet', 'wallet-error.js'),
+  ).WalletRequestError,
   Cat21Service: class Cat21Service {},
   WalletService: class WalletService {},
   KnownOrdinalWallets: {},
@@ -52,7 +57,8 @@ import {
 } from 'ordpool-sdk';
 
 import { WalletHistoryService } from '../wallet-history/wallet-history.service';
-import { WalletConnectComponent } from './wallet-connect.component';
+import { WalletConnectComponent, connectFailure } from './wallet-connect.component';
+import { WalletRequestError } from 'ordpool-sdk';
 import { cat21Config } from '@app/services/ordinals/sdk-tokens';
 import { StateService } from '@app/services/state.service';
 
@@ -353,6 +359,34 @@ describe('WalletConnectComponent picker: platform + install-state detection', ()
       expect(phone.otherPlatform === null || phone.otherPlatform.rows.length > 0).toBe(true);
       jest.restoreAllMocks();
     }
+  });
+
+});
+
+describe('connectFailure', () => {
+
+  it('quotes the wallet\'s own words when a WalletRequestError carries them', () => {
+    const err = new WalletRequestError('xverse rpc -32000', { code: 4001, walletMessage: 'User rejected the request' });
+    expect(connectFailure(err)).toBe('Connection failed: User rejected the request');
+  });
+
+  it('falls back to the plain message when walletMessage is null', () => {
+    const err = new WalletRequestError('declined, no words', { code: 4001, walletMessage: null });
+    expect(connectFailure(err)).toBe('Connection failed.');
+  });
+
+  it('falls back to the plain message when walletMessage is empty', () => {
+    const err = new WalletRequestError('empty', { code: null, walletMessage: '' });
+    expect(connectFailure(err)).toBe('Connection failed.');
+  });
+
+  it('never shows a bare Error.message (not a WalletRequestError)', () => {
+    expect(connectFailure(new Error('TypeError: cannot read property foo of undefined'))).toBe('Connection failed.');
+  });
+
+  it('handles a non-Error rejection', () => {
+    expect(connectFailure('some string')).toBe('Connection failed.');
+    expect(connectFailure(undefined)).toBe('Connection failed.');
   });
 
 });
