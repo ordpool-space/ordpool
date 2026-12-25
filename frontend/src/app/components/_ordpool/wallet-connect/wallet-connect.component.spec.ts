@@ -45,7 +45,7 @@ import { HttpClient } from '@angular/common/http';
 import { Router } from '@angular/router';
 import { TestBed } from '@angular/core/testing';
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap';
-import { Subject, of, throwError } from 'rxjs';
+import { Observable, Subject, of, throwError } from 'rxjs';
 
 import {
   Cat21Service,
@@ -399,7 +399,11 @@ describe('WalletConnectComponent connect flow (connectWallet)', () => {
     isMainnet$: unknown; networkMismatch$: unknown; expectedNetworkGroup: string; network: string;
     connectWallet: jest.Mock;
   };
-  let connectSubjects: Subject<unknown>[];
+  /** One controller per connect attempt, in call order. */
+  let connects: Array<{ key: string; succeed: () => void; fail: (e: unknown) => void }>;
+  /** What the SDK recorded as connected: pushed as a side effect of the stream,
+   *  exactly as the real connectWallet() stores the approved wallet in a tap(). */
+  let connectedWallets: string[];
   let modalRefs: Array<{ close: jest.Mock; dismiss: jest.Mock; result: Promise<void>; settle: () => void }>;
   let component: WalletConnectComponent;
 
@@ -415,7 +419,8 @@ describe('WalletConnectComponent connect flow (connectWallet)', () => {
 
   beforeEach(() => {
     (WalletConnectComponent as unknown as { connectModalOpen: boolean }).connectModalOpen = false;
-    connectSubjects = [];
+    connects = [];
+    connectedWallets = [];
     modalRefs = [];
     walletService = {
       wallets$: of({ installedWallets: [], notInstalledWallets: [] }),
@@ -425,7 +430,21 @@ describe('WalletConnectComponent connect flow (connectWallet)', () => {
       networkMismatch$: of(false),
       expectedNetworkGroup: 'mainnet',
       network: 'mainnet',
-      connectWallet: jest.fn(() => { const s = new Subject<unknown>(); connectSubjects.push(s); return s.asObservable(); }),
+      // Cold, like the SDK: nothing runs until the component subscribes, and the
+      // "record the wallet" side effect runs only while the subscription is live
+      // (gated on sub.closed). So an attempt the component UNSUBSCRIBED would
+      // lose its success, which is the regression the attempt-numbering avoids.
+      connectWallet: jest.fn((key: string) => new Observable<unknown>((sub) => {
+        connects.push({
+          key,
+          succeed: () => {
+            if (!sub.closed) { connectedWallets.push(key); }
+            sub.next({ type: key });
+            sub.complete();
+          },
+          fail: (e: unknown) => sub.error(e),
+        });
+      })),
     };
     TestBed.configureTestingModule({
       providers: [
@@ -455,53 +474,72 @@ describe('WalletConnectComponent connect flow (connectWallet)', () => {
     component.connectWallet(KnownOrdinalWalletType.xverse);
     expect(component.connectButtonDisabled).toBe(true); // disabled while pending (not leather)
 
-    connectSubjects[0].error(rejectWith('User rejected the request'));
+    connects[0].fail(rejectWith('User rejected the request'));
 
     expect(component.connectError).toBe('Connection failed: User rejected the request'); // shown via *ngIf="connectError"
     expect(component.connectButtonDisabled).toBe(false); // button goes again
     expect(modalRefs[0].close).not.toHaveBeenCalled(); // dialog stays open
   });
 
-  it('a successful connect closes the dialog', () => {
+  it('a successful connect closes the dialog and records the wallet', () => {
     component.open();
     component.connectWallet(KnownOrdinalWalletType.xverse);
 
-    connectSubjects[0].next({ type: 'xverse' });
+    connects[0].succeed();
 
     expect(modalRefs[0].close).toHaveBeenCalled();
+    expect(connectedWallets).toContain('xverse');
     expect(component.connectError).toBeNull();
   });
 
   it('a new attempt clears the previous failure message before it resolves', () => {
     component.open();
     component.connectWallet(KnownOrdinalWalletType.xverse);
-    connectSubjects[0].error(rejectWith('declined'));
+    connects[0].fail(rejectWith('declined'));
     expect(component.connectError).toBe('Connection failed: declined');
 
     component.connectWallet(KnownOrdinalWalletType.xverse); // retry
     expect(component.connectError).toBeNull(); // cleared immediately, before attempt 2 resolves
   });
 
-  it('a late failure from a superseded attempt never touches a reopened dialog', async () => {
-    // Attempt 1 is in flight when the user dismisses the dialog.
+  it('a late SUCCESS after the dialog is closed still connects', async () => {
+    // The user closes the dialog while the request is still pending, then
+    // approves in the wallet. The approval must stand (the SDK records it).
     component.open();
     component.connectWallet(KnownOrdinalWalletType.xverse);
+
+    modalRefs[0].settle(); // close the dialog
+    await tick(); // onClosed runs (bumps the attempt, does NOT unsubscribe)
+
+    connects[0].succeed(); // the wallet approval arrives after the close
+
+    expect(connectedWallets).toContain('xverse'); // connected, not thrown away
+    expect(modalRefs[0].close).toHaveBeenCalled();
+  });
+
+  it('a late ERROR from a superseded attempt stays silent and does not re-enable', () => {
+    component.open();
+    component.connectWallet(KnownOrdinalWalletType.xverse); // attempt 1
+    component.connectWallet(KnownOrdinalWalletType.xverse); // attempt 2 supersedes it
     expect(component.connectButtonDisabled).toBe(true);
 
-    modalRefs[0].settle(); // dismiss
-    await tick(); // onClosed runs: the in-flight attempt is torn down
+    connects[0].fail(rejectWith('stale rejection')); // attempt 1 fails late
 
-    // The user reopens and starts a different wallet (leather does not disable).
+    expect(component.connectError).toBeNull(); // silent
+    expect(component.connectButtonDisabled).toBe(true); // attempt 2 still pending, not re-enabled
+  });
+
+  it('a second Leather click still connects when the FIRST request is approved', () => {
+    // Leather has no cancel event, so a user who sees nothing clicks again. The
+    // first approval must still connect, not be discarded by the second click.
     component.open();
-    component.connectWallet(KnownOrdinalWalletType.leather);
-    expect(component.connectButtonDisabled).toBe(false);
+    component.connectWallet(KnownOrdinalWalletType.leather); // attempt 1
+    component.connectWallet(KnownOrdinalWalletType.leather); // attempt 2 (second click)
 
-    // Attempt 1 fails late: it must not surface in the new dialog nor re-enable it.
-    connectSubjects[0].error(rejectWith('stale rejection'));
+    connects[0].succeed(); // the user approves the FIRST request in the wallet
 
-    expect(component.connectError).toBeNull();
-    expect(component.connectButtonDisabled).toBe(false);
-    expect(modalRefs[1].close).not.toHaveBeenCalled();
+    expect(connectedWallets).toContain('leather');
+    expect(modalRefs[0].close).toHaveBeenCalled();
   });
 
 });

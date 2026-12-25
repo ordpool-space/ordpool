@@ -26,8 +26,12 @@ async function overflow(page: Page): Promise<number> {
 
 async function stubBlock(page: Page): Promise<void> {
   const stats = BLOCK.extras.ordpoolStats;
+  // The long rune name renders as an app-runestone-id-to-link from the rune
+  // activity (resolved to its spaced name via the /rune/ route below), so those
+  // fields have to carry the rune, not only runeEtchAttempts.
   const block = { ...BLOCK, extras: { ...BLOCK.extras, ordpoolStats: { ...stats,
-    runes: { ...stats.runes, runeEtchAttempts: [{ txId: 'ab'.repeat(32), runeId: '840000:3', runeName: LONGEST_RUNE, symbol: '\u29c9' }] } } } };
+    runes: { ...stats.runes, mostActiveMint: '840000:3', mostActiveNonUncommonMint: '840000:3', runeMintActivity: [['840000:3', 12_345]],
+      runeEtchAttempts: [{ txId: 'ab'.repeat(32), runeId: '840000:3', runeName: LONGEST_RUNE, symbol: '\u29c9' }] } } } };
   const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   await page.route(/\/api\/(v1\/)?block\//, (r) => r.fulfill(json(/\/block\/[0-9a-f]{64}$/.test(r.request().url()) ? block : [])));
   await page.route(/^https:\/\/ord\.ordpool\.space\/rune\//, (r) => r.fulfill(json({ entry: { etching: 'ab'.repeat(32), spaced_rune: LONGEST_RUNE, symbol: '\u29c9' }, id: '840000:3', mintable: false, parent: null })));
@@ -39,7 +43,14 @@ const PAGES: Array<{ name: string; path: string; ready: (page: Page) => Promise<
   { name: 'block-layout', path: '/block-layout', ready: (p) => p.getByRole('heading').first().waitFor() },
   { name: 'inscribe', path: '/inscribe', ready: (p) => p.getByTestId('page-title').waitFor() },
   { name: 'cat21-mint', path: '/cat21-mint', ready: (p) => p.locator('app-cat21-mint').waitFor() },
-  { name: 'block', path: `/block/${BLOCK.id}`, ready: (p) => p.getByRole('heading', { name: /Block/ }).first().waitFor() },
+  { name: 'block', path: `/block/${BLOCK.id}`, ready: async (p) => {
+    // Expand the runes section and prove the longest rune name is really in the
+    // DOM, so the width check actually measures the longest string, not an empty
+    // table it never rendered.
+    const toggle = p.getByTestId('ordpool-section-toggle-runes');
+    if (await toggle.getAttribute('aria-expanded') !== 'true') { await toggle.click(); }
+    await expect(p.locator('app-runestone-id-to-link', { hasText: LONGEST_RUNE }).first()).toBeVisible();
+  } },
 ];
 
 for (const width of [390, 360]) {
@@ -49,7 +60,7 @@ for (const width of [390, 360]) {
       await visit(page, '/about', { wallet: false });
       if (name === 'block') { await stubBlock(page); }
       await page.goto(route, { waitUntil: 'domcontentloaded' });
-      await ready(page).catch(() => undefined); // best-effort readiness; the width check stands on the chrome regardless
+      await ready(page); // the page must be provably loaded, or the width check means nothing
       expect(await overflow(page), `${name} is no wider than ${width} px`).toBeLessThanOrEqual(0);
       await testInfo.attach(`${name}-${width}`, { body: await page.screenshot(), contentType: 'image/png' });
     });
