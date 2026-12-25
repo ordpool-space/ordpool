@@ -43,6 +43,9 @@ export type InscriptionCreation =
   | { kind: 'not-listed' }
   | { kind: 'unknown' };
 
+/** The parents an inscription names: those ord lists for it, and those only the inscription itself claims. */
+export interface InscriptionParents { listed: string[]; claimed: string[] }
+
 @Component({
   selector: 'app-inscription-viewer',
   templateUrl: './inscription-viewer.component.html',
@@ -99,6 +102,8 @@ export class InscriptionViewerComponent {
   // stalls the tx page, so both show one page of rows.
   galleryPage = 1;
   traitsPage = 1;
+  listedParentsPage = 1;
+  claimedParentsPage = 1;
   readonly LIST_PAGE_SIZE = LIST_PAGE_SIZE;
   readonly pageOf = pageOf;
 
@@ -107,7 +112,22 @@ export class InscriptionViewerComponent {
   // bitmap-viewer's API call. Null when content isn't a `.bitmap` claim.
   bitmapHeight$: Observable<number | null> = of(null);
 
+  /** The parents the inscription names; `undefined` while ord is asked, null when it names none. */
+  parents$: Observable<InscriptionParents | null | undefined> = of(null);
+
   @Input() showDetails = false;
+
+  /** Whoever inscribes can name any parent, so what ord does not list is a claim. So is all of it without an answer from ord. */
+  private loadParents(inscription: ParsedInscription): Observable<InscriptionParents | null | undefined> {
+    const named = [...new Set(inscription.getParents())];
+    if (!named.length) { return of(null); }
+    return this.ordApiService.getListedParents(inscription.inscriptionId, named).pipe(
+      catchError(() => of<string[]>([])),
+      map((listed): InscriptionParents => ({ listed, claimed: named.filter((id) => !listed.includes(id)) })),
+      startWith(undefined),
+      shareReplay({ bufferSize: 1, refCount: false }),
+    );
+  }
 
   private loadCreation(inscription: ParsedInscription): Observable<InscriptionCreation | undefined> {
     return this.electrsApiService.getTransaction$(inscription.transactionId).pipe(
@@ -143,6 +163,7 @@ export class InscriptionViewerComponent {
       this.note = undefined;
       this.runeCommitmentHex = undefined;
       this.properties$ = undefined;
+      this.parents$ = of(null);
       this.bitmapHeight$ = of(null);
       return;
     }
@@ -167,6 +188,9 @@ export class InscriptionViewerComponent {
     this.properties$ = inscription.getProperties();
     this.galleryPage = 1;
     this.traitsPage = 1;
+    this.listedParentsPage = 1;
+    this.claimedParentsPage = 1;
+    this.parents$ = this.loadParents(inscription);
 
     // ord reads only the first delegate field; a malformed one means no
     // delegate, and later fields are ignored (mapping FLD-08)

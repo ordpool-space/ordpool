@@ -1,6 +1,6 @@
 import { HttpClient, HttpErrorResponse, HttpHeaders } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
-import { catchError, map, Observable, of, shareReplay, tap, throwError } from 'rxjs';
+import { catchError, map, Observable, of, shareReplay, tap, throwError, switchMap } from 'rxjs';
 
 import { environment } from '../../../environments/environment';
 import { RuneBalance, WalletService, parseOrdJson, readRuneBalances } from 'ordpool-sdk';
@@ -63,6 +63,9 @@ export interface CachedOrdApiRune {
  * Service to interact with the Ordinals Explorer REST API.
  * Ord Server must run with --enable-json-api
  */
+/** How many pages of an inscription's parents are read to check its claims. */
+const MAX_PARENT_PAGES = 10;
+
 @Injectable({
   providedIn: 'root'
 })
@@ -259,6 +262,28 @@ export class OrdApiService {
     return this.getOrdJson<{ indexed?: boolean; spent?: boolean; runes?: Record<string, unknown> }>(`/output/${outpoint}`, { lossless: true }).pipe(
       map((output) => ({ indexed: output.indexed === true, spent: output.spent === true, runes: readRuneBalances(output.runes) ?? {} })),
       catchError((e: unknown) => e instanceof HttpErrorResponse && e.status === 404 ? of(null) : throwError(() => e)),
+    );
+  }
+
+  /**
+   * Those of the `claimed` parents that ord lists for an inscription
+   * (`/r/parents/<id>[/<page>]`, 100 ids a page). ord lists a parent only when
+   * the inscribing transaction moved or created it. Reads until every claim is
+   * found, ord has no further page, or `MAX_PARENT_PAGES` are read. None for an
+   * inscription ord does not know (404). Display read; any other failure errors.
+   */
+  getListedParents(inscriptionId: string, claimed: readonly string[]): Observable<string[]> {
+    const read = (page: number, missing: ReadonlySet<string>): Observable<ReadonlySet<string>> =>
+      this.getOrdJson<{ ids: string[]; more: boolean }>(`/r/parents/${inscriptionId}${page ? `/${page}` : ''}`).pipe(
+        switchMap(({ ids, more }) => {
+          const listed = new Set(ids);
+          const left = new Set([...missing].filter((id) => !listed.has(id)));
+          return left.size && more && page + 1 < MAX_PARENT_PAGES ? read(page + 1, left) : of(left);
+        }),
+      );
+    return read(0, new Set(claimed)).pipe(
+      map((missing) => claimed.filter((id) => !missing.has(id))),
+      catchError((e: unknown) => e instanceof HttpErrorResponse && e.status === 404 ? of([]) : throwError(() => e)),
     );
   }
 
