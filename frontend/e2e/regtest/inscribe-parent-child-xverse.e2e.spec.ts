@@ -226,7 +226,8 @@ test('the transaction page: a parent ord lists is a parent, the same id merely n
     [childTxid, 'parents-listed', 'parents-claimed', 'Parent Inscription'],
     [claimTxid, 'parents-claimed', 'parents-listed', 'Claims parent (not verified)'],
   ]) {
-    await page.goto(`${regtestServiceUrls().app}/tx/${txid}`, { waitUntil: 'domcontentloaded' });
+    // The page shows one artifact at a time, and the reveal with nLockTime=21 mints a cat besides the inscription.
+    await page.goto(`${regtestServiceUrls().app}/tx/${txid}?artifact=${txid}i0`, { waitUntil: 'domcontentloaded' });
     await expect(page.getByTestId(shown).getByTestId('parents-label')).toHaveText(label);
     await expect(page.getByTestId(shown).locator('a[title]')).toHaveAttribute('title', parentId);
     await expect(page.getByTestId(absent)).toHaveCount(0);
