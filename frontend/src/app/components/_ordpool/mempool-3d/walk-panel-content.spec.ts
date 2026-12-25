@@ -74,6 +74,21 @@ describe('what the walk panel says of a transaction', () => {
     });
   });
 
+  it('shows ¤ only for a rune ord says has no symbol, and no symbol at all where none is known', async () => {
+    const bare: PanelRune = { ...GOODS, facts: { ...GOODS.facts, symbol: null } };
+    expect(await panelContent(mintTx, HEIGHT, '', lookups({ rune: async () => bare })))
+      .toMatchObject({ lines: ['Minted: 1\u00a0¤'], picture: { kind: 'symbol', symbol: '¤' } });
+    // ord does not answer for the rune: the mint of UNCOMMON•GOODS follows from the height alone.
+    expect(await panelContent(mintTx, HEIGHT, '', lookups({ rune: refuse })))
+      .toMatchObject({ title: 'Rune mint', name: 'UNCOMMON•GOODS', lines: ['Minted: 1'], picture: null, complete: false });
+    // Two runes in one transfer have no symbol in common.
+    const two = { ...DOG_PILE, 'UNCOMMON•GOODS': { amount: 3, divisibility: 0, symbol: '⧉' } };
+    expect(await panelContent(transferTx, HEIGHT, '', lookups({ outputRunes: async (outpoint) => ({ spent: false, runes: outpoint.endsWith(':0') ? two : {} }) })))
+      .toMatchObject({ title: 'Rune transfer', name: null, picture: null });
+    // A waiting transfer of a rune ord does not name.
+    expect(await panelContent(waiting(transferTx), null, '', lookups({ rune: refuse }))).toMatchObject({ picture: null });
+  });
+
   it('a transfer in the mempool, or spent since, shows its instructions and claims nothing more', async () => {
     const pending = await panelContent(waiting(transferTx), null, '', lookups());
     expect(pending).toMatchObject({

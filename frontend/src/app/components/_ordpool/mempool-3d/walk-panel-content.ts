@@ -136,9 +136,12 @@ async function delegateOf(inscription: ParsedInscription, lookups: PanelLookups,
   return delegate?.contentType ? delegate : null;
 }
 
-function symbolPicture(symbol: string | null | undefined): PanelPicture {
-  // ord shows ¤ for a rune without a symbol.
-  return { kind: 'symbol', symbol: symbol || '¤' };
+/**
+ * A rune's symbol. `null` is ord's answer that the rune has none, which ord
+ * shows as ¤; `undefined` means no single rune is known here, and that shows nothing.
+ */
+function symbolPicture(symbol: string | null | undefined): PanelPicture | null {
+  return symbol === undefined ? null : { kind: 'symbol', symbol: symbol || '¤' };
 }
 
 /**
@@ -194,7 +197,7 @@ async function etchingContent(etching: NonNullable<NonNullable<ParsedRunestone['
     case 'unknown':
       lines.push(pendingDecisionText(outcome.reason, 'etching'));
   }
-  return { title: 'New rune (etching)', name: createdRuneName(outcome) ?? etching.runeName ?? null, lines, picture: symbolPicture(etching.symbol), created: outcome.kind === 'unknown' ? undefined : outcome.kind === 'created' };
+  return { title: 'New rune (etching)', name: createdRuneName(outcome) ?? etching.runeName ?? null, lines, picture: symbolPicture(etching.symbol ?? null), created: outcome.kind === 'unknown' ? undefined : outcome.kind === 'created' };
 }
 
 /** Exported for its test: a mint of a rune with a cap, which no captured transaction here is. */
@@ -203,7 +206,8 @@ export async function mintContent(mint: { block: bigint; tx: number }, position:
   const rune = await ask(lookups.rune(mint.block, mint.tx));
   const effect = goods ? uncommonGoodsMintEffect(position) : mintEffect(rune === undefined ? undefined : rune?.facts ?? null, position);
   const amount = goods
-    ? runeAmountText(BigInt(UNCOMMON_GOODS_MINT.amountText), 0, rune?.facts.symbol)
+    // Without ord's answer the amount still holds, the symbol is left out.
+    ? rune ? runeAmountText(BigInt(UNCOMMON_GOODS_MINT.amountText), 0, rune.facts.symbol) : UNCOMMON_GOODS_MINT.amountText
     : rune ? runeAmountText(rune.facts.terms?.amount ?? 0n, rune.facts.divisibility, rune.facts.symbol) : null;
   const line = ((): string => {
     switch (effect.kind) {
@@ -240,7 +244,7 @@ async function transferContent(edicts: readonly Edict[], pointer: number | undef
       const one = new Set(piles.map((p) => p.name)).size === 1;
       const lines = piles.slice(0, MAX_ROWS).map((p) => `Output ${p.vout} received ${p.amount}${one ? '' : ` ${p.name}`}`);
       if (piles.length > MAX_ROWS || vouts.length > wanted.length) lines.push('More outputs received runes.');
-      return { title: 'Rune transfer', name: one ? piles[0].name : null, lines, picture: symbolPicture(one ? piles[0].symbol : null) };
+      return { title: 'Rune transfer', name: one ? piles[0].name : null, lines, picture: symbolPicture(one ? piles[0].symbol : undefined) };
     }
     if (answers.length && vouts.length <= MAX_ROWS && answers.every(({ vout, answer }) => outputReceived(vout, answer).kind === 'none')) {
       return { title: 'Runestone', name: null, picture: null, lines: ['No output received runes.'] };
