@@ -2,7 +2,7 @@
  * @test-kind e2e
  * Real:   the ordpool backend built from this checkout and run against the slot's bitcoind + rbitcoin + MariaDB (SDK consumer-environment); commit and reveal of a real inscription built by ordpool-sdk and signed by the regtest wallet
  * Faked:  nothing
- * Proves: every transaction rbitcoin accepts through the backend's POST /api/tx and POST /api/txs/package is stored once in ordpool_broadcast_txs, with its endpoint, the request's Origin and the parser's traits; the dry run and refused transactions are not stored; a body that is not hex is answered 400 by the backend itself and the same transaction in hex is accepted afterwards; a database fault never fails the broadcast
+ * Proves: every transaction rbitcoin accepts through the backend's POST /api/tx and POST /api/txs/package is stored once in ordpool_broadcast_txs, with its endpoint, the request's Origin and the parser's traits; the dry run and refused transactions are not stored; a body that is not hex is answered 400 by the backend itself and the same transaction in hex is accepted afterwards; the backend's own mempool has what was sent; a database fault never fails the broadcast
  */
 import { test, expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
@@ -118,6 +118,15 @@ async function waitForRows(txids: string[], n: number): Promise<LogRow[]> {
   return logRows(txids);
 }
 
+/** The backend has a transaction in its own mempool once it answers when it first saw it; 0 means it does not. */
+async function waitUntilInBackendMempool(txids: string[]): Promise<void> {
+  const query = txids.map((t) => `txId[]=${t}`).join('&');
+  await expect.poll(async () => {
+    const res = await fetch(`${BACKEND}/api/v1/transaction-times?${query}`);
+    return res.ok ? ((await res.json()) as number[]).map((seconds) => seconds > 0) : res.status;
+  }, { timeout: 30_000 }).toEqual(txids.map(() => true));
+}
+
 /** Wait long enough that a recording which should not happen would have happened. */
 async function settle(): Promise<void> {
   await new Promise((r) => setTimeout(r, 2_000));
@@ -155,6 +164,8 @@ test.describe('broadcast log (ordpool backend against regtest rbitcoin + MariaDB
     const reveal = rows.find((r) => r.txid === first.revealTxid)!; // why: waitForRows returned both rows
     expect([commit.endpoint, commit.origin, reveal.endpoint, reveal.origin]).toEqual(['package', 'https://ordpool.space', 'package', 'https://ordpool.space']);
     expect([commit.inscriptionCount, reveal.inscriptionCount]).toEqual([0, 1]);
+    // The backend's own mempool has both: it reads them from rbitcoin's /internal routes.
+    await waitUntilInBackendMempool([first.commitTxid, first.revealTxid]);
     expect(hasFlag(reveal.flags, OrdpoolTransactionFlags.ordpool_inscription_mint)).toBe(true);
     expect(hasFlag(commit.flags, OrdpoolTransactionFlags.ordpool_inscription_mint)).toBe(false);
     // The CAT-21 mint bit follows the transaction's own locktime, read from the bytes.
