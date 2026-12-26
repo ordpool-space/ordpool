@@ -1372,6 +1372,27 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       expect(net.packages).toHaveLength(0);
     });
 
+    it('refused for a low fee: a higher rate frees the button, and the second click sends', async () => {
+      leather = installLeatherSigner();
+      await boot(separateAddressLeatherWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      net.takesPackages = true;
+      net.commitRefusal = 'min relay fee not met, 100 < 141';
+      inscribeButton().click();
+      await settle(() => fixture.detectChanges(), () => component.mintError() !== '');
+      expect(textOf(q('[data-testid="inscribe-error-message"]'))).toBe('The node would not accept these transactions because the fee rate is below what it accepts right now, so nothing was sent and your funds were not touched.');
+      expect(net.packages).toHaveLength(0);
+
+      net.commitRefusal = null;
+      component.onFeeRateInput('9');
+      await settle(() => fixture.detectChanges(), () => !component.repricing());
+      expect(inscribeButton().disabled).toBe(false);
+      inscribeButton().click();
+      await settle(() => fixture.detectChanges(), () => !!component.mintSuccess());
+      expect(component.mintError()).toBe('');
+      expect(net.packages).toHaveLength(1);
+      expect(signedCoins()).toHaveLength(2);
+    });
+
     it('waits for the block when no other coin covers it: the SDK\'s sentence, no address, the button closed', async () => {
       leather = installLeatherSigner();
       await boot(separateAddressLeatherWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());

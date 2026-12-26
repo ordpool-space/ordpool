@@ -674,6 +674,27 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       expect(net.broadcasts).toHaveLength(1);
     });
 
+    it('refused for a low fee: a higher rate frees the button, and the second click sends', async () => {
+      await boot(separateAddressLeatherWallet(), electrsUtxo('f', COVERING_SCANNED), cleanOutputFixture());
+      net.broadcastReject = REFUSED;
+      net.broadcastRejectStatus = 400;
+      mintButton().click();
+      await settle(() => fixture.detectChanges(), () => component.mintCat21Error() !== '');
+      expect(textOf(q('[data-testid="mint-error"]'))).toBe(describeTxFailure(REFUSED).userMessage);
+
+      net.broadcastReject = null;
+      component.onFeeRateInput('9');
+      await settle(() => fixture.detectChanges(), () => component.verdictFeeRate() === 9 && component.fundingCta().kind !== 'scanning');
+      expect(mintButton().disabled).toBe(false);
+      mintButton().click();
+      await settle(() => fixture.detectChanges(), () => component.mintCat21Success() !== undefined);
+      expect(net.broadcasts).toHaveLength(2);
+      const [refused, sent] = net.broadcasts.map((raw) => btc.Transaction.fromRaw(hex.decode(raw)));
+      expect(component.mintCat21Success()).toEqual({ txId: sent.id });
+      // The same coin with less change: the higher rate is in what was sent.
+      expect(sent.getOutput(1).amount ?? 0n).toBeLessThan(refused.getOutput(1).amount ?? 0n);
+    });
+
     it('is copied whole, is there to copy by hand when the clipboard refuses, and goes with the next click and another wallet', async () => {
       const wallet = separateAddressLeatherWallet();
       await boot(wallet, electrsUtxo('f', COVERING_SCANNED), cleanOutputFixture());
