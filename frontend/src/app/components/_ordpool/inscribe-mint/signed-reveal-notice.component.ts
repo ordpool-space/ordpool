@@ -4,8 +4,8 @@ import { WalletHistoryService } from '../wallet-history/wallet-history.service';
 
 /**
  * On every page: looks after unfinished inscribes and mints when the app loads, and
- * says so when a reveal could not be sent or exists only in this page. /inscribe
- * itself shows the boxes with the buttons instead.
+ * says so when a reveal could not be sent. /inscribe itself shows the box with the
+ * button instead.
  */
 @Component({
   selector: 'app-signed-reveal-notice',
@@ -13,10 +13,6 @@ import { WalletHistoryService } from '../wallet-history/wallet-history.service';
     <div class="signed-reveal-notice" role="alert" *ngIf="history.stranded().length && !onInscribe()" data-testid="signed-reveal-notice">
       The second transaction of your inscription is signed but not sent yet.
       <a [routerLink]="['/inscribe' | relativeUrl]" data-testid="signed-reveal-notice-link">Send it again</a>
-    </div>
-    <div class="signed-reveal-notice" role="alert" *ngIf="history.onlyHere().length && !onInscribe()" data-testid="unsaved-reveal-notice">
-      The second transaction of your inscription is only on this page. Copy it before you close it.
-      <a [routerLink]="['/inscribe' | relativeUrl]" data-testid="unsaved-reveal-notice-link">Copy it</a>
     </div>`,
   styles: [`
     .signed-reveal-notice { margin: 0.5rem; padding: 0.75rem; text-align: center; background: rgba(255, 193, 7, 0.12); border: 1px solid rgba(255, 193, 7, 0.35); color: #ffe08a; }

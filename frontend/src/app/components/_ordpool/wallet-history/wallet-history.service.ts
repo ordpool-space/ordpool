@@ -180,6 +180,11 @@ export class WalletHistoryService {
     return mine;
   }
 
+  /** Resolves when no lookup and no resend of this page is on its way. */
+  idle(): Promise<unknown> {
+    return this.turn;
+  }
+
   /**
    * Look up every entry that is not in a block and send the reveals the network
    * is missing. Those it could not send land in `stranded`. Answers whether
@@ -239,6 +244,12 @@ export class WalletHistoryService {
     this.findings.update((all) => (reveal.commitTxId in all ? { ...all, [reveal.commitTxId]: 'waiting' } : all));
   }
 
+  /** This reveal needs nobody any more: it is out, another transaction took its coin, or the person gave it up. */
+  pairIsOver(revealTxId: string): void {
+    this.stranded.update((list) => list.filter((s) => s.revealTxId !== revealTxId));
+    this.unsaved.update((list) => list.filter((r) => r.txid !== revealTxId));
+  }
+
   private async load(): Promise<WalletHistoryEntry[]> {
     const { entries } = await loadWalletHistory(this.stores);
     this.show({ entries, checked: {} });
@@ -260,9 +271,13 @@ export class WalletHistoryService {
   async attemptFailed(): Promise<void> {
     const unasked = this.notChecked(await this.load());
     if (unasked.some((txid) => !this.stranded().some((s) => s.commitTxId === txid))) {
-      // A round on its way read the list before this entry was in it.
-      this.turn.then(() => this.sendMissing()).catch((err: unknown) => console.error('[wallet history] an open entry could not be checked:', err));
+      this.lookAgain();
     }
+  }
+
+  /** Ask the node once more, after the round on its way: that one began before the news. */
+  lookAgain(): void {
+    this.turn.then(() => this.sendMissing()).catch((err: unknown) => console.error('[wallet history] an open entry could not be checked:', err));
   }
 
   /** An attempt of this page went out, so a slow node takes nothing back. `txid` is the mint's or the commit's. */

@@ -1,0 +1,28 @@
+<div class="open-send" role="status" *ngFor="let e of open.shown(); trackBy: trackEntry" data-testid="open-send" [attr.data-state]="e.state">
+  <p data-testid="open-send-sentence">{{ e.sentence }}</p>
+  <p *ngIf="e.feeWarning as warning" data-testid="open-send-fee-warning">{{ warning }}</p>
+  <p class="open-send-facts">
+    <span *ngIf="e.sendingAddress as address">{{ paidFrom }} <a class="open-send-id" data-testid="open-send-address" [routerLink]="['/address/' | relativeUrl, address]" [title]="address">{{ short(address) }}</a></span>&ngsp;
+    <!-- Only a transaction the network has gets a link: any other id would lead to an empty page. -->
+    <span *ngIf="e.txid as txid">Transaction <a *ngIf="e.state === 'sent'; else idOnly" class="open-send-id" data-testid="open-send-txid" [routerLink]="['/tx/' | relativeUrl, txid]" [title]="txid">{{ short(txid) }}</a>
+      <ng-template #idOnly><span class="open-send-id" data-testid="open-send-txid" [title]="txid">{{ short(txid) }}</span>&ngsp;<button type="button" class="open-send-link" data-testid="open-send-copy-txid" [attr.aria-label]="'Copy ' + txid" (click)="clip.copy(txid)">{{ clip.copied() === txid ? 'Copied' : 'Copy' }}</button></ng-template>
+    </span>
+  </p>
+  <p *ngIf="clip.notCopied() !== null && clip.notCopied() === e.txid" role="alert" data-testid="open-send-copy-failed">Copying did not work. Select the text here and copy it yourself. <code>{{ e.txid }}</code></p>
+  <ng-container *ngIf="e.second as second">
+    <ng-container *ngIf="second.onlyCopy as hex">
+      <button type="button" class="btn btn-warning" data-testid="open-send-copy-second" (click)="copySecond(second, hex)">{{ history.copied().has(second.txid) ? 'Copied' : 'Copy the second transaction' }}</button>
+      <div *ngIf="clip.notCopied() === hex" role="alert" data-testid="open-send-copy-second-failed">Copying did not work. Select the text here and copy it yourself.
+        <textarea class="form-control" rows="3" readonly aria-label="Second transaction" data-testid="open-send-second-hex" [value]="hex"></textarea>
+      </div>
+    </ng-container>
+  </ng-container>
+  <button type="button" class="open-send-link" *ngIf="asking() !== e.id; else ask" data-testid="open-send-close" (click)="close(e)">Close</button>
+  <ng-template #ask>
+    <div role="alert" data-testid="open-send-question">
+      <p>{{ question.question }}</p>
+      <button type="button" class="btn btn-primary" data-testid="open-send-keep" (click)="asking.set(null)">{{ question.keep }}</button>&ngsp;
+      <button type="button" class="open-send-link" data-testid="open-send-close-anyway" (click)="closeAnyway(e)">{{ question.close }}</button>
+    </div>
+  </ng-template>
+</div>

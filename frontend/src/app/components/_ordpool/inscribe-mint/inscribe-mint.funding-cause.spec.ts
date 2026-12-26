@@ -16,7 +16,7 @@ import { BehaviorSubject, Observable, of, Subject } from 'rxjs';
 import * as btc from '@scure/btc-signer';
 import { hex } from '@scure/base';
 
-import { namedAssetLines, ContentScanPort, WalletService, InscribePreview, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatSatAmount, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate, rareSatInSentence, rareSatGroupInSentence, keepNumbersOnOneLine, InscribeSnapshot, parseCatId, toScureNetwork, Cat21SdkConfig, Network } from 'ordpool-sdk';
+import { namedAssetLines, ContentScanPort, WalletService, InscribePreview, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatSatAmount, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate, rareSatInSentence, rareSatGroupInSentence, keepNumbersOnOneLine, InscribeSnapshot, parseCatId, toScureNetwork, Cat21SdkConfig, Network, REPEAT_INSCRIBE } from 'ordpool-sdk';
 /** cat21.space's page for a sat and for a cat, where the SDK's card and notice link them. */
 const cat21SatUrl = (sat: number | string): string => `https://cat21.space/sat/${sat}`;
 const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${catNumber}`;
@@ -92,7 +92,8 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
 
   /** The live rate, none until a test sends one. */
   let conversions$: BehaviorSubject<Record<string, number> | null>;
-  beforeEach(() => { conversions$ = new BehaviorSubject<Record<string, number> | null>(null); });
+  // The history of another test would make the same file a repeat, which the page asks about.
+  beforeEach(() => { localStorage.clear(); conversions$ = new BehaviorSubject<Record<string, number> | null>(null); });
 
   /**
    * Boot the page for `wallet` holding one `coin` whose two `/output` reads
@@ -1369,7 +1370,44 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       component.onFeeRateInput('9');
       await settle(() => fixture.detectChanges(), () => !component.repricing());
       expect(textOf(q('[data-testid="inscribe-error-message"]'))).toBe(told);
+      expect(inscribeButton().disabled).toBe(true);
       expect(net.packages).toHaveLength(0);
+    });
+
+    it('after "Start over" the same file says that it could be paid twice, and only the tick beside that lets it go', async () => {
+      leather = installLeatherSigner();
+      await boot(separateAddressLeatherWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      net.takesPackages = true;
+      net.commitRefusal = 'bad-txns-inputs-missingorspent';
+      expect(q('[data-testid="inscribe-repeat"]')).toBeNull();
+      inscribeButton().click();
+      await settle(() => fixture.detectChanges(), () => component.mintError() !== '');
+      // The form's own sentence comes first; the question belongs to the next attempt.
+      expect(q('[data-testid="inscribe-repeat"]')).toBeNull();
+      net.commitRefusal = null;
+
+      (q('[data-testid="start-over"]') as HTMLButtonElement).click();
+      fixture.detectChanges();
+      expect(q('[data-testid="inscribe-repeat"]')).toBeNull();
+      pickFile();
+      await settle(() => fixture.detectChanges(), () => component.fundingCta().kind !== 'scanning' && !component.utxoLoading() && !component.repricing());
+      expect(textOf(q('[data-testid="inscribe-repeat"]'))).toBe(`${REPEAT_INSCRIBE.file.warning} ${REPEAT_INSCRIBE.file.confirm}`);
+      const tick = q('[data-testid="inscribe-repeat-check"]') as HTMLInputElement;
+      expect(tick.checked).toBe(false);
+      expect(inscribeButton().disabled).toBe(true);
+
+      tick.click();
+      fixture.detectChanges();
+      expect(inscribeButton().disabled).toBe(false);
+      tick.click();
+      fixture.detectChanges();
+      expect(inscribeButton().disabled).toBe(true);
+      tick.click();
+      fixture.detectChanges();
+      inscribeButton().click();
+      await settle(() => fixture.detectChanges(), () => !!component.mintSuccess() || component.mintError() !== '');
+      expect(component.mintError()).toBe('');
+      expect(net.packages).toHaveLength(1);
     });
 
     it('refused for a low fee: a higher rate frees the button, and the second click sends', async () => {
@@ -1381,6 +1419,9 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       await settle(() => fixture.detectChanges(), () => component.mintError() !== '');
       expect(textOf(q('[data-testid="inscribe-error-message"]'))).toBe('The node would not accept these transactions because the fee rate is below what it accepts right now, so nothing was sent and your funds were not touched.');
       expect(net.packages).toHaveLength(0);
+      // The same click would fail the same way.
+      expect(inscribeButton().disabled).toBe(true);
+      expect(q('[data-testid="start-over"]')).toBeNull();
 
       net.commitRefusal = null;
       component.onFeeRateInput('9');

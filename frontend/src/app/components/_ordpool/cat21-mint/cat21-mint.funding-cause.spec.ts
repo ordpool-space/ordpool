@@ -671,6 +671,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       component.onFeeRateInput('9');
       await settle(() => fixture.detectChanges(), () => component.verdictFeeRate() === 9 && component.fundingCta().kind !== 'scanning');
       expect(textOf(q('[data-testid="mint-error"]'))).toBe(UNSURE);
+      expect(mintButton().disabled).toBe(true);
       expect(net.broadcasts).toHaveLength(1);
     });
 
@@ -724,6 +725,11 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       expect(writeText.mock.calls).toEqual([[id], [id]]);
       Reflect.deleteProperty(navigator, 'clipboard');
 
+      // It may be out, so the button stays off until the person starts over.
+      expect(mintButton().disabled).toBe(true);
+      q('[data-testid="start-over"]')?.click();
+      await settle(() => fixture.detectChanges(), () => !mintButton().disabled);
+      expect(named()).toBe(false);
       await fail();
       expect(q('[data-testid="mint-error-copy-failed"]')).toBeNull();
       expect(component.unlistedTxid()).not.toBeNull();

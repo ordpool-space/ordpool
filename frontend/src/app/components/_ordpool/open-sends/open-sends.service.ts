@@ -1,0 +1,92 @@
+import { computed, DestroyRef, inject, Injectable, signal } from '@angular/core';
+import { HistoryNodePorts, OpenSend, OpenSends } from 'ordpool-sdk';
+import { WalletHistoryService } from '../wallet-history/wallet-history.service';
+
+/** What the form on the screen says itself: the sentence beside its button, and the first transaction of the pair in its box. */
+export interface ToldByForm {
+  sentence: string;
+  boxed: string | null;
+}
+
+/**
+ * The one list of what this loaded page sent, or may have sent, and somebody
+ * still has to look after. The mint and the inscribe form share it, so it
+ * outlives a change of the wallet, the view and the form.
+ */
+@Injectable({ providedIn: 'root' })
+export class OpenSendsService {
+  private readonly history = inject(WalletHistoryService);
+
+  /**
+   * The history's node, asked after the history: both look after a missing
+   * reveal, and one page sends it once. A reveal the node has just refused to
+   * the history is the history's to send again.
+   */
+  private readonly node: HistoryNodePorts = {
+    ...this.history.node,
+    txStatus: async (txid) => { await this.history.idle(); return this.history.node.txStatus(txid); },
+    sendTransaction: async (raw) => {
+      if (this.history.stranded().some((s) => s.revealHex === raw)) { throw new Error('the wallet history sends this reveal again'); }
+      return this.history.node.sendTransaction(raw);
+    },
+  };
+
+  /** A loaded page has one network. */
+  readonly sends = new OpenSends(() => this.node);
+
+  readonly list = signal<readonly OpenSend[]>([]);
+
+  /** Set by the form on the screen, null without one. */
+  readonly toldByForm = signal<ToldByForm | null>(null);
+
+  /** The transactions that have a card in the list of past ones on the screen, which says more and can send again. */
+  readonly toldByCards = signal<readonly string[]>([]);
+
+  /**
+   * The entries to show: one place speaks about a transaction. A reveal that
+   * could not be sent has its own notice with the way to send it again, and
+   * what the form says itself is left out. A sentence stands for the newest
+   * entry that has it, because the form speaks about its last click. A card
+   * never hides that a transaction is out.
+   */
+  readonly shown = computed(() => {
+    const told = this.toldByForm();
+    const last = told?.sentence ? this.list().find((e) => e.sentence === told.sentence) : undefined;
+    const elsewhere = new Set([told?.boxed, ...this.history.stranded().map((s) => s.commitTxId)]);
+    const onCard = new Set(this.toldByCards());
+    return this.list().filter((e) => e !== last && (e.txid === null || !(elsewhere.has(e.txid) || (e.state !== 'sent' && onCard.has(e.txid)))));
+  });
+
+  /** The SDK's advice not to raise the fee of this first transaction, null when there is none to give. */
+  feeWarningOf(commitTxid: string | null): string | null {
+    return this.list().find((e) => e.txid !== null && e.txid === commitTxid)?.feeWarning ?? null;
+  }
+
+  constructor() {
+    inject(DestroyRef).onDestroy(this.sends.subscribe((open) => {
+      const isDecided = this.list().some((e) => e.state === 'unclear' && !open.some((o) => o.id === e.id && o.state === 'unclear'));
+      this.list.set(open);
+      this.tellHistory(open);
+      // The past ones on the screen say the same as this list.
+      if (isDecided) { this.history.lookAgain(); }
+    }));
+  }
+
+  /** The person closed the entry with the only copy, knowing what that means. */
+  giveUp(entry: OpenSend): void {
+    this.sends.close(entry.id, { losesOnlyCopy: true });
+    if (entry.second) { this.history.pairIsOver(entry.second.txid); }
+  }
+
+  /** The history guards the only copy of a reveal until it is out or worthless, and this list hears first when it is. */
+  private tellHistory(open: readonly OpenSend[]): void {
+    for (const { state, second } of open) {
+      if (!second) { continue; }
+      if (state !== 'unclear') {
+        this.history.pairIsOver(second.txid);
+      } else if (second.onlyCopy !== null && !this.history.unsaved().some((r) => r.txid === second.txid)) {
+        this.history.offerToCopy({ txid: second.txid, hex: second.onlyCopy });
+      }
+    }
+  }
+}

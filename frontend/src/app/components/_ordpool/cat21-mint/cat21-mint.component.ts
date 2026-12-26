@@ -1,10 +1,10 @@
-import { ChangeDetectionStrategy, ChangeDetectorRef, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
+import { ChangeDetectionStrategy, ChangeDetectorRef, Component, computed, DestroyRef, effect, inject, OnInit, signal } from '@angular/core';
 import { backoffTicks } from '@app/shared/ordpool-backoff';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, Validators } from '@angular/forms';
 import { BehaviorSubject, catchError, combineLatest, filter, firstValueFrom, map, of, shareReplay, take, tap } from 'rxjs';
 
-import { AssetConsent, AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, CoinSentenceParts, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, bucketOf, calculateRecommendedFundingSats, expertRequiredCause, isFundingSelectionChangedError, outpointKey, singleAddressCaveat, usesSingleAddress, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, isSatAmount, shortenIdentifier, shortenOutpoint, FundingNoticePick, FundingNoticeView, expertRequiredListDetails, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE, isConsentRefusalCode, sentenceWithFiat, LandingRefusal, ToldSentence, historyEntryTxid, isSurelyUnsent, KnownOrdinalWalletType, signedTxOf } from 'ordpool-sdk';
+import { AssetConsent, AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, CoinSentenceParts, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, bucketOf, calculateRecommendedFundingSats, expertRequiredCause, isFundingSelectionChangedError, outpointKey, singleAddressCaveat, usesSingleAddress, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, isSatAmount, shortenIdentifier, shortenOutpoint, FundingNoticePick, FundingNoticeView, expertRequiredListDetails, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE, isConsentRefusalCode, sentenceWithFiat, LandingRefusal, ToldSentence, historyEntryTxid, isSurelyUnsent, KnownOrdinalWalletType, signedTxOf, awaitsClick, failureOutlivesWallet } from 'ordpool-sdk';
 import { FiatRate, fiatRate$ } from '../fiat-available';
 import { shownFeeRate } from '../shown-fee-rate';
 import { CopyText } from '../copy-text';
@@ -14,6 +14,7 @@ import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/o
 import { StateService } from '../../../services/state.service';
 import { SeoService } from '../../../services/seo.service';
 import { PsbtExportPromptService } from '../psbt-export-prompt/psbt-export-prompt.service';
+import { OpenSendsService } from '../open-sends/open-sends.service';
 import { WalletHistoryService } from '../wallet-history/wallet-history.service';
 import { RuneEtchingResolverService } from '../rune-etching-resolver.service';
 
@@ -62,6 +63,7 @@ export class Cat21MintComponent implements OnInit {
   private network = inject(bitcoinNetwork);
   private psbtExportPrompt = inject(PsbtExportPromptService);
   private history = inject(WalletHistoryService);
+  private openSends = inject(OpenSendsService);
   private runeResolver = inject(RuneEtchingResolverService);
   cd = inject(ChangeDetectorRef);
   seoService = inject(SeoService);
@@ -79,6 +81,7 @@ export class Cat21MintComponent implements OnInit {
    * / `setFeeRate` / `setSelectedUtxo` / `mint`.
    */
   private orchestrator = new Cat21MintOrchestrator({
+    openSends: this.openSends.sends,
     getUtxos: (addr) => firstValueFrom(this.cat21.getUtxos(addr)),
     scan: this.fundingScan,
     // What already sits on the funding coin's first sat, where the new cat
@@ -128,6 +131,8 @@ export class Cat21MintComponent implements OnInit {
       this.cd.markForCheck();
     });
     this.destroyRef.onDestroy(unsubscribe);
+    effect(() => this.openSends.toldByForm.set({ sentence: this.mintCat21Error(), boxed: null }));
+    this.destroyRef.onDestroy(() => this.openSends.toldByForm.set(null));
 
     // Re-read the funding set while the page is WAITING for funds, so the CTA
     // enables when they arrive without a manual reload. The orchestrator reads
@@ -453,6 +458,19 @@ export class Cat21MintComponent implements OnInit {
       ? this.snap().userMessage ?? ''
       : '',
   );
+
+  /** Whether the SDK takes a click now: a failed attempt keeps the button off until its reason is gone. */
+  readonly takesClick = computed(() => awaitsClick(this.snap()));
+
+  /**
+   * The last attempt may be on its way, so no change to the form gives the
+   * button back: a second one could pay twice. "Start over" leads to a new
+   * form, and the list at the top of the page goes on showing the attempt.
+   */
+  readonly canStartOver = computed(() => {
+    const shown = this.snap();
+    return !!this.mintCat21Error() && !this.takesClick() && shown.failureCode !== 'wallet-not-connected' && failureOutlivesWallet(shown);
+  });
 
   /** The mint of the last click, with its txid once it was handed to our node. */
   private attempt: { txid: string | null } = { txid: null };

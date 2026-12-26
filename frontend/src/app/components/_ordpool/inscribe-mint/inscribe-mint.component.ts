@@ -1,12 +1,12 @@
 import { IconName } from '@fortawesome/fontawesome-common-types';
-import { ChangeDetectionStrategy, ChangeDetectorRef, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
+import { ChangeDetectionStrategy, ChangeDetectorRef, Component, computed, DestroyRef, effect, inject, OnInit, signal } from '@angular/core';
 import { backoffTicks } from '@app/shared/ordpool-backoff';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { AbstractControl, FormControl, FormGroup, Validators } from '@angular/forms';
 import { BehaviorSubject, combineLatest, debounceTime, filter, firstValueFrom, map, shareReplay, Subject, take, tap } from 'rxjs';
 
 import { detectMimeType } from 'ordpool-parser';
-import { isSatAmount, AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, Cat21Service, CoinSentenceParts, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, AssetConsent, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, findRareSatsInOutputs, getMinimumUtxoSize, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeInputError, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, SatPickerRow, singleAddressCaveat, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, shortenOutpoint, FundingNoticePick, FundingNoticeView, expertRequiredListDetails, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE, isConsentRefusalCode, sentenceWithFiat, parseSatAmountInput, SAT_AMOUNT_INPUT_ERROR, LandingRefusal, ToldSentence } from 'ordpool-sdk';
+import { isSatAmount, AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, Cat21Service, CoinSentenceParts, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, AssetConsent, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, findRareSatsInOutputs, getMinimumUtxoSize, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeInputError, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, SatPickerRow, singleAddressCaveat, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, shortenOutpoint, FundingNoticePick, FundingNoticeView, expertRequiredListDetails, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE, isConsentRefusalCode, sentenceWithFiat, parseSatAmountInput, SAT_AMOUNT_INPUT_ERROR, LandingRefusal, ToldSentence, awaitsClick, failureOutlivesWallet, REPEAT_INSCRIBE } from 'ordpool-sdk';
 import { shownFeeRate } from '../shown-fee-rate';
 import { FeeSeed } from '../fee-seed';
 import { CoinListState, coinCardOf, coinLineTestId, amountPieces, droppedLineOf, fiatOf, moneyOf, landingMarkOf, noticeFor, splitCaveat, trackAssetLine, trackCoin } from '../calm-form';
@@ -17,6 +17,7 @@ import { environment } from '../../../../environments/environment';
 
 import { StateService } from '../../../services/state.service';
 import { SeoService } from '../../../services/seo.service';
+import { OpenSendsService } from '../open-sends/open-sends.service';
 import { RevealToSend, WalletHistoryService } from '../wallet-history/wallet-history.service';
 import { PsbtExportPromptService } from '../psbt-export-prompt/psbt-export-prompt.service';
 import { RuneEtchingResolverService } from '../rune-etching-resolver.service';
@@ -148,6 +149,7 @@ export class InscribeMintComponent implements OnInit {
    */
   readonly history = inject(WalletHistoryService);
   private transport = this.history.transport;
+  private openSends = inject(OpenSendsService);
 
   /**
    * The framework-agnostic inscribe orchestrator (a plain SDK class, constructed
@@ -159,6 +161,7 @@ export class InscribeMintComponent implements OnInit {
    * Signing is wired internally by the orchestrator from the connected wallet.
    */
   private orchestrator = new InscribeMintOrchestrator({
+    openSends: this.openSends.sends,
     getUtxos: (addr) => firstValueFrom(this.cat21.getUtxos(addr)),
     scan: this.fundingScan,
     // What sits on the coins an inscription spends for its own sake (sat
@@ -237,6 +240,8 @@ export class InscribeMintComponent implements OnInit {
       this.cd.markForCheck();
     });
     this.destroyRef.onDestroy(unsubscribe);
+    effect(() => this.openSends.toldByForm.set({ sentence: this.mintError(), boxed: this.boxedReveal()?.commitTxId ?? null }));
+    this.destroyRef.onDestroy(() => this.openSends.toldByForm.set(null));
 
     // Re-read the funding set while WAITING for funds, so the CTA enables when
     // they arrive without a manual reload. The orchestrator reads its UTXO set
@@ -544,6 +549,40 @@ export class InscribeMintComponent implements OnInit {
       ? this.userMessage() ?? ''
       : '',
   );
+
+  /** Whether the SDK takes a click now: a failed attempt keeps the button off until its reason is gone. */
+  readonly takesClick = computed(() => awaitsClick(this.snap()));
+
+  /**
+   * The last attempt may be on its way, so no change to the form gives the
+   * button back: a second one could pay twice. "Start over" leads to a new
+   * form, and the list at the top of the page goes on showing the attempt.
+   */
+  readonly canStartOver = computed(() => {
+    const shown = this.snap();
+    return !!this.mintError() && !this.takesClick() && shown.failureCode !== 'wallet-not-connected' && failureOutlivesWallet(shown);
+  });
+
+  /**
+   * The inscribes of exactly this content that may still go through. The button
+   * waits for the checkbox, and a tick holds only for the ones it stood beside.
+   */
+  readonly openInscribes = computed(() => this.snap().openInscribes);
+  private readonly repeatTickedFor = signal('');
+  readonly repeatConfirmed = computed(() => this.repeatTickedFor() === this.openInscribes().join());
+  readonly repeatWarning = computed(() => (this.openInscribes().length ? REPEAT_INSCRIBE[(this.snap().batch?.inscriptions.length ?? 1) > 1 ? 'files' : 'file'] : null));
+
+  tickRepeat(ticked: boolean): void {
+    this.repeatTickedFor.set(ticked ? this.openInscribes().join() : '');
+  }
+
+  /** The SDK's advice not to raise the fee of the first transaction, null once that is in a block. */
+  readonly feeWarning = computed(() => this.snap().feeWarning);
+  /** The same for the pair in the box. */
+  readonly boxedFeeWarning = computed(() => this.openSends.feeWarningOf(this.boxedReveal()?.commitTxId ?? null));
+
+  /** The reveals only this page holds, without those the list at the top of the page offers for copying. */
+  readonly unsavedHere = computed(() => this.history.unsaved().filter((r) => !this.openSends.shown().some((e) => e.second?.txid === r.txid)));
 
   private mintAttempted = false;
   mintGateError = '';
@@ -1333,6 +1372,8 @@ export class InscribeMintComponent implements OnInit {
   get mintDisabled(): boolean {
     return this.form.invalid
       || this.repricing()
+      || !this.takesClick()
+      || !this.repeatConfirmed()
       || !this.hasFundingSource()
       || !this.snap().assetConsentGiven
       || !this.hasContent
@@ -2079,7 +2120,7 @@ export class InscribeMintComponent implements OnInit {
       const prompt = (unsigned: { base64: string; hex: string }) =>
         firstValueFrom(this.psbtExportPrompt.promptForSignedPsbt(unsigned, this.snap().signing?.what === 'commit' ? 'inscription' : 'inscription-reveal'));
       this.history.nameNext(this.inscribeMode === 'delegate' || !this.pickedFile ? null : [this.pickedFile.name]);
-      this.listWhenOver(this.orchestrator.mint(prompt));
+      this.listWhenOver(this.orchestrator.mint(prompt, { repeats: this.repeatConfirmed() ? this.openInscribes() : [] }));
       return;
     }
 
@@ -2135,7 +2176,7 @@ export class InscribeMintComponent implements OnInit {
     const prompt = (unsigned: { base64: string; hex: string }) =>
       firstValueFrom(this.psbtExportPrompt.promptForSignedPsbt(unsigned, this.snap().signing?.what === 'commit' ? 'inscription' : 'inscription-reveal'));
     this.history.nameNext(this.batchFiles.map((f) => f.name));
-    this.listWhenOver(this.orchestrator.mint(prompt));
+    this.listWhenOver(this.orchestrator.mint(prompt, { repeats: this.repeatConfirmed() ? this.openInscribes() : [] }));
   }
 
   /** Whatever the attempt left in the history is in the list below the form once it is over. */

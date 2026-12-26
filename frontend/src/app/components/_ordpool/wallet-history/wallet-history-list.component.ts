@@ -10,6 +10,7 @@ import { ElectrsApiService } from '../../../services/electrs-api.service';
 import { OrdApiService } from '../../../services/ordinals/ord-api.service';
 import { cat21Config } from '../../../services/ordinals/sdk-tokens';
 import { ArtifactPicture, catPicture, inscriptionPicture, parsedTransaction, sleepingCat } from './artifact-picture';
+import { OpenSendsService } from '../open-sends/open-sends.service';
 import { WalletHistoryService } from './wallet-history.service';
 
 /** Rows of confirmed entries shown until the person asks for all. */
@@ -98,6 +99,7 @@ export class WalletHistoryListComponent {
   readonly boxed = input<string | null>(null);
 
   private readonly history = inject(WalletHistoryService);
+  protected readonly openSends = inject(OpenSendsService);
   private readonly electrs = inject(ElectrsApiService);
   private readonly ord = inject(OrdApiService);
   private readonly config = inject(cat21Config);
@@ -147,7 +149,8 @@ export class WalletHistoryListComponent {
       }
       this.now.set(new Date());
     }, CLOCK_EVERY_MS);
-    inject(DestroyRef).onDestroy(() => { clearInterval(clock); this.history.follow(this, false); });
+    inject(DestroyRef).onDestroy(() => { clearInterval(clock); this.history.follow(this, false); this.openSends.toldByCards.set([]); });
+    effect(() => this.openSends.toldByCards.set(this.cards().map((v) => v.txid)));
     effect(() => this.history.follow(this, this.shown().some((v) => !FINAL.includes(v.finding))));
     this.lookups.pipe(mergeMap((e) => this.lookUp(e), LOOKUPS_AT_ONCE), takeUntilDestroyed()).subscribe();
     effect(() => { for (const { entry } of [...this.cards(), ...this.tiles()]) { this.askOnce(entry); } });

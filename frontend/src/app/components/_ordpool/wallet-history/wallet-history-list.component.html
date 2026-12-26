@@ -35,6 +35,7 @@
             @if (v.when; as when) { <span class="pm-small" [title]="when.title">{{ when.text }}</span> }
           </div>
           <p data-testid="history-sentence">{{ v.sentence }}</p>
+          @if (openSends.feeWarningOf(v.txid); as warning) { <p data-testid="history-fee-warning">{{ warning }}</p> }
           @if (discarding() === v.txid) {
             <div class="pm-confirm" role="alertdialog" aria-label="Discard" (keydown.escape)="discarding.set(null)">
               <p data-testid="history-discard-confirmation">{{ discardConfirmation }}</p>

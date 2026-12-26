@@ -5,10 +5,11 @@ export class CopyText {
   readonly copied = signal<string | null>(null);
   readonly notCopied = signal<string | null>(null);
 
-  copy(text: string): void {
+  /** `done` runs once the clipboard has it. */
+  copy(text: string, done: () => void = () => undefined): void {
     const failed = (): void => { this.copied.set(null); this.notCopied.set(text); };
     try {
-      navigator.clipboard.writeText(text).then(() => { this.notCopied.set(null); this.copied.set(text); }, failed);
+      navigator.clipboard.writeText(text).then(() => { this.notCopied.set(null); this.copied.set(text); done(); }, failed);
     } catch {
       // A browser without a clipboard (a page that is not secure) throws before there is a promise.
       failed();

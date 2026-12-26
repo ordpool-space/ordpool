@@ -13,11 +13,12 @@ import { CommonModule } from '@angular/common';
 import { provideRouter, RouterModule } from '@angular/router';
 import { hex, utf8 } from '@scure/base';
 import { Transaction } from '@scure/btc-signer';
-import { Cat21Service, CatMintHistoryEntry, DISCARD_EXPORT_CONFIRMATION, historySentence, InscribeHistoryEntry, readWalletHistory, WalletHistoryEntry, WalletHistoryStorage, WalletInfo } from 'ordpool-sdk';
+import { Cat21Service, CatMintHistoryEntry, DISCARD_EXPORT_CONFIRMATION, historySentence, InscribeHistoryEntry, KEEP_FIRST_FEE, Network, readWalletHistory, WalletHistoryEntry, WalletHistoryStorage, WalletInfo } from 'ordpool-sdk';
 import { ElectrsApiService } from '../../../services/electrs-api.service';
 import { OrdApiService } from '../../../services/ordinals/ord-api.service';
 import { bitcoinNetwork, cat21Config } from '../../../services/ordinals/sdk-tokens';
 import { EMPTY, NEVER, of, Subject, throwError } from 'rxjs';
+import { OpenSendsService } from '../open-sends/open-sends.service';
 import { FileNames, shownFileName } from './file-names';
 import { CLOCK_EVERY_MS, LOOKUPS_AT_ONCE, WalletHistoryListComponent } from './wallet-history-list.component';
 import { WATCH_EVERY_MS, WalletHistoryService } from './wallet-history.service';
@@ -212,6 +213,25 @@ describe('WalletHistoryListComponent', () => {
       await history.sendMissing(); await settle(f);
       expect(all(f, 'history-card').find((e) => e.dataset['txid'] === b.commit.txid)?.dataset['finding']).toBe('commit-only');
     });
+  });
+
+  it('a card speaks for its transaction, with the advice about the fee, as long as the list is on the screen', async () => {
+    const e = inscribeEntry(1); store(e); lookupDown = true;
+    const open = TestBed.inject(OpenSendsService);
+    open.sends.add({ action: 'inscribe', state: 'unclear', sentence: 'It may have been sent.', network: Network.Regtest, sendingAddress: 'bcrt1qmine', coins: [], txid: e.commit.txid, isTxidFixed: true, second: e.reveal.hex === null ? null : { txid: e.reveal.txid, hex: e.reveal.hex }, isStored: true });
+    expect(open.shown()).toHaveLength(1);
+    const f = await show('inscribe', MINE);
+    expect(texts(f, 'history-fee-warning')).toEqual([KEEP_FIRST_FEE]);
+    expect(open.shown()).toEqual([]);
+    f.destroy();
+    expect(open.shown()).toHaveLength(1);
+  });
+
+  it('a card of a transaction this page did not send gives no advice about its fee', async () => {
+    store(inscribeEntry(1)); lookupDown = true;
+    const f = await show('inscribe', MINE);
+    expect(all(f, 'history-card')).toHaveLength(1);
+    expect(all(f, 'history-fee-warning')).toHaveLength(0);
   });
 
   it('before the node answered, a card has no button', async () => {
