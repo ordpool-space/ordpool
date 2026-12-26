@@ -67,7 +67,7 @@ async function intoTheApp(device: 'android' | 'iphone', pagePath: string) {
   await openConnectDialog(own);
   const link = own.getByTestId('wallet-openinapp-xverse');
   await expect(link).toHaveText('Open in Xverse');
-  await own.screenshot({ path: path.join(RESULTS_DIR, `xverse-app-${device}${pagePath.replace('/', '-')}-link.png`) });
+  await own.screenshot({ animations: 'disabled', path: path.join(RESULTS_DIR, `xverse-app-${device}${pagePath.replace('/', '-')}-link.png`) });
 
   const { context, page, errors } = await openInXverseApp(link, { browser, wallet, expectedUrl: address, device });
   contexts.push(context);
