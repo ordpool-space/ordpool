@@ -49,6 +49,13 @@ describe('one format per kind of value', () => {
     expect(byHand(text)).toEqual([name]);
   });
 
+  it.each(['blockchain-blocks', 'mempool-blocks'])('the timeline cubes of %s count through the SDK', (name) => {
+    const template = fs.readFileSync(path.join(__dirname, '..', name, `${name}.component.html`), 'utf8');
+    const labels = template.match(/<span class="num( big)?">\{\{[^}]*\}\}<\/span>/g) ?? [];
+    expect(labels.length).toBeGreaterThan(0);
+    expect(labels.filter((label) => !/\| ordpoolCount \}\}/.test(label))).toEqual([]);
+  });
+
   it('no template and no code formats by hand, but for the listed ones', () => {
     const files = sources(__dirname);
     expect(files.length).toBeGreaterThan(100);

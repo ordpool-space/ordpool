@@ -1,3 +1,4 @@
+import { formatCount } from 'ordpool-sdk';
 import { FactRow, FlowSide } from './cube-face-content';
 
 /**
@@ -103,9 +104,9 @@ export function paintFlow(size: number, font: string, flow: { inputs: FlowSide; 
   g.font = `${Math.round(size * 0.075)}px ${font}`;
   halo(g, size);
   g.textAlign = 'left';
-  g.fillText(flow ? `${flow.inputs.count} in` : 'in', left, pad * 0.5);
+  g.fillText(flow ? `${formatCount(flow.inputs.count)} in` : 'in', left, pad * 0.5);
   g.textAlign = 'right';
-  g.fillText(flow ? `${flow.outputs.count} out` : 'out', size - pad, pad * 0.5);
+  g.fillText(flow ? `${formatCount(flow.outputs.count)} out` : 'out', size - pad, pad * 0.5);
   g.shadowColor = 'transparent';
   const ins = flow?.inputs.shares ?? [1];
   const outs = flow?.outputs.shares ?? [1];

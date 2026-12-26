@@ -65,15 +65,15 @@
             } @else if (block.extras?.ordpoolStats) {
               <div class="iso-stats">
                 <span class="stat">
-                  <span class="num">{{ block.extras.ordpoolStats.amounts.inscriptionMint | number }}</span>
+                  <span class="num">{{ block.extras.ordpoolStats.amounts.inscriptionMint | ordpoolCount }}</span>
                   <span class="lbl" i18n="shared.inscriptions">inscriptions</span>
                 </span>
                 <span class="stat">
-                  <span class="num">{{ block.extras.ordpoolStats.amounts.runeMint | number }}</span>
+                  <span class="num">{{ block.extras.ordpoolStats.amounts.runeMint | ordpoolCount }}</span>
                   <span class="lbl" i18n="shared.runes">runes</span>
                 </span>
                 <span class="stat">
-                  <span class="num">{{ block.extras.ordpoolStats.amounts.cat21Mint | number }}</span>
+                  <span class="num">{{ block.extras.ordpoolStats.amounts.cat21Mint | ordpoolCount }}</span>
                   <span class="lbl" i18n="shared.cats">cats</span>
                 </span>
               </div>
