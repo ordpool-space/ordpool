@@ -240,6 +240,12 @@ export class InscribeMintComponent implements OnInit {
       this.cd.markForCheck();
     });
     this.destroyRef.onDestroy(unsubscribe);
+    // The box goes as soon as its reveal is out, or needs nobody any more, also when a lookup found that and not its button.
+    effect(() => {
+      const boxed = this.revealPending() ?? this.takenUp();
+      const state = this.revealResendState();
+      if (boxed && (state === 'idle' || state === 'failed') && !this.history.stranded().some((s) => s.revealTxId === boxed.revealTxId)) { this.closeRevealBox(); }
+    });
     effect(() => this.openSends.toldByForm.set({ sentence: this.mintError(), boxed: this.boxedReveal()?.commitTxId ?? null }));
     this.destroyRef.onDestroy(() => this.openSends.toldByForm.set(null));
 
@@ -2273,16 +2279,20 @@ export class InscribeMintComponent implements OnInit {
     }
   }
 
+  private closeRevealBox(): void {
+    this.revealPending.set(null);
+    this.takenUp.set(null);
+    this.revealResendState.set('idle');
+    this.revealResendError.set(null);
+  }
+
   inscribeAnother(): void {
     this.fundingReconfirm.set(null);
     this.coinList.open.set(false);
     // A reveal that is not in a mempool yet stays: its commit is paid for and
     // only this reveal can spend it.
     if (this.revealResendState() === 'sent') {
-      this.revealPending.set(null);
-      this.takenUp.set(null);
-      this.revealResendState.set('idle');
-      this.revealResendError.set(null);
+      this.closeRevealBox();
     }
     this.orchestrator.reset();
     // The fee rate in the field stands, so the orchestrator gets it again.
