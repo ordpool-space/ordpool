@@ -192,7 +192,8 @@
             </td>
           </ng-template>
         </tr>
-        <tr *ngIf="network !== 'liquid' && network !== 'liquidtestnet'">
+        <!-- HACK: Ordpool - this is the widest row in the block table; ordpool-wrap-narrow lets its label wrap on narrow phones so the table fits 360px (styles-ordpool-overrides2.scss) -->
+        <tr class="ordpool-wrap-narrow" *ngIf="network !== 'liquid' && network !== 'liquidtestnet'">
           <td i18n="block.subsidy-and-fees|Total subsidy and fees in a block">Subsidy + fees</td>
           <td>
             <app-amount [satoshis]="block.extras.reward" digitsInfo="1.2-3" [noFiat]="true"></app-amount>

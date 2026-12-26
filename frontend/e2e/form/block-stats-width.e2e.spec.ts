@@ -79,3 +79,35 @@ test('UNCOMMON•GOODS breaks after its spacer, never inside a word', async ({ p
   }
   expect(breaks, 'the name breaks at the narrowest width').toContain(true);
 });
+
+test('a huge grouped sat amount never breaks inside the number, and the table still fits 360 px', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 900 });
+  await openBlock(page);
+  // The value cell may wrap between the amount and its fiat half, but "123 456 789 sats" (its
+  // digit groups joined by U+00A0) stays on one line: a space between digits is never a line break.
+  const amountLines = await page.getByTestId('ordpool-mint-fees').first().evaluate((el) => {
+    const text = el.textContent ?? '';
+    const fiatAt = text.indexOf(' ('); // the one plain space, before the fiat half
+    const amount = (fiatAt >= 0 ? text.slice(0, fiatAt) : text).trim(); // "123 456 789 sats", inner spaces are U+00A0
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const at = (node.textContent ?? '').indexOf(amount);
+      if (at >= 0) {
+        const range = document.createRange();
+        range.setStart(node, at);
+        range.setEnd(node, at + amount.length);
+        return range.getClientRects().length;
+      }
+    }
+    return 0;
+  });
+  expect(amountLines, '"123 456 789 sats" stays on one line, never split inside the number').toBe(1);
+  // The unbreakable amount is the widest value, and the block's own "Subsidy + fees" row wraps
+  // on a narrow phone, so the table still fits its box.
+  const { table, room } = await page.getByTestId('ordpool-section-toggle-runes').evaluate((el) => {
+    const t = el.closest('table') as HTMLTableElement;
+    const box = t.parentElement as HTMLElement;
+    return { table: t.scrollWidth, room: box.clientWidth };
+  });
+  expect(table, 'the table fits its box').toBeLessThanOrEqual(room);
+});

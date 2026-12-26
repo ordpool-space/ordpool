@@ -440,3 +440,16 @@ body .time-toggle {
     max-width: min(1440px, calc(100% - 96px));
   }
 }
+
+// why: the block page floors its layout at 360px (styles-ordpool-overrides1.scss),
+// so a 360px phone renders the block table at 360px, where its widest row,
+// "Subsidy + fees", does not fit: its label is the longest of the block's own
+// labels, and upstream's global `tr { white-space: nowrap }` forbids it to break.
+// Here that one label may wrap across two lines, which lets the table fit 360px.
+// The value cell stays nowrap, so the BTC amount and its fiat stay side by side.
+// The wrap is soft, so where there is room (around 390px) nothing moves.
+@media (max-width: 380px) {
+  tr.ordpool-wrap-narrow td:first-child {
+    white-space: normal;
+  }
+}

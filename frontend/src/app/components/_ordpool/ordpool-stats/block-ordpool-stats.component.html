@@ -145,7 +145,7 @@
           </td>
         </tr>
         <tr>
-          <td>Total Mint Fees<br><small class="text-small">(excluding ⧉ UNCOMMON•GOODS)</small></td>
+          <td>Total Mint Fees<br><small class="text-small">(excluding ⧉ UNCOMMON•<wbr>GOODS)</small></td>
           <td>
             <span data-testid="ordpool-mint-fees">{{ money(ordpoolStats.fees.nonUncommonRuneMints) }}</span>
           </td>
@@ -161,7 +161,7 @@
           </td>
         </tr>
         <tr>
-          <td>Most Active Mint<br><small>(excluding ⧉ UNCOMMON•GOODS)</small></td>
+          <td>Most Active Mint<br><small>(excluding ⧉ UNCOMMON•<wbr>GOODS)</small></td>
           <td>
             @if (ordpoolStats.runes.mostActiveNonUncommonMint; as mostActiveNonUncommonMint) {
               <app-runestone-id-to-link [runeId]="mostActiveNonUncommonMint"/>
