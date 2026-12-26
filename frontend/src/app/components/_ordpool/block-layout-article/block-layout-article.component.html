@@ -45,13 +45,13 @@
     <li><strong>Any valid order is allowed.</strong> No rule makes a miner sort by fee at all.</li>
   </ul>
   <p>
-    Block <a [routerLink]="blockUrl">981,079</a> shows a package. Right after the coinbase stands a
+    Block <a [routerLink]="blockUrl">981079</a> shows a package. Right after the coinbase stands a
     <a [routerLink]="parentUrl" [title]="parent">transaction paying 2 sat/vB</a>, ahead of more than
     700 that pay more. The <a [routerLink]="childUrl" [title]="child">next one</a> spends its coins and
-    pays 2,011 sat/vB. Together they pay 1,120 sat/vB.
+    pays {{ 2011 | ordpoolFeeRate }}. Together they pay {{ 1120 | ordpoolFeeRate }}.
   </p>
   <p>
-    The rest of a block is not sorted exactly either. In the 144 blocks from 981,063 to 981,206 (21 and 22 December 2026), 27,013 of 623,994
+    The rest of a block is not sorted exactly either. In the 144 blocks from 981063 to 981206 (21 and 22 December 2026), {{ 27013 | ordpoolCount }} of {{ 623994 | ordpoolCount }}
     transactions paid a fee rate more than a tenth higher than the transaction directly in front of them. All 144 blocks
     had some, from under 1% of the transactions to 16%.
   </p>
@@ -79,7 +79,7 @@
       <thead><tr><th>Value moved, up to</th><th class="text-end">Edge of the square</th></tr></thead>
       <tbody>
         @for (row of bitmapSizes; track row.edge) {
-          <tr><td>{{ row.upTo }}</td><td class="text-end">{{ row.edge }}</td></tr>
+          <tr><td>{{ row.upTo | ordpoolCount }}&nbsp;BTC</td><td class="text-end">{{ row.edge }}</td></tr>
         }
       </tbody>
     </table>

@@ -9,10 +9,13 @@ import * as path from 'path';
 
 /** Amounts without a fiat half, by file and expression. An entry nothing matches any more is a failure too. */
 const ALONE: Record<string, Record<string, string>> = {
+  'block-layout-article/block-layout-article.component.html': {
+    'row.upTo | ordpoolCount': 'the upper bound of a size class, no amount of a transaction',
+  },
   'block-layout-article/block-layout-demo.component.html': {
-    's.tx.fee / s.tx.vsize | number : \'1.0-0\'': 'a fee rate',
+    's.tx.fee / s.tx.vsize': 'a fee rate',
     's.tx.value': 'an invented example, nobody pays it',
-    'btc(s.tx.value) | number : \'1.0-8\'': 'an invented example, nobody pays it',
+    'btc(s.tx.value)': 'an invented example, nobody pays it',
   },
   'cat21-mint/cat21-mint.component.html': {
     'cfeeRate.value': 'a fee rate',

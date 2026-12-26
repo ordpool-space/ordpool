@@ -35,10 +35,10 @@
           <tr [class.waiting]="s.number > placed()" [class.current]="s === current()" [attr.data-testid]="'demo-row-' + s.number">
             <td class="text-end">{{ s.number }}</td>
             <td>{{ s.tx.name }}</td>
-            <td class="text-end">{{ s.tx.vsize | number }}</td>
+            <td class="text-end">{{ s.tx.vsize | ordpoolCount }}</td>
             <td class="text-end">
               @if (s.number > 1) {
-                {{ s.tx.fee / s.tx.vsize | number : '1.0-0' }}
+                {{ s.tx.fee / s.tx.vsize }}
               } @else {
                 -
               }
@@ -47,7 +47,7 @@
               @if (s.tx.value < 1000) {
                 {{ s.tx.value }} <span class="unit">sats</span>
               } @else {
-                {{ btc(s.tx.value) | number : '1.0-8' }}
+                {{ btc(s.tx.value) }}
               }
             </td>
           </tr>

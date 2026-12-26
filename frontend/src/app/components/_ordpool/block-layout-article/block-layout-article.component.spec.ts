@@ -35,9 +35,19 @@ describe('BlockLayoutArticleComponent', () => {
     const { fixture, root } = render();
     expect(root.querySelectorAll('[data-testid="bitmap-sizes"] tbody tr')).toHaveLength(6);
     for (const { upTo, edge } of fixture.componentInstance.bitmapSizes) {
-      const sats = Math.round(parseFloat(upTo.replace(',', '')) * 100_000_000);
+      const sats = Math.round(upTo * 100_000_000);
       expect([upTo, logTxSize(sats), logTxSize(sats + 1)]).toEqual([upTo, edge, edge + 1]);
     }
+  });
+
+  it('writes heights ungrouped, counts with no-break spaces and rates as every page does', () => {
+    const { root } = render();
+    const text = (root.textContent as string).replace(/[ \n]+/g, ' ');
+    expect(text).toContain('Block 981079 shows a package');
+    expect(text).toContain('pays 2011\u00a0sat/vB. Together they pay 1120\u00a0sat/vB.');
+    expect(text).toContain('from 981063 to 981206 (21 and 22 December 2026), 27\u00a0013 of 623\u00a0994 transactions');
+    expect([...root.querySelectorAll('[data-testid="bitmap-sizes"] tbody td:first-child')].map((td) => td.textContent))
+      .toEqual(['0.01', '0.1', '1', '10', '100', '1\u00a0000'].map((n) => `${n}\u00a0BTC`));
   });
 
   it('sets the page title and description, and gives them back on leaving', () => {

@@ -3,13 +3,14 @@ import { RouterLink } from '@angular/router';
 import { SeoService } from '@app/services/seo.service';
 import { StateService } from '@app/services/state.service';
 import { RelativeUrlPipe } from '@app/shared/pipes/relative-url/relative-url.pipe';
+import { OrdpoolCountPipe, OrdpoolFeeRatePipe } from '@components/_ordpool/formats.pipe';
 import { BlockLayoutDemoComponent } from './block-layout-demo.component';
 
 /**
  * The article behind the "?" beside every block drawing: how the three
  * layouts place a block's transactions, and why (docs/block-visualisation-concept.md).
  *
- * Its figures describe a closed range of mined blocks, 981,063 to 981,206,
+ * Its figures describe a closed range of mined blocks, 981063 to 981206,
  * and never change. Source: `/api/v1/block/<hash>/summary` of our own backend,
  * coinbase left out, fee rate = fee / vsize rounded up to whole vbytes. A
  * transaction counts when its rate is more than 1.1 times that of the one
@@ -18,7 +19,7 @@ import { BlockLayoutDemoComponent } from './block-layout-demo.component';
 @Component({
   selector: 'app-block-layout-article',
   standalone: true,
-  imports: [RouterLink, BlockLayoutDemoComponent],
+  imports: [RouterLink, BlockLayoutDemoComponent, OrdpoolCountPipe, OrdpoolFeeRatePipe],
   templateUrl: './block-layout-article.component.html',
   styleUrls: ['./block-layout-article.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -34,14 +35,14 @@ export class BlockLayoutArticleComponent implements OnInit, OnDestroy {
   readonly parentUrl = this.relativeUrl.transform(`/tx/${this.parent}`);
   readonly childUrl = this.relativeUrl.transform(`/tx/${this.child}`);
 
-  /** Edge of a bitmap square by the value moved (`logTxSize` in ordpool-parser). */
-  readonly bitmapSizes: { upTo: string; edge: number }[] = [
-    { upTo: '0.01 BTC', edge: 1 },
-    { upTo: '0.1 BTC', edge: 2 },
-    { upTo: '1 BTC', edge: 3 },
-    { upTo: '10 BTC', edge: 4 },
-    { upTo: '100 BTC', edge: 5 },
-    { upTo: '1,000 BTC', edge: 6 },
+  /** Edge of a bitmap square by the value moved, up to so many BTC (`logTxSize` in ordpool-parser). */
+  readonly bitmapSizes: { upTo: number; edge: number }[] = [
+    { upTo: 0.01, edge: 1 },
+    { upTo: 0.1, edge: 2 },
+    { upTo: 1, edge: 3 },
+    { upTo: 10, edge: 4 },
+    { upTo: 100, edge: 5 },
+    { upTo: 1_000, edge: 6 },
   ];
 
   ngOnInit(): void {

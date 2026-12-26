@@ -1,7 +1,7 @@
-import { DecimalPipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { BlockLayoutKind } from '@components/_ordpool/block-layout/block-layout';
 import { SegmentedOption, SegmentedSwitchComponent } from '@components/_ordpool/segmented-switch/segmented-switch.component';
+import { OrdpoolCountPipe } from '@components/_ordpool/formats.pipe';
 import { drawDemo } from './demo-block';
 
 /** Pause between two squares while the demo plays. */
@@ -16,7 +16,7 @@ export const DEMO_STEP_MS = 450;
 @Component({
   selector: 'app-block-layout-demo',
   standalone: true,
-  imports: [DecimalPipe, SegmentedSwitchComponent],
+  imports: [OrdpoolCountPipe, SegmentedSwitchComponent],
   templateUrl: './block-layout-demo.component.html',
   styleUrls: ['./block-layout-demo.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
