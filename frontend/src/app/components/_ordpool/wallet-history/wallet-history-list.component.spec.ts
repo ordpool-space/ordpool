@@ -647,6 +647,21 @@ describe('WalletHistoryListComponent', () => {
     expect(JSON.parse(localStorage.getItem(NAMES)!)).toEqual({});
   });
 
+  it('an inscribe whose first transaction was replaced keeps the name of its file, also while the next file is being signed', async () => {
+    const service = TestBed.inject(WalletHistoryService);
+    const names = (): unknown => JSON.parse(localStorage.getItem(NAMES) ?? '{}');
+    const of = (n: number, contentId: string, coins: number[]) => inscribeEntry(n, { contentId, commitInputs: coins.map((c) => `${coin(c)}:0`) });
+    const [first, raised, otherContent, otherCoin] = [of(1, 'one', [11]), of(2, 'one', [11, 12]), of(3, 'two', [11]), of(4, 'one', [13])];
+    service.nameNext(['one.png']);
+    await service.stores.storage.save([first]);
+    service.nameNext(['next.png']);
+    await service.stores.storage.save([raised, first]);
+    expect(names()).toEqual({ [first.commit.txid]: 'one.png', [raised.commit.txid]: 'one.png' });
+    service.nameNext(null);
+    await service.stores.storage.save([otherCoin, otherContent, raised, first]);
+    expect(names()).toEqual({ [first.commit.txid]: 'one.png', [raised.commit.txid]: 'one.png' });
+  });
+
   it.each([['/home/me/a.png', 'a.png'], ['a\u202Egnp.exe', 'agnp.exe'], [`${'x'.repeat(60)}.png`, `${'x'.repeat(24)}…${'x'.repeat(11)}.png`], ['', '']])(
     'the file name %j is shown as %j', (name, shown) => { expect(shownFileName(name)).toBe(shown); });
 
