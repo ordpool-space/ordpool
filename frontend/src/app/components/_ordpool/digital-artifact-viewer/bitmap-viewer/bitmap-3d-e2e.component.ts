@@ -70,12 +70,16 @@ export class Bitmap3dE2EComponent {
    * onMicrotaskEmpty is the signal zone-based Angular runs ApplicationRef.tick
    * on, and it fires for any task that ran inside the Angular zone, so a
    * canvas listener registered in the zone shows up here even though it
-   * marks no view dirty. The zone spec reads the counter around a drag.
+   * marks no view dirty. Counted by the task that caused the turn, as zone.js
+   * names it (`HTMLCanvasElement.addEventListener:pointermove`), so the zone
+   * spec can tell the scene's listeners from the page's timers and requests.
    */
   constructor() {
     inject(NgZone).onMicrotaskEmpty.pipe(takeUntilDestroyed()).subscribe(() => {
-      const w = window as unknown as { __bitmap3dZoneTurns?: number };
-      w.__bitmap3dZoneTurns = (w.__bitmap3dZoneTurns ?? 0) + 1;
+      const w = window as unknown as { __bitmap3dZoneTurns?: Record<string, number>; Zone?: { currentTask: { source: string } | null } };
+      const turns = (w.__bitmap3dZoneTurns ??= {});
+      const source = w.Zone?.currentTask?.source ?? 'none';
+      turns[source] = (turns[source] ?? 0) + 1;
     });
   }
 

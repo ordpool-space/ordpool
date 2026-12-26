@@ -12,7 +12,7 @@ import { loadBitmapFixture, mountFixture, waitForState } from '../_shared/bitmap
  * ApplicationRef.tick(): on the transaction page that is the whole page,
  * re-checked dozens of times a second, for a canvas that needs none of it.
  *
- * Counted, not timed: the number of passes during a drag is a property of
+ * Counted, not timed: the number of passes the scene causes during a drag is a property of
  * where the listeners live, which a noisy runner cannot blur. The counter
  * is the harness's subscription to NgZone.onMicrotaskEmpty, the signal the
  * tick runs on. (Counting a component's DoCheck does NOT work: an OnPush
@@ -20,8 +20,14 @@ import { loadBitmapFixture, mountFixture, waitForState } from '../_shared/bitmap
  * would pass unseen.)
  */
 
+/**
+ * The passes the scene can cause: by a listener for the pointer or the mouse,
+ * or by a frame. The page's own late scripts, timers and requests cause passes
+ * too, whenever they happen to arrive.
+ */
 const passes = (page: Page) =>
-  page.evaluate(() => (window as unknown as { __bitmap3dZoneTurns?: number }).__bitmap3dZoneTurns ?? 0);
+  page.evaluate(() => Object.entries((window as unknown as { __bitmap3dZoneTurns?: Record<string, number> }).__bitmap3dZoneTurns ?? {})
+    .reduce((sum, [source, turns]) => (/:(pointer|mouse)|requestAnimationFrame/.test(source) ? sum + turns : sum), 0));
 
 /** Pointer samples in the drag. */
 const STEPS = 30;
@@ -44,9 +50,7 @@ test('orbiting the scene triggers no change detection', async ({ page }) => {
 
   // A listener living in the zone costs at least one pass per pointer
   // sample, so a leak scales with the drag; the app shell's own listeners
-  // answer the discrete down/up/click and stay constant. Measured on this
-  // drag: 136 passes with the scene in the zone, 3 with it outside. The
-  // bound is the sample count itself, which only a per-sample leak can
-  // reach.
+  // answer the discrete down/up and stay constant. The bound is the sample
+  // count itself, which only a per-sample leak can reach.
   expect(after - before, `change-detection passes during a ${STEPS}-step orbit drag`).toBeLessThan(STEPS);
 });

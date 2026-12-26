@@ -48,6 +48,8 @@ const PANEL_LOOK_MS = 100;
 
 /** A pointer that moved less than this between press and release clicked; more, it dragged the view. */
 const CLICK_SLOP_PX = 6;
+/** Scrolled farther than this from where it was tapped, a cube loses its pinned tooltip. */
+const SCROLLED_AWAY_PX = 60;
 
 /**
  * The next block's transactions as a field of cubes, seen corner-on.
@@ -597,6 +599,8 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
     let pointerDirty = false;
     let hoveredId: string | null = null;
     let pinned = false;
+    /** Where the pinned cube was tapped, on the screen and on the canvas. */
+    let pinnedAt = { clientX: 0, clientY: 0, x: 0, y: 0 };
     let pressedAt: { x: number; y: number } | null = null;
     /** The list the hovered cube was last looked up in; a different one may no longer hold it. */
     let hoverCheckedIn: readonly TransactionStripped[] | null = null;
@@ -638,6 +642,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         // A tap shows the tooltip and pins it, as in the 2D drawing; a tap
         // on the same cube or on empty floor lets it go.
         setHover(id === hoveredId && pinned ? null : id, pointer, id !== null);
+        pinnedAt = pointer;
         // A lifted finger points at nothing: no cube that moves here later is hovered.
         pointer = null;
         return;
@@ -649,11 +654,20 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         this.zone.run(() => this.openTx(tx, keyModifier));
       }
     };
+    // The tooltip stands still on the screen while the page scrolls: once its
+    // cube has gone from under it, it would lie over what the reader scrolled to.
+    const onScroll = () => {
+      if (!pinned) return;
+      const r = canvas.getBoundingClientRect();
+      if (Math.hypot(r.left + pinnedAt.x - pinnedAt.clientX, r.top + pinnedAt.y - pinnedAt.clientY) > SCROLLED_AWAY_PX) setHover(null, null, false);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
     canvas.addEventListener('pointermove', onPointerMove);
     canvas.addEventListener('pointerleave', onPointerLeave);
     canvas.addEventListener('pointerdown', onPointerDown);
     canvas.addEventListener('pointerup', onPointerUp);
     undo.push(() => {
+      window.removeEventListener('scroll', onScroll);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerleave', onPointerLeave);
       canvas.removeEventListener('pointerdown', onPointerDown);

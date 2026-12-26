@@ -271,3 +271,27 @@ for (const way of ['the transaction leaves the block', 'the reader goes to anoth
     if (way === 'the reader goes to another block') expect(TXS_AFTER.map((t) => t.txid)).toContain(now);
   });
 }
+
+for (const where of ['block page', 'next block page'] as const) {
+  test(`${where}: scrolling on takes a pinned tooltip away, a small nudge does not, and a tap brings the next`, async ({ page }) => {
+    await open(page, where);
+    // The whole field on the screen, with room to scroll on.
+    await page.getByTestId('mempool3d-host').evaluate((el) => scrollBy({ top: el.getBoundingClientRect().top - 100, behavior: 'instant' }));
+    const tooltip = page.locator('[data-testid="cube-stage"] .block-overview-tooltip:visible');
+    await pinACube(page);
+    const scroll = async (by: number) => {
+      const moved = await page.evaluate((top) => { const before = scrollY; scrollBy({ top, behavior: 'instant' }); return scrollY - before; }, by);
+      // Two frames: the scroll event and what follows from it are through.
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      return moved;
+    };
+    expect(await scroll(20)).toBe(20);
+    await expect(tooltip).toHaveCount(1);
+    expect(await scroll(130)).toBeGreaterThan(60);
+    await expect(tooltip).toHaveCount(0);
+    await scroll(-150);
+    await expect(tooltip).toHaveCount(0);
+    await pinACube(page);
+    await expect(tooltip).toHaveCount(1);
+  });
+}

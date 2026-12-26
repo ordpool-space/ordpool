@@ -87,11 +87,15 @@ export class StageFullscreen {
     this.on = false;
   }
 
-  /** Asks the browser; where it refuses, the stage is pinned by hand, if it is `wanted` then. */
+  /**
+   * Asks the browser; where it refuses, the stage is pinned by hand, if it is
+   * `wanted` then. A permission that comes after the stage has gone is given back.
+   */
   private ask(el: HTMLElement, wanted: () => boolean): void {
-    Promise.resolve(el.requestFullscreen()).catch(() => {
-      if (!this.disposed && wanted()) this.setByHand(true);
-    });
+    Promise.resolve(el.requestFullscreen()).then(
+      () => { if (this.disposed) this.leave(); },
+      () => { if (!this.disposed && wanted()) this.setByHand(true); },
+    );
   }
 
   private setByHand(on: boolean): void {

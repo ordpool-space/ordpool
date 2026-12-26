@@ -138,6 +138,20 @@ describe('StageFullscreen', () => {
     expect(changed).not.toHaveBeenCalled();
   });
 
+  it('gives back a fullscreen the browser grants after the stage has gone', async () => {
+    let grant = () => {};
+    withApi().mockReturnValue(new Promise<void>((resolve) => { grant = resolve; }));
+    screen.toggle();
+    screen.dispose();
+    expect(exit).not.toHaveBeenCalled();
+    browserSays(el);
+    grant();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(exit).toHaveBeenCalledTimes(1);
+    expect([screen.on, changed.mock.calls.length]).toEqual([false, 0]);
+  });
+
   it('leaves whichever kind it is in, and a stage that goes leaves the page scrollable', () => {
     withApi();
     browserSays(el);
