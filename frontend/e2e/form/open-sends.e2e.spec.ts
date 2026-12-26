@@ -2,7 +2,7 @@ import { test, expect, Page } from '@playwright/test';
 import * as path from 'node:path';
 import { base64, hex } from '@scure/base';
 import * as btc from '@scure/btc-signer';
-import { KEEP_FIRST_FEE, ONLY_COPY_QUESTION, OPEN_SEND_REPLACED, OPEN_SEND_SENT, REPEAT_INSCRIBE } from 'ordpool-sdk';
+import { KEEP_FIRST_FEE, ONLY_COPY_QUESTION, OPEN_INSCRIBE_REMADE, OPEN_SEND_REPLACED, OPEN_SEND_SENT, REPEAT_INSCRIBE } from 'ordpool-sdk';
 import { LEATHER, textFile, visit } from './form-harness';
 
 /**
@@ -58,6 +58,22 @@ async function silentNode(page: Page): Promise<Node> {
 const spendElsewhere = (page: Page, txid: string) => page.route(/\/api\/tx\/[0-9a-f]{64}\/outspend\/\d+$/, (r) =>
   r.fulfill({ json: { spent: true, txid, vin: 0, status: { confirmed: true, block_height: 900_000, block_hash: '00'.repeat(32), block_time: 1_750_000_000 } } }));
 
+/** The person raised the fee of `first` in their wallet: the same coins and outputs, and one more coin that pays for it, in the mempool. */
+async function raiseFee(page: Page, node: Node, first: btc.Transaction): Promise<btc.Transaction> {
+  const raised = new btc.Transaction({ allowUnknownOutputs: true, allowUnknownInputs: true, disableScriptCheck: true, version: first.version, lockTime: first.lockTime });
+  const inputs = [...Array.from({ length: first.inputsLength }, (_, i) => first.getInput(i)), { txid: '77'.repeat(32), index: 0, sequence: 0xfffffffd, finalScriptWitness: [new Uint8Array(64).fill(1)] }];
+  for (let i = 0; i < first.outputsLength; i++) { raised.addOutput(first.getOutput(i)); }
+  for (const { txid, index, sequence } of inputs) { raised.addInput({ txid, index, sequence }); }
+  // Signatures come last: a signed transaction takes no further input or output.
+  inputs.forEach(({ finalScriptWitness }, i) => raised.updateInput(i, { finalScriptWitness }, true));
+  expect(raised.id).not.toBe(first.id);
+  node.known.delete(first.id);
+  node.known.add(raised.id);
+  await page.route(/\/api\/tx\/[0-9a-f]{64}\/outspend\/\d+$/, (r) => r.fulfill({ json: { spent: true, txid: raised.id, vin: 0, status: { confirmed: false } } }));
+  await page.route(`**/api/tx/${raised.id}/hex`, (r) => r.fulfill({ body: raised.hex }));
+  return raised;
+}
+
 /** The browser refuses to store the history while `window.storageIsFull` is set. */
 const fullStorage = (page: Page, fromTheStart: boolean) => page.addInitScript((full) => {
   const w = window as unknown as { storageIsFull: boolean };
@@ -79,7 +95,9 @@ const entries = (page: Page) => page.getByTestId('open-send');
 async function look(page: Page, name: string): Promise<void> {
   for (const width of [360, 390, 1280]) {
     await page.setViewportSize({ width, height: 900 });
-    await page.evaluate(() => scrollTo(0, 0));
+    // Every width counts its own calm frames: `main` grows to the new width over 0.2 seconds.
+    await page.evaluate(() => { const w = window as unknown as { lastBox?: string; calm?: number }; delete w.lastBox; w.calm = 0; scrollTo(0, 0); });
+    await page.waitForTimeout(50);
     // The columns follow the new width over some frames; the picture shows where they end.
     await page.waitForFunction(() => {
       const w = window as unknown as { lastBox?: string; calm?: number };
@@ -335,6 +353,103 @@ test('an open send whose coin another transaction took says that it is over', as
   await goTo(page, '/inscribe');
   await expect(page.getByTestId('open-send-sentence')).toHaveText(OPEN_SEND_REPLACED);
   await look(page, 'replaced-2-other-page');
+});
+
+test('the first transaction gets a higher fee in the wallet: the second one is made again, sent, and told in one place', async ({ page }) => {
+  const node = await silentNode(page);
+  await page.clock.install();
+  await visit(page, '/inscribe', { wallet: true, coins: 'clean' });
+  await send(page, 'inscribe');
+  await page.getByTestId('start-over').click();
+  await expect(page.getByTestId('inscribe-reveal-pending')).toHaveCount(1);
+  const pair = node.sent.slice(0, 2);
+  const raised = await raiseFee(page, node, pair[0]);
+  node.sent.length = 0;
+  node.answers = true;
+  await page.clock.runFor(16_000);
+  await expect(page.getByTestId('open-send-sentence')).toHaveText(OPEN_INSCRIBE_REMADE);
+  await expect(page.getByTestId('open-send-txid')).toHaveAttribute('href', `/tx/${raised.id}`);
+  // Sent once, for the new first one, with the outputs the person confirmed.
+  await expect.poll(() => node.sent.map((tx) => hex.encode(tx.getInput(0).txid ?? new Uint8Array()))).toEqual([raised.id]);
+  expect(node.sent[0].getOutput(0)).toEqual(pair[1].getOutput(0));
+  await expect(page.getByTestId('inscribe-reveal-pending')).toHaveCount(0);
+  await look(page, 'remade-1-inscribe-page');
+  await goTo(page, '/cat21-mint');
+  await expect(page.getByTestId('open-send-sentence')).toHaveText(OPEN_INSCRIBE_REMADE);
+  await look(page, 'remade-2-other-page');
+});
+
+test('a success whose first transaction then gets a higher fee: its box, its card and its file name follow the new pair', async ({ page }) => {
+  const node = await silentNode(page);
+  node.answers = true;
+  await page.clock.install();
+  await visit(page, '/inscribe', { wallet: true, coins: 'clean' });
+  await page.getByTestId('inscribe-file-input').setInputFiles(textFile('open.txt'));
+  await expect(page.getByTestId('inscribe-btn')).toBeEnabled();
+  await page.getByTestId('inscribe-btn').click();
+  const [commit, reveal] = [page.getByTestId('inscribe-commit-txid'), page.getByTestId('inscribe-reveal-txid')];
+  await expect(page.getByTestId('inscribe-success')).toBeVisible();
+  const pair = node.sent.slice(0, 2);
+  await expect(commit).toHaveAttribute('href', `/tx/${pair[0].id}`);
+  await expect(reveal).toHaveAttribute('href', `/tx/${pair[1].id}`);
+  await expect(entries(page)).toHaveCount(0);
+  const raised = await raiseFee(page, node, pair[0]);
+  node.known.delete(pair[1].id);
+  node.sent.length = 0;
+  await page.clock.runFor(16_000);
+  await expect(commit).toHaveAttribute('href', `/tx/${raised.id}`);
+  expect(node.sent.map((tx) => hex.encode(tx.getInput(0).txid ?? new Uint8Array()))).toEqual([raised.id]);
+  await expect(reveal).toHaveAttribute('href', `/tx/${node.sent[0].id}`);
+  await expect(page.getByTestId('open-send-sentence')).toHaveText(OPEN_INSCRIBE_REMADE);
+  await look(page, 'success-remade-1-box');
+  await page.getByTestId('inscribe-another').click();
+  // Nothing on this page asks for the list again: it is read because the first transaction was replaced.
+  const card = page.locator(`[data-txid="${raised.id}"]`);
+  await expect(card).toHaveCount(1);
+  await expect(card.getByTestId('history-title')).toHaveText('open.txt');
+  await look(page, 'success-remade-2-past-ones');
+});
+
+test('a second transaction that was only in the page is no longer guarded once a new one is out for it', async ({ page }) => {
+  const node = await silentNode(page);
+  await fullStorage(page, true);
+  await page.clock.install();
+  await visit(page, '/inscribe', { wallet: true, coins: 'clean' });
+  // The coin is spent and the node does not know by whom, so the commit may be out.
+  let signed: string[] = [];
+  await page.route(/\/api\/txs\/test$/, (r) => {
+    signed = r.request().postDataJSON() as string[];
+    return r.fulfill({ json: signed.map((h) => ({ txid: read(h).id, allowed: false, 'reject-reason': 'bad-txns-inputs-missingorspent' })) });
+  });
+  await send(page, 'inscribe');
+  await expect(page.getByTestId('inscribe-reveal-unsaved')).toHaveCount(1);
+  const raised = await raiseFee(page, node, read(signed[0]));
+  node.answers = true;
+  await page.clock.runFor(16_000);
+  await expect.poll(() => node.sent.map((tx) => hex.encode(tx.getInput(0).txid ?? new Uint8Array()))).toEqual([raised.id]);
+  await expect(page.getByTestId('inscribe-reveal-unsaved')).toHaveCount(0);
+  let asked = false;
+  page.on('dialog', (d) => { asked = true; void d.accept(); });
+  await page.reload();
+  expect(asked).toBe(false);
+});
+
+test('a closed success comes back when the node has lost the transaction', async ({ page }) => {
+  const node = await silentNode(page);
+  await page.clock.install();
+  await visit(page, '/inscribe', { wallet: true, coins: 'clean' });
+  await send(page, 'inscribe');
+  await page.getByTestId('start-over').click();
+  node.sent.forEach(({ id }) => node.known.add(id));
+  await page.clock.runFor(16_000);
+  await expect(page.getByTestId('open-send-sentence')).toHaveText(OPEN_SEND_SENT);
+  await page.getByTestId('open-send-close').click();
+  await expect(entries(page)).toHaveCount(0);
+  node.known.clear();
+  await goTo(page, '/cat21-mint');
+  await expect.poll(async () => { await page.clock.runFor(60_000); return entries(page).count(); }).toBe(1);
+  await expect(page.getByTestId('open-send')).toHaveAttribute('data-state', 'unclear');
+  await look(page, 'lost-again');
 });
 
 test('the only copy: closing asks first, copying offers the exact transaction, and giving it up ends the question of the browser', async ({ page }) => {

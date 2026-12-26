@@ -28,7 +28,7 @@ function pairOf(n: number): SignedCommitAndReveal {
   const reveal = raw(commit.txid);
   return {
     commitHex: commit.hex, commitTxId: commit.txid, revealHex: reveal.hex, revealTxId: reveal.txid,
-    commitAddress: 'bcrt1pcommit', ephemeral: { privKey: EPHEMERAL, pubkeyXonly: new Uint8Array(32).fill(8) },
+    commitAddress: 'bcrt1pcommit',
     inscriptionCount: 1, recipients: ['bcrt1precipient'], payer: 'bcrt1qpayer', walletType: KnownOrdinalWalletType.leather,
   };
 }
@@ -131,7 +131,8 @@ describe('WalletHistoryService: the signed reveal is kept until it confirms', ()
 
   it('is stored before anything is sent, without the one-time key, and a page that opens later sends it', async () => {
     const node = stubNode();
-    const pair = pairOf(1);
+    // The pair does not carry the one-time key; one that came along anyway would not be stored either.
+    const pair = Object.assign(pairOf(1), { ephemeral: { privKey: hex.encode(EPHEMERAL) } });
     expect(await send(load(), pair)).toBeInstanceOf(InscribeRevealPendingError);
     expect(JSON.parse(node.storedAtSend ?? '[]').map((r: { commit: unknown; reveal: unknown }) => [r.commit, r.reveal])).toEqual([[
       { txid: pair.commitTxId, hex: pair.commitHex }, { txid: pair.revealTxId, hex: pair.revealHex },

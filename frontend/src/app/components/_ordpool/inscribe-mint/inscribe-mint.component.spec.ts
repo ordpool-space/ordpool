@@ -641,7 +641,7 @@ describe('InscribeMintComponent', () => {
       ['nobody knows whether the first transaction is out', () => new InscribeInputError('commit-outcome-unknown', 'why', 'told'), []],
       ['the second transaction is left to the button, noted before the list is read', () => new InscribeRevealPendingError({
         commitTxId: 'a'.repeat(64), revealTxId: 'e'.repeat(64), commitAddress: 'bc1pcommit', commitHex: '02', revealHex: '02',
-        ephemeral: { privKey: new Uint8Array(32), pubkeyXonly: new Uint8Array(32) }, reason: 'no answer', kept: true,
+        reason: 'no answer', kept: true,
       }), ['a'.repeat(64)]],
     ])('a failed attempt is handed over as failed: %s', async (_, failure, stranded) => {
       const seen: string[][] = [];
@@ -2222,7 +2222,6 @@ describe('InscribeMintComponent', () => {
         // page together, so a pending reveal can be broadcast with its commit
         commitHex: '02000000' + '00'.repeat(60),
         revealHex: REVEAL_HEX,
-        ephemeral: { privKey: new Uint8Array(32).fill(9), pubkeyXonly: new Uint8Array(32).fill(8) },
         reason: 'reveal not accepted after 3 attempts',
         kept: true,
       });

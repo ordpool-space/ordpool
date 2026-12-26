@@ -139,6 +139,50 @@ describe('OpenSendsListComponent', () => {
     expect(again).toHaveBeenCalledTimes(1);
   });
 
+  it('a second transaction that was made again lets go of the old one, and the past ones look again', () => {
+    const again = jest.spyOn(history, 'lookAgain').mockImplementation(() => undefined);
+    let tell: Parameters<OpenSends['subscribe']>[0] = () => undefined;
+    const subscribe = jest.spyOn(OpenSends.prototype, 'subscribe').mockImplementation((listener) => { tell = listener; return () => undefined; });
+    const own = TestBed.runInInjectionContext(() => new OpenSendsService());
+    subscribe.mockRestore();
+    service.sends.add(inscribe({ isStored: false }));
+    service.sends.add(inscribe({ txid: 'd'.repeat(64), second: { txid: 'e'.repeat(64), hex: '02cafe' }, isStored: false }));
+    const [other, before] = service.list();
+    tell([other, before]);
+    history.stranded.set([{ commitTxId: COMMIT, revealTxId: REVEAL, revealHex: HEX }]);
+    again.mockClear();
+    tell([other, before]);
+    expect(history.unsaved().map((r) => r.txid).sort()).toEqual([REVEAL, 'e'.repeat(64)]);
+    expect(history.stranded()).toHaveLength(1);
+    expect(again).not.toHaveBeenCalled();
+    // The new pair is not out yet, and this page holds its only copy.
+    tell([other, { ...before, txid: '1'.repeat(64), replacedTxids: [COMMIT], second: { txid: '2'.repeat(64), onlyCopy: '02aaaa' } }]);
+    expect(history.unsaved().map((r) => r.txid).sort()).toEqual(['2'.repeat(64), 'e'.repeat(64)]);
+    expect(history.stranded()).toEqual([]);
+    expect(again).toHaveBeenCalledTimes(1);
+    expect(own.list()).toHaveLength(2);
+  });
+
+  it('a success that only the form told: the past ones look again whenever its first transaction was replaced, and not at other news', () => {
+    const again = jest.spyOn(history, 'lookAgain').mockImplementation(() => undefined);
+    let tell: Parameters<OpenSends['subscribe']>[0] = () => undefined;
+    const subscribe = jest.spyOn(OpenSends.prototype, 'subscribe').mockImplementation((listener) => { tell = listener; return () => undefined; });
+    TestBed.runInInjectionContext(() => new OpenSendsService());
+    subscribe.mockRestore();
+    service.sends.add(inscribe({ state: 'sent' }));
+    const [sent] = service.list();
+    const RAISED = 'd'.repeat(64);
+    again.mockClear();
+    tell([]);
+    tell([{ ...sent, txid: RAISED, replacedTxids: [COMMIT] }]);
+    expect(again).toHaveBeenCalledTimes(1);
+    tell([{ ...sent, txid: RAISED, replacedTxids: [COMMIT], lastError: 'no answer' }]);
+    expect(again).toHaveBeenCalledTimes(1);
+    // The old one is back in the place of its replacement: as many replaced ones as before, but others.
+    tell([{ ...sent, txid: COMMIT, replacedTxids: [RAISED] }]);
+    expect(again).toHaveBeenCalledTimes(2);
+  });
+
   describe('the only copy of a second transaction', () => {
     const leaving = (): boolean => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; };
     beforeEach(() => { service.sends.add(inscribe({ isStored: false })); });

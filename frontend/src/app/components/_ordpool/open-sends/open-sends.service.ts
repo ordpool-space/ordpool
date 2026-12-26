@@ -65,10 +65,13 @@ export class OpenSendsService {
   constructor() {
     inject(DestroyRef).onDestroy(this.sends.subscribe((open) => {
       const isDecided = this.list().some((e) => e.state === 'unclear' && !open.some((o) => o.id === e.id && o.state === 'unclear'));
+      const outdated = this.outdatedSeconds(open);
+      const isReplaced = open.some((o) => String(o.replacedTxids) !== String(this.list().find((e) => e.id === o.id)?.replacedTxids ?? []));
       this.list.set(open);
+      outdated.forEach((txid) => this.history.pairIsOver(txid));
       this.tellHistory(open);
       // The past ones on the screen say the same as this list.
-      if (isDecided) { this.history.lookAgain(); }
+      if (isDecided || isReplaced) { this.history.lookAgain(); }
     }));
   }
 
@@ -76,6 +79,19 @@ export class OpenSendsService {
   giveUp(entry: OpenSend): void {
     this.sends.close(entry.id, { losesOnlyCopy: true });
     if (entry.second) { this.history.pairIsOver(entry.second.txid); }
+  }
+
+  /**
+   * The second transactions the SDK has made again because their first one was
+   * replaced: the entry stays and names the new pair. The old one spends an
+   * output that is gone, so nobody has to send or keep it. Should the old first
+   * one come back, the SDK makes a second one for it again.
+   */
+  private outdatedSeconds(open: readonly OpenSend[]): string[] {
+    return this.list().flatMap(({ id, second }) => {
+      const now = open.find((o) => o.id === id)?.second;
+      return second && now && now.txid !== second.txid ? [second.txid] : [];
+    });
   }
 
   /** The history guards the only copy of a reveal until it is out or worthless, and this list hears first when it is. */

@@ -100,7 +100,7 @@
     "ngx-highlightjs": "^10.0.0",
     "nipplejs": "^1.0.4",
     "ordpool-parser": "github:ordpool-space/ordpool-parser#a11e98e89c5bf9e6b2d484ef233467c8c3fd9de8",
-    "ordpool-sdk": "github:ordpool-space/ordpool-sdk#ebb06f25e4cfbc3799f04e3084dfd16ed5fd30c0",
+    "ordpool-sdk": "github:ordpool-space/ordpool-sdk#10bbc30a5a2b5d02d9dd42436aff556fda4a7b0a",
     "qrcode": "1.5.1",
     "rxjs": "~7.8.1",
     "sats-connect": "^4.2.1",
