@@ -364,9 +364,11 @@ export class WalkController {
       if (!this.active) return;
       this.keys[e.code] = true;
       if (e.code === 'Space') e.preventDefault();
-      // Arrow keys look; they must not scroll the page.
+      // Arrow keys look; they must not scroll the page, nor reach its own
+      // shortcuts: on a block's page left and right open the block beside it.
       if (e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
         e.preventDefault();
+        e.stopPropagation();
       }
       this.setLastInput('kbm');
       // Any key means the reader is under way and does not need the list.
@@ -429,7 +431,8 @@ export class WalkController {
     };
     const jump = this.el.jumpButton;
 
-    window.addEventListener('keydown', onKeyDown);
+    // Capturing: the walk has the key before the page's listener on the document.
+    window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('keyup', onKeyUp);
     canvas.addEventListener('click', onCanvasClick);
     document.addEventListener('mousemove', onMouseMove);
@@ -441,7 +444,7 @@ export class WalkController {
     jump.addEventListener('mousedown', onJump);
 
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp);
       canvas.removeEventListener('click', onCanvasClick);
       document.removeEventListener('mousemove', onMouseMove);

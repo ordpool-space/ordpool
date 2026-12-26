@@ -19,8 +19,11 @@ const TOGGLE = 'mempool3d-fullscreen-toggle';
 
 type Where = 'block page' | 'next block page';
 
-/** Opens the page; on the next block's, the returned function changes the block as the backend's websocket does. */
-async function open(page: Page, where: Where): Promise<(delta: object) => void> {
+/**
+ * Opens the page; on the next block's, the returned function changes the block as the backend's websocket does.
+ * `mined` are the blocks the websocket reports, the newest first: where the arrow keys lead from the next block.
+ */
+async function open(page: Page, where: Where, mined: object[] = []): Promise<(delta: object) => void> {
   let change = (_: object): void => { throw new Error('a mined block does not change'); };
   await visit(page, '/about', { wallet: false });
   const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
@@ -41,7 +44,7 @@ async function open(page: Page, where: Where): Promise<(delta: object) => void> 
           blockTransactions: (index === 0 ? TXS : TXS_AFTER).map((t) => [t.txid, t.fee, t.vsize, t.value, t.rate, t.flags, t.time]) } }));
       });
       const block = { blockSize: 1_000_000, blockVSize: 800_000, nTx: TXS.length, medianFee: 5, totalFees: 279_800, feeRange: [1, 2, 3, 5, 7, 8, 9] };
-      ws.send(JSON.stringify({ loadingIndicators: {}, 'mempool-blocks': [block, block] }));
+      ws.send(JSON.stringify({ loadingIndicators: {}, 'mempool-blocks': [block, block], ...(mined.length ? { blocks: mined } : {}) }));
     });
   }
   await page.goto(where === 'block page' ? `/block/${BLOCK.id}` : '/mempool-block/0');
@@ -293,5 +296,32 @@ for (const where of ['block page', 'next block page'] as const) {
     await expect(tooltip).toHaveCount(0);
     await pinACube(page);
     await expect(tooltip).toHaveCount(1);
+  });
+}
+
+for (const where of ['block page', 'next block page'] as const) {
+  test(`${where}: in the walk the arrow keys turn the view and stay on the block, outside it they open the block beside it`, async ({ page }) => {
+    await open(page, where, [BLOCK]);
+    const here = new URL(page.url()).pathname;
+    const pages = await page.evaluate(() => history.length);
+    await page.getByTestId('mempool3d-walk-toggle').tap();
+    await page.waitForFunction(() => (window as unknown as { __mempool3d?: { state: string } }).__mempool3d?.state === 'walk', undefined, { polling: 100 });
+    // Held until the view has turned, so the key did reach the walk. Left, then right.
+    for (const [key, sign] of [['ArrowLeft', 1], ['ArrowRight', -1]] as const) {
+      const from = await page.evaluate(() => (window as unknown as { __mempool3d: { camRot: number[] } }).__mempool3d.camRot[1]);
+      await page.keyboard.down(key);
+      await page.waitForFunction(({ from, sign }) => {
+        const field = (window as unknown as { __mempool3d?: { camRot: number[] } }).__mempool3d;
+        return !!field && sign * (field.camRot[1] - from) > 0.1;
+      }, { from, sign }, { polling: 'raf' });
+      await page.keyboard.up(key);
+      expect(new URL(page.url()).pathname, key).toBe(here);
+    }
+    await page.getByTestId('mempool3d-walk-toggle').tap();
+    await expect(page.getByTestId('mempool3d-walk-toggle')).toHaveText('Walk');
+    expect(await page.evaluate(() => history.length), 'a page opened during the walk').toBe(pages);
+    // The block mined after this one, and from the next block the newest mined one.
+    await page.keyboard.press(where === 'block page' ? 'ArrowLeft' : 'ArrowRight');
+    await expect(page).toHaveURL(`/block/${where === 'block page' ? BLOCK.height + 1 : BLOCK.id}`);
   });
 }
