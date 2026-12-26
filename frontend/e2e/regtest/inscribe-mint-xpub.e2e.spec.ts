@@ -347,7 +347,8 @@ test('two inscriptions right after one another, the second at a higher fee rate,
 
   const all = [first.commitTxId, first.revealTxId, second.commitTxId, second.revealTxId];
   expect(new Set(all).size).toBe(4);
-  expect(mempool()).toEqual(expect.arrayContaining(all));
+  // The page sends to rbitcoin, which passes it on to bitcoind a moment later.
+  await expect.poll(mempool).toEqual(expect.arrayContaining(all));
 
   await waitForEsploraSync(mineBlocks(1));
   for (const { commitTxId, revealTxId } of [first, second]) {
@@ -435,7 +436,7 @@ test('the commit is out, the reveal is not: a click on "Send the reveal again" s
   await expect(page.getByTestId('inscribe-reveal-resend-sent')).toBeVisible();
   await shot(page, '11-sent-again');
   expect(sent).toEqual([revealHex]);
-  expect(mempool()).toContain(revealTxId);
+  await expect.poll(mempool).toContain(revealTxId);
 
   await expectInscribed(revealTxId);
 });

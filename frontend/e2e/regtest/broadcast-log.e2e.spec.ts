@@ -108,6 +108,7 @@ function locktimeOf(txHex: string): number {
   return JSON.parse(rpc('decoderawtransaction', txHex)).locktime;
 }
 
+/** bitcoind's mempool. The backend sends to rbitcoin, which passes it on a moment later: poll for what was sent. */
 function inMempool(txid: string): boolean {
   return (JSON.parse(rpc('getrawmempool')) as string[]).includes(txid);
 }
@@ -157,7 +158,7 @@ test.describe('broadcast log (ordpool backend against regtest rbitcoin + MariaDB
     const sent = await post('/api/txs/package', pkg, 'application/json', 'https://ordpool.space');
     expect(sent.status).toBe(200);
     expect(JSON.parse(sent.body).package_msg).toBe('success');
-    expect([inMempool(first.commitTxid), inMempool(first.revealTxid)]).toEqual([true, true]);
+    await expect.poll(() => [inMempool(first.commitTxid), inMempool(first.revealTxid)]).toEqual([true, true]);
 
     const rows = await waitForRows([first.commitTxid, first.revealTxid], 2);
     const commit = rows.find((r) => r.txid === first.commitTxid)!; // why: waitForRows returned both rows
@@ -187,7 +188,7 @@ test.describe('broadcast log (ordpool backend against regtest rbitcoin + MariaDB
     const sent = await post('/api/txs/package', JSON.stringify([pair.commitHex, withBrokenSignature(pair.revealHex)]), 'application/json', 'https://cubes.haushoppe.art');
     expect(sent.status).toBe(200);
     expect(JSON.parse(sent.body).package_msg).toBe('transaction failed');
-    expect([inMempool(pair.commitTxid), inMempool(pair.revealTxid)]).toEqual([true, false]);
+    await expect.poll(() => [inMempool(pair.commitTxid), inMempool(pair.revealTxid)]).toEqual([true, false]);
 
     const rows = await waitForRows([pair.commitTxid], 1);
     expect(rows[0]).toEqual(expect.objectContaining({ endpoint: 'package', origin: 'https://cubes.haushoppe.art', inscriptionCount: 0 }));
@@ -218,7 +219,7 @@ test.describe('broadcast log (ordpool backend against regtest rbitcoin + MariaDB
     expect(inMempool(payment.txid)).toBe(false);
     // With a line break at the end, as a file sent with curl has it.
     expect(await post('/api/tx', `${payment.hex}\n`, 'text/plain')).toEqual({ status: 200, body: payment.txid });
-    expect(inMempool(payment.txid)).toBe(true);
+    await expect.poll(() => inMempool(payment.txid)).toBe(true);
 
     const pair = await signedInscribe('input check');
     const badList = { status: 400, body: 'expected a JSON array of transactions in hex' };
@@ -242,7 +243,7 @@ test.describe('broadcast log (ordpool backend against regtest rbitcoin + MariaDB
     try {
       const sent = await post('/api/tx', payment.hex, 'text/plain', 'https://ordpool.space');
       expect(sent).toEqual({ status: 200, body: payment.txid });
-      expect(inMempool(payment.txid)).toBe(true);
+      await expect.poll(() => inMempool(payment.txid)).toBe(true);
       await settle();
     } finally {
       sql('RENAME TABLE ordpool_broadcast_txs_away TO ordpool_broadcast_txs');
