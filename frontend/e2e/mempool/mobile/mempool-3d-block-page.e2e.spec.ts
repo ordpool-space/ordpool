@@ -325,3 +325,23 @@ for (const where of ['block page', 'next block page'] as const) {
     await expect(page).toHaveURL(`/block/${where === 'block page' ? BLOCK.height + 1 : BLOCK.id}`);
   });
 }
+
+for (const where of ['block page', 'next block page'] as const) {
+  test(`${where}: an arrow key pressed while the camera flies into the walk stays on the block`, async ({ page }) => {
+    await open(page, where, [BLOCK]);
+    const here = new URL(page.url()).pathname;
+    const pages = await page.evaluate(() => history.length);
+    await page.getByTestId('mempool3d-walk-toggle').tap();
+    // Pressed inside the page, in the very frame that sees the flight: a key sent from outside could arrive after it.
+    await page.waitForFunction(() => {
+      if ((window as unknown as { __mempool3d?: { state: string } }).__mempool3d?.state !== 'fly-in') return false;
+      for (const code of ['ArrowLeft', 'ArrowRight']) {
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: code, code, bubbles: true, cancelable: true }));
+      }
+      return true;
+    }, undefined, { polling: 'raf' });
+    await page.waitForFunction(() => (window as unknown as { __mempool3d?: { state: string } }).__mempool3d?.state === 'walk', undefined, { polling: 100 });
+    expect(new URL(page.url()).pathname).toBe(here);
+    expect(await page.evaluate(() => history.length), 'a page opened during the flight').toBe(pages);
+  });
+}
