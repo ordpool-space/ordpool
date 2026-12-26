@@ -16,13 +16,11 @@ import { ORDPOOL_PARSER_FLAG_GENERATION, RECALCULATED_FLAG_GENERATION } from '..
 import config from '../../config';
 import DB, { TransactionQuery } from '../../database';
 import ordpoolBlocksRepository, { ORDPOOL_SATELLITE_TABLES, ORDPOOL_STATS_COLUMNS } from '../../repositories/OrdpoolBlocksRepository';
+import { DailyPause, isPaused } from './manual-run';
 import { FlagChange, FlagLogReader, FlagLogWriter, LoggedBlock, sha256, undoChanges } from './flag-log';
 
 /** `flags-undo` takes back what `flags` wrote, with the log of that run. */
 export type RecalculationKind = 'statistics' | 'flags' | 'flags-undo';
-
-/** Two times of day, `hh:mm` in Berlin time; `from` belongs to the pause, `to` no longer. */
-export interface DailyPause { from: string; to: string }
 
 export interface RecalculationOptions {
   kind: RecalculationKind;
@@ -109,12 +107,6 @@ export class WaitClock {
       this.log(`waiting for ${minutes} minutes for ${what}. ${progress}`);
     }
   }
-}
-
-/** A pause whose end is the earlier time of day goes past midnight. */
-export function isPaused({ from, to }: DailyPause, now: Date): boolean {
-  const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now);
-  return from < to ? time >= from && time < to : time >= from || time < to;
 }
 
 /**

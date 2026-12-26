@@ -1,5 +1,6 @@
 import { readOptions } from './recalculate-blocks';
-import { isPaused, WaitClock } from './recalculation';
+import { isPaused } from './manual-run';
+import { WaitClock } from './recalculation';
 
 jest.mock('../../database');
 
