@@ -1,6 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 import * as path from 'node:path';
-import { hex } from '@scure/base';
+import { base64, hex } from '@scure/base';
 import * as btc from '@scure/btc-signer';
 import { KEEP_FIRST_FEE, ONLY_COPY_QUESTION, OPEN_SEND_REPLACED, OPEN_SEND_SENT, REPEAT_INSCRIBE } from 'ordpool-sdk';
 import { LEATHER, textFile, visit } from './form-harness';
@@ -8,7 +8,7 @@ import { LEATHER, textFile, visit } from './form-harness';
 /**
  * Real:   /cat21-mint and /inscribe on `ng serve -c ordpool-e2e`, the SDK's orchestrators, its list of open sends and its Leather signer; the transactions are really signed
  * Faked:  the network answers (form-harness), and a node that takes a transaction without a readable answer
- * Proves: what may have been sent stays on every page until the person closes it, whatever happens to the form and the wallet; the same file again needs a tick; a reload does not offer the spent coin
+ * Proves: what may have been sent stays on every page until the person closes it, whatever happens to the form and the wallet; the same file again needs a tick, also once the node has the first one; a reload does not offer the spent coin; a full browser storage stops nothing for good; the only copy of a second transaction can be copied, with a wallet outside the browser too
  */
 const SHOTS = path.resolve(__dirname, '../../test-results/open-sends');
 /** The private key behind the harness wallet's payment address. */
@@ -57,6 +57,18 @@ async function silentNode(page: Page): Promise<Node> {
 /** What spent the coin of the open send, in a block. Registered after `visit`, whose own answer says unspent. */
 const spendElsewhere = (page: Page, txid: string) => page.route(/\/api\/tx\/[0-9a-f]{64}\/outspend\/\d+$/, (r) =>
   r.fulfill({ json: { spent: true, txid, vin: 0, status: { confirmed: true, block_height: 900_000, block_hash: '00'.repeat(32), block_time: 1_750_000_000 } } }));
+
+/** The browser refuses to store the history while `window.storageIsFull` is set. */
+const fullStorage = (page: Page, fromTheStart: boolean) => page.addInitScript((full) => {
+  const w = window as unknown as { storageIsFull: boolean };
+  w.storageIsFull = full;
+  const setItem = Storage.prototype.setItem;
+  Storage.prototype.setItem = function (key: string, value: string) {
+    if (w.storageIsFull && key.startsWith('ordpool-wallet-history')) { throw new DOMException('full', 'QuotaExceededError'); }
+    setItem.call(this, key, value);
+  };
+}, fromTheStart);
+const setStorageFull = (page: Page, full: boolean) => page.evaluate((f) => { (window as unknown as { storageIsFull: boolean }).storageIsFull = f; }, full);
 
 /** Another page inside the app, without a page load. */
 const goTo = (page: Page, to: string) => page.evaluate((url) => { history.pushState({}, '', url); dispatchEvent(new PopStateEvent('popstate')); }, to);
@@ -187,6 +199,71 @@ test('the same file again needs a tick, and then goes out', async ({ page }) => 
   await look(page, 'repeat-2-sent');
 });
 
+test('the same file still needs the tick once the node has the first one, until its entry is closed', async ({ page }) => {
+  const node = await silentNode(page);
+  await page.clock.install();
+  await visit(page, '/inscribe', { wallet: true, coins: 'both' });
+  await send(page, 'inscribe', 'twice.txt');
+  await page.getByTestId('start-over').click();
+  node.sent.forEach(({ id }) => node.known.add(id));
+  await page.clock.runFor(16_000);
+  await expect(entries(page)).toHaveAttribute('data-state', 'sent');
+  // The box beside the button said that the second one is missing.
+  await expect(page.getByTestId('inscribe-reveal-pending')).toHaveCount(0);
+  await page.getByTestId('inscribe-file-input').setInputFiles(textFile('twice.txt'));
+  await expect(page.getByTestId('inscribe-repeat-warning')).toHaveText(REPEAT_INSCRIBE.file.warning);
+  await expect(page.getByTestId('inscribe-btn')).toBeDisabled();
+  await look(page, 'repeat-3-first-one-is-sent');
+  await page.getByTestId('open-send-close').click();
+  await expect(entries(page)).toHaveCount(0);
+  await expect(page.getByTestId('inscribe-repeat')).toHaveCount(0);
+  await expect(page.getByTestId('inscribe-btn')).toBeEnabled();
+});
+
+test('a full browser storage: the page says it, the button stays on, and the next click goes through', async ({ page }) => {
+  const node = await silentNode(page);
+  node.answers = true;
+  await fullStorage(page, true);
+  await visit(page, '/inscribe', { wallet: true, coins: 'clean' });
+  expect(await send(page, 'inscribe')).toContain('Your browser could not save the second transaction');
+  expect(node.sent).toEqual([]);
+  await expect(page.getByTestId('start-over')).toHaveCount(0);
+  await expect(page.getByTestId('inscribe-btn')).toBeEnabled();
+  await look(page, 'storage-full');
+  await setStorageFull(page, false);
+  await page.getByTestId('inscribe-btn').click();
+  await expect(page.getByTestId('inscribe-success')).toBeVisible();
+  expect(node.sent).toHaveLength(2);
+});
+
+test('a wallet outside the browser and a storage that fills up while it signs: the second transaction can be copied', async ({ page }) => {
+  await silentNode(page);
+  await fullStorage(page, false);
+  await page.addInitScript((w) => { localStorage.setItem('LAST_CONNECTED_WALLET', w); }, JSON.stringify({ ...LEATHER, type: 'xpub' }));
+  await visit(page, '/inscribe', { wallet: false, coins: 'clean' });
+  await page.getByTestId('inscribe-file-input').setInputFiles(textFile('outside.txt'));
+  await expect(page.getByTestId('inscribe-btn')).toBeEnabled();
+  await page.getByTestId('inscribe-btn').click();
+  const commit = btc.Transaction.fromPSBT(base64.decode(await page.getByTestId('psbt-export-unsigned').inputValue()));
+  commit.signIdx(PAYMENT_KEY, 0);
+  const signed = base64.encode(commit.toPSBT());
+  commit.finalize();
+  await setStorageFull(page, true);
+  await page.evaluate(() => localStorage.removeItem('ordpool-wallet-history'));
+  await page.getByTestId('psbt-export-signed').fill(signed);
+  await page.getByTestId('psbt-export-submit').click();
+  await expect(page.getByTestId('inscribe-error-message')).toBeVisible();
+  await expect(page.getByTestId('inscribe-btn')).toBeDisabled();
+  await look(page, 'outside-1-at-the-form');
+  await goTo(page, '/cat21-mint');
+  await expect(entries(page)).toHaveCount(1);
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined }));
+  await page.getByTestId('open-send-copy-second').click();
+  const second = read(await page.getByTestId('open-send-second-hex').inputValue());
+  expect(hex.encode(second.getInput(0).txid ?? new Uint8Array())).toBe(commit.id);
+  await look(page, 'outside-2-copied');
+});
+
 test('after a reload the page says what may be out and does not offer its coin; it goes by itself once the node has it', async ({ page }) => {
   const node = await silentNode(page);
   await page.clock.install();
@@ -241,15 +318,9 @@ test('an open send whose coin another transaction took says that it is over', as
 
 test('the only copy: closing asks first, copying offers the exact transaction, and giving it up ends the question of the browser', async ({ page }) => {
   const node = await silentNode(page);
-  await page.addInitScript(() => {
-    const setItem = Storage.prototype.setItem;
-    Storage.prototype.setItem = function (key: string, value: string) {
-      if (key.startsWith('ordpool-wallet-history')) { throw new DOMException('full', 'QuotaExceededError'); }
-      setItem.call(this, key, value);
-    };
-    // A page without a clipboard, as on an origin that is not secure.
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
-  });
+  await fullStorage(page, true);
+  // A page without a clipboard, as on an origin that is not secure.
+  await page.addInitScript(() => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined }); });
   let signed: string[] = [];
   await visit(page, '/inscribe', { wallet: true, coins: 'clean' });
   // The coin is spent and the node does not know by whom (Core's reason for it), so the commit may be out.
