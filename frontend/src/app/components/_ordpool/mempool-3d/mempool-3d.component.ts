@@ -75,7 +75,7 @@ const SCROLLED_AWAY_PX = 60;
             <app-fullscreen-icon [active]="fullscreen"></app-fullscreen-icon>
           </button>
         }
-        <button type="button" class="btn btn-sm walk-toggle" (click)="toggleWalk()" [class.active]="walking"
+        <button type="button" class="btn btn-sm walk-toggle" (click)="toggleWalk()" [class.active]="walking" [disabled]="!canWalk"
           [attr.aria-pressed]="walking" data-testid="mempool3d-walk-toggle">
           @if (walking) { <span i18n="mempool-3d.leave-walk">Back to the view</span> } @else { <span i18n="mempool-3d.walk">Walk</span> }
         </button>
@@ -202,6 +202,8 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
   private recolour: (() => void) | null = null;
   /** Starts or ends the walk; set once the scene is built. */
   private setWalk: ((on: boolean) => void) | null = null;
+  /** The button waits for the scene: a click before it would name a walk nothing starts. */
+  get canWalk(): boolean { return this.setWalk !== null; }
   /** Scrolls the page to the stage and the room its panel needs; set once the scene is built. */
   private bringWalkIntoView: (() => void) | null = null;
   private cleanup: (() => void) | null = null;
@@ -916,7 +918,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
     loop();
     undo.push(stopLoop);
     stage.watchSize();
-    // The button reflects the walk; it lives in Angular's view.
+    // The button reflects the walk and opens once there is one to start; it lives in Angular's view.
     this.zone.run(() => this.cd.markForCheck());
   }
 }

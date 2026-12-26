@@ -345,3 +345,29 @@ for (const where of ['block page', 'next block page'] as const) {
     expect(await page.evaluate(() => history.length), 'a page opened during the flight').toBe(pages);
   });
 }
+
+for (const where of ['block page', 'next block page'] as const) {
+  test(`${where}: the walk's button waits until there is a walk to start`, async ({ page }) => {
+    let held = 0;
+    let release = (): void => undefined;
+    const loaded = new Promise<void>((resolve) => { release = resolve; });
+    // The scene's own chunk stays away, as on a slow connection.
+    await page.route(/cube-world-parts[^/]*\.js$/, async (r) => {
+      held++;
+      await loaded;
+      await r.continue();
+    });
+    // Not awaited yet: the page's load event waits for the chunk too.
+    const opened = open(page, where);
+    const walk = page.getByTestId('mempool3d-walk-toggle');
+    await expect.poll(() => held, 'the scene was asked for').toBe(1);
+    await expect(walk).toHaveText('Walk');
+    await expect(walk).toBeDisabled();
+    release();
+    await opened;
+    await expect(walk).toBeEnabled();
+    await walk.tap();
+    await expect(walk).toHaveText('Back to the view');
+    await page.waitForFunction(() => (window as unknown as { __mempool3d?: { state: string } }).__mempool3d?.state === 'walk', undefined, { polling: 100 });
+  });
+}
