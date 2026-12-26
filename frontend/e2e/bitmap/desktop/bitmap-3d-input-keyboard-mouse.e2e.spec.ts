@@ -18,6 +18,7 @@ import {
   splitByYaw,
   standInPointerLock,
 } from '../_shared/bitmap-3d-input';
+import { attachScrollLog, makePageTallAndLog } from '../_shared/scroll-log';
 
 const fixture = loadBitmapFixture();
 
@@ -119,13 +120,17 @@ test.describe('bitmap-3d walk input: keyboard and mouse', () => {
     expect(await page.evaluate(() => window.scrollY), 'Space scrolled the page').toBe(0);
   });
 
-  test('outside the walk the arrow keys scroll the page as usual', async ({ page }) => {
+  test('outside the walk the arrow keys scroll the page as usual', async ({ page }, testInfo) => {
     // The counterpart of the test above: without it, a page that cannot
     // scroll at all would pass there too.
-    await page.evaluate(() => { document.body.style.minHeight = '5000px'; window.scrollTo(0, 0); });
-    await page.locator('body').click({ position: { x: 5, y: 5 } });
-    await page.keyboard.press('ArrowDown');
-    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+    await makePageTallAndLog(page);
+    try {
+      await page.locator('body').click({ position: { x: 5, y: 5 } });
+      await page.keyboard.press('ArrowDown');
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+    } finally {
+      await attachScrollLog(page, testInfo);
+    }
   });
 
   test('the mouse looks around while the pointer is locked, and not otherwise', async ({ page }) => {
