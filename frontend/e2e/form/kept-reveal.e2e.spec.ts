@@ -48,7 +48,9 @@ async function commitOnlyNode(page: Page, holdPackage?: Promise<void>): Promise<
   await page.route(/\/api\/tx\/[0-9a-f]{64}\/status$/, (r) => r.fulfill({ json: { confirmed: false } }));
   await page.route(/\/api\/tx$/, (r) => {
     node.resent.push(r.request().postData() ?? '');
-    return node.takesReveal ? r.fulfill({ body: node.revealTxId }) : r.fulfill({ status: 400, body: REFUSED });
+    if (!node.takesReveal) { return r.fulfill({ status: 400, body: REFUSED }); }
+    node.known.add(node.revealTxId);
+    return r.fulfill({ body: node.revealTxId });
   });
   return node;
 }
@@ -163,6 +165,8 @@ test('a batch is kept with every inscription id, and other pages lead back to it
   expect(record.inscriptionIds).toEqual([`${node.revealTxId}i0`, `${node.revealTxId}i1`]);
   await page.goto('/cat21-mint');
   await expect(page.getByTestId('signed-reveal-notice')).toContainText('signed but not sent yet');
+  // One notice about the pair, not two.
+  await expect(page.getByTestId('open-send')).toHaveCount(0);
   await page.getByTestId('signed-reveal-notice-link').click();
   await expect(page.getByTestId('signed-reveal-notice')).toHaveCount(0);
   await expectRecoverable(page, node);
@@ -218,26 +222,21 @@ test('a second transaction that is only in the page: every page says so, closing
   await expect(page.getByTestId('inscribe-reveal-copy-failed')).toHaveText('Copying did not work. Select the text here and copy it yourself.');
 
   await toMint(page);
-  const notice = page.getByTestId('unsaved-reveal-notice');
-  await expect(notice).toContainText('The second transaction of your inscription is only on this page. Copy it before you close it.');
+  const notice = page.getByTestId('open-send');
+  await expect(notice.getByTestId('open-send-copy-second')).toHaveText('Copy the second transaction');
   const asked = page.waitForEvent('dialog');
   await page.close({ runBeforeUnload: true });
   const dialog = await asked;
   expect(dialog.type()).toBe('beforeunload');
   await dialog.dismiss();
 
-  await page.getByTestId('unsaved-reveal-notice-link').click();
-  await expect(notice).toHaveCount(0);
   await page.evaluate(() => {
     const w = window as unknown as { copiedText?: string };
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => { w.copiedText = text; } } });
   });
-  await page.getByTestId('inscribe-reveal-copy').click();
-  await expect(page.getByTestId('inscribe-reveal-copy')).toHaveText('Copied');
+  await notice.getByTestId('open-send-copy-second').click();
+  await expect(notice.getByTestId('open-send-copy-second')).toHaveText('Copied');
   expect(await page.evaluate(() => (window as unknown as { copiedText?: string }).copiedText)).toBe(signed[1]);
-  await toMint(page);
-  await expect(page.getByTestId('mint-cat-button')).toBeVisible();
-  await expect(notice).toHaveCount(0);
 
   let askedAgain = false;
   page.on('dialog', (d) => { askedAgain = true; void d.accept(); });

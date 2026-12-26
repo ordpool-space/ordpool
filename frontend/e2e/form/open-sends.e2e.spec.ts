@@ -1,0 +1,287 @@
+import { test, expect, Page } from '@playwright/test';
+import * as path from 'node:path';
+import { hex } from '@scure/base';
+import * as btc from '@scure/btc-signer';
+import { KEEP_FIRST_FEE, ONLY_COPY_QUESTION, OPEN_SEND_REPLACED, OPEN_SEND_SENT, REPEAT_INSCRIBE } from 'ordpool-sdk';
+import { LEATHER, textFile, visit } from './form-harness';
+
+/**
+ * Real:   /cat21-mint and /inscribe on `ng serve -c ordpool-e2e`, the SDK's orchestrators, its list of open sends and its Leather signer; the transactions are really signed
+ * Faked:  the network answers (form-harness), and a node that takes a transaction without a readable answer
+ * Proves: what may have been sent stays on every page until the person closes it, whatever happens to the form and the wallet; the same file again needs a tick; a reload does not offer the spent coin
+ */
+const SHOTS = path.resolve(__dirname, '../../test-results/open-sends');
+/** The private key behind the harness wallet's payment address. */
+const PAYMENT_KEY = new Uint8Array(32).fill(0x11);
+
+const read = (raw: string): btc.Transaction =>
+  btc.Transaction.fromRaw(hex.decode(raw), { allowUnknownOutputs: true, allowUnknownInputs: true, disableScriptCheck: true });
+
+interface Node { sent: btc.Transaction[]; known: Set<string>; answers: boolean; spentBy: string | null }
+
+/** A Leather that signs, and a node behind a gateway: while `answers` is false every send ends in a 502. */
+async function silentNode(page: Page): Promise<Node> {
+  const node: Node = { sent: [], known: new Set(), answers: false, spentBy: null };
+  await page.exposeFunction('signWithPaymentKey', (psbtHex: string) => {
+    const tx = btc.Transaction.fromPSBT(hex.decode(psbtHex));
+    tx.signIdx(PAYMENT_KEY, 0);
+    return hex.encode(tx.toPSBT());
+  });
+  await page.addInitScript(() => {
+    const w = window as unknown as { signWithPaymentKey: (h: string) => Promise<string>; LeatherProvider: unknown };
+    w.LeatherProvider = { request: async (_method: string, params: { hex: string }) => ({ result: { hex: await w.signWithPaymentKey(params.hex) } }) };
+  });
+  const noAnswer = { status: 502, contentType: 'text/html', body: '<html><body>502 Bad Gateway</body></html>' };
+  await page.route(/\/api\/txs\/test$/, (r) => r.fulfill({ json: (r.request().postDataJSON() as string[]).map((h) => ({ txid: read(h).id, allowed: true })) }));
+  await page.route(/\/api\/tx$/, (r) => {
+    const tx = read(r.request().postData() ?? '');
+    node.sent.push(tx);
+    if (!node.answers) { return r.fulfill(noAnswer); }
+    node.known.add(tx.id);
+    return r.fulfill({ body: tx.id });
+  });
+  await page.route(/\/api\/txs\/package$/, (r) => {
+    const pair = (r.request().postDataJSON() as string[]).map(read);
+    node.sent.push(...pair);
+    if (!node.answers) { return r.fulfill(noAnswer); }
+    pair.forEach(({ id }) => node.known.add(id));
+    return r.fulfill({ json: { package_msg: 'success', 'tx-results': Object.fromEntries(pair.map(({ id }) => [id, { txid: id }])) } });
+  });
+  await page.route(/\/api\/tx\/[0-9a-f]{64}$/, (r) => (node.known.has(r.request().url().slice(-64))
+    ? r.fulfill({ json: { txid: r.request().url().slice(-64), status: { confirmed: false } } })
+    : r.fulfill({ status: 404, body: 'Transaction not found' })));
+  await page.route(/\/api\/tx\/[0-9a-f]{64}\/status$/, (r) => r.fulfill({ json: { confirmed: false } }));
+  return node;
+}
+
+/** What spent the coin of the open send, in a block. Registered after `visit`, whose own answer says unspent. */
+const spendElsewhere = (page: Page, txid: string) => page.route(/\/api\/tx\/[0-9a-f]{64}\/outspend\/\d+$/, (r) =>
+  r.fulfill({ json: { spent: true, txid, vin: 0, status: { confirmed: true, block_height: 900_000, block_hash: '00'.repeat(32), block_time: 1_750_000_000 } } }));
+
+/** Another page inside the app, without a page load. */
+const goTo = (page: Page, to: string) => page.evaluate((url) => { history.pushState({}, '', url); dispatchEvent(new PopStateEvent('popstate')); }, to);
+
+const entries = (page: Page) => page.getByTestId('open-send');
+
+/** One picture per width, and nothing of the list reaches past the screen or its box. */
+async function look(page: Page, name: string): Promise<void> {
+  for (const width of [360, 390, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.evaluate(() => scrollTo(0, 0));
+    // The columns follow the new width over some frames; the picture shows where they end.
+    await page.waitForFunction(() => {
+      const w = window as unknown as { lastBox?: string; calm?: number };
+      const box = JSON.stringify([...document.querySelectorAll('h1, form, [data-testid="open-send"]')].map((e) => e.getBoundingClientRect()));
+      w.calm = box === w.lastBox ? (w.calm ?? 0) + 1 : 0;
+      w.lastBox = box;
+      return w.calm > 15;
+    });
+    const wide = await page.evaluate(() => [...document.querySelectorAll('[data-testid="open-send"], [data-testid="open-send"] *')]
+      .filter((e) => e.getBoundingClientRect().right > document.documentElement.clientWidth || e.getBoundingClientRect().left < 0).map((e) => e.outerHTML.slice(0, 120)));
+    expect(wide, `${name} at ${width}`).toEqual([]);
+    await page.screenshot({ path: `${SHOTS}/${name}-${width}.png`, fullPage: true });
+  }
+}
+
+/** Click the form's button once and wait for its sentence. */
+async function send(page: Page, form: 'mint' | 'inscribe', file = 'open.txt'): Promise<string> {
+  const button = page.getByTestId(form === 'mint' ? 'mint-cat-button' : 'inscribe-btn');
+  if (form === 'inscribe') { await page.getByTestId('inscribe-file-input').setInputFiles(textFile(file)); }
+  await expect(button).toBeEnabled();
+  await button.click();
+  const told = page.getByTestId(form === 'mint' ? 'mint-error' : 'inscribe-error-message');
+  await expect(told).toBeVisible();
+  return (await told.innerText()).trim();
+}
+
+/** The form says it itself, once, and its button stays off whatever changes, until the person starts over. */
+async function toldByTheForm(page: Page, form: 'mint' | 'inscribe'): Promise<void> {
+  const button = page.getByTestId(form === 'mint' ? 'mint-cat-button' : 'inscribe-btn');
+  await expect(entries(page)).toHaveCount(0);
+  await expect(button).toBeDisabled();
+  await page.getByTestId(form === 'mint' ? 'cat21-fee-rate' : 'inscribe-fee-rate').fill('9');
+  await expect(page.getByTestId('start-over')).toBeVisible();
+  await expect(button).toBeDisabled();
+  await look(page, `${form}-1-told-by-the-form`);
+  await page.getByTestId('start-over').click();
+  await expect(page.getByTestId('start-over')).toHaveCount(0);
+}
+
+async function disconnect(page: Page): Promise<void> {
+  await page.getByTestId('connected-wallet-button').filter({ visible: true }).click();
+  await page.getByTitle('Disconnect your Wallet').filter({ visible: true }).click();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('LAST_CONNECTED_WALLET'))).toBeNull();
+}
+
+test('mint: a send without an answer stays through a new form, another page and a disconnect, and goes when it is closed', async ({ page }) => {
+  const node = await silentNode(page);
+  await visit(page, '/cat21-mint', { wallet: true, coins: 'clean' });
+  await send(page, 'mint');
+  await toldByTheForm(page, 'mint');
+
+  // Its card on this page says more than the list and can send again, so it speaks alone.
+  await expect(page.getByTestId('history-card')).toHaveAttribute('data-txid', node.sent[0].id);
+  await expect(entries(page)).toHaveCount(0);
+  await look(page, 'mint-2-after-start-over');
+
+  await goTo(page, '/inscribe');
+  await expect(page.getByTestId('inscribe-file-input')).toBeAttached();
+  await expect(entries(page)).toHaveCount(1);
+  await expect(page.getByTestId('open-send-address')).toHaveAttribute('title', LEATHER.paymentAddress as string);
+  await expect(page.getByTestId('open-send-txid')).toHaveAttribute('title', node.sent[0].id);
+  await expect(page.getByTestId('open-send-fee-warning')).toHaveCount(0);
+  const told = await page.getByTestId('open-send-sentence').innerText();
+  expect(told).not.toBe('');
+
+  await disconnect(page);
+  await expect(page.getByTestId('open-send-sentence')).toHaveText(told);
+  await look(page, 'mint-3-other-page-disconnected');
+
+  await page.getByTestId('open-send-close').click();
+  await expect(entries(page)).toHaveCount(0);
+});
+
+test('inscribe: a send without an answer stays through a new form, another page and a disconnect, told in one place', async ({ page }) => {
+  const node = await silentNode(page);
+  await visit(page, '/inscribe', { wallet: true, coins: 'clean' });
+  await send(page, 'inscribe');
+  await toldByTheForm(page, 'inscribe');
+
+  // The box has the way to send the reveal again, so it speaks alone, with the advice about the fee.
+  await expect(page.getByTestId('inscribe-reveal-pending-commit')).toHaveAttribute('title', node.sent[0].id);
+  await expect(page.getByText(KEEP_FIRST_FEE)).toHaveCount(1);
+  await expect(page.getByTestId('inscribe-reveal-fee-warning')).toHaveText(KEEP_FIRST_FEE);
+  await expect(entries(page)).toHaveCount(0);
+  await look(page, 'inscribe-2-after-start-over');
+
+  await goTo(page, '/cat21-mint');
+  await expect(page.getByTestId('mint-cat-button')).toBeAttached();
+  await expect(page.getByTestId('signed-reveal-notice')).toBeVisible();
+  await expect(entries(page)).toHaveCount(0);
+  await disconnect(page);
+  await expect(page.getByTestId('signed-reveal-notice')).toBeVisible();
+  await look(page, 'inscribe-3-other-page-disconnected');
+});
+
+test('the same file again needs a tick, and then goes out', async ({ page }) => {
+  const node = await silentNode(page);
+  await visit(page, '/inscribe', { wallet: true, coins: 'both' });
+  await send(page, 'inscribe', 'twice.txt');
+  await page.getByTestId('start-over').click();
+  const before = node.sent.length;
+  await page.getByTestId('inscribe-file-input').setInputFiles(textFile('another.txt'));
+  await expect(page.getByTestId('inscribe-repeat')).toHaveCount(0);
+  await page.getByTestId('inscribe-file-input').setInputFiles(textFile('twice.txt'));
+  await expect(page.getByTestId('inscribe-repeat-warning')).toHaveText(REPEAT_INSCRIBE.file.warning);
+  await expect(page.getByTestId('inscribe-btn')).toBeDisabled();
+  await look(page, 'repeat-1-asked');
+  expect(node.sent).toHaveLength(before);
+
+  node.answers = true;
+  await page.getByLabel(REPEAT_INSCRIBE.file.confirm).check();
+  await expect(page.getByTestId('inscribe-btn')).toBeEnabled();
+  await page.getByTestId('inscribe-btn').click();
+  await expect(page.getByTestId('inscribe-success')).toBeVisible();
+  await expect(page.getByTestId('inscribe-fee-warning')).toHaveText(KEEP_FIRST_FEE);
+  expect(node.sent).toHaveLength(before + 2);
+  await look(page, 'repeat-2-sent');
+});
+
+test('after a reload the page says what may be out and does not offer its coin; it goes by itself once the node has it', async ({ page }) => {
+  const node = await silentNode(page);
+  await page.clock.install();
+  await visit(page, '/cat21-mint', { wallet: true, coins: 'clean' });
+  await send(page, 'mint');
+  await page.reload();
+  await expect(page.getByTestId('history-card')).toHaveAttribute('data-txid', node.sent[0].id);
+  await expect(entries(page)).toHaveCount(0);
+  await expect(page.getByTestId('funding-insufficient-message')).toBeVisible();
+  await expect(page.getByTestId('mint-cat-button')).toBeDisabled();
+  await look(page, 'reload-1-mint-page');
+  await goTo(page, '/inscribe');
+  await expect(entries(page)).toHaveCount(1);
+  await expect(page.getByTestId('open-send')).toHaveAttribute('data-state', 'unclear');
+  await look(page, 'reload-2-other-page');
+  node.known.add(node.sent[0].id);
+  await page.clock.runFor(16_000);
+  await expect(entries(page)).toHaveCount(0);
+});
+
+test('an open send turns into sent, with a link, when the node has it after all', async ({ page }) => {
+  const node = await silentNode(page);
+  await page.clock.install();
+  await visit(page, '/cat21-mint', { wallet: true, coins: 'clean' });
+  await send(page, 'mint');
+  await page.getByTestId('start-over').click();
+  node.known.add(node.sent[0].id);
+  await page.clock.runFor(16_000);
+  await expect(page.getByTestId('open-send-sentence')).toHaveText(OPEN_SEND_SENT);
+  await expect(page.getByTestId('open-send-txid')).toHaveAttribute('href', `/tx/${node.sent[0].id}`);
+  // The past mints say the same: it waits for its block, nothing is left to do.
+  await expect(page.getByTestId('history-card')).toHaveCount(0);
+  await expect(page.getByTestId('history-tile')).toHaveAttribute('data-finding', 'waiting');
+  await look(page, 'sent');
+});
+
+test('an open send whose coin another transaction took says that it is over', async ({ page }) => {
+  await silentNode(page);
+  await page.clock.install();
+  await visit(page, '/cat21-mint', { wallet: true, coins: 'clean' });
+  await send(page, 'mint');
+  await page.getByTestId('start-over').click();
+  await spendElsewhere(page, 'dead'.repeat(16));
+  await page.clock.runFor(16_000);
+  await expect(page.getByTestId('history-card')).toHaveAttribute('data-finding', 'replaced-confirmed');
+  await expect(entries(page)).toHaveCount(0);
+  await look(page, 'replaced-1-mint-page');
+  await goTo(page, '/inscribe');
+  await expect(page.getByTestId('open-send-sentence')).toHaveText(OPEN_SEND_REPLACED);
+  await look(page, 'replaced-2-other-page');
+});
+
+test('the only copy: closing asks first, copying offers the exact transaction, and giving it up ends the question of the browser', async ({ page }) => {
+  const node = await silentNode(page);
+  await page.addInitScript(() => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (key.startsWith('ordpool-wallet-history')) { throw new DOMException('full', 'QuotaExceededError'); }
+      setItem.call(this, key, value);
+    };
+    // A page without a clipboard, as on an origin that is not secure.
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+  });
+  let signed: string[] = [];
+  await visit(page, '/inscribe', { wallet: true, coins: 'clean' });
+  // The coin is spent and the node does not know by whom (Core's reason for it), so the commit may be out.
+  await page.route(/\/api\/txs\/test$/, (r) => {
+    signed = r.request().postDataJSON() as string[];
+    return r.fulfill({ json: signed.map((h) => ({ txid: read(h).id, allowed: false, 'reject-reason': 'bad-txns-inputs-missingorspent' })) });
+  });
+  await send(page, 'inscribe');
+  await expect(page.getByTestId('inscribe-reveal-unsaved')).toBeVisible();
+  await expect(entries(page)).toHaveCount(0);
+  await look(page, 'only-copy-1-at-the-form');
+  await goTo(page, '/cat21-mint');
+  await expect(entries(page)).toHaveCount(1);
+  await page.getByTestId('open-send-copy-second').click();
+  await expect(page.getByTestId('open-send-second-hex')).toHaveValue(signed[1]);
+  await look(page, 'only-copy-2-copy-by-hand');
+  await page.getByTestId('open-send-close').click();
+  await expect(page.getByTestId('open-send-question')).toContainText(ONLY_COPY_QUESTION.question);
+  await look(page, 'only-copy-3-asked');
+  await page.getByTestId('open-send-keep').click();
+  await expect(entries(page)).toHaveCount(1);
+  await page.getByTestId('open-send-close').click();
+  await page.getByTestId('open-send-close-anyway').click();
+  await expect(entries(page)).toHaveCount(0);
+  await goTo(page, '/inscribe');
+  await expect(page.getByTestId('inscribe-file-input')).toBeAttached();
+  await expect(page.getByTestId('inscribe-reveal-unsaved')).toHaveCount(0);
+  let asked = false;
+  page.on('dialog', (d) => { asked = true; void d.accept(); });
+  const closed = page.waitForEvent('close');
+  await page.close({ runBeforeUnload: true });
+  await closed;
+  expect(asked).toBe(false);
+  expect(node.sent).toEqual([]);
+});
