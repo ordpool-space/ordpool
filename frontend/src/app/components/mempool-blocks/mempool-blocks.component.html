@@ -17,14 +17,14 @@
           <app-iso-cube [feeRate]="projectedBlock.medianFee" [filled]="projectedBlock.blockVSize" [capacity]="stateService.blockVSize">
             <ng-container ngProjectAs="[iso-top]">
               <ng-container *ngIf="!minimal">
-                ~<app-fee-rate [fee]="projectedBlock.medianFee" unitClass="" [rounding]="projectedBlock.medianFee >= 10 ? '1.0-0' : null"></app-fee-rate>
+                ~<app-fee-rate [fee]="projectedBlock.medianFee" unitClass="" [rounding]="projectedBlock.medianFee | medianFeeRounding"></app-fee-rate>
               </ng-container>
             </ng-container>
             <ng-container ngProjectAs="[iso-left]">
               <div class="iso-screen" *ngIf="!minimal">
                 <div class="iso-lines">
                   <span class="num big" *ngIf="blockDisplayMode === 'fees'; else isoBlockSize">
-                    <app-amount [satoshis]="projectedBlock.totalFees" digitsInfo="1.2-3" [noFiat]="true"></app-amount>
+                    <app-amount [satoshis]="projectedBlock.totalFees" [forceSats]="projectedBlock.totalFees | btcForceSats" [digitsInfo]="projectedBlock.totalFees | btcAmountDigits" [noFiat]="true"></app-amount>
                   </span>
                   <ng-template #isoBlockSize>
                     <span class="num big" [innerHTML]="'&lrm;' + (projectedBlock.blockSize | bytes: 2)"></span>
@@ -53,7 +53,7 @@
           <div class="block-body">
             <ng-container *ngIf="!minimal">
               <div [attr.data-cy]="'mempool-block-' + i + '-fees'" class="fees">
-                ~<app-fee-rate [fee]="projectedBlock.medianFee" unitClass="" [rounding]="projectedBlock.medianFee >= 10 ? '1.0-0' : null"></app-fee-rate>
+                ~<app-fee-rate [fee]="projectedBlock.medianFee" unitClass="" [rounding]="projectedBlock.medianFee | medianFeeRounding"></app-fee-rate>
               </div>
               <div [attr.data-cy]="'mempool-block-' + i + '-fee-span'" class="fee-span">
                 <app-fee-rate [fee]="projectedBlock.feeRange[0]" [showUnit]="false" unitClass=""></app-fee-rate>
@@ -61,7 +61,7 @@
                 <app-fee-rate [fee]="projectedBlock.feeRange[projectedBlock.feeRange.length - 1]" unitClass=""></app-fee-rate>
               </div>
               <div *ngIf="blockDisplayMode === 'fees'; else noMiningInfo" class="block-size">
-                <app-amount [attr.data-cy]="'mempool-block-' + i + '-total-fees'" [satoshis]="projectedBlock.totalFees" digitsInfo="1.2-3" [noFiat]="true"></app-amount>
+                <app-amount [attr.data-cy]="'mempool-block-' + i + '-total-fees'" [satoshis]="projectedBlock.totalFees" [forceSats]="projectedBlock.totalFees | btcForceSats" [digitsInfo]="projectedBlock.totalFees | btcAmountDigits" [noFiat]="true"></app-amount>
               </div>
               <ng-template #noMiningInfo>
                 <div class="block-size" [innerHTML]="'&lrm;' + (projectedBlock.blockSize | bytes: 2)"></div>

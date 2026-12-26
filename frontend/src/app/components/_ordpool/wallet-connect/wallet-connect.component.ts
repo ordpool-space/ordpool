@@ -10,6 +10,7 @@ import {
   KnownOrdinalWallets,
   KnownOrdinalWalletType,
   WalletInfo,
+  WalletRequestError,
 } from 'ordpool-sdk';
 import {
   WalletCapability,
@@ -32,6 +33,18 @@ import { StateService } from '@app/services/state.service';
 import { moneyOf } from '../calm-form';
 import { fiatRate$ } from '../fiat-available';
 import { WalletHistoryService } from '../wallet-history/wallet-history.service';
+
+/**
+ * The message shown when a wallet connection fails. The wallet's own words come
+ * from a WalletRequestError's `walletMessage` (what the wallet itself said,
+ * never a bare code and never JSON); any other error, or a null walletMessage,
+ * yields the plain "Connection failed." The raw `Error.message` is never shown
+ * to the user: it is for logs and `describeTxFailure`, not a connect dialog.
+ */
+export function connectFailure(err: unknown): string {
+  const words = err instanceof WalletRequestError ? err.walletMessage : null;
+  return words ? `Connection failed: ${words}` : 'Connection failed.';
+}
 
 @Component({
   selector: 'app-wallet-connect',
@@ -78,6 +91,19 @@ export class WalletConnectComponent implements OnDestroy {
   xpubScriptTypeNeeded = false;
   xpubConnecting = false;
   xpubError: string | null = null;
+
+  // Shown in the connect dialog when connecting a wallet fails, so a failure is
+  // never a silently closing modal. Worded by connectFailure(); reset on open().
+  connectError: string | null = null;
+
+  /** Numbers each connect attempt. A late result from a superseded attempt (a
+   *  new click, or a reopened dialog) must not clobber the dialog, so an old
+   *  attempt's ERROR is ignored. Its SUCCESS still counts: the SDK records the
+   *  connected wallet as a side effect of the connectWallet() stream, and the
+   *  user did approve in the wallet, so the connection must stand even if the
+   *  dialog was closed or a second attempt started. We therefore never
+   *  unsubscribe a connect attempt. */
+  private connectAttempt = 0;
 
   // Scan-review step (shared UX doc: "show which address was auto-picked and
   // let the user override"). The paste form scans the account key, then this
@@ -175,7 +201,9 @@ export class WalletConnectComponent implements OnDestroy {
 
   ngOnDestroy(): void {
     // Abort any in-flight watch-only scan (scanAbort) and drop its subscription
-    // if the component is torn down mid-scan.
+    // if the component is torn down mid-scan. A connect attempt is deliberately
+    // not torn down (see connectAttempt): the SDK must still record a late
+    // approval.
     this.resetXpub();
   }
 
@@ -211,6 +239,10 @@ export class WalletConnectComponent implements OnDestroy {
     if (WalletConnectComponent.connectModalOpen) { return; }
     WalletConnectComponent.connectModalOpen = true;
     this.connectButtonDisabled = false;
+    this.connectError = null;
+    // Invalidate any attempt still in flight from a previous dialog, so its
+    // late ERROR stays silent in this fresh one. A late SUCCESS still connects.
+    this.connectAttempt++;
     this.resetXpub();
 
     this.modalRef = this.modalService.open(this.connectTemplateRef, {
@@ -221,7 +253,14 @@ export class WalletConnectComponent implements OnDestroy {
     // tear down any in-flight watch-only scan. result resolves on close, rejects
     // on dismiss (X button, ESC, backdrop click); without this a scan started
     // then dismissed leaves scanAbort un-aborted.
-    const onClosed = () => { WalletConnectComponent.connectModalOpen = false; this.resetXpub(); };
+    const onClosed = () => {
+      WalletConnectComponent.connectModalOpen = false;
+      // Invalidate the in-flight attempt so a late ERROR after the dialog closed
+      // stays silent. A late SUCCESS still connects (connectAttempt): the SDK
+      // records the wallet the user approved even though the dialog is gone.
+      this.connectAttempt++;
+      this.resetXpub();
+    };
     this.modalRef.result.then(onClosed, onClosed);
   }
 
@@ -370,12 +409,25 @@ export class WalletConnectComponent implements OnDestroy {
     if (key !== KnownOrdinalWalletType.leather) { // leather has no cancel event
       this.connectButtonDisabled = true;
     }
+    this.connectError = null;
 
-    this.walletService.connectWallet(key).pipe().subscribe({
+    // Number this attempt. We never unsubscribe: a late SUCCESS must still
+    // connect, because the SDK stores the approved wallet as a side effect of
+    // this stream (so closing the dialog or clicking a second time, e.g. two
+    // Leather clicks, does not throw away an approval the user then gives). A
+    // late ERROR from a superseded attempt, by contrast, is ignored so it
+    // cannot overwrite a newer attempt or a reopened dialog.
+    const attempt = ++this.connectAttempt;
+    this.walletService.connectWallet(key).subscribe({
       next: () => this.close(),
       error: (err) => {
-        console.log('*** Error while connecting ***', err);
-        this.close(); }
+        if (attempt !== this.connectAttempt) { return; } // superseded, stay silent
+        // Surface the failure in the dialog instead of closing it silently: the
+        // user stays in the picker, sees why, and can try another wallet.
+        this.connectError = connectFailure(err);
+        this.connectButtonDisabled = false;
+        this.cd.markForCheck();
+      }
     });
   }
 

@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, EventEmitter, HostBinding, Input, NgZone, OnChanges, OnDestroy, OnInit, Output, SimpleChanges, ViewChild } from '@angular/core';
 import { AddressBlockGroup, minedBlockBackground, pendingBlockBackground } from '@components/address-blocks/address-blocks.utils';
+import { btcAmountForceSats, btcAmountDigits } from '@app/shared/ordpool-btc-amount';
 import { ThemeService } from '@app/services/theme.service';
 import { StateService } from '@app/services/state.service';
 import { fromEvent, Subscription } from 'rxjs';
@@ -174,17 +175,13 @@ export class AddressBlocksComponent implements OnInit, OnChanges, OnDestroy {
 
   // BTC amounts must fit on one line of the block: use fewer decimals as the value grows,
   // and sats where BTC would round to zero or be too long even without decimals.
+  // The same rule is shared with the block total-fee cells (ordpool-btc-amount).
   forceSats(net: number): boolean {
-    const btc = Math.abs(net) / 100_000_000;
-    return net !== 0 && (btc < 0.0005 || btc >= 99_999.5);
+    return btcAmountForceSats(net);
   }
 
   btcDigits(net: number): string {
-    const btc = Math.abs(net) / 100_000_000;
-    if (btc < 99.9995) {
-      return '1.2-3';
-    }
-    return btc < 999.995 ? '1.2-2' : '1.0-0';
+    return btcAmountDigits(net);
   }
 
   private updatePendingBackground(): void {

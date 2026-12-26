@@ -1,6 +1,6 @@
 // The forms hold their edges down to a 320 px screen (HQ FORM-CONCEPT.md), so a
-// page with a form drops the 375 px minimum width the explorer pages keep
-// (body in styles-ordpool-overrides1.scss, <main> inline in master-page).
+// page with a form drops the 360 px minimum width the explorer pages keep
+// (body and main floored in styles-ordpool-overrides1.scss).
 body:has(.mint-page) {
   min-width: 0;
 }

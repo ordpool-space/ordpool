@@ -34,13 +34,13 @@
           </tr>
           <tr *ngIf="block?.extras?.medianFee != undefined">
             <td class="td-width" i18n="block.median-fee">Median fee</td>
-            <td>~<app-fee-rate [fee]="block?.extras?.medianFee" [rounding]="block?.extras?.medianFee >= 10 ? '1.0-0' : null"></app-fee-rate></td>
+            <td>~<app-fee-rate [fee]="block?.extras?.medianFee" [rounding]="block?.extras?.medianFee | medianFeeRounding"></app-fee-rate></td>
           </tr>
           <ng-template [ngIf]="fees !== undefined">
             <tr>
               <td i18n="block.total-fees|Total fees in a block">Total fees</td>
               <td *ngIf="network !== 'liquid' && network !== 'liquidtestnet'; else liquidTotalFees">
-                <app-amount [satoshis]="block?.extras.totalFees" digitsInfo="1.2-3" [noFiat]="true"></app-amount>
+                <app-amount [satoshis]="block?.extras.totalFees" [forceSats]="block?.extras.totalFees | btcForceSats" [digitsInfo]="block?.extras.totalFees | btcTableDigits" [noFiat]="true"></app-amount>
               </td>
               <ng-template #liquidTotalFees>
                 <td>

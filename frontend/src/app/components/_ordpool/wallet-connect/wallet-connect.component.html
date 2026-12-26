@@ -15,6 +15,8 @@
     <div class="wallet-dialog">
     <p class="wallet-dialog-intro">Connect a wallet to inscribe files and mint cats on Bitcoin.</p>
 
+    <div *ngIf="connectError" class="alert alert-danger py-2 small mb-2" role="alert" data-testid="wallet-connect-error">{{ connectError }}</div>
+
     <!-- Group 1: wallets usable on THIS device. Normal rows, one enabled action
          each. No heading, so the common phone case (every row an Install, no
          connected row) reads as one clean list instead of an orphan heading. -->

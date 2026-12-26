@@ -13,10 +13,15 @@ jest.mock('ordpool-sdk', () => ({
   walletPickerView: jest.fn(jest.requireActual(
     require('path').join(require.resolve('ordpool-sdk/core'), '..', 'wallet', 'wallet-picker.js'),
   ).walletPickerView),
+  // The real WalletRequestError class, so connectFailure()'s `instanceof` check
+  // and `walletMessage` read run against the shape the component imports.
+  WalletRequestError: jest.requireActual(
+    require('path').join(require.resolve('ordpool-sdk/core'), '..', 'wallet', 'wallet-error.js'),
+  ).WalletRequestError,
   Cat21Service: class Cat21Service {},
   WalletService: class WalletService {},
   KnownOrdinalWallets: {},
-  KnownOrdinalWalletType: { xverse: 'xverse', xpub: 'xpub' },
+  KnownOrdinalWalletType: { xverse: 'xverse', xpub: 'xpub', leather: 'leather' },
   WalletCapability: {
     Cat21Mint: 'cat21-mint',
     Cat21Transfer: 'cat21-transfer',
@@ -40,10 +45,11 @@ import { HttpClient } from '@angular/common/http';
 import { Router } from '@angular/router';
 import { TestBed } from '@angular/core/testing';
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap';
-import { Subject, of, throwError } from 'rxjs';
+import { Observable, Subject, of, throwError } from 'rxjs';
 
 import {
   Cat21Service,
+  KnownOrdinalWalletType,
   WalletCapability,
   WalletService,
   makeWatchOnlyProbe,
@@ -52,7 +58,8 @@ import {
 } from 'ordpool-sdk';
 
 import { WalletHistoryService } from '../wallet-history/wallet-history.service';
-import { WalletConnectComponent } from './wallet-connect.component';
+import { WalletConnectComponent, connectFailure } from './wallet-connect.component';
+import { WalletRequestError } from 'ordpool-sdk';
 import { cat21Config } from '@app/services/ordinals/sdk-tokens';
 import { StateService } from '@app/services/state.service';
 
@@ -353,6 +360,186 @@ describe('WalletConnectComponent picker: platform + install-state detection', ()
       expect(phone.otherPlatform === null || phone.otherPlatform.rows.length > 0).toBe(true);
       jest.restoreAllMocks();
     }
+  });
+
+});
+
+describe('connectFailure', () => {
+
+  it('quotes the wallet\'s own words when a WalletRequestError carries them', () => {
+    const err = new WalletRequestError('xverse rpc -32000', { code: 4001, walletMessage: 'User rejected the request' });
+    expect(connectFailure(err)).toBe('Connection failed: User rejected the request');
+  });
+
+  it('falls back to the plain message when walletMessage is null', () => {
+    const err = new WalletRequestError('declined, no words', { code: 4001, walletMessage: null });
+    expect(connectFailure(err)).toBe('Connection failed.');
+  });
+
+  it('falls back to the plain message when walletMessage is empty', () => {
+    const err = new WalletRequestError('empty', { code: null, walletMessage: '' });
+    expect(connectFailure(err)).toBe('Connection failed.');
+  });
+
+  it('never shows a bare Error.message (not a WalletRequestError)', () => {
+    expect(connectFailure(new Error('TypeError: cannot read property foo of undefined'))).toBe('Connection failed.');
+  });
+
+  it('handles a non-Error rejection', () => {
+    expect(connectFailure('some string')).toBe('Connection failed.');
+    expect(connectFailure(undefined)).toBe('Connection failed.');
+  });
+
+});
+
+describe('WalletConnectComponent connect flow (connectWallet)', () => {
+
+  let walletService: {
+    wallets$: unknown; connectedWallet$: unknown; walletConnectRequested$: Subject<boolean>;
+    isMainnet$: unknown; networkMismatch$: unknown; expectedNetworkGroup: string; network: string;
+    connectWallet: jest.Mock;
+  };
+  /** One controller per connect attempt, in call order. */
+  let connects: Array<{ key: string; succeed: () => void; fail: (e: unknown) => void }>;
+  /** What the SDK recorded as connected: pushed as a side effect of the stream,
+   *  exactly as the real connectWallet() stores the approved wallet in a tap(). */
+  let connectedWallets: string[];
+  let modalRefs: Array<{ close: jest.Mock; dismiss: jest.Mock; result: Promise<void>; settle: () => void }>;
+  let component: WalletConnectComponent;
+
+  function makeModalRef() {
+    let settle!: () => void;
+    const result = new Promise<void>((r) => { settle = r; });
+    // ngb resolves result on close and rejects on dismiss; the component wires
+    // onClosed to both, so a single resolve drives either path here.
+    const ref = { close: jest.fn(() => settle()), dismiss: jest.fn(() => settle()), result, settle };
+    modalRefs.push(ref);
+    return ref;
+  }
+
+  beforeEach(() => {
+    (WalletConnectComponent as unknown as { connectModalOpen: boolean }).connectModalOpen = false;
+    connects = [];
+    connectedWallets = [];
+    modalRefs = [];
+    walletService = {
+      wallets$: of({ installedWallets: [], notInstalledWallets: [] }),
+      connectedWallet$: of(null),
+      walletConnectRequested$: new Subject<boolean>(),
+      isMainnet$: of(true),
+      networkMismatch$: of(false),
+      expectedNetworkGroup: 'mainnet',
+      network: 'mainnet',
+      // Cold, like the SDK: nothing runs until the component subscribes, and the
+      // "record the wallet" side effect runs only while the subscription is live
+      // (gated on sub.closed). So an attempt the component UNSUBSCRIBED would
+      // lose its success, which is the regression the attempt-numbering avoids.
+      connectWallet: jest.fn((key: string) => new Observable<unknown>((sub) => {
+        connects.push({
+          key,
+          succeed: () => {
+            if (!sub.closed) { connectedWallets.push(key); }
+            sub.next({ type: key });
+            sub.complete();
+          },
+          fail: (e: unknown) => sub.error(e),
+        });
+      })),
+    };
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: WalletService, useValue: walletService },
+        { provide: Cat21Service, useValue: { pendingMints$: jest.fn(() => of([])) } },
+        { provide: cat21Config, useValue: SDK_CONFIG },
+        { provide: StateService, useValue: { network: '', conversions$: of(null), fiatCurrency$: of('USD') } },
+        { provide: NgbModal, useValue: { open: jest.fn(() => makeModalRef()), hasOpenModals: jest.fn(() => false) } },
+        { provide: WalletHistoryService, useValue: { entries: () => [], findings: () => ({}) } },
+        { provide: HttpClient, useValue: { get: jest.fn() } },
+        { provide: ChangeDetectorRef, useValue: { markForCheck: jest.fn(), detectChanges: jest.fn() } },
+        { provide: Router, useValue: { url: '/cat21-mint' } },
+      ],
+    });
+    component = TestBed.runInInjectionContext(() => new WalletConnectComponent());
+    component.connectTemplateRef = {} as never; // modalService.open is mocked; the ref is ignored
+  });
+
+  afterEach(() => {
+    (WalletConnectComponent as unknown as { connectModalOpen: boolean }).connectModalOpen = false;
+  });
+
+  const rejectWith = (words: string | null) => new WalletRequestError('raw', { code: 4001, walletMessage: words });
+
+  it('a failed connect keeps the dialog open, shows the wallet\'s words, and re-enables the button', () => {
+    component.open();
+    component.connectWallet(KnownOrdinalWalletType.xverse);
+    expect(component.connectButtonDisabled).toBe(true); // disabled while pending (not leather)
+
+    connects[0].fail(rejectWith('User rejected the request'));
+
+    expect(component.connectError).toBe('Connection failed: User rejected the request'); // shown via *ngIf="connectError"
+    expect(component.connectButtonDisabled).toBe(false); // button goes again
+    expect(modalRefs[0].close).not.toHaveBeenCalled(); // dialog stays open
+  });
+
+  it('a successful connect closes the dialog and records the wallet', () => {
+    component.open();
+    component.connectWallet(KnownOrdinalWalletType.xverse);
+
+    connects[0].succeed();
+
+    expect(modalRefs[0].close).toHaveBeenCalled();
+    expect(connectedWallets).toContain('xverse');
+    expect(component.connectError).toBeNull();
+  });
+
+  it('a new attempt clears the previous failure message before it resolves', () => {
+    component.open();
+    component.connectWallet(KnownOrdinalWalletType.xverse);
+    connects[0].fail(rejectWith('declined'));
+    expect(component.connectError).toBe('Connection failed: declined');
+
+    component.connectWallet(KnownOrdinalWalletType.xverse); // retry
+    expect(component.connectError).toBeNull(); // cleared immediately, before attempt 2 resolves
+  });
+
+  it('a late SUCCESS after the dialog is closed still connects', async () => {
+    // The user closes the dialog while the request is still pending, then
+    // approves in the wallet. The approval must stand (the SDK records it).
+    component.open();
+    component.connectWallet(KnownOrdinalWalletType.xverse);
+
+    modalRefs[0].settle(); // close the dialog
+    await tick(); // onClosed runs (bumps the attempt, does NOT unsubscribe)
+
+    connects[0].succeed(); // the wallet approval arrives after the close
+
+    expect(connectedWallets).toContain('xverse'); // connected, not thrown away
+    expect(modalRefs[0].close).toHaveBeenCalled();
+  });
+
+  it('a late ERROR from a superseded attempt stays silent and does not re-enable', () => {
+    component.open();
+    component.connectWallet(KnownOrdinalWalletType.xverse); // attempt 1
+    component.connectWallet(KnownOrdinalWalletType.xverse); // attempt 2 supersedes it
+    expect(component.connectButtonDisabled).toBe(true);
+
+    connects[0].fail(rejectWith('stale rejection')); // attempt 1 fails late
+
+    expect(component.connectError).toBeNull(); // silent
+    expect(component.connectButtonDisabled).toBe(true); // attempt 2 still pending, not re-enabled
+  });
+
+  it('a second Leather click still connects when the FIRST request is approved', () => {
+    // Leather has no cancel event, so a user who sees nothing clicks again. The
+    // first approval must still connect, not be discarded by the second click.
+    component.open();
+    component.connectWallet(KnownOrdinalWalletType.leather); // attempt 1
+    component.connectWallet(KnownOrdinalWalletType.leather); // attempt 2 (second click)
+
+    connects[0].succeed(); // the user approves the FIRST request in the wallet
+
+    expect(connectedWallets).toContain('leather');
+    expect(modalRefs[0].close).toHaveBeenCalled();
   });
 
 });

@@ -43,12 +43,20 @@ ngb-modal-backdrop {
   z-index: 1050 !important;
 }
 
+// The app floors the layout at 360 px so a 360 px phone viewport (the narrow
+// end of common phones) does not overflow horizontally. The <main> element
+// carries an inline 375 px floor from upstream, so the !important rule is what
+// lowers it to the body floor.
 body {
-  min-width: 375px;
+  min-width: 360px;
+}
+
+main {
+  min-width: 360px !important;
 }
 
 // The stats page fits down to a 320 px screen (its chart-type tabs and period
-// buttons wrap, the chart scales to the width), so it drops the 375 px
+// buttons wrap, the chart scales to the width), so it drops the 360 px
 // minimum the way the forms do (calm-form.scss).
 body:has(app-ordpool-stats) {
   min-width: 0;
