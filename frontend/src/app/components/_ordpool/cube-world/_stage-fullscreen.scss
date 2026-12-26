@@ -1,0 +1,21 @@
+// A stage that fills the screen (stage-fullscreen.ts): `stage-fills-screen` while it
+// is on, `stage-pinned` on top while it is pinned by hand.
+@mixin stage-fills-screen {
+  max-width: none;
+  width: 100vw;
+  height: 100vh;
+  // Dynamic viewport height, where it exists: on a phone the URL bar and
+  // the toolbar eat into 100vh, and the walk is exactly where that missing
+  // strip shows up. Ordered so a browser without dvh keeps the vh above.
+  height: 100dvh;
+  aspect-ratio: auto;
+  background: #11131a;
+}
+
+// The browser promotes a real fullscreen element to its own layer; a stage
+// filling the viewport by hand has to be pinned there itself.
+@mixin stage-pinned {
+  position: fixed;
+  inset: 0;
+  z-index: 1080;
+}

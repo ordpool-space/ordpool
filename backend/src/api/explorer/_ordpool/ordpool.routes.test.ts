@@ -72,6 +72,7 @@ function makeRes() {
   res.status = jest.fn().mockImplementation(() => res);
   res.json = jest.fn().mockImplementation(() => res);
   res.send = jest.fn().mockImplementation(() => res);
+  res.end = jest.fn().mockImplementation(() => res) as any;
   return res as Response;
 }
 
@@ -246,6 +247,53 @@ jest.mock('./ots-calendars-config', () => ({
   ])),
 }));
 
+describe('$proxyOtsUpgrade route handler', () => {
+
+  let fetchSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    const cfg = require('./ots-calendars-config');
+    (cfg.getOtsCalendarHosts as jest.Mock).mockReturnValue(new Set(['alice.btc.calendar.opentimestamps.org']));
+    fetchSpy = jest.spyOn(globalThis, 'fetch' as any);
+  });
+
+  afterEach(() => {
+    fetchSpy.mockRestore();
+  });
+
+  async function upgrade(upstream: { status: number; body: string }) {
+    fetchSpy.mockResolvedValueOnce(new globalThis.Response(upstream.body, { status: upstream.status }));
+    const res = makeRes();
+    await generalOrdpoolRoutes.$proxyOtsUpgrade(
+      { params: { calendar: 'alice.btc.calendar.opentimestamps.org', hash: 'ab'.repeat(32) } } as unknown as Request, res);
+    return res as Response & { status: jest.Mock; setHeader: jest.Mock; end: jest.Mock };
+  }
+
+  it('sends the bytes of a 200 answer on, and no cache may keep them', async () => {
+    const res = await upgrade({ status: 200, body: 'any bytes' });
+    expect(fetchSpy).toHaveBeenCalledWith(`https://alice.btc.calendar.opentimestamps.org/timestamp/${'ab'.repeat(32)}`, expect.anything());
+    expect(res.setHeader.mock.calls).toEqual([
+      ['Cache-Control', 'no-store'],
+      ['Content-Type', 'application/vnd.opentimestamps.v1'],
+    ]);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.end).toHaveBeenCalledWith(Buffer.from('any bytes'));
+  });
+
+  it.each([
+    ['Not found', '{"status":"not-found"}'],
+    ['Pending confirmation in Bitcoin blockchain', '{"status":"pending"}'],
+  ])('a 404 with "%s" becomes %s, cacheable for a minute', async (body, json) => {
+    const res = await upgrade({ status: 404, body });
+    expect(res.setHeader.mock.calls).toEqual([
+      ['Cache-Control', 'public, max-age=60'],
+      ['Content-Type', 'application/json'],
+    ]);
+    expect(res.end).toHaveBeenCalledWith(json);
+  });
+});
+
 describe('$proxyOtsDigest route handler (privacy shield for stamp submissions)', () => {
 
   let fetchSpy: jest.SpyInstance;
@@ -277,10 +325,7 @@ describe('$proxyOtsDigest route handler (privacy shield for stamp submissions)',
   it('forwards a 32-byte SHA-256 digest to the whitelisted calendar and returns the upstream bytes', async () => {
     const digest = Buffer.alloc(32, 0x42);
     const upstreamBody = Buffer.from([0xf0, 0x10, 0x42, 0x00, 0xff]);
-    fetchSpy.mockResolvedValueOnce({
-      status: 200,
-      arrayBuffer: async () => upstreamBody.buffer.slice(upstreamBody.byteOffset, upstreamBody.byteOffset + upstreamBody.byteLength),
-    } as any);
+    fetchSpy.mockResolvedValueOnce(new globalThis.Response(upstreamBody));
 
     const res = await call$proxyOtsDigest('alice.btc.calendar.opentimestamps.org', digest);
 
@@ -291,13 +336,15 @@ describe('$proxyOtsDigest route handler (privacy shield for stamp submissions)',
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
     expect(res.setHeader).toHaveBeenCalledWith('Content-Type', 'application/vnd.opentimestamps.v1');
+    expect(res.end).toHaveBeenCalledWith(upstreamBody);
+    expect(res.send).not.toHaveBeenCalled();
   });
 
   it('identifies itself to the calendar with a friendly User-Agent (URL + contact invitation)', async () => {
     // The default Node fetch User-Agent reads as anonymous bot traffic;
     // an identifying UA gives calendar operators a path to reach us
     // before they reach for the block button.
-    fetchSpy.mockResolvedValueOnce({ status: 200, arrayBuffer: async () => new ArrayBuffer(0) } as any);
+    fetchSpy.mockResolvedValueOnce(new globalThis.Response(''));
 
     await call$proxyOtsDigest('alice.btc.calendar.opentimestamps.org', Buffer.alloc(32, 0));
 
@@ -346,12 +393,20 @@ describe('$proxyOtsDigest route handler (privacy shield for stamp submissions)',
   });
 
   it('maps a non-200 upstream response to 502', async () => {
-    fetchSpy.mockResolvedValueOnce({ status: 503, arrayBuffer: async () => new ArrayBuffer(0) } as any);
+    fetchSpy.mockResolvedValueOnce(new globalThis.Response('', { status: 503 }));
 
     const res = await call$proxyOtsDigest('bob.btc.calendar.opentimestamps.org', Buffer.alloc(32, 0));
 
     expect(res.status).toHaveBeenCalledWith(502);
     expect(res.send).toHaveBeenCalledWith('upstream returned 503');
+  });
+
+  it('sends on an answer of up to 64 KiB', async () => {
+    for (const [size, status] of [[64 * 1024, 200], [64 * 1024 + 1, 502]]) {
+      fetchSpy.mockResolvedValueOnce(new globalThis.Response(Buffer.alloc(size)));
+      const res = await call$proxyOtsDigest('alice.btc.calendar.opentimestamps.org', Buffer.alloc(32, 0));
+      expect(res.status).toHaveBeenCalledWith(status);
+    }
   });
 
   it('maps a thrown fetch (network failure / abort) to 502', async () => {
@@ -492,11 +547,7 @@ describe('$proxyOtsUpgrade route handler (mapping OTSAPI-01, X-14)', () => {
   });
 
   async function upgrade(upstream: { status: number; text?: string }) {
-    fetchSpy.mockResolvedValueOnce({
-      status: upstream.status,
-      text: async () => upstream.text ?? '',
-      arrayBuffer: async () => new ArrayBuffer(3),
-    } as any);
+    fetchSpy.mockResolvedValueOnce(new globalThis.Response(upstream.text ?? 'abc', { status: upstream.status }));
     const res = makeRes();
     res.end = jest.fn().mockImplementation(() => res);
     await generalOrdpoolRoutes.$proxyOtsUpgrade(
@@ -519,6 +570,11 @@ describe('$proxyOtsUpgrade route handler (mapping OTSAPI-01, X-14)', () => {
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.end).toHaveBeenCalledWith('{"status":"not-found"}');
     expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'public, max-age=60');
+  });
+
+  it('sends on an answer of up to 64 KiB', async () => {
+    expect((await upgrade({ status: 200, text: 'a'.repeat(64 * 1024) })).status).toHaveBeenCalledWith(200);
+    expect((await upgrade({ status: 200, text: 'a'.repeat(64 * 1024 + 1) })).status).toHaveBeenCalledWith(502);
   });
 
   it('passes an upgraded timestamp through as bytes', async () => {

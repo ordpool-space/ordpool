@@ -11,12 +11,13 @@
 name: Test Count Floor (backend)
 
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - 'backend/**'
       - '.github/workflows/test-count-floor-backend.yml'
   push:
-    branches: [main, stage_prod, stage_test]
+    branches: [main, stage_prod, stage_test, 'ci/**']
     paths:
       - 'backend/**'
       - '.github/workflows/test-count-floor-backend.yml'
@@ -41,7 +42,7 @@ jobs:
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 26
+          node-version: "26.15.1"  # what the server runs
           cache: 'npm'
           cache-dependency-path: backend/package-lock.json
 

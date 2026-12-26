@@ -4,9 +4,7 @@ import { BehaviorSubject, Subject } from 'rxjs';
 import { CoinbasePlaceholderService } from '@components/_ordpool/block-layout/coinbase-placeholder.service';
 import { COINBASE_PLACEHOLDER_TXID, coinbasePlaceholder } from '@components/_ordpool/block-layout/coinbase-placeholder';
 
-// The real components pull in three.js and the 2D WebGL drawing; the switch
-// is tested with both replaced by NO_ERRORS_SCHEMA placeholders.
-jest.mock('./mempool-3d.component', () => ({ Mempool3dComponent: class {} }));
+// The cube stage and the 2D WebGL drawing are NO_ERRORS_SCHEMA placeholders here.
 
 import { defaultEnv, StateService } from '@app/services/state.service';
 import { WebsocketService } from '@app/services/websocket.service';
@@ -51,7 +49,7 @@ function render(opts: { webgl2: boolean; placeholder?: TransactionStripped; stor
   fixture.componentRef.setInput('index', 0);
   fixture.detectChanges();
   const root = fixture.nativeElement as HTMLElement;
-  const shows = () => (root.querySelector('app-mempool-3d') ? '3d' : root.querySelector('app-mempool-block-overview') ? 'classic' : 'none');
+  const shows = () => (root.querySelector('app-cube-stage') ? '3d' : root.querySelector('app-mempool-block-overview') ? 'classic' : 'none');
   return { fixture, root, live$, placeholder$, websocket, router, shows, cmp: fixture.componentInstance };
 }
 

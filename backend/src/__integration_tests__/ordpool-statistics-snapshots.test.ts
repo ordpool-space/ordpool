@@ -17,7 +17,9 @@ import { cleanupOrdpoolStats, cleanupTestData, insertTestBlock, setupOrdpoolTest
  * tables (two atomical operations, two counterparty message types, two OTS
  * commits), so aggregation over several rows per period is exercised. Ages are
  * chosen away from every window edge, so the minute-precise NOW() cut cannot
- * move a block between the two reads.
+ * move a block between the two reads. The newest block always lies on the
+ * current day: a rollup window shorter than a day holds only that day, so
+ * without a block on it those charts are empty.
  */
 
 /** Block ages in minutes before NOW(). 0-1 are in the same second. */
@@ -34,6 +36,10 @@ async function seed(): Promise<void> {
     const hash = hashOf(height);
     await insertTestBlock({ height, hash });
     await DB.query('UPDATE blocks SET blockTimestamp = DATE_SUB(NOW(), INTERVAL ? MINUTE) WHERE hash = ?', [AGES_MIN[i], hash]);
+    if (i === 0) {
+      // in the first minutes after midnight, 7 minutes ago is still yesterday
+      await DB.query('UPDATE blocks SET blockTimestamp = GREATEST(blockTimestamp, CURDATE()) WHERE hash = ?', [hash]);
+    }
     if (i === 1) {
       // the same second as block 0
       await DB.query('UPDATE blocks b JOIN blocks o ON o.hash = ? SET b.blockTimestamp = o.blockTimestamp WHERE b.hash = ?', [hashOf(BASE_HEIGHT + AGES_MIN.length), hash]);
@@ -121,7 +127,8 @@ describe('precomputed statistics equal the live query', () => {
     const height = BASE_HEIGHT + 100;
     const hash = hashOf(height);
     await insertTestBlock({ height, hash });
-    await DB.query('UPDATE blocks SET blockTimestamp = DATE_SUB(NOW(), INTERVAL 1 MINUTE) WHERE hash = ?', [hash]);
+    // One second after the newest block of the fixture, whose age depends on the time of day.
+    await DB.query('UPDATE blocks b JOIN blocks o ON o.hash = ? SET b.blockTimestamp = DATE_ADD(o.blockTimestamp, INTERVAL 1 SECOND) WHERE b.hash = ?', [hashOf(BASE_HEIGHT + AGES_MIN.length), hash]);
     await DB.query(`INSERT INTO ordpool_stats (hash, height, analyser_version, ${METRIC_COLUMNS.join(', ')}) VALUES (?, ?, 1, ${METRIC_COLUMNS.map(() => '5').join(', ')})`, [hash, height]);
     await snapshots.refresh('live');
     const after = snapshots.get('mints', '1h', 'block');

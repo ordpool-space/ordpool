@@ -5,6 +5,10 @@ import ordpoolOtsTxidSet from './ordpool-ots-txid-set';
 import { KNOWN_CALENDARS } from './ordpool-ots-poller';
 import { OTS_OUTBOUND_USER_AGENT } from './ordpool-ots-user-agent';
 import { esploraFetch } from './_ordpool/esplora-fetch';
+import { FetchLimits, fetchWithTimeout } from './ordpool-fetch';
+
+/** For a calendar's JSON and for one transaction. */
+const READ_LIMITS: FetchLimits = { timeoutMs: 12 * 1000, maxBytes: 4 * 1024 * 1024 };
 
 /**
  * One-shot wallet-graph walker. Backfills historical OTS calendar commits
@@ -110,12 +114,12 @@ export class OrdpoolOtsBackfill {
 
   /** Fetch the most-recent confirmed calendar tx from the calendar's own JSON. */
   async getSeedTxid(calendarUrl: string): Promise<string | null> {
-    const res = await this.fetchImpl(calendarUrl, {
+    const res = await fetchWithTimeout(calendarUrl, {
       headers: {
         'Accept': 'application/json',
         'User-Agent': OTS_OUTBOUND_USER_AGENT,
       },
-    });
+    }, READ_LIMITS, this.fetchImpl);
     if (!res.ok) return null;
     const body: any = await res.json();
     const txs: Array<{ txid?: string; confirmations?: number }> = Array.isArray(body.transactions) ? body.transactions : [];
@@ -131,7 +135,7 @@ export class OrdpoolOtsBackfill {
   /** Fetch one tx from electrs in our minimal shape. */
   async fetchTx(txid: string): Promise<ElectrsTxLite | null> {
     try {
-      const res = await this.fetchImpl(`${this.esploraBase}/tx/${txid}`);
+      const res = await fetchWithTimeout(`${this.esploraBase}/tx/${txid}`, {}, READ_LIMITS, this.fetchImpl);
       if (!res.ok) return null;
       return await res.json() as ElectrsTxLite;
     } catch {

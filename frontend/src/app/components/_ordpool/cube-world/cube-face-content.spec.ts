@@ -66,13 +66,30 @@ describe('cube face content', () => {
   });
 
   it('lists fee, size, value and the protocols on the facts face', () => {
-    const rows = factRows({ txid: 'x', fee: 14_125, vsize: 2_242, value: 41_400_000_000, flags: F.ordpool_rune | F.ordpool_inscription }, 980_455, '', (n) => n.toLocaleString('en-US'));
+    const rows = factRows({ txid: 'x', fee: 14_125, vsize: 2_242, value: 41_400_000_000, flags: F.ordpool_rune | F.ordpool_inscription }, 980_455, '', () => null);
     expect(rows).toEqual([
-      { label: 'Fee', value: '14,125 sats' },
-      { label: 'Size', value: '2,242 vB' },
-      { label: 'Value', value: '414 BTC' },
+      { label: 'Fee', value: '14\u00a0125\u00a0sats', fiat: null },
+      { label: 'Size', value: '2\u00a0242\u00a0vB' },
+      { label: 'Value', value: '414 BTC', fiat: null },
       { label: 'Carries', value: 'Inscription, Rune' },
     ]);
+  });
+
+  it('gives fee and value their fiat half when there is a rate, and the size none', () => {
+    const rows = factRows({ txid: 'x', fee: 14_125, vsize: 2_242, value: 41_400_000_000, flags: 0n }, 980_455, '', (sats) => `$${sats / 100}`);
+    expect(rows.map((r) => [r.value, r.fiat])).toEqual([['14\u00a0125\u00a0sats', '$141.25'], ['2\u00a0242\u00a0vB', undefined], ['414 BTC', '$414000000']]);
+  });
+
+  it.each([[8_669.25, '8\u00a0669\u00a0vB'], [9_526.5, '9\u00a0527\u00a0vB'], [140.75, '141\u00a0vB']])('writes a size of %s as a whole number', (vsize, shown) => {
+    expect(factRows({ txid: 'x', fee: 1, vsize, value: 1, flags: 0n }, 980_455, '', () => null)[1]).toEqual({ label: 'Size', value: shown });
+  });
+
+  it.each([0.5, -1, NaN, Infinity, 2 ** 53, null, undefined, '12'])('leaves out the row of a fee, value or size of %p and keeps the others', (odd) => {
+    const half = (sats: number): string => { if (!Number.isSafeInteger(sats) || sats < 0) { throw new Error('no amount'); } return '$1.00'; };
+    const labels = (over: object): string[] => factRows({ txid: 'x', fee: 1, vsize: 1, value: 1, flags: 0n, ...over } as Parameters<typeof factRows>[0], 980_455, '', half).map((r) => r.label);
+    expect(labels({ fee: odd })).toEqual(['Size', 'Value']);
+    expect(labels({ value: odd })).toEqual(['Fee', 'Size']);
+    if (![0.5, '12'].includes(odd as never)) { expect(labels({ vsize: odd })).toEqual(['Fee', 'Value']); }
   });
 
   it('gives the flow bars their share of each side, merging the tail past the limit', () => {

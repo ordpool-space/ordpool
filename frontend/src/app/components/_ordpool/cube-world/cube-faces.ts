@@ -65,8 +65,10 @@ export interface FaceHost {
   color(id: string): readonly [number, number, number] | undefined;
   /** A fee rate in sat/vB, as the reader's rate unit shows it: [number, unit]. */
   rate(satPerVb: number): [string, string];
-  /** A count or amount for the reader's locale. */
-  num(n: number): string;
+  /** A sat amount in the reader's currency, at the rate the page around the cubes uses; null without one. */
+  fiat(sats: number): string | null;
+  /** Calls `changed` whenever `fiat` answers differently; returns the way to stop. */
+  watchFiat(changed: () => void): () => void;
   /** The page a QR code leads to. */
   url(txid: string): string;
   /**
@@ -168,6 +170,7 @@ export class CubeFaces {
   private readonly boxes = new Map<string, CubeBoxNow>();
   private ranked: Candidate[] = [];
   private disposed = false;
+  private readonly unwatchFiat: () => void;
 
   constructor(private readonly THREE: Three, private readonly host: FaceHost, private reach: FaceReach) {
     this.group = new THREE.Group();
@@ -175,6 +178,7 @@ export class CubeFaces {
     this.geometry = new THREE.BoxGeometry(1, 1, 1);
     this.geometry.translate(0.5, 0.5, 0.5);
     this.hidden = new THREE.MeshBasicMaterial({ visible: false });
+    this.unwatchFiat = host.watchFiat(() => this.reprice());
   }
 
   /** The dressed cubes, whether each loaded its full transaction, its artifact, what the side for it is drawn with, and whether a cat stands on it; for tests. */
@@ -251,6 +255,12 @@ export class CubeFaces {
     this.host.changed();
   }
 
+  /** The rate changed: only the facts carry amounts. */
+  private reprice(): void {
+    for (const [id, d] of this.dressed) this.repaint(id, d, ['facts']);
+    this.host.changed();
+  }
+
   /**
    * Turns the cats by `dt` seconds. Returns whether any cat moved, so the
    * view and its shadows need drawing again.
@@ -273,6 +283,7 @@ export class CubeFaces {
 
   dispose(): void {
     this.disposed = true;
+    this.unwatchFiat();
     for (const id of [...this.dressed.keys()]) this.undress(id);
     this.details.clear();
     this.geometry.dispose();
@@ -345,7 +356,7 @@ export class CubeFaces {
         return paintFee(px, font, rate, unit);
       }
       case 'facts':
-        return paintFacts(px, font, factRows(tx, this.host.height(), this.host.network(), (n) => this.host.num(n)));
+        return paintFacts(px, font, factRows(tx, this.host.height(), this.host.network(), (sats) => this.host.fiat(sats)));
       case 'flow':
         return paintFlow(px, font, detail ? flowSides(detail.flow.inputs, detail.flow.outputs) : null);
       case 'qr': {

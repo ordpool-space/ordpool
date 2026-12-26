@@ -51,6 +51,7 @@ jest.mock('ordpool-sdk', () => {
 });
 
 
+import { WalletHistoryService } from '../wallet-history/wallet-history.service';
 import type { WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { BehaviorSubject, of } from 'rxjs';
@@ -61,7 +62,9 @@ import * as btc from '@scure/btc-signer';
 import {
   Cat21Service, InscribeRevealPendingError, UtxoContentScanner, WalletService, assessCompression, revealWeightVerdict, encodeCborDeterministic, simulateInscribeFees, singleAddressCaveat, validateInscribeOperation, formatSats, getDummyKeypair, prepareInscribeFundingInput, toScureNetwork, InscribeInputError, inscribeUserMessage, assetConsentRequest, consentGiven, Network,
   type AssetConsent, type AssetConsentRequest, type CompressionAssessment, type InscribeBroadcastTransport, type InscribeMintOrchestrator, type InscribeSnapshot, type SimulateInscribeFeesResult, type TxnOutput, type UtxoClassification, type WalletInfo,
+  readWalletHistory,
 } from 'ordpool-sdk';
+import { PsbtExportPromptService } from '../psbt-export-prompt/psbt-export-prompt.service';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 
 import { InscribeMintComponent, type ViableInscribeSimulation } from './inscribe-mint.component';
@@ -72,7 +75,7 @@ import { RelativeUrlPipe } from '@app/shared/pipes/relative-url/relative-url.pip
 import { SafeResourceUrlPipe } from '../safe-url.pipe';
 import { SeoService } from '../../../services/seo.service';
 import { StateService } from '../../../services/state.service';
-import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
+import { ORDPOOL_FORMAT_PIPES } from '../formats.pipe';
 
 // Real keys, so the real gate, simulator and taproot derivation accept them.
 const PAYMENT_PRIV = new Uint8Array(32).fill(1);
@@ -140,6 +143,12 @@ function jsFile(): File {
 }
 
 describe('InscribeMintComponent', () => {
+  let conversions$: BehaviorSubject<Record<string, number> | null>;
+  const liveRate = (): Record<string, number> => ({ time: Math.floor(Date.now() / 1000), USD: 50_000 });
+  const redraw = (): void => {
+    (component as unknown as { cd: { markForCheck(): void } }).cd.markForCheck();
+    fixture.detectChanges();
+  };
   let component: InscribeMintComponent;
   let fixture: ComponentFixture<InscribeMintComponent>;
   let orchestrator: InscribeMintOrchestrator;
@@ -192,6 +201,7 @@ describe('InscribeMintComponent', () => {
     utxos = [];
     verdicts = new Map();
 
+    conversions$ = new BehaviorSubject<Record<string, number> | null>(null);
     walletSubject = new BehaviorSubject<WalletInfo | null>(null);
     fetchSpy = jest.fn(async () => { throw new Error('unexpected network call'); });
     (globalThis as { fetch?: unknown }).fetch = fetchSpy;
@@ -215,8 +225,8 @@ describe('InscribeMintComponent', () => {
     };
     const stateService = {
       recommendedFees$: of({ fastestFee: 5, halfHourFee: 4, hourFee: 3, economyFee: 2, minimumFee: 1 }),
-      // The live fiat rate (none here: the form shows sats alone).
-      conversions$: of(null),
+      // The live fiat rate; null unless a test sends one, and the form then shows sats alone.
+      conversions$,
       fiatCurrency$: of('USD'),
       // Read by the real `relativeUrl` pipe on the asset links.
       network: 'mainnet',
@@ -225,8 +235,8 @@ describe('InscribeMintComponent', () => {
     const seo = { setTitle: jest.fn(), setDescription: jest.fn() };
 
     await TestBed.configureTestingModule({
-      declarations: [InscribeMintComponent, AssetConsentComponent, AssetCountsComponent, AssetListComponent, RelativeUrlPipe, ShortenStringPipe],
-      imports: [SafeResourceUrlPipe],
+      declarations: [InscribeMintComponent, AssetConsentComponent, AssetCountsComponent, AssetListComponent, RelativeUrlPipe],
+      imports: [...ORDPOOL_FORMAT_PIPES, SafeResourceUrlPipe],
       providers: [
         { provide: Cat21Service, useValue: cat21 },
         { provide: UtxoContentScanner, useValue: scanner },
@@ -290,6 +300,298 @@ describe('InscribeMintComponent', () => {
     expect(component.pickedFile?.contentType).toBe('application/octet-stream');
   });
 
+  describe('the choice that counts is the last one', () => {
+    type Privates = {
+      handleFile(f: File): Promise<void>;
+      addBatchFiles(f: File[]): Promise<void>;
+    };
+    const priv = (): Privates => component as unknown as Privates;
+    const compress = assessCompression as unknown as jest.Mock;
+    const content = () => orchestrator.getSnapshot().content;
+    const bodyOf = (): Uint8Array | undefined => (content()?.source as { body?: Uint8Array } | undefined)?.body;
+    const typeOf = (): string | undefined => (content()?.source as { contentType?: string } | undefined)?.contentType;
+
+    /** A promise the test settles by hand. */
+    function gate(): { wait: Promise<void>; open: () => void; fail: () => void } {
+      let open!: () => void; let fail!: () => void;
+      const wait = new Promise<void>((res, rej) => { open = res; fail = () => rej(new Error('unreadable')); });
+      return { wait, open, fail };
+    }
+    /** The next compression waits for the gate, then answers with the gzipped body. */
+    function slowCompression(): ReturnType<typeof gate> {
+      const g = gate();
+      compress.mockImplementationOnce(async (bytes: Uint8Array) => { await g.wait; return gzipAssessment(bytes); });
+      return g;
+    }
+    /** A file whose bytes arrive when the gate opens. */
+    function slowFile(file: File): { file: File; open: () => void; fail: () => void } {
+      const g = gate();
+      const read = file.arrayBuffer.bind(file);
+      (file as unknown as { arrayBuffer: () => Promise<ArrayBuffer> }).arrayBuffer = async () => { await g.wait; return read(); };
+      return { file, open: g.open, fail: g.fail };
+    }
+
+    it('a slower first file never lands under the second one', async () => {
+      const slow = slowCompression();
+      const first = priv().handleFile(textFile());
+      await settle();
+      await priv().handleFile(pngFile());
+      slow.open();
+      await first;
+      expect(component.pickedFile?.name).toBe('test.png');
+      expect(component.compression?.worthIt ?? false).toBe(false);
+      expect(typeOf()).toBe('image/png');
+      expect(Array.from(bodyOf() ?? []).slice(0, 4)).toEqual([0x89, 0x50, 0x4e, 0x47]);
+      expect(content()?.contentEncoding).toBeUndefined();
+    });
+
+    it('a first file whose compression fails late changes nothing on the second one', async () => {
+      const g = gate();
+      compress.mockImplementationOnce(async () => { await g.wait; });
+      const first = priv().handleFile(pngFile(8, 'first.png'));
+      await settle();
+      gzipAssessmentOnce();
+      await priv().handleFile(textFile());
+      g.fail();
+      await first;
+      expect(component.pickedFile?.name).toBe('notes.txt');
+      expect(component.isCompressed).toBe(true);
+      expect(content()?.contentEncoding).toBeDefined();
+    });
+
+    it('a first file that turns out unreadable late leaves the second one and shows no error', async () => {
+      const slow = slowFile(textFile());
+      const first = priv().handleFile(slow.file);
+      await priv().handleFile(pngFile());
+      slow.fail();
+      await first;
+      expect(component.fileError).toBe('');
+      expect(component.pickedFile?.name).toBe('test.png');
+      expect(typeOf()).toBe('image/png');
+    });
+
+    it('a first file that is refused late says nothing about the second one', async () => {
+      const slow = slowFile(jsFile());
+      const first = priv().handleFile(slow.file);
+      await priv().handleFile(pngFile());
+      slow.open();
+      await first;
+      expect(component.fileError).toBe('');
+      expect(component.pickedFile?.name).toBe('test.png');
+    });
+
+    it('until the new file is ready there is nothing to inscribe', async () => {
+      gzipAssessmentOnce();
+      await priv().handleFile(textFile());
+      expect(component.isCompressed).toBe(true);
+      expect(content()).not.toBeNull();
+      const slow = slowCompression();
+      const second = priv().handleFile(pngFile());
+      expect(component.pickedFile).toBeNull();
+      expect(component.compression).toBeNull();
+      expect(component.isCompressed).toBe(false);
+      expect(content()).toBeNull();
+      await settle();
+      // Read, but not compressed yet; an edit of the note in between changes nothing.
+      component.noteControl.setValue('a note');
+      expect(component.hasContent).toBe(false);
+      expect(component.mintDisabled).toBe(true);
+      expect(content()).toBeNull();
+      slow.open();
+      await second;
+      expect(typeOf()).toBe('image/png');
+    });
+
+    describe('the note while a file is read', () => {
+      const note = (id: string): string | null => {
+        redraw();
+        const e = (fixture.nativeElement as HTMLElement).querySelector(`[data-testid="${id}"]`);
+        return e && (e.textContent ?? '').trim();
+      };
+      const file = (): string | null => note('inscribe-reading');
+      const batch = (): string | null => note('inscribe-batch-reading');
+
+      it('stands from the choice until the file is ready, announced as a status', async () => {
+        expect(file()).toBe('');
+        const slow = slowCompression();
+        const reading = priv().handleFile(textFile());
+        expect(file()).toBe('Reading the file…');
+        expect((fixture.nativeElement as HTMLElement).querySelector('[data-testid="inscribe-reading"]')?.getAttribute('role')).toBe('status');
+        await settle();
+        expect(file()).toBe('Reading the file…');
+        slow.open();
+        await reading;
+        // The dropzone shows the file now, the note is gone with the empty state.
+        expect(note('inscribe-file-name')).toMatch(/\S/);
+        expect(file()).toBeNull();
+      });
+
+      it.each([['a refused file', jsFile], ['a file over the cap', () => pngFile(350_001)]])('ends with the error for %s', async (_name, make) => {
+        await priv().handleFile(make());
+        expect(component.fileError).not.toBe('');
+        expect(file()).toBe('');
+      });
+
+      it('ends with the error for an unreadable file', async () => {
+        const slow = slowFile(pngFile());
+        const reading = priv().handleFile(slow.file);
+        slow.fail();
+        await reading;
+        expect(component.fileError).toContain('Could not read');
+        expect(file()).toBe('');
+      });
+
+      it('an earlier file that finishes does not end the note of the later one', async () => {
+        const one = slowFile(pngFile(8, 'one.png')); const two = slowFile(pngFile(8, 'two.png'));
+        const first = priv().handleFile(one.file); const second = priv().handleFile(two.file);
+        one.open();
+        await first;
+        expect(file()).toBe('Reading the file…');
+        two.open();
+        await second;
+        // The dropzone shows the file now, the note is gone with the empty state.
+        expect(note('inscribe-file-name')).toMatch(/\S/);
+        expect(file()).toBeNull();
+      });
+
+      it('"Inscribe another" ends it', () => {
+        void priv().handleFile(slowFile(pngFile()).file);
+        component.inscribeAnother();
+        expect(file()).toBe('');
+      });
+
+      it('batch: stands until the last of two choices is read, and clearing ends it', async () => {
+        component.selectMode('batch');
+        expect(batch()).toBe('');
+        const one = slowFile(pngFile(8, 'one.png')); const two = slowFile(pngFile(8, 'two.png'));
+        const first = priv().addBatchFiles([one.file]); const second = priv().addBatchFiles([two.file]);
+        expect(batch()).toBe('Reading the files…');
+        one.open();
+        await first;
+        expect(batch()).toBe('Reading the files…');
+        two.open();
+        await second;
+        expect(batch()).toBe('');
+        const three = slowFile(pngFile(8, 'three.png'));
+        const third = priv().addBatchFiles([three.file]);
+        component.clearBatch();
+        expect(batch()).toBe('');
+        const four = slowFile(pngFile(8, 'four.png'));
+        const fourth = priv().addBatchFiles([four.file]);
+        three.open();
+        await third;
+        expect(batch()).toBe('Reading the files…');
+        four.open();
+        await fourth;
+        expect(batch()).toBe('');
+      });
+    });
+
+    const leaving: Array<[string, () => void]> = [
+      ['removing the file', () => component.clearFile()],
+      ['switching to a delegate', () => component.selectMode('delegate')],
+      ['switching to a batch', () => component.selectMode('batch')],
+      ['"Inscribe another"', () => component.inscribeAnother()],
+    ];
+    it.each(leaving)('%s also ends a file still being read', async (_name, leave) => {
+      const slow = slowCompression();
+      const first = priv().handleFile(textFile());
+      await settle();
+      leave();
+      slow.open();
+      await first;
+      expect(component.pickedFile).toBeNull();
+      expect(component.compression).toBeNull();
+      expect(content()).toBeNull();
+    });
+
+    const leavingBatch: Array<[string, () => void]> = [
+      ['clearing the batch', () => component.clearBatch()],
+      ['leaving the batch', () => { component.selectMode('file'); component.selectMode('batch'); }],
+      ['"Inscribe another"', () => component.inscribeAnother()],
+    ];
+    it.each(leavingBatch)('%s also ends batch files still being read', async (_name, leave) => {
+      component.selectMode('batch');
+      const slow = slowFile(pngFile(8, 'late.png'));
+      const adding = priv().addBatchFiles([slow.file]);
+      leave();
+      slow.open();
+      await adding;
+      expect(component.batchFiles).toEqual([]);
+      expect(orchestrator.getSnapshot().batch).toBeNull();
+    });
+
+    it('batch files appear together, and what is shown is what would be inscribed', async () => {
+      component.selectMode('batch');
+      const slow = slowFile(pngFile(8, 'b.png'));
+      const adding = priv().addBatchFiles([pngFile(8, 'a.png'), slow.file]);
+      await settle();
+      expect(component.batchFiles.length).toBe(orchestrator.getSnapshot().batch?.inscriptions.length ?? 0);
+      slow.open();
+      await adding;
+      expect(component.batchFiles.map((f) => f.name)).toEqual(['a.png', 'b.png']);
+      expect(orchestrator.getSnapshot().batch?.inscriptions.length).toBe(2);
+    });
+
+    describe('the chosen sat', () => {
+      const DELEGATE = '6fb976ab49dcec017f1e201e84395983204ae1a7c2abf7ced0a85d692e442799i0';
+      const otherWallet = (): WalletInfo => wallet({ ordinalsAddress: FOREIGN_TAPROOT, ordinalsPublicKey: hex.encode(secp256k1.getPublicKey(OTHER_PRIV, true)) });
+      const rareRow = (): PickerRow => ({
+        utxo: coin('9', 10_000), address: ORDINALS_ADDRESS, rareSat: { sat: 5, offset: 900, rarity: 'rare' }, status: 'scanned', contentLines: [], refusal: null,
+      });
+      beforeEach(() => {
+        walletSubject.next(wallet());
+        component.switchInscribeMode('delegate');
+        component.onDelegateIdChange(DELEGATE);
+        findRareSatsInOutputsImpl = async () => [rareRow()];
+      });
+
+      it('does not come back with the first account after a switch', async () => {
+        await component.scanForRareSats(ORDINALS_ADDRESS);
+        component.pickRareSat(component.rareSatCandidates[0]);
+        expect(content()?.satTarget?.kind).toBe('in-utxo');
+        walletSubject.next(otherWallet());
+        expect(component.selectedRareSat).toBeNull();
+        expect(content()).not.toBeNull();
+        expect(content()?.satTarget).toBeUndefined();
+        walletSubject.next(wallet());
+        component.noteControl.setValue('a note');
+        expect(content()?.satTarget).toBeUndefined();
+      });
+
+      it('clearRareSat drops the target even when no row is selected', async () => {
+        await component.scanForRareSats(ORDINALS_ADDRESS);
+        component.pickRareSat(component.rareSatCandidates[0]);
+        component.selectedRareSat = null;
+        component.clearRareSat();
+        expect(content()?.satTarget).toBeUndefined();
+      });
+
+      it('a scan for the first account does not fill the list of the second', async () => {
+        const g = gate();
+        findRareSatsInOutputsImpl = async () => { await g.wait; return [rareRow()]; };
+        const scanning = component.scanForRareSats(ORDINALS_ADDRESS);
+        await settle();
+        walletSubject.next(otherWallet());
+        expect(component.rareSatLoading).toBe(false);
+        g.open();
+        await scanning;
+        expect(component.rareSatRows).toBeNull();
+      });
+
+      it('a scan that fails late shows no error on the second account', async () => {
+        const g = gate();
+        findRareSatsInOutputsImpl = async () => { await g.wait; return []; };
+        const scanning = component.scanForRareSats(ORDINALS_ADDRESS);
+        await settle();
+        walletSubject.next(otherWallet());
+        g.fail();
+        await scanning;
+        expect(component.rareSatError).toBe('');
+      });
+    });
+  });
+
   it('runs the gate before minting; ok → orchestrator.mint()', async () => {
     await (component as any).handleFile(pngFile());
     await priced();
@@ -297,6 +599,75 @@ describe('InscribeMintComponent', () => {
     expect(validateSpy.mock.results[0].value).toEqual(expect.objectContaining({ ok: true }));
     expect(mintSpy).toHaveBeenCalled();
     expect(component.mintGateError).toBe('');
+  });
+
+  describe('what an attempt leaves for the list below the form', () => {
+    /** What `mint` leaves in the storage. A confirmed entry, because that one needs no transaction bytes. */
+    const signs = (history: WalletHistoryService, commit: string): void => {
+      mintSpy.mockImplementationOnce(async () => {
+        const kept = readWalletHistory(await history.stores.storage.load());
+        await history.stores.storage.save([{
+          v: 2, kind: 'inscribe', createdAt: 1, recipients: [ORDINALS_ADDRESS], payer: PAYMENT_ADDRESS, status: 'confirmed', commitInputs: null,
+          commit: { txid: commit, hex: null }, reveal: { txid: 'e'.repeat(64), hex: null }, inscriptionIds: [`${'e'.repeat(64)}i0`],
+        }, ...kept]);
+        return { commitTxId: commit, revealTxId: 'e'.repeat(64) };
+      });
+    };
+    let history: WalletHistoryService;
+    beforeEach(() => { localStorage.clear(); history = TestBed.inject(WalletHistoryService); });
+    afterEach(() => localStorage.clear());
+    const over = (): Promise<void> => new Promise((r) => setTimeout(r, 20));
+
+    it('an inscribe that went out is noted as sent, by its commit', async () => {
+      const noted = jest.spyOn(history, 'attemptSucceeded');
+      await (component as any).handleFile(pngFile());
+      await priced();
+      component.inscribe(wallet());
+      await over();
+      expect(noted.mock.calls).toEqual([['c'.repeat(64)]]);
+    });
+
+    it('one file: the entry is listed with its name', async () => {
+      await (component as any).handleFile(pngFile(8, 'one.png'));
+      await priced();
+      signs(history, 'a'.repeat(64));
+      component.inscribe(wallet());
+      await over();
+      expect(history.entries().map((e) => e.kind)).toEqual(['inscribe']);
+      expect(history.fileNames()).toEqual({ ['a'.repeat(64)]: 'one.png' });
+    });
+
+    it.each<[string, () => Error, string[]]>([
+      ['nobody knows whether the first transaction is out', () => new InscribeInputError('commit-outcome-unknown', 'why', 'told'), []],
+      ['the second transaction is left to the button, noted before the list is read', () => new InscribeRevealPendingError({
+        commitTxId: 'a'.repeat(64), revealTxId: 'e'.repeat(64), commitAddress: 'bc1pcommit', commitHex: '02', revealHex: '02',
+        ephemeral: { privKey: new Uint8Array(32), pubkeyXonly: new Uint8Array(32) }, reason: 'no answer',
+      }), ['a'.repeat(64)]],
+    ])('a failed attempt is handed over as failed: %s', async (_, failure, stranded) => {
+      const seen: string[][] = [];
+      jest.spyOn(history, 'attemptFailed').mockImplementation(async () => { seen.push(history.stranded().map((r) => r.commitTxId)); });
+      await (component as any).handleFile(pngFile());
+      await priced();
+      mintSpy.mockImplementationOnce(async () => { throw failure(); });
+      component.inscribe(wallet());
+      await over();
+      expect(seen).toEqual([stranded]);
+    });
+
+    it('a batch: the first name and how many more; the next attempt does not inherit it', async () => {
+      component.toggleBatchMode(true);
+      await (component as any).addBatchFiles([pngFile(8, 'a.png'), pngFile(8, 'b.png'), pngFile(8, 'c.png')]);
+      await priced();
+      signs(history, 'a'.repeat(64));
+      component.inscribe(wallet());
+      await over();
+      expect(history.fileNames()).toEqual({ ['a'.repeat(64)]: 'a.png and 2 more' });
+      signs(history, 'b'.repeat(64));
+      await orchestrator.mint();
+      await history.reload();
+      expect(history.entries()).toHaveLength(2);
+      expect(history.fileNames()).toEqual({ ['a'.repeat(64)]: 'a.png and 2 more' });
+    });
   });
 
   it('gate rejection → mintGateError set, mint NOT called', async () => {
@@ -343,16 +714,17 @@ describe('InscribeMintComponent', () => {
    * the SDK's own type, with the body gzipped by Node's zlib. Image types never
    * reach a codec, so the not-worth-it path runs the real function.
    */
+  function gzipAssessment(bytes: Uint8Array): CompressionAssessment {
+    const compressed = new Uint8Array(require('zlib').gzipSync(bytes));
+    return {
+      worthIt: true, bestEncoding: 'gzip', originalSize: bytes.length, compressedSize: compressed.length,
+      savedBytes: bytes.length - compressed.length,
+      savedPercent: Math.round(((bytes.length - compressed.length) / bytes.length) * 100),
+      compressed,
+    };
+  }
   function gzipAssessmentOnce(): void {
-    (assessCompression as unknown as jest.Mock).mockImplementationOnce(async (bytes: Uint8Array): Promise<CompressionAssessment> => {
-      const compressed = new Uint8Array(require('zlib').gzipSync(bytes));
-      return {
-        worthIt: true, bestEncoding: 'gzip', originalSize: bytes.length, compressedSize: compressed.length,
-        savedBytes: bytes.length - compressed.length,
-        savedPercent: Math.round(((bytes.length - compressed.length) / bytes.length) * 100),
-        compressed,
-      };
-    });
+    (assessCompression as unknown as jest.Mock).mockImplementationOnce(async (bytes: Uint8Array) => gzipAssessment(bytes));
   }
 
   it('worthIt → toggle on by default, compressed body + the winning content_encoding', async () => {
@@ -441,6 +813,20 @@ describe('InscribeMintComponent', () => {
       expect(button().disabled).toBe(true);
     });
 
+    it('a question that leaves the page takes its tick along: back again, it is asked again', () => {
+      const given: AssetConsent[][] = [];
+      jest.spyOn(orchestrator, 'setAssetConsents').mockImplementation((consents) => { given.push([...consents]); });
+      box(0).click();
+      expect(given).toEqual([[{ token: requests[0].token }]]);
+      emit({ assetConsentRequests: [], assetConsentGiven: true });
+      fixture.detectChanges();
+      expect(box(0)).toBeNull();
+      expect(given[given.length - 1]).toEqual([]);
+      show(given[given.length - 1]);
+      expect([box(0).checked, box(1).checked]).toEqual([false, false]);
+      expect(button().disabled).toBe(true);
+    });
+
     it('the checkboxes stand before the button', () => {
       const consent = el().querySelector('[data-testid="inscribe-consent"]');
       expect(consent && (consent.compareDocumentPosition(button()) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
@@ -468,18 +854,20 @@ describe('InscribeMintComponent', () => {
     expect(mintSpy).not.toHaveBeenCalled();
   });
 
-  // A pick the SDK replaced because its coin has no scan answer yet
-  // (DroppedSelection.reason 'not-scanned', ordpool-sdk ad62e0c) is worded by
-  // the SDK's droppedPickLine, never by a sentence of the page's own.
-  it('a pick replaced because its coin has not been checked yet shows the SDK sentence', async () => {
+  // A pick set aside for want of a scan answer (DroppedSelection.reason) is
+  // worded by the SDK's droppedPickLine, never by a sentence of the page's own.
+  it.each([
+    ['not-scanned', 'What the coin you picked holds has not been checked yet, so it was replaced.'],
+    ['scan-failed', 'The coin you picked could not be checked just now, so your pick was set aside. Pick it again in a moment.'],
+  ] as const)('a pick dropped as %s shows the SDK sentence', async (reason, sentence) => {
     walletSubject.next(wallet());
     await (component as any).handleFile(pngFile());
     await settle();
-    emit({ droppedSelection: { txid: 'a'.repeat(64), vout: 0, reason: 'not-scanned' } });
+    emit({ droppedSelection: { txid: 'a'.repeat(64), vout: 0, reason } });
     fixture.detectChanges();
     const line = (fixture.nativeElement as HTMLElement).querySelector('[data-testid="funding-dropped-selection"]');
-    expect(line?.getAttribute('data-reason')).toBe('not-scanned');
-    expect((line?.textContent ?? '').replace(/\s+/g, ' ')).toContain('What the coin you picked holds has not been checked yet, so it was replaced.');
+    expect(line?.getAttribute('data-reason')).toBe(reason);
+    expect((line?.textContent ?? '').replace(/\s+/g, ' ')).toContain(sentence);
     expect(line?.textContent ?? '').not.toContain('can no longer be spent as picked');
   });
 
@@ -514,7 +902,7 @@ describe('InscribeMintComponent', () => {
     await priced();
     const plain = component.costView();
     expect(plain).not.toBeNull();
-    expect(shown()).toBe(`You pay ${n(plain!.totalSats)} sat ${n(plain!.vsize)} vB`);
+    expect(shown()).toBe(`You pay ${n(plain!.totalSats)} sats ${n(plain!.vsize)} vB`);
 
     component.toggleCompression(true);
     await settle();
@@ -522,7 +910,7 @@ describe('InscribeMintComponent', () => {
     const compressed = component.costView();
     expect(compressed!.vsize).toBeLessThan(plain!.vsize);
     expect(compressed!.totalSats).toBeLessThan(plain!.totalSats);
-    expect(shown()).toBe(`You pay ${n(compressed!.totalSats)} sat ${n(compressed!.vsize)} vB`);
+    expect(shown()).toBe(`You pay ${n(compressed!.totalSats)} sats ${n(compressed!.vsize)} vB`);
   });
 
   it('not-worthIt (already compressed) → toggle off, raw body, no content_encoding', async () => {
@@ -1141,12 +1529,68 @@ describe('InscribeMintComponent', () => {
       expect(lastContent()?.commitFeeRatePerVbyte).toBe(5);
     });
 
+    describe('typing a postage', () => {
+      const WHOLE = 'Enter whole sats without a comma or a point, for example 21 000.';
+      const RANGE = 'Postage must be between 546 and 1 000 000 sats.';
+      const field = (): HTMLInputElement => fixture.nativeElement.querySelector('[data-testid="inscribe-postage-input"]');
+      const error = (): string | null => fixture.nativeElement.querySelector('[data-testid="inscribe-postage-error"]')?.textContent.replace(/\s+/g, ' ').trim() ?? null;
+      const type = (text: string): void => {
+        enterDelegate();
+        redraw();
+        field().value = text;
+        field().dispatchEvent(new Event('input'));
+        redraw();
+      };
+
+      it.each([
+        ['546', 546], ['21000', 21_000], ['21 000', 21_000], ['21\u00a0000', 21_000], [' 1000000 ', 1_000_000],
+      ])('%p is taken as %p sats', (text, sats) => {
+        type(text);
+        expect(error()).toBeNull();
+        expect(component.form.valid).toBe(true);
+        expect(lastContent()?.postageSats ?? 546).toBe(sats);
+      });
+
+      it.each([
+        ['546.5', WHOLE], ['546,5', WHOLE], ['600.000', WHOLE], ['1e3', WHOLE], ['1e', WHOLE], ['-600', WHOLE], ['', WHOLE], ['   ', WHOLE],
+        ['545', RANGE], ['0', RANGE], ['1000001', RANGE],
+      ])('%p blocks the mint and says why', (text, sentence) => {
+        type(text);
+        expect(error()).toBe(sentence);
+        expect(component.form.invalid).toBe(true);
+        expect(field().value).toBe(text);
+      });
+
+      it('resetting the options puts the standard postage back into the field', () => {
+        type('1e3');
+        (component as unknown as { resetAdvancedOptions(): void }).resetAdvancedOptions();
+        redraw();
+        expect(component.postageControl.value).toBe(546);
+        expect(field().value).toBe('546');
+      });
+    });
+
     it('a below-minimum postage makes the form invalid (blocks the mint)', () => {
       component.postageControl.setValue(100);
       expect(component.postageControl.invalid).toBe(true);
       expect(component.form.invalid).toBe(true);
       component.postageControl.setValue(546);
       expect(component.postageControl.invalid).toBe(false);
+    });
+
+    it.each([
+      [546, '$0.27'], [21_000, '$10.50'],
+      [null, null], [NaN, null], [0, null], [-5, null], [545, null], [546.5, null], [1_000_001, null],
+    ])('a postage of %p shows %p under the field with a rate, and nothing without one', (sats, shown) => {
+      enterDelegate();
+      const under = (): string | undefined => fixture.nativeElement.querySelector('[data-testid="inscribe-postage-fiat"]')?.textContent.trim();
+      component.postageControl.setValue(sats as number);
+      redraw();
+      expect(fixture.nativeElement.querySelector('[data-testid="inscribe-postage-input"]')).not.toBeNull();
+      expect(under()).toBeUndefined();
+      conversions$.next(liveRate());
+      redraw();
+      expect(under() ?? null).toBe(shown);
     });
 
     it('a below-floor commit fee rate makes the form invalid (blocks the mint)', () => {
@@ -1277,6 +1721,17 @@ describe('InscribeMintComponent', () => {
       expect(pad?.automatic).toBe(true);
       expect(pad?.utxo.vout).toBe(2);
       expect(pad?.shortfallSats).toBe(230);
+    });
+
+    it('the padding coin shows its value with the fiat half, and in sats without a rate', () => {
+      walletSubject.next(wallet());
+      emit({ padding: { utxo: { txid: 'd'.repeat(64), vout: 2, value: 21_000, status: { confirmed: true } } as TxnOutput, shortfallSats: 230, automatic: true } });
+      const line = (): string => (fixture.nativeElement.querySelector('[data-testid="inscribe-raresat-padding"]')?.textContent ?? '').replace(/\s+/g, ' ');
+      redraw();
+      expect(line()).toContain(', 21 000 sats. No action needed.');
+      conversions$.next(liveRate());
+      redraw();
+      expect(line()).toContain(', 21 000 sats ($10.50). No action needed.');
     });
 
     it('a scan failure sets an error and leaves no rows', async () => {
@@ -1466,6 +1921,22 @@ describe('InscribeMintComponent', () => {
     });
   });
 
+  it("a parent's value carries the fiat half, and stands in sats without a rate", async () => {
+    component.toggleBatchMode(true);
+    await (component as unknown as { addBatchFiles(f: File[]): Promise<void> }).addBatchFiles([pngFile(8, 'a.png')]);
+    emit({ parents: [{ id: 'a'.repeat(64) + 'i0', address: ORDINALS_ADDRESS, value: 21_000 }] as unknown as InscribeSnapshot['parents'] });
+    const line = (): string => (fixture.nativeElement.querySelector('[data-testid="inscribe-batch-parents-resolved"]')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+    redraw();
+    expect(line()).toBe(`✓ parent aaaaaaaa…aaaaaai0 at ${ORDINALS_ADDRESS.slice(0, 8)}…${ORDINALS_ADDRESS.slice(-8)}, 21 000 sats, returns to itself`);
+    // Both are shortened: the whole value is in the tooltip, and one tap away in a new tab, so the form stays.
+    const link = (id: string): HTMLAnchorElement => fixture.nativeElement.querySelector(`[data-testid="inscribe-batch-parent-${id}"]`);
+    expect([link('id').title, link('id').target]).toEqual(['a'.repeat(64) + 'i0', '_blank']);
+    expect([link('address').title, link('address').target]).toEqual([ORDINALS_ADDRESS, '_blank']);
+    conversions$.next(liveRate());
+    redraw();
+    expect(line()).toMatch(/, 21 000 sats \(\$10\.50\), returns to itself$/);
+  });
+
   describe('picking a coin', () => {
     const out = (v: number): TxnOutput =>
       ({ txid: String(v).repeat(64).slice(0, 64), vout: 0, value: v, status: { confirmed: true } } as TxnOutput);
@@ -1545,9 +2016,14 @@ describe('InscribeMintComponent', () => {
       expect(sentence).not.toBe((thrown as Error).message);
 
       (component as any).mintAttempted = true;
-      emit({ state: 'error', errorMessage: (thrown as Error).message, userMessage: sentence });
+      emit({ state: 'error', errorMessage: (thrown as Error).message, userMessage: sentence, userMessageParts: (thrown as InscribeInputError).userMessageParts });
+      const line = (): string => ((fixture.nativeElement as HTMLElement).querySelector('[data-testid="inscribe-error-message"]')?.textContent ?? '').trim();
       fixture.detectChanges();
-      expect(((fixture.nativeElement as HTMLElement).querySelector('[data-testid="inscribe-error-message"]')?.textContent ?? '').trim()).toBe(sentence);
+      expect(line()).toBe(sentence);
+      // 600 sats at 50,000 dollars a bitcoin.
+      conversions$.next(liveRate());
+      fixture.detectChanges();
+      expect(line().replace(/\s/g, ' ')).toBe('This coin holds 600 sats ($0.30), which does not cover the inscription and its fees.');
     });
 
     it('mintError shows the person-facing userMessage, not the developer errorMessage', () => {
@@ -1647,6 +2123,75 @@ describe('InscribeMintComponent', () => {
     });
   });
 
+  // A wallet outside the browser can send the commit by itself. When that cannot
+  // be told and the browser could not store the pair, this page has the only copy
+  // of the reveal, and the SDK's sentence tells the person to copy it.
+  describe('a signed reveal the browser could not keep (commit-outcome-unknown)', () => {
+    const REVEAL = { txid: 'e'.repeat(64), hex: '02000000' + 'ab'.repeat(60) };
+    const failWith = async (kept: boolean): Promise<void> => {
+      mintSpy.mockRejectedValueOnce(new InscribeInputError('commit-outcome-unknown', 'why', 'told', { kept }, { commit: { txid: 'c'.repeat(64), hex: '02' }, reveal: REVEAL }));
+      walletSubject.next(wallet());
+      await (component as any).handleFile(pngFile());
+      await priced();
+      component.inscribe(wallet());
+      await settled();
+    };
+    const settled = async (): Promise<void> => { await new Promise((r) => setTimeout(r, 0)); fixture.detectChanges(); };
+    const el = (id: string) => (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>(`[data-testid="${id}"]`);
+    const clipboard = (writeText: jest.Mock) => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+
+    afterEach(() => { Reflect.deleteProperty(navigator, 'clipboard'); });
+
+    it('offers exactly that reveal to copy, also after "Inscribe another"', async () => {
+      const writeText = jest.fn(() => Promise.resolve());
+      clipboard(writeText);
+      await failWith(false);
+      expect((el('inscribe-reveal-unsaved-hex') as HTMLTextAreaElement).value).toBe(REVEAL.hex);
+      el('inscribe-reveal-copy')?.click();
+      await settled();
+      expect(writeText.mock.calls).toEqual([[REVEAL.hex]]);
+      expect(el('inscribe-reveal-copy')?.textContent).toBe('Copied');
+      component.inscribeAnother();
+      await settled();
+      expect(el('inscribe-reveal-unsaved-hex')).not.toBeNull();
+    });
+
+    it('a copy that fails says so and leaves the text to select', async () => {
+      clipboard(jest.fn(() => Promise.reject(new Error('denied'))));
+      await failWith(false);
+      el('inscribe-reveal-copy')?.click();
+      await settled();
+      expect(el('inscribe-reveal-copy-failed')?.textContent).toBe('Copying did not work. Select the text here and copy it yourself.');
+      expect(el('inscribe-reveal-unsaved-hex')).not.toBeNull();
+    });
+
+    it('a browser without a clipboard says so too', async () => {
+      expect(navigator.clipboard).toBeUndefined();
+      await failWith(false);
+      el('inscribe-reveal-copy')?.click();
+      await settled();
+      expect(el('inscribe-reveal-copy-failed')?.textContent).toBe('Copying did not work. Select the text here and copy it yourself.');
+      expect(el('inscribe-reveal-copy')?.textContent).toBe('Copy the second transaction');
+    });
+
+    it('a pair the browser kept needs no copy', async () => {
+      await failWith(true);
+      expect(el('inscribe-reveal-unsaved')).toBeNull();
+    });
+  });
+
+  it.each([['commit', 'inscription'], ['parent-inputs', 'inscription-reveal']])('an exported %s is announced as %s', async (what, operation) => {
+    const prompt = jest.spyOn(TestBed.inject(PsbtExportPromptService), 'promptForSignedPsbt').mockReturnValue(of('signed'));
+    walletSubject.next(wallet());
+    await (component as any).handleFile(pngFile());
+    await priced();
+    component.inscribe(wallet());
+    const snap = (component as any).snap;
+    snap.set({ ...snap(), signing: { step: 1, of: 2, what } });
+    await mintSpy.mock.calls[0][0]({ base64: 'x', hex: 'y' });
+    expect(prompt).toHaveBeenCalledWith({ base64: 'x', hex: 'y' }, operation);
+  });
+
   // The commit can be out and paid for while its reveal is not. The SDK then
   // throws InscribeRevealPendingError carrying the fully signed reveal; only
   // that reveal can spend the commit output, so the page keeps it and offers a
@@ -1695,12 +2240,20 @@ describe('InscribeMintComponent', () => {
       expect(component.revealPending()).toBe(pending);
       expect(el('inscribe-reveal-pending')).not.toBeNull();
       // Shortened in the middle, the full txid one hover away (FAMILY_UX).
-      expect(el('inscribe-reveal-pending-commit')?.textContent?.trim()).toBe('cccccccc...cccccccc');
+      expect(el('inscribe-reveal-pending-commit')?.textContent?.trim()).toBe('cccccccc…cccccccc');
       expect(el('inscribe-reveal-pending-commit')?.getAttribute('title')).toBe('c'.repeat(64));
-      expect(el('inscribe-reveal-pending-reveal')?.textContent?.trim()).toBe('eeeeeeee...eeeeeeee');
+      expect(el('inscribe-reveal-pending-reveal')?.textContent?.trim()).toBe('eeeeeeee…eeeeeeee');
       expect(el('inscribe-reveal-pending-reveal')?.getAttribute('title')).toBe('e'.repeat(64));
       expect(resendButton().disabled).toBe(false);
       expect(sendSpy).not.toHaveBeenCalled();
+    });
+
+    it('tells the list below which entry the box speaks for, also when the box came with the page', () => {
+      expect(component.boxedReveal()?.commitTxId).toBe('c'.repeat(64));
+      component.revealPending.set(null);
+      expect(component.boxedReveal()?.commitTxId).toBe('c'.repeat(64));
+      TestBed.inject(WalletHistoryService).stranded.set([]);
+      expect(component.boxedReveal()).toBeNull();
     });
 
     it('resend sends that exact signed reveal through our transport, once, and reports it in the mempool', async () => {

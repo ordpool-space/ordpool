@@ -9,6 +9,9 @@ import logger from '../logger';
 import { SocksProxyAgent } from 'socks-proxy-agent';
 import * as https from 'https';
 import { Common } from '../api/common';
+import { PoolConnection } from 'mysql2/promise';
+import BlocksRepository from '../repositories/BlocksRepository';
+import { usablePools } from './_ordpool/usable-pools'; // HACK -- Ordpool
 
 /**
  * Maintain the most recent version of pools-v2.json
@@ -18,6 +21,7 @@ class PoolsUpdater {
 
   lastRun: number = 0;
   currentSha: string | null = null;
+  recheck: { sha: string, fromHeight: number } | null = null;
   poolsUrl: string = config.MEMPOOL.POOLS_JSON_URL;
   treeUrl: string = config.MEMPOOL.POOLS_JSON_TREE_URL;
 
@@ -46,15 +50,21 @@ class PoolsUpdater {
     const bundlePath = path.join(__dirname, '_ordpool', 'pools-v2.json');
     const raw = fs.readFileSync(bundlePath, 'utf8');
     const json = JSON.parse(raw);
-    poolsParser.setMiningPools(json);
+    poolsParser.setMiningPools(usablePools(json));
     if (config.DATABASE.ENABLED === true) {
+      // The in-memory blocks are still empty here (index.ts loads the block
+      // caches afterwards), so a changed definition needs no recheck of them:
+      // migratePoolsJson makes the next cache load skip the cached blocks.
+      const connection = await (await DB.getPool()).getConnection();
       try {
-        await DB.query('START TRANSACTION;');
-        await poolsParser.migratePoolsJson();
-        await DB.query('COMMIT;');
+        await connection.beginTransaction();
+        await poolsParser.migratePoolsJson(connection);
+        await connection.commit();
       } catch (e) {
-        await DB.query('ROLLBACK;');
+        await connection.rollback();
         throw e;
+      } finally {
+        connection.release();
       }
     }
   }
@@ -76,6 +86,10 @@ class PoolsUpdater {
     if (['mainnet', 'testnet', 'signet', 'testnet4', 'regtest'].includes(config.MEMPOOL.NETWORK) === false ||
       config.MEMPOOL.ENABLED === false
     ) {
+      return;
+    }
+
+    if (this.recheck) {
       return;
     }
 
@@ -128,14 +142,25 @@ class PoolsUpdater {
         return;
       }
 
+      const previousSha = this.currentSha;
+      const recheckFromHeight = (await BlocksRepository.$mostRecentBlockHeight()) - 10;
+      const connection = await (await DB.getPool()).getConnection();
       try {
-        await DB.query('START TRANSACTION;');
-        await this.updateDBSha(githubSha);
-        await poolsParser.migratePoolsJson();
-        await DB.query('COMMIT;');
+        await connection.beginTransaction();
+        await this.updateDBSha(githubSha, connection);
+        const clearCache = await poolsParser.migratePoolsJson(connection);
+        await connection.commit();
+        if (clearCache) {
+          this.recheck = { sha: githubSha, fromHeight: recheckFromHeight };
+        }
       } catch (e) {
         logger.err(`Could not migrate mining pools, rolling back. Exception: ${JSON.stringify(e)}`, this.tag);
-        await DB.query('ROLLBACK;');
+        this.currentSha = previousSha;
+        await connection.rollback();
+        await DB.query(`UPDATE blocks SET definition_hash = ? WHERE definition_hash = ? AND height >= ?`, [previousSha, githubSha, recheckFromHeight]);
+        throw e;
+      } finally {
+        connection.release();
       }
       logger.info(`Mining pools-v2.json (${githubSha}) import completed`, this.tag);
 
@@ -146,17 +171,31 @@ class PoolsUpdater {
     }
   }
 
+  /** @asyncSafe */
+  public async $recheckBlocks(): Promise<void> {
+    if (!this.recheck) {
+      return;
+    }
+    try {
+      await poolsParser.$refreshStaleBlocks(this.recheck.sha, this.recheck.fromHeight);
+      this.recheck = null;
+    } catch (e) {
+      logger.err(`Could not recheck blocks after mining pools update, will retry. Reason: ${e instanceof Error ? e.message : e}`, this.tag);
+    }
+  }
+
   /**
    * Fetch our latest pools-v2.json sha from the db
    */
-  private async updateDBSha(githubSha: string): Promise<void> {
+  private async updateDBSha(githubSha: string, connection: PoolConnection): Promise<void> {
     this.currentSha = githubSha;
     if (config.DATABASE.ENABLED === true) {
       try {
-        await DB.query('DELETE FROM state where name="pools_json_sha"');
-        await DB.query(`INSERT INTO state VALUES('pools_json_sha', NULL, '${githubSha}')`);
+        await DB.query('DELETE FROM state where name="pools_json_sha"', undefined, 'debug', connection);
+        await DB.query(`INSERT INTO state VALUES('pools_json_sha', NULL, '${githubSha}')`, undefined, 'debug', connection);
       } catch (e) {
         logger.err('Cannot save github pools-v2.json sha into the db. Reason: ' + (e instanceof Error ? e.message : e), this.tag);
+        throw e;
       }
     }
   }
@@ -205,7 +244,6 @@ class PoolsUpdater {
       timeout: number;
       httpsAgent?: https.Agent;
     };
-    const setDelay = (secs: number = 1): Promise<void> => new Promise(resolve => setTimeout(() => resolve(), secs * 1000));
     const axiosOptions: axiosOptions = {
       headers: {
         'User-Agent': (config.MEMPOOL.USER_AGENT === 'mempool') ? `mempool/v${backendInfo.getBackendInfo().version}` : `${config.MEMPOOL.USER_AGENT}`
@@ -245,7 +283,7 @@ class PoolsUpdater {
         logger.err('Could not connect to Github. Reason: ' + (e instanceof Error ? e.message : e), this.tag);
         retry++;
       }
-      await setDelay(config.MEMPOOL.EXTERNAL_RETRY_INTERVAL);
+      await Common.sleep$(config.MEMPOOL.EXTERNAL_RETRY_INTERVAL * 1000);
     }
     return undefined;
   }

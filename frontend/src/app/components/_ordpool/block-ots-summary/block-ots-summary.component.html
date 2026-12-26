@@ -12,7 +12,7 @@
         <td>{{ row.calendar }}</td>
         <td>
           <a [routerLink]="['/tx/' | relativeUrl, row.txid]" title="{{ row.txid }}">
-            {{ row.txid | shortenString : 13 }}
+            {{ row.txid | ordpoolShortId }}
           </a>
         </td>
       </tr>

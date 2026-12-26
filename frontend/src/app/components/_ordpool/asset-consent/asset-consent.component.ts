@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, EventEmitter, Input, OnChanges, Output, SimpleChanges } from '@angular/core';
+import { ChangeDetectionStrategy, Component, EventEmitter, Input, OnChanges, OnDestroy, Output, SimpleChanges } from '@angular/core';
 import type { AssetConsent, AssetConsentRequest, ToldSentence } from 'ordpool-sdk';
 
 /**
@@ -26,7 +26,7 @@ import type { AssetConsent, AssetConsentRequest, ToldSentence } from 'ordpool-sd
   changeDetection: ChangeDetectionStrategy.OnPush,
   standalone: false,
 })
-export class AssetConsentComponent implements OnChanges {
+export class AssetConsentComponent implements OnChanges, OnDestroy {
   @Input() requests: ReadonlyArray<AssetConsentRequest> = [];
   @Input() landingInfo: ReadonlyArray<ToldSentence> = [];
   /**
@@ -51,6 +51,13 @@ export class AssetConsentComponent implements OnChanges {
     if (kept.length === this.ticked.size) { return; }
     this.ticked = new Set(kept);
     this.consentsChange.emit(this.consents());
+  }
+
+  /** A confirmation lasts as long as its question is on the page. */
+  ngOnDestroy(): void {
+    if (!this.ticked.size) { return; }
+    this.ticked = new Set();
+    this.consentsChange.emit([]);
   }
 
   isTicked(token: string): boolean {

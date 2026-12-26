@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, inject, Input } from '@angular/core';
 import { bytesToHex, DecodeFailureReason, InscriptionParserService, InscriptionPreviewService, InscriptionProperties, ParsedInscription } from 'ordpool-parser';
 import { bitmapClaimFitsHeight, bitmapClaimNumber } from './bitmap-claim';
+import { LIST_PAGE_SIZE, pageOf } from '../list-pager/list-pager.component';
 import { catchError, map, Observable, of, shareReplay, startWith, switchMap } from 'rxjs';
 
 import { ElectrsApiService } from '../../../../services/electrs-api.service';
@@ -42,6 +43,9 @@ export type InscriptionCreation =
   | { kind: 'not-listed' }
   | { kind: 'unknown' };
 
+/** The parents an inscription names: those ord lists for it, and those only the inscription itself claims. */
+export interface InscriptionParents { listed: string[]; claimed: string[] }
+
 @Component({
   selector: 'app-inscription-viewer',
   templateUrl: './inscription-viewer.component.html',
@@ -57,8 +61,8 @@ export class InscriptionViewerComponent {
 
   /** The creation sentence; `undefined` while loading. */
   creation$: Observable<InscriptionCreation | undefined> = of(undefined);
-  /** False for the delegate's own viewer: that inscription was not created by this transaction. */
-  @Input() describeCreation = true;
+  /** False for the delegate's own viewer: a delegate is one step, as in ord, and then the target's own content. */
+  @Input() followDelegate = true;
 
   _parsedInscription: ParsedInscription | undefined;
   delegates: string[] = [];
@@ -91,19 +95,37 @@ export class InscriptionViewerComponent {
   // getProperties is also async.
   properties$: Promise<InscriptionProperties | undefined> | undefined;
 
-  // Gallery pager. Galleries are unbounded in the protocol -- the wild has
-  // 10k-item PFP collections in a single gallery. Rendering all <li> rows
-  // at once stalls the tx page. Same ngb-pagination pattern as the multi-
-  // artifact pager on transaction.component.html.
+  // Galleries and traits are unbounded in the protocol -- the wild has
+  // 10k-item PFP collections in a single gallery. Rendering all rows at once
+  // stalls the tx page, so both show one page of rows.
   galleryPage = 1;
-  readonly GALLERY_PAGE_SIZE = 20;
+  traitsPage = 1;
+  listedParentsPage = 1;
+  claimedParentsPage = 1;
+  readonly LIST_PAGE_SIZE = LIST_PAGE_SIZE;
+  readonly pageOf = pageOf;
 
   // Bitmap claim height parsed from inscription text content. Drives the
   // side-by-side layout (preview left, bitmap render right) and the
   // bitmap-viewer's API call. Null when content isn't a `.bitmap` claim.
   bitmapHeight$: Observable<number | null> = of(null);
 
+  /** The parents the inscription names; `undefined` while ord is asked, null when it names none. */
+  parents$: Observable<InscriptionParents | null | undefined> = of(null);
+
   @Input() showDetails = false;
+
+  /** Whoever inscribes can name any parent, so what ord does not list is a claim. So is all of it without an answer from ord. */
+  private loadParents(inscription: ParsedInscription): Observable<InscriptionParents | null | undefined> {
+    const named = [...new Set(inscription.getParents())];
+    if (!named.length) { return of(null); }
+    return this.ordApiService.getListedParents(inscription.inscriptionId, named).pipe(
+      catchError(() => of<string[]>([])),
+      map((listed): InscriptionParents => ({ listed, claimed: named.filter((id) => !listed.includes(id)) })),
+      startWith(undefined),
+      shareReplay({ bufferSize: 1, refCount: false }),
+    );
+  }
 
   private loadCreation(inscription: ParsedInscription): Observable<InscriptionCreation | undefined> {
     return this.electrsApiService.getTransaction$(inscription.transactionId).pipe(
@@ -139,6 +161,7 @@ export class InscriptionViewerComponent {
       this.note = undefined;
       this.runeCommitmentHex = undefined;
       this.properties$ = undefined;
+      this.parents$ = of(null);
       this.bitmapHeight$ = of(null);
       return;
     }
@@ -162,6 +185,10 @@ export class InscriptionViewerComponent {
 
     this.properties$ = inscription.getProperties();
     this.galleryPage = 1;
+    this.traitsPage = 1;
+    this.listedParentsPage = 1;
+    this.claimedParentsPage = 1;
+    this.parents$ = this.loadParents(inscription);
 
     // ord reads only the first delegate field; a malformed one means no
     // delegate, and later fields are ignored (mapping FLD-08)

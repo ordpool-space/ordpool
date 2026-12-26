@@ -31,3 +31,70 @@
 /blockhash https://ord.ordpool.space/blockhash 301
 /blockhash/* https://ord.ordpool.space/blockhash/:splat 301
 /blocktime https://ord.ordpool.space/blocktime 301
+
+# The pages of the app. 404.html at the top level answers everything that is no
+# file, so a missing script is a 404 and never the start page under the name of
+# the script. Each first path segment of the Angular routes therefore needs its
+# two lines here: the segment alone, and everything below it. A route without
+# them is a 404 when it is opened directly; src/app/redirects.ordpool.spec.ts
+# compares this list with the routes.
+/about / 200
+/acceleration / 200
+/address / 200
+/api / 200
+/block / 200
+/block-layout / 200
+/blocks / 200
+/cat21-mint / 200
+/clock / 200
+/dev / 200
+/docs / 200
+/graphs / 200
+/inscribe / 200
+/lightning / 200
+/mempool-block / 200
+/mining / 200
+/open-timestamps / 200
+/ordpool-stats / 200
+/preview / 200
+/privacy-policy / 200
+/pushtx / 200
+/rbf / 200
+/scripthash / 200
+/status / 200
+/terms-of-service / 200
+/tools / 200
+/trademark-policy / 200
+/tx / 200
+/txs / 200
+/view / 200
+/widget / 200
+/about/* / 200
+/acceleration/* / 200
+/address/* / 200
+/block/* / 200
+/block-layout/* / 200
+/blocks/* / 200
+/cat21-mint/* / 200
+/clock/* / 200
+/dev/* / 200
+/docs/* / 200
+/graphs/* / 200
+/inscribe/* / 200
+/lightning/* / 200
+/mempool-block/* / 200
+/mining/* / 200
+/open-timestamps/* / 200
+/ordpool-stats/* / 200
+/privacy-policy/* / 200
+/pushtx/* / 200
+/rbf/* / 200
+/scripthash/* / 200
+/status/* / 200
+/terms-of-service/* / 200
+/tools/* / 200
+/trademark-policy/* / 200
+/tx/* / 200
+/txs/* / 200
+/view/* / 200
+/widget/* / 200

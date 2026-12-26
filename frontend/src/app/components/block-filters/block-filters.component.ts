@@ -16,6 +16,7 @@ import { isOrdpoolFlagShownAt, ORDPOOL_FLAG_WINDOWS, OrdpoolFlagKey } from 'ordp
 export class BlockFiltersComponent implements OnInit, OnChanges, OnDestroy {
   @Input() cssWidth: number = 800;
   @Input() excludeFilters: string[] = [];
+  @Input() showTint: boolean = true;
   // HACK -- Ordpool: block height of the block being viewed (null for the
   // mempool / cluster views). A chip whose flag cannot be meaningful at this
   // height is not offered (ORDPOOL_FLAG_WINDOWS).

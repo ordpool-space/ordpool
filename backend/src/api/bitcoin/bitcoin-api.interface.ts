@@ -94,6 +94,7 @@ export namespace IBitcoinApi {
     pegin_witness?: string[];        //  (string) Elements peg-in witness
     coinbase?: string;
     is_pegin?: boolean;              //  (boolean) Elements peg-in
+    prevout?: Omit<Vout, 'n'>;
   }
 
   export interface Vout {
@@ -205,6 +206,13 @@ export namespace IBitcoinApi {
     'txs': number;
     'utxo_increase': number;
     'utxo_size_inc': number;
+  }
+
+  export interface TxSpendingPrevout {
+    txid: string;
+    vout: number;
+    spendingtxid?: string; // the transaction id of the transaction spending this output (omitted if unspent)
+    blockhash?: string; // the hash of the block containing the spending transaction (omitted if unspent or the spending tx is not confirmed)
   }
 }
 

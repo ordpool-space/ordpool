@@ -88,15 +88,9 @@ class BitcoindElectrsApi extends BitcoinApi implements AbstractBitcoinApi {
 
       const transactions: IEsploraApi.Transaction[] = [];
       const history = await this.$getScriptHashHistory(addressInfo.scriptPubKey);
-      history.sort((a, b) => (b.height || 9999999) - (a.height || 9999999));
+      this.sortHistory(history);
 
-      let startingIndex = 0;
-      if (lastSeenTxId) {
-        const pos = history.findIndex((historicalTx) => historicalTx.tx_hash === lastSeenTxId);
-        if (pos) {
-          startingIndex = pos + 1;
-        }
-      }
+      const startingIndex = history.findIndex((historicalTx) => historicalTx.tx_hash === lastSeenTxId) + 1;
       const endIndex = Math.min(startingIndex + 10, history.length);
 
       for (let i = startingIndex; i < endIndex; i++) {
@@ -114,11 +108,12 @@ class BitcoindElectrsApi extends BitcoinApi implements AbstractBitcoinApi {
 
   async $getScriptHash(scripthash: string): Promise<IEsploraApi.ScriptHash> {
     try {
-      const balance = await this.electrumClient.blockchainScripthash_getBalance(scripthash);
-      let history = memoryCache.get<IElectrumApi.ScriptHashHistory[]>('Scripthash_getHistory', scripthash);
+      const electrumScripthash = this.reverseHex(scripthash);
+      const balance = await this.electrumClient.blockchainScripthash_getBalance(electrumScripthash);
+      let history = memoryCache.get<IElectrumApi.ScriptHashHistory[]>('Scripthash_getHistory', electrumScripthash);
       if (!history) {
-        history = await this.electrumClient.blockchainScripthash_getHistory(scripthash);
-        memoryCache.set('Scripthash_getHistory', scripthash, history, 2);
+        history = await this.electrumClient.blockchainScripthash_getHistory(electrumScripthash);
+        memoryCache.set('Scripthash_getHistory', electrumScripthash, history, 2);
       }
 
       const unconfirmed = history ? history.filter((h) => h.fee).length : 0;
@@ -152,7 +147,7 @@ class BitcoindElectrsApi extends BitcoinApi implements AbstractBitcoinApi {
     if (!addressInfo || !addressInfo.isvalid) {
       throw new Error('Invalid Bitcoin address');
     }
-    const scripthash = this.encodeScriptHash(addressInfo.scriptPubKey);
+    const scripthash = this.sha256Script(addressInfo.scriptPubKey);
     return this.$getScriptHashUtxos(scripthash);
   }
 
@@ -160,24 +155,19 @@ class BitcoindElectrsApi extends BitcoinApi implements AbstractBitcoinApi {
     try {
       loadingIndicators.setProgress('address-' + scripthash, 0);
 
+      const electrumScripthash = this.reverseHex(scripthash);
       const transactions: IEsploraApi.Transaction[] = [];
-      let history = memoryCache.get<IElectrumApi.ScriptHashHistory[]>('Scripthash_getHistory', scripthash);
+      let history = memoryCache.get<IElectrumApi.ScriptHashHistory[]>('Scripthash_getHistory', electrumScripthash);
       if (!history) {
-        history = await this.electrumClient.blockchainScripthash_getHistory(scripthash);
-        memoryCache.set('Scripthash_getHistory', scripthash, history, 2);
+        history = await this.electrumClient.blockchainScripthash_getHistory(electrumScripthash);
+        memoryCache.set('Scripthash_getHistory', electrumScripthash, history, 2);
       }
       if (!history) {
         throw new Error('failed to get scripthash history');
       }
-      history.sort((a, b) => (b.height || 9999999) - (a.height || 9999999));
+      this.sortHistory(history);
 
-      let startingIndex = 0;
-      if (lastSeenTxId) {
-        const pos = history.findIndex((historicalTx) => historicalTx.tx_hash === lastSeenTxId);
-        if (pos) {
-          startingIndex = pos + 1;
-        }
-      }
+      const startingIndex = history.findIndex((historicalTx) => historicalTx.tx_hash === lastSeenTxId) + 1;
       const endIndex = Math.min(startingIndex + 10, history.length);
 
       for (let i = startingIndex; i < endIndex; i++) {
@@ -195,7 +185,7 @@ class BitcoindElectrsApi extends BitcoinApi implements AbstractBitcoinApi {
 
   /** @asyncUnsafe */
   async $getScriptHashUtxos(scripthash: string): Promise<IEsploraApi.UTXO[]> {
-    const utxos = await this.$getScriptHashUnspent(scripthash);
+    const utxos = await this.$getScriptHashUnspent(this.reverseHex(scripthash));
     const result: IEsploraApi.UTXO[] = [];
     for(const utxo of utxos) {
       if(utxo.height===0) {
@@ -254,9 +244,20 @@ class BitcoindElectrsApi extends BitcoinApi implements AbstractBitcoinApi {
       });
   }
 
+  private sortHistory(history: IElectrumApi.ScriptHashHistory[]): void {
+    history.sort((a, b) => (b.height > 0 ? b.height : Number.MAX_SAFE_INTEGER) - (a.height > 0 ? a.height : Number.MAX_SAFE_INTEGER));
+  }
+
+  private sha256Script(scriptPubKey: string): string {
+    return crypto.enc.Hex.stringify(crypto.SHA256(crypto.enc.Hex.parse(scriptPubKey)));
+  }
+
+  private reverseHex(hex: string): string {
+    return hex.match(/.{2}/g)?.reverse().join('') ?? '';
+  }
+
   private encodeScriptHash(scriptPubKey: string): string {
-    const addrScripthash = crypto.enc.Hex.stringify(crypto.SHA256(crypto.enc.Hex.parse(scriptPubKey)));
-    return addrScripthash!.match(/.{2}/g)!.reverse().join('');
+    return this.reverseHex(this.sha256Script(scriptPubKey));
   }
 
 }

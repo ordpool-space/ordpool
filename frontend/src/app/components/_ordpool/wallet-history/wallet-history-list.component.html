@@ -1,0 +1,101 @@
+<ng-template #pic let-picture let-alt="alt">
+  @if (picture?.kind === 'image') {
+    <div class="pm-pic"><img [src]="picture.src" [alt]="alt" data-testid="history-image"></div>
+  } @else if (picture?.kind === 'text') {
+    <div class="pm-pic"><pre data-testid="history-text">{{ picture.text }}</pre></div>
+  } @else {
+    <div class="pm-pic pm-none">No preview</div>
+  }
+</ng-template>
+
+<ng-template #title let-v>
+  @if (v.link) {
+    <a class="pm-title" [href]="v.link" target="_blank" rel="noopener" data-testid="history-title">{{ v.title }}</a>
+  } @else {
+    <span class="pm-title" data-testid="history-title">{{ v.title }}</span>
+  }
+</ng-template>
+
+@if (cards().length || tiles().length) {
+  <section class="pm" data-testid="wallet-history">
+    <h2>{{ kind() === 'inscribe' ? 'Your past inscriptions' : 'Your past mints' }}</h2>
+
+    @for (v of cards(); track v.txid) {
+      <div class="pm-card" [class.act]="v.act" data-testid="history-card" [attr.data-finding]="v.finding" [attr.data-txid]="v.txid">
+        <ng-container [ngTemplateOutlet]="pic" [ngTemplateOutletContext]="{ $implicit: v.picture, alt: v.alt }"></ng-container>
+        <div class="pm-body">
+          <div class="pm-head">
+            <ng-container [ngTemplateOutlet]="title" [ngTemplateOutletContext]="{ $implicit: v }"></ng-container>
+            <span class="pm-state" data-testid="history-state">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                @if (v.act) { <path d="M8 1.8 15 14H1zM8 6v4M8 11.4v1.2"/> } @else if (v.finding === 'commit-only') { <path d="M8 1.7A6.3 6.3 0 1 0 14.3 8"/> } @else { <circle cx="8" cy="8" r="6.5"/><path d="M5 8h6"/> }
+              </svg>
+              {{ v.word }}
+            </span>
+            @if (v.when; as when) { <span class="pm-small" [title]="when.title">{{ when.text }}</span> }
+          </div>
+          <p data-testid="history-sentence">{{ v.sentence }}</p>
+          @if (discarding() === v.txid) {
+            <div class="pm-confirm" role="alertdialog" aria-label="Discard" (keydown.escape)="discarding.set(null)">
+              <p data-testid="history-discard-confirmation">{{ discardConfirmation }}</p>
+              <div class="pm-buttons">
+                <button #keep type="button" class="btn btn-sm btn-primary text-white" data-testid="history-keep" (click)="discarding.set(null)">Keep it</button>
+                <button type="button" class="btn btn-sm btn-outline-light" data-testid="history-discard-yes" (click)="discard(v.txid)">Yes, discard it</button>
+              </div>
+            </div>
+          } @else if (v.action; as action) {
+            <button type="button" class="btn btn-sm pm-btn" [class]="action === 'resend' ? 'btn-primary text-white' : 'btn-outline-light'"
+              data-testid="history-action" [disabled]="busy() !== null" (click)="act(v)">
+              @if (busy() === v.txid) { <i class="spinner-border spinner-border-sm" aria-hidden="true"></i> }
+              {{ labels[action] }}
+            </button>
+          }
+          @if (failure(); as f) { @if (f.txid === v.txid) { <p class="pm-failure" role="alert" data-testid="history-failure">{{ f.text }}</p> } }
+          <div class="pm-small pm-ids">
+            @for (id of v.ids; track id.txid) {
+              <span class="pm-id">{{ id.label }}
+                @if (id.linked) {
+                  <a [routerLink]="['/tx/' | relativeUrl, id.txid]" [title]="id.txid" data-testid="history-txid">{{ id.short }}</a>
+                } @else {
+                  <span [title]="id.txid" data-testid="history-txid">{{ id.short }}</span>
+                }
+                <button type="button" data-testid="history-copy" [attr.aria-label]="'Copy ' + id.txid" (click)="clip.copy(id.txid)">{{ clip.copied() === id.txid ? 'Copied' : 'Copy' }}</button>
+              </span>
+              @if (clip.notCopied() === id.txid) {
+                <span class="pm-by-hand" role="alert" data-testid="history-copy-failed">Copying did not work. Select the text here and copy it yourself. <code>{{ id.txid }}</code></span>
+              }
+            }
+          </div>
+        </div>
+      </div>
+    }
+
+    @if (tiles().length) {
+      @if (catAsleep()) {
+        <p class="pm-note" data-testid="history-asleep">Your cat is asleep until its transaction is in a block. Then you see what it looks like.</p>
+      }
+      <div class="pm-grid">
+        @for (v of tiles(); track v.txid) {
+          <div class="pm-tile" data-testid="history-tile" [attr.data-finding]="v.finding" [attr.data-txid]="v.txid">
+            <ng-container [ngTemplateOutlet]="pic" [ngTemplateOutletContext]="{ $implicit: v.picture, alt: v.alt }"></ng-container>
+            <div class="pm-tile-body">
+              <ng-container [ngTemplateOutlet]="title" [ngTemplateOutletContext]="{ $implicit: v }"></ng-container>
+              <span class="pm-state" data-testid="history-state">
+                <svg [class.pm-ok]="v.finding === 'confirmed'" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <path [attr.d]="v.finding === 'confirmed' ? 'm2 8.5 4 4 8-9' : 'M8 1.7A6.3 6.3 0 1 0 14.3 8'"/>
+                </svg>
+                {{ v.word }}
+              </span>
+              @if (v.when; as when) { <span class="pm-small" [title]="when.title">{{ when.text }}</span> }
+              @if (v.height !== null) { <span class="pm-small" data-testid="history-height">block {{ v.height }}</span> }
+              <span class="pm-small"><a [routerLink]="['/tx/' | relativeUrl, v.ids[0].txid]" [title]="v.ids[0].txid" data-testid="history-txid">{{ v.ids[0].short }}</a></span>
+            </div>
+          </div>
+        }
+      </div>
+    }
+    @if (more()) {
+      <button type="button" class="btn btn-sm btn-outline-light pm-btn" data-testid="history-more" (click)="showEverything()">Show all {{ total() }}</button>
+    }
+  </section>
+}

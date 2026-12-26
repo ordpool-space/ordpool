@@ -3,7 +3,7 @@ import ordpoolOtsRepository from '../repositories/OrdpoolOtsRepository';
 import ordpoolOtsTxidSet from './ordpool-ots-txid-set';
 import { OTS_OUTBOUND_USER_AGENT } from './ordpool-ots-user-agent';
 import { getOtsCalendars, OtsCalendar as ConfiguredCalendar } from './explorer/_ordpool/ots-calendars-config';
-import { fetchWithTimeout } from './ordpool-fetch';
+import { FetchLimits, fetchWithTimeout } from './ordpool-fetch';
 import { esploraFetch } from './_ordpool/esplora-fetch';
 import config from '../config';
 import { commitFee, extractMerkleRoot, looksLikeCalendarCommit, ElectrsTxLite } from './ordpool-ots-backfill';
@@ -55,11 +55,11 @@ export const KNOWN_CALENDARS = new Proxy([] as OtsCalendar[], {
  */
 export interface CalendarTransaction {
   txid: string;
+  // Not read, all of them: block, fee and fee rate come from the transaction.
   blockhash?: string;
   blockheight?: number;
   blocktime?: number;
   confirmations: number;
-  /** Not read: the fee comes from the transaction (catallaxy reports 0 here). */
   fee: number;
   feerate?: string | number;
 }
@@ -99,13 +99,45 @@ export interface PollResult {
  * transient mempool flag, not on-chain data.
  */
 const DEFAULT_INTERVAL_MS = 10 * 60 * 1000;
-const FETCH_TIMEOUT_MS = 12 * 1000;
+
+/** A calendar's JSON lists its commits of the last weeks and two QR codes; the longest is a few hundred kilobytes. */
+const CALENDAR_LIMITS: FetchLimits = { timeoutMs: 12 * 1000, maxBytes: 4 * 1024 * 1024 };
+/** One transaction from our own Esplora server. */
+const TX_LIMITS: FetchLimits = { timeoutMs: 12 * 1000, maxBytes: 4 * 1024 * 1024 };
+
+/**
+ * Transactions looked up per calendar and tick. A calendar commits a handful
+ * per hour, so more than that are left over only after a long pause, and the
+ * next ticks take them.
+ */
+const LOOKUPS_PER_CALENDAR = 500;
+
+const TXID = /^[0-9a-f]{64}$/;
 
 /**
  * Rows the fee repair rereads per tick. Each costs one electrs lookup over the
  * local socket; once no row is left at fee 0 the pass is a single empty query.
  */
 const FEE_REPAIR_BATCH = 50;
+
+/**
+ * The check of the stored blocks runs on every sixth tick, once an hour, and
+ * rereads this many rows. Only a reorganisation leaves any.
+ */
+const CHAIN_CHECK_EVERY = 6;
+const CHAIN_CHECK_BATCH = 50;
+
+interface OtsBlock { blockhash: string; blockheight: number; blocktime: number }
+
+/** Whether the answer says which block the transaction is in, or that it is in none. */
+function saysItsBlock(tx: ElectrsTxLite): boolean {
+  return tx.status?.confirmed === false || blockOf(tx) !== null;
+}
+
+function blockOf(tx: ElectrsTxLite): OtsBlock | null {
+  const { confirmed, block_hash: blockhash, block_height: blockheight, block_time: blocktime } = tx.status ?? {};
+  return confirmed && blockhash && blockheight !== undefined && blocktime !== undefined ? { blockhash, blockheight, blocktime } : null;
+}
 
 class OrdpoolOtsPoller {
   private timer: NodeJS.Timeout | null = null;
@@ -117,6 +149,9 @@ class OrdpoolOtsPoller {
   private fetchImpl: typeof fetch = (...args) => esploraFetch(...args);
   /** Where the fee repair continues; null starts again at the oldest row. */
   private repairCursor: { blockheight: number; txid: string } | null = null;
+  /** Ticks since the start, and where the check of the stored blocks continues. */
+  private ticks = 0;
+  private chainCursor = '';
 
   /** Test-only: swap in a deterministic fetch. */
   setFetch(impl: typeof fetch): void {
@@ -159,6 +194,9 @@ class OrdpoolOtsPoller {
         logger.warn(`OTS poll: no calendar responded (${out.length} tried)`, 'Ordpool');
       }
       await this.repairZeroFees();
+      if (this.ticks++ % CHAIN_CHECK_EVERY === 0) {
+        await this.repairBlocks();
+      }
       return out;
     } finally {
       this.inFlight = false;
@@ -166,49 +204,53 @@ class OrdpoolOtsPoller {
   }
 
   private async pollOne(cal: OtsCalendar): Promise<PollResult> {
+    const result: PollResult = { calendar: cal.nickname, ok: true, newConfirmed: 0, newPending: 0, upgraded: 0, totalSeen: 0 };
     let body: CalendarResponse;
     try {
       body = await this.fetchCalendarJson(cal.url);
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-      logger.debug(`OTS poll ${cal.nickname}: unreachable -- ${message}`, 'Ordpool');
-      return { calendar: cal.nickname, ok: false, errorMessage: message, newConfirmed: 0, newPending: 0, upgraded: 0, totalSeen: 0 };
+      logger.debug(`OTS poll ${cal.nickname}: no usable answer -- ${message}`, 'Ordpool');
+      return { ...result, ok: false, errorMessage: message };
     }
 
-    let newConfirmed = 0;
-    let newPending = 0;
-    let upgraded = 0;
-    const txList = Array.isArray(body.transactions) ? body.transactions : [];
-
-    // The calendar names its txs; everything recorded about one (its Merkle
-    // root, fee and fee rate) is read from the tx itself via electrs. A tx
-    // electrs cannot give us is skipped and retried on the next poll, so no
+    // The calendar names its txs; everything recorded about one (its block,
+    // Merkle root, fee and fee rate) is read from the tx itself via electrs. A
+    // tx electrs cannot give us is skipped and retried on the next poll, so no
     // row is written with a stand-in value (mapping OTSAPI-05, OTSAPI-06).
-    for (const tx of txList) {
-      if (!tx.txid) continue;
-      if (tx.blockheight === undefined || tx.blockhash === undefined || tx.blocktime === undefined) continue;
-      const inSet = ordpoolOtsTxidSet.has(tx.txid);
-      const existing = inSet ? await ordpoolOtsRepository.getByTxid(tx.txid) : null;
-      // Already in our set and confirmed: nothing to do.
-      if (inSet && (!existing || existing.confirmedAt)) continue;
+    // One entry that fails leaves the others alone.
+    const txids = (body.transactions ?? []).map((tx) => tx?.txid).filter((txid) => typeof txid === 'string' && TXID.test(txid));
+    result.totalSeen = txids.length;
+    let lookups = 0;
+    for (const txid of txids) {
+      if (lookups === LOOKUPS_PER_CALENDAR) {
+        break;
+      }
+      try {
+        const inSet = ordpoolOtsTxidSet.has(txid);
+        const existing = inSet ? await ordpoolOtsRepository.getByTxid(txid) : null;
+        // Already in our set and confirmed: nothing to do.
+        if (inSet && (!existing || existing.confirmedAt)) continue;
 
-      const commit = await this.fetchCommit(tx.txid);
-      if (!commit) continue;
-      await ordpoolOtsRepository.upsertConfirmed({
-        txid: tx.txid,
-        calendar: cal.nickname,
-        merkleRoot: commit.merkleRoot,
-        blockhash: tx.blockhash,
-        blockheight: tx.blockheight,
-        blocktime: tx.blocktime,
-        fee: commit.fee,
-        feerate: commit.feerate,
-      });
-      if (inSet) {
-        upgraded++;
-      } else {
-        ordpoolOtsTxidSet.add(tx.txid);
-        newConfirmed++;
+        lookups++;
+        const commit = await this.fetchCommit(txid);
+        if (!commit?.block) continue;
+        await ordpoolOtsRepository.upsertConfirmed({
+          txid,
+          calendar: cal.nickname,
+          merkleRoot: commit.merkleRoot,
+          ...commit.block,
+          fee: commit.fee,
+          feerate: commit.feerate,
+        });
+        if (inSet) {
+          result.upgraded++;
+        } else {
+          ordpoolOtsTxidSet.add(txid);
+          result.newConfirmed++;
+        }
+      } catch (e) {
+        logger.warn(`OTS poll ${cal.nickname}: ${txid} not recorded: ${e instanceof Error ? e.message : e}`, 'Ordpool');
       }
     }
 
@@ -217,16 +259,20 @@ class OrdpoolOtsPoller {
     // so a version is caught only if a poll lands while it is current. See
     // DEFAULT_INTERVAL_MS for why that is an accepted loss.
     const mr = body.most_recent_tx;
-    if (mr && mr !== 'None' && !ordpoolOtsTxidSet.has(mr)) {
-      const commit = await this.fetchCommit(mr);
-      if (commit) {
-        await ordpoolOtsRepository.upsertPending({ txid: mr, calendar: cal.nickname, merkleRoot: commit.merkleRoot });
-        ordpoolOtsTxidSet.add(mr);
-        newPending++;
+    if (typeof mr === 'string' && TXID.test(mr) && !ordpoolOtsTxidSet.has(mr)) {
+      try {
+        const commit = await this.fetchCommit(mr);
+        if (commit) {
+          await ordpoolOtsRepository.upsertPending({ txid: mr, calendar: cal.nickname, merkleRoot: commit.merkleRoot });
+          ordpoolOtsTxidSet.add(mr);
+          result.newPending++;
+        }
+      } catch (e) {
+        logger.warn(`OTS poll ${cal.nickname}: ${mr} not recorded: ${e instanceof Error ? e.message : e}`, 'Ordpool');
       }
     }
 
-    return { calendar: cal.nickname, ok: true, newConfirmed, newPending, upgraded, totalSeen: txList.length };
+    return result;
   }
 
   private async fetchCalendarJson(url: string): Promise<CalendarResponse> {
@@ -238,9 +284,13 @@ class OrdpoolOtsPoller {
         'Accept': 'application/json',
         'User-Agent': OTS_OUTBOUND_USER_AGENT,
       },
-    }, FETCH_TIMEOUT_MS, this.fetchImpl);
+    }, CALENDAR_LIMITS, this.fetchImpl);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.json() as CalendarResponse;
+    const body = await res.json() as CalendarResponse | null;
+    if (typeof body !== 'object' || body === null || Array.isArray(body) || !(body.transactions === undefined || Array.isArray(body.transactions))) {
+      throw new Error('not the JSON of a calendar');
+    }
+    return body;
   }
 
   /**
@@ -280,23 +330,62 @@ class OrdpoolOtsPoller {
   }
 
   /**
-   * A calendar tx as electrs has it: its Merkle root (its OWN OP_RETURN, not
-   * the calendar's current `tip`, which is only the latest root) and the fee
-   * it paid. `null` when electrs does not answer, the tx is not a calendar
-   * commit, or electrs gives no fee; the caller then retries next poll.
+   * Rereads the rows whose block is not in our chain, as after a
+   * reorganisation: the transaction is in another block by then, or in none. A
+   * row stays as it is while electrs does not answer, or names the same block.
+   * A transaction electrs does not know counts as unconfirmed only if we know
+   * the row's block as stale. The check walks on like the fee repair.
    */
-  private async fetchCommit(txid: string): Promise<{ merkleRoot: string; fee: number; feerate: string } | null> {
+  async repairBlocks(limit: number = CHAIN_CHECK_BATCH): Promise<{ moved: number; unconfirmed: number }> {
+    const result = { moved: 0, unconfirmed: 0 };
+    try {
+      const rows = await ordpoolOtsRepository.getConfirmedOutsideChain(limit, this.chainCursor);
+      for (const row of rows) {
+        const tx = await this.fetchTx(row.txid);
+        if (tx === null || (tx === 'unknown' && !row.stale)) {
+          continue;
+        }
+        const block = tx === 'unknown' ? null : blockOf(tx);
+        if (block?.blockhash !== row.blockhash && await ordpoolOtsRepository.moveToBlock(row.txid, row.blockhash, block)) {
+          result[block ? 'moved' : 'unconfirmed']++;
+        }
+      }
+      this.chainCursor = rows.length === limit ? rows[rows.length - 1].txid : '';
+      if (rows.length) {
+        logger.info(`OTS block check: ${rows.length} rows outside the chain, ${result.moved} moved to another block, ${result.unconfirmed} unconfirmed`, 'Ordpool');
+      }
+    } catch (e) {
+      logger.warn('OTS block check failed: ' + (e instanceof Error ? e.message : e), 'Ordpool');
+    }
+    return result;
+  }
+
+  /**
+   * A calendar tx as electrs has it: its Merkle root (its OWN OP_RETURN, not
+   * the calendar's current `tip`, which is only the latest root), the fee it
+   * paid and the block it is in, null while it is in none. `null` when electrs
+   * does not answer, the tx is not a calendar commit, or electrs gives no fee;
+   * the caller then retries next poll.
+   */
+  private async fetchCommit(txid: string): Promise<{ merkleRoot: string; fee: number; feerate: string; block: OtsBlock | null } | null> {
+    const tx = await this.fetchTx(txid);
+    if (tx === null || tx === 'unknown' || !looksLikeCalendarCommit(tx)) return null;
+    const paid = commitFee(tx);
+    if (!paid) return null;
+    return { merkleRoot: extractMerkleRoot(tx), ...paid, block: blockOf(tx) };
+  }
+
+  /** A transaction from electrs, 'unknown' when it has none of that id, `null` when it gives no usable answer. */
+  private async fetchTx(txid: string): Promise<ElectrsTxLite | 'unknown' | null> {
     try {
       const base = config.ESPLORA.REST_API_URL.replace(/\/$/, '');
       const res = await fetchWithTimeout(`${base}/tx/${txid}`, {
         headers: { 'Accept': 'application/json' },
-      }, FETCH_TIMEOUT_MS, this.fetchImpl);
+      }, TX_LIMITS, this.fetchImpl);
+      if (res.status === 404) return 'unknown';
       if (!res.ok) return null;
-      const tx = await res.json() as ElectrsTxLite;
-      if (!looksLikeCalendarCommit(tx)) return null;
-      const paid = commitFee(tx);
-      if (!paid) return null;
-      return { merkleRoot: extractMerkleRoot(tx), ...paid };
+      const tx = await res.json() as ElectrsTxLite | null;
+      return tx?.txid === txid && saysItsBlock(tx) ? tx : null;
     } catch {
       return null;
     }

@@ -33,8 +33,7 @@
           <tr>
             <td>Broadcast</td>
             <td>
-              {{ row.firstSeenAt | date:'yyyy-MM-dd HH:mm:ss' }}
-              <span class="smaller-text" style="opacity: 0.7;">UTC</span>
+              <app-ordpool-moment [at]="row.firstSeenAt" data-testid="ots-broadcast" />
             </td>
           </tr>
         }
@@ -49,7 +48,7 @@
         @if (row.fee) {
           <tr>
             <td>Calendar fee</td>
-            <td>{{ row.fee }} sats &middot; {{ row.feerate }} sat/vB</td>
+            <td data-testid="ots-fee"><span style="white-space: nowrap;">{{ money(rate$ | async, row.fee) }}</span>, <span style="white-space: nowrap;">{{ row.feerate | ordpoolFeeRate }}</span></td>
           </tr>
         }
         <tr>

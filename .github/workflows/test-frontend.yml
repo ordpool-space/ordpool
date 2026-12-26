@@ -1,8 +1,9 @@
 name: Test Frontend
 
 on:
+  workflow_dispatch:
   push:
-    branches: [ main ]
+    branches: [ main, 'ci/**' ]
     paths:
       - 'frontend/**'
       - '.github/workflows/test-frontend.yml'

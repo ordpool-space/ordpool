@@ -27,9 +27,9 @@ const notFound = (url: string) => new HttpErrorResponse({ status: 404, statusTex
 export class BenchOrdApiService extends OrdApiService {
   capture: BenchOrdCapture = { source: '', rune: {}, txEtching: {}, blockheight: 0 };
 
-  override getRuneById(blockHeight: number, transactionNumber: number): Observable<OrdApiRune> {
-    const a = this.capture.rune[`${blockHeight}:${transactionNumber}`];
-    return a && a.status === 200 ? of(parseOrdJson(a.body) as OrdApiRune) : throwError(() => notFound(`/rune/${blockHeight}:${transactionNumber}`));
+  protected override askRune(block: number | bigint, tx: number): Observable<OrdApiRune> {
+    const a = this.capture.rune[`${block}:${tx}`];
+    return a && a.status === 200 ? of(parseOrdJson(a.body) as OrdApiRune) : throwError(() => notFound(`/rune/${block}:${tx}`));
   }
 
   override getTxEtching(txid: string): Observable<string | null> {

@@ -111,6 +111,20 @@ describe('EsploraProxyLimiter queue (fake clock)', () => {
     expect(l.statsLine()).toContain('block active=1 waiting=2 granted=1 refused=1 (queue full 1, wait 0)');
   });
 
+  test('one client fills at most a quarter of the queue; another client still finds a place', async () => {
+    const l = new EsploraProxyLimiter(limitsOf({ block: { concurrency: 1, maxQueue: 8 } }).classes);
+    await l.acquire('block', 'a').granted;
+    l.acquire('block', 'b');
+    const second = l.acquire('block', 'b');
+    expect(await l.acquire('block', 'b').granted).toBeNull();
+    expect(l.waiting('block')).toBe(2);
+    l.acquire('block', 'c');
+    expect(l.waiting('block')).toBe(3);
+    second.cancel();
+    l.acquire('block', 'b');
+    expect(l.waiting('block')).toBe(3);
+  });
+
   test('one client holds at most its share; another client runs past its waiting requests', async () => {
     const l = new EsploraProxyLimiter(limitsOf({ address: { concurrency: 3, perClient: 2 } }).classes);
     const a1 = await l.acquire('address', 'spammer').granted;

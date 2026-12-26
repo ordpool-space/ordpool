@@ -1,7 +1,11 @@
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, inject, Input, OnChanges, OnDestroy } from '@angular/core';
-import { catchError, distinctUntilChanged, of, Subject, switchMap, takeUntil } from 'rxjs';
+import { catchError, distinctUntilChanged, Observable, of, Subject, switchMap, takeUntil } from 'rxjs';
 
 import { OrdpoolApiService, OrdpoolOtsRow } from '../../../../services/ordinals/ordpool-api.service';
+import { PriceService } from '../../../../services/price.service';
+import { StateService } from '../../../../services/state.service';
+import { moneyOf } from '../../calm-form';
+import { FiatRate, fiatRate$, minedRate$ } from '../../fiat-available';
 import { OTS_FALLBACK_CALENDARS } from '../../ots-stamp-verify/ots-store.service';
 
 /*
@@ -34,12 +38,18 @@ const CALENDAR_URL_BY_NICKNAME = new Map<string, string>(
 export class OtsViewerComponent implements OnChanges, OnDestroy {
 
   private api = inject(OrdpoolApiService);
+  private state = inject(StateService);
+  private prices = inject(PriceService);
   private cdr = inject(ChangeDetectorRef);
   private destroy$ = new Subject<void>();
   private txid$ = new Subject<string>();
 
   row: OrdpoolOtsRow | null = null;
   loaded = false;
+
+  /** The rate the rest of the transaction page uses: the block's, before that the live one. */
+  rate$: Observable<FiatRate | null> = of(null);
+  readonly money = moneyOf;
 
   /** Tristate from `TransactionExtended.isOtsCommit`:
    *  - `true`  → tx is a known OTS calendar commit; fetch the row.
@@ -82,6 +92,7 @@ export class OtsViewerComponent implements OnChanges, OnDestroy {
       takeUntil(this.destroy$),
     ).subscribe(row => {
       this.row = row;
+      this.rate$ = row?.blocktime ? minedRate$(this.state, this.prices, row.blocktime) : fiatRate$(this.state);
       this.loaded = true;
       this.cdr.markForCheck();
     });

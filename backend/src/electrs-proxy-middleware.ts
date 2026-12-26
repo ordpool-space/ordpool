@@ -74,9 +74,8 @@ export function applyImmutableBlockCacheHeader(reqPath: string, electrsRes: http
 // - /tx/<txid>, confirmed: an hour at the edge (a reorg deeper than that is
 //   not expected to matter for a transaction page), a minute in the browser;
 // - /tx/<txid>, unconfirmed or unknown: 5 s, it may confirm or be replaced;
-// - /tx/<txid>/hex: the bytes of a txid are fixed once it is in a block and
-//   change at most in the witness before that; a day at the edge, an hour in
-//   the browser;
+// - /tx/<txid>/hex: 5 s. The witness of a txid can still change until its block
+//   is settled, and the hex does not say whether it is;
 // - /tx/<txid>/status and /outspend/<n>: change on confirmation and on a
 //   spend, 5 s;
 // - any non-2xx (a transaction not seen yet may exist a moment later): no-store.
@@ -84,7 +83,6 @@ const TX_ROUTE = /^\/tx\/[0-9a-f]{64}(\/hex|\/status|\/outspend\/\d+)?$/i;
 export const TX_CACHE_CONTROL = {
   confirmed: 'public, max-age=60, s-maxage=3600',
   unconfirmed: 'public, max-age=5, s-maxage=5',
-  hex: 'public, max-age=3600, s-maxage=86400',
   mutable: 'public, max-age=5, s-maxage=5',
   error: 'no-store',
 } as const;
@@ -102,8 +100,6 @@ export function applyTxCacheHeader(reqPath: string, statusCode: number | undefin
   let value: string;
   if (status < 200 || status >= 300) {
     value = TX_CACHE_CONTROL.error;
-  } else if (m[1] === '/hex') {
-    value = TX_CACHE_CONTROL.hex;
   } else if (m[1]) {
     value = TX_CACHE_CONTROL.mutable;
   } else {
@@ -112,6 +108,16 @@ export function applyTxCacheHeader(reqPath: string, statusCode: number | undefin
   headers['cache-control'] = value;
   delete headers['expires'];
   delete headers['pragma'];
+}
+
+const TIP_HEIGHT_PATH = '/blocks/tip/height';
+
+/** The tip moves with every block: 5 s, and an answer without a height is not kept. Mutates `electrsRes.headers` in place. */
+function applyTipHeightCacheHeader(reqPath: string, electrsRes: http.IncomingMessage): void {
+  if (reqPath !== TIP_HEIGHT_PATH) { return; }
+  electrsRes.headers['cache-control'] = electrsRes.statusCode === 200 ? TX_CACHE_CONTROL.mutable : TX_CACHE_CONTROL.error;
+  delete electrsRes.headers['expires'];
+  delete electrsRes.headers['pragma'];
 }
 
 // HACK -- Ordpool: the access rules upstream's nginx applies in front of this
@@ -149,6 +155,7 @@ const PUBLIC_ESPLORA_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
   // `/txids`: ordpool-parser's testdata tool captures a block's txid list.
   ['GET', new RegExp(`^/block/${HEX64}(/header|/txids|/txs/\\d+|/txid/\\d+)?$`)],
   ['GET', /^\/block-height\/\d+$/],
+  ['GET', /^\/blocks\/tip\/height$/],
 ];
 
 /** Whether `reqPath` (mount-stripped, no query) is a public Esplora route for `method`. */
@@ -277,7 +284,11 @@ export function broadcastLogObserver(electrsBaseUrl: string): BroadcastObserver 
 // keys a per-client join cache on it (`JoinClient`,
 // `crates/rbitcoin-esplora/src/server.rs`). A visitor who sets it could fill
 // that cache with random ids, so the proxy never forwards it.
-const DROPPED_CLIENT_HEADERS = ['x-rbitcoin-client'];
+//
+// The others are hop-by-hop headers: they describe the connection between the
+// visitor and this process and end here. `transfer-encoding` and
+// `content-length` describe the forwarded body and stay.
+const DROPPED_CLIENT_HEADERS = ['x-rbitcoin-client', 'trailer', 'te', 'expect', 'keep-alive', 'proxy-connection', 'upgrade'];
 
 /** The visitor's request headers as sent on to Esplora. */
 export function upstreamHeaders(reqHeaders: http.IncomingHttpHeaders, host: string, identityEncoding: boolean): http.OutgoingHttpHeaders {
@@ -452,8 +463,27 @@ export function createElectrsProxyMiddleware(
       }
       if (res.destroyed || res.writableEnded) { granted(); return; }
       release = granted;
-      forward();
+      guarded(forward);
     });
+
+    // Node throws synchronously for a message it cannot build. That ends this
+    // one exchange with a 502 and nothing else.
+    let unsendable = false;
+    const guarded = (step: () => void): void => {
+      try {
+        step();
+      } catch (e) {
+        unsendable = true;
+        logger.warn(`electrs proxy cannot forward ${req.method} ${req.url}: ${e instanceof Error ? e.message : e}`);
+        for (const r of upstreamReqs) { r.destroy(); }
+        req.resume();
+        if (!res.headersSent) {
+          res.status(502).send('electrs proxy error');
+        } else {
+          res.destroy();
+        }
+      }
+    };
 
     const forward = (): void => {
       const injectOtsCommit = req.method === 'GET' && TX_DETAIL_PATH.test(req.path);
@@ -479,6 +509,7 @@ export function createElectrsProxyMiddleware(
       }, (electrsRes) => {
         applyImmutableBlockCacheHeader(req.path, electrsRes);
         if (req.method === 'GET') { applyTxCacheHeader(req.path, electrsRes.statusCode, electrsRes.headers); }
+        applyTipHeightCacheHeader(req.path, electrsRes);
         if (shFallback && electrsRes.statusCode === 503) {
           const chunks: Buffer[] = [];
           electrsRes.on('data', (c: Buffer) => chunks.push(c));
@@ -491,7 +522,7 @@ export function createElectrsProxyMiddleware(
             }
             logShCreatesFallback('proxy', req.url);
             if (res.writableEnded || res.destroyed) { return; }
-            watch(http.request({
+            guarded(() => watch(http.request({
               ...fallbackUpstream,
               path: publicQuery(req.url),
               method: 'GET',
@@ -500,12 +531,12 @@ export function createElectrsProxyMiddleware(
               res.writeHead(fallbackRes.statusCode || 502, fallbackRes.headers);
               fallbackRes.pipe(res);
             })).on('error', (err) => {
-              if (timedOut || res.destroyed) { return; }
+              if (timedOut || unsendable || res.destroyed) { return; }
               logger.warn(`electrs fallback error for ${req.method} ${req.url}: ${err.message}`);
               if (!res.headersSent) {
                 res.status(502).send('electrs proxy error');
               }
-            }).end();
+            }).end());
           });
           return;
         }
@@ -577,7 +608,7 @@ export function createElectrsProxyMiddleware(
       let bodyTooLarge = false;
       proxyReq.on('error', (err) => {
         // A timeout has answered 503 already; a client that went away gets nothing.
-        if (bodyTooLarge || timedOut || res.destroyed) { return; }
+        if (bodyTooLarge || timedOut || unsendable || res.destroyed) { return; }
         // HACK -- Ordpool: no server on rbitcoin's socket (a restart) closes the
         // readiness gate at once, and the answer is the closed gate's.
         if (gate?.closeOnSocketGone(err)) {
@@ -595,7 +626,7 @@ export function createElectrsProxyMiddleware(
       // Counted while streaming, because a chunked body declares no length.
       let received = 0;
       req.on('data', (chunk: Buffer) => {
-        if (bodyTooLarge) { return; }
+        if (bodyTooLarge || unsendable) { return; }
         received += chunk.length;
         if (received > MAX_PROXIED_BODY_BYTES) {
           bodyTooLarge = true;
@@ -607,13 +638,15 @@ export function createElectrsProxyMiddleware(
           return;
         }
         rearmUpstreamDeadline.get(proxyReq)?.();
-        if (!proxyReq.write(chunk)) {
-          req.pause();
-          proxyReq.once('drain', () => req.resume());
-        }
+        guarded(() => {
+          if (!proxyReq.write(chunk)) {
+            req.pause();
+            proxyReq.once('drain', () => req.resume());
+          }
+        });
       });
       req.on('end', () => {
-        if (!bodyTooLarge) { proxyReq.end(); }
+        if (!bodyTooLarge && !unsendable) { guarded(() => proxyReq.end()); }
       });
     };
   };

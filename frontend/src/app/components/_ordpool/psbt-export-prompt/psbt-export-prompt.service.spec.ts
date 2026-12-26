@@ -4,7 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { NgbActiveModal, NgbModal } from '@ng-bootstrap/ng-bootstrap';
 import { firstValueFrom } from 'rxjs';
 
-import { PsbtExportPromptComponent } from './psbt-export-prompt.component';
+import { PsbtExportOperation, PsbtExportPromptComponent } from './psbt-export-prompt.component';
 import { PsbtExportPromptService } from './psbt-export-prompt.service';
 
 describe('PsbtExportPromptService', () => {
@@ -46,7 +46,7 @@ describe('PsbtExportPromptService', () => {
   });
 
   // The dialog as the opener fills it, rendered.
-  function dialogFor(operation: 'cat21-mint' | 'inscription'): { text: string; note: Element | null; fileName: string } {
+  function dialogFor(operation: PsbtExportOperation): { text: string; note: Element | null; fileName: string } {
     TestBed.configureTestingModule({
       declarations: [PsbtExportPromptComponent],
       imports: [FormsModule],
@@ -60,6 +60,10 @@ describe('PsbtExportPromptService', () => {
     const el = fixture.nativeElement as HTMLElement;
     return { text: el.textContent ?? '', note: el.querySelector('[data-testid="psbt-export-do-not-broadcast"]'), fileName: fixture.componentInstance.fileName };
   }
+
+  it('the second transaction of an inscription: sign only, and no word of a second one to come', () => {
+    expect(dialogFor('inscription-reveal').note?.textContent?.trim()).toBe('Only sign it in your wallet, do not broadcast it there. This page sends both transactions together.');
+  });
 
   it('an inscription: the dialog says to sign only, because the page sends both transactions together', () => {
     const { note, fileName } = dialogFor('inscription');

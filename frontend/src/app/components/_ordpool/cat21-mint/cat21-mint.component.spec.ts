@@ -47,6 +47,10 @@ jest.mock('ordpool-sdk', () => {
   };
 });
 
+// jsdom has no fetch, and the SDK takes it when the page's node ports are made; no case here asks the node.
+globalThis.fetch ??= jest.fn(() => Promise.reject(new Error('unexpected request in spec')));
+
+import { WalletHistoryService } from '../wallet-history/wallet-history.service';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { WritableSignal } from '@angular/core';
@@ -74,7 +78,7 @@ import { AssetConsentComponent } from '../asset-consent/asset-consent.component'
 import { AssetCountsComponent, AssetListComponent } from '../asset-list/asset-list.component';
 import { SeoService } from '../../../services/seo.service';
 import { StateService } from '../../../services/state.service';
-import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
+import { ORDPOOL_FORMAT_PIPES } from '../formats.pipe';
 
 /** An element's text, whitespace collapsed. */
 const textOf = (el: Element | null): string => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
@@ -179,7 +183,7 @@ class WalletServiceStub {
 class StateServiceStub {
   readonly recommendedFeesSubject = new Subject<RecommendedFees>();
   readonly recommendedFees$ = this.recommendedFeesSubject.asObservable();
-  readonly conversions$ = of(null);
+  readonly conversions$ = new BehaviorSubject<Record<string, number> | null>(null);
   readonly fiatCurrency$ = of('USD');
 }
 
@@ -257,7 +261,8 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
     cat21 = new Cat21ServiceStub();
     cat21Api = new Cat21ApiServiceStub();
     await TestBed.configureTestingModule({
-      declarations: [Cat21MintComponent, AssetConsentComponent, AssetCountsComponent, AssetListComponent, ShortenStringPipe],
+      imports: [...ORDPOOL_FORMAT_PIPES],
+      declarations: [Cat21MintComponent, AssetConsentComponent, AssetCountsComponent, AssetListComponent],
       providers: [
         { provide: Cat21Service, useValue: cat21 },
         { provide: bitcoinNetwork, useValue: 'mainnet' },
@@ -850,6 +855,42 @@ describe('Cat21MintComponent (ordpool.space /cat21-mint)', () => {
       expect(mintSpy).toHaveBeenCalledTimes(1);
     });
 
+    it.each([['sent', true], ['failed', false]])('K1b: a mint that %s is in the list below the form right after', async (_, ok) => {
+      const history = TestBed.inject(WalletHistoryService);
+      localStorage.clear();
+      mintSpy.mockImplementationOnce(async () => {
+        await history.stores.storage.save([{
+          v: 2, kind: 'cat-mint', createdAt: 1, recipients: ['bc1p'], payer: 'bc1q', status: 'confirmed', tx: { txid: 'a'.repeat(64), hex: null },
+        }]);
+        if (!ok) { throw new Error('no answer'); }
+        return { txId: 'a'.repeat(64) };
+      });
+      component.mintCat21(wallet());
+      await new Promise((r) => setTimeout(r, 20));
+      expect(history.entries().map((e) => e.kind)).toEqual(['cat-mint']);
+      localStorage.clear();
+    });
+
+    it.each([['xpub', true], ['leather', false]])('K1c: a refused mint that is on no list, signed with %s: its txid is named: %s', async (type, named) => {
+      localStorage.clear();
+      const txid = 'b'.repeat(64);
+      mintSpy.mockImplementationOnce(async () => {
+        (component as unknown as { attempt: { txid: string | null } }).attempt.txid = txid;
+        throw new Error('min relay fee not met');
+      });
+      component.mintCat21({ ...wallet(), type: type as WalletInfo['type'] });
+      emit({ state: 'error', errorMessage: 'min relay fee not met', ...txFailureFields('min relay fee not met') });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(component.unlistedTxid()).toBe(named ? txid : null);
+    });
+
+    it('K1d: a mint that went out is noted as sent', async () => {
+      const noted = jest.spyOn((component as unknown as { history: WalletHistoryService }).history, 'attemptSucceeded');
+      component.mintCat21(wallet());
+      await new Promise((r) => setTimeout(r, 20));
+      expect(noted.mock.calls).toEqual([['t'.repeat(64)]]);
+    });
+
     it('K2: mintCat21() error is swallowed (no throw)', () => {
       mintSpy.mockRejectedValueOnce(new Error('user cancelled'));
       expect(() => component.mintCat21(wallet())).not.toThrow();
@@ -1219,8 +1260,8 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     stateSvc = new StateServiceStub();
     cat21 = new Cat21ServiceStub();
     await TestBed.configureTestingModule({
-      declarations: [Cat21MintComponent, AssetConsentComponent, AssetCountsComponent, AssetListComponent, ShortenStringPipe],
-      imports: [CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
+      declarations: [Cat21MintComponent, AssetConsentComponent, AssetCountsComponent, AssetListComponent],
+      imports: [...ORDPOOL_FORMAT_PIPES, CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
       schemas: [NO_ERRORS_SCHEMA],
       providers: [
         { provide: Cat21Service, useValue: cat21 },
@@ -1258,15 +1299,17 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     fixture.detectChanges();
   }
 
-  // A pick the SDK replaced because its coin has no scan answer yet
-  // (DroppedSelection.reason 'not-scanned', ordpool-sdk ad62e0c) is worded by
-  // the SDK's droppedPickLine, never by a sentence of the page's own.
-  it('a pick replaced because its coin has not been checked yet shows the SDK sentence', async () => {
+  // A pick set aside for want of a scan answer (DroppedSelection.reason) is
+  // worded by the SDK's droppedPickLine, never by a sentence of the page's own.
+  it.each([
+    ['not-scanned', 'What the coin you picked holds has not been checked yet, so it was replaced.'],
+    ['scan-failed', 'The coin you picked could not be checked just now, so your pick was set aside. Pick it again in a moment.'],
+  ] as const)('a pick dropped as %s shows the SDK sentence', async (reason, sentence) => {
     await connectReal(dualAddr());
-    emit({ droppedSelection: { txid: 'a'.repeat(64), vout: 0, reason: 'not-scanned' } });
+    emit({ droppedSelection: { txid: 'a'.repeat(64), vout: 0, reason } });
     const line = q('[data-testid="funding-dropped-selection"]');
-    expect(line?.getAttribute('data-reason')).toBe('not-scanned');
-    expect((line?.textContent ?? '').replace(/\s+/g, ' ')).toContain('What the coin you picked holds has not been checked yet, so it was replaced.');
+    expect(line?.getAttribute('data-reason')).toBe(reason);
+    expect((line?.textContent ?? '').replace(/\s+/g, ' ')).toContain(sentence);
     expect(line?.textContent ?? '').not.toContain('can no longer be spent as picked');
   });
 
@@ -1355,7 +1398,7 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     component.paymentOutputs$.subscribe().unsubscribe();
     component.openCoinList();
     fixture.detectChanges();
-    expect(textOf(q('[data-testid="utxo-row-fee"]'))).toBe('Fee 1 400 sat, including 1 200 sat of change too small to send back');
+    expect(textOf(q('[data-testid="utxo-row-fee"]'))).toBe('Fee 1 400 sats, including 1 200 sats of change too small to send back');
     expect(q('[data-testid="utxo-recommended"]')).toBeTruthy();
   });
 
@@ -1371,7 +1414,7 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     component.paymentOutputs$.subscribe().unsubscribe();
     component.openCoinList();
     fixture.detectChanges();
-    expect(textOf(q('[data-testid="utxo-row-fee"]'))).toBe('Fee 200 sat');
+    expect(textOf(q('[data-testid="utxo-row-fee"]'))).toBe('Fee 200 sats');
   });
 
   // A status without the counts (an indexer that answers {}) shows no
@@ -1384,9 +1427,17 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     component.mintStatus$ = of({} as never);
     expect(redraw).not.toThrow();
     expect(fixture.nativeElement.querySelector('[data-testid="mint-footnote"]')).toBeNull();
+    for (const proofOfCatWork of [NaN, null, 0.5, '468395802']) {
+      component.mintStatus$ = of({ totalCats: 63_757, proofOfCatWork } as never);
+      expect(redraw).not.toThrow();
+      expect(fixture.nativeElement.querySelector('[data-testid="mint-footnote"]')).toBeNull();
+    }
     component.mintStatus$ = of({ totalCats: 63_757, proofOfCatWork: 468_395_802 } as never);
     redraw();
     expect(textOf(fixture.nativeElement.querySelector('[data-testid="mint-footnote"]'))).toBe('63 757 cats revealed so far, 468 395 802 sats of proof of cat work. Every cat lives at cat21.space.');
+    (TestBed.inject(StateService) as unknown as { conversions$: BehaviorSubject<unknown> }).conversions$.next({ time: Math.floor(Date.now() / 1000), USD: 50_000 });
+    redraw();
+    expect(textOf(fixture.nativeElement.querySelector('[data-testid="mint-footnote"]'))).toBe('63 757 cats revealed so far, 468 395 802 sats ($234,197.90) of proof of cat work. Every cat lives at cat21.space.');
   });
 
   // The seed never lands under the cursor (cat21.space saw "100" become
@@ -1438,7 +1489,7 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     ((fixture.nativeElement as HTMLElement).querySelector('[data-testid="mint-cost-details"]') as HTMLDetailsElement).open = true;
     fixture.detectChanges();
     const row = (fixture.nativeElement as HTMLElement).querySelector('[data-testid="mint-leftover"]');
-    expect(Array.from(row?.children ?? []).slice(0, 2).map((c) => textOf(c))).toEqual([LEDGER_LABELS.leftoverToMiners, '321 sat']);
+    expect(Array.from(row?.children ?? []).slice(0, 2).map((c) => textOf(c))).toEqual([LEDGER_LABELS.leftoverToMiners, '321 sats']);
   });
 
   // FORM-CONCEPT: a "Change back to you 0 sat" row is never rendered. The row
@@ -1499,11 +1550,11 @@ describe('Cat21MintComponent — single-address custody caveat, REAL template (w
     const expected = [
       coinCardView(
         { txid: inscribed.txid, vout: inscribed.vout, value: inscribed.value, bucket: 'assets', assets: { inscriptionIds: [inscriptionId], runeBalances: null, runeNames: [], catIds: [], cats: [], catSat: null, rareSat: null, rareSats: [], moreRareSats: false, incomplete: false }, status: { confirmed: true } },
-        { feeRate: 5, recommendation, pickedOutpoint: outpoint(inscribed), fee, runeEtchingTxid: () => null },
+        { feeRate: 5, recommendation, pickedOutpoint: outpoint(inscribed), fee, runeEtchingTxid: () => null, fiat: null },
       ),
       coinCardView(
         { txid: small.txid, vout: small.vout, value: small.value, bucket: 'clean', status: { confirmed: true } },
-        { feeRate: 5, recommendation, pickedOutpoint: outpoint(inscribed), fee: { txid: small.txid, vout: small.vout, finalFeeSats: null, vsize: null, absorbedSubDustSats: null } },
+        { feeRate: 5, recommendation, pickedOutpoint: outpoint(inscribed), fee: { txid: small.txid, vout: small.vout, finalFeeSats: null, vsize: null, absorbedSubDustSats: null }, fiat: null },
       ),
     ];
     // An identifier is not a number: it sits on an ordinary space, so a narrow card can break before it.

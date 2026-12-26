@@ -1,4 +1,7 @@
-import { checkHiddenList, invalidHiddenEntries, isHiddenInscription } from './hidden-content';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { checkHiddenList, invalidHiddenEntries, isHidden, isHiddenInscription, isHiddenListKnown, loadHiddenList } from './hidden-content';
 
 jest.mock('../../../logger', () => ({ __esModule: true, default: { err: jest.fn() } }));
 jest.mock('../../../config', () => ({ __esModule: true, default: { HIDDEN: { INSCRIPTIONS: [] } } }));
@@ -80,5 +83,78 @@ describe('checkHiddenList', () => {
   it('reports a list that is not an array', () => {
     checkHiddenList('deadbeef');
     expect(logger.err.mock.calls).toEqual([['HIDDEN.INSCRIPTIONS is not a list; nothing is hidden', 'Ordpool']]);
+  });
+});
+
+describe('the hidden list of a file', () => {
+  const A = 'ab'.repeat(32);
+  const B = 'cd'.repeat(32);
+  const C = 'ef'.repeat(32);
+  const logger = jest.requireMock('../../../logger').default as { err: jest.Mock };
+  const config = jest.requireMock('../../../config').default as { HIDDEN: { INSCRIPTIONS: string[] } };
+  const env = process.env;
+  let dir: string;
+
+  beforeEach(() => {
+    logger.err.mockClear();
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hidden-'));
+    process.env = { ...env, NODE_ENV: 'production' };
+    delete process.env.HIDDEN_LIST_FILE;
+  });
+  afterEach(() => {
+    process.env = env;
+    config.HIDDEN.INSCRIPTIONS = [];
+    fs.rmSync(dir, { recursive: true });
+    loadHiddenList();
+  });
+
+  function load(text: string): void {
+    process.env.HIDDEN_LIST_FILE = path.join(dir, 'list');
+    fs.writeFileSync(process.env.HIDDEN_LIST_FILE, text);
+    loadHiddenList();
+  }
+
+  it('hides every form of its ids and nothing else', () => {
+    load(`${A}\n\n  ${B.toUpperCase()}i7 \r\n`);
+    expect(isHiddenListKnown()).toBe(true);
+    expect([A, `${A}i0`, `${A.toUpperCase()}i12`, B, `${B}i0`].map(isHidden)).toEqual([true, true, true, true, true]);
+    expect([C, `${C}i0`, 'x', ''].map(isHidden)).toEqual([false, false, false, false]);
+    expect(logger.err).not.toHaveBeenCalled();
+  });
+
+  it('an empty file hides nothing', () => {
+    load('');
+    expect([isHiddenListKnown(), isHidden(A)]).toEqual([true, false]);
+    expect(logger.err).not.toHaveBeenCalled();
+  });
+
+  it('the ids of the configuration are hidden as well', () => {
+    config.HIDDEN.INSCRIPTIONS = [`${B}i0`];
+    load(A);
+    expect([A, B, C].map(isHidden)).toEqual([true, true, false]);
+  });
+
+  it.each([
+    ['a character short', A.slice(1)], ['a comment', '# note'], ['two ids on one line', `${A} ${B}`], ['a link', `https://x/${A}`], ['no index', `${A}i`],
+  ])('one invalid line (%s): the list is not known, and the log names the line only', (_name, line) => {
+    load(`${B}\n${line}\n${C}`);
+    expect([isHiddenListKnown(), isHidden(C)]).toEqual([false, true]);
+    expect(logger.err.mock.calls).toEqual([['Line 2 of the hidden list is not a txid or inscription id; content is not served', 'Ordpool']]);
+  });
+
+  it('a missing file: the list is not known', () => {
+    process.env.HIDDEN_LIST_FILE = path.join(dir, 'missing');
+    loadHiddenList();
+    expect([isHiddenListKnown(), isHidden(C)]).toEqual([false, true]);
+    expect(logger.err.mock.calls).toEqual([['The hidden list cannot be read (ENOENT); content is not served', 'Ordpool']]);
+  });
+
+  it('no file named: not known in production, nothing hidden elsewhere', () => {
+    loadHiddenList();
+    expect([isHiddenListKnown(), isHidden(C)]).toEqual([false, true]);
+    expect(logger.err.mock.calls).toEqual([['HIDDEN_LIST_FILE is not set; content is not served', 'Ordpool']]);
+    process.env.NODE_ENV = 'development';
+    loadHiddenList();
+    expect([isHiddenListKnown(), isHidden(C)]).toEqual([true, false]);
   });
 });

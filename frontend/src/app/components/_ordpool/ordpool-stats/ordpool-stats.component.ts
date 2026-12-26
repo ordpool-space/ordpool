@@ -1,4 +1,4 @@
-import { AsyncPipe, DecimalPipe, TitleCasePipe, UpperCasePipe } from '@angular/common';
+import { AsyncPipe, TitleCasePipe, UpperCasePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { EChartsOption } from 'echarts';
@@ -18,8 +18,10 @@ import { OrdpoolApiService } from '../../../services/ordinals/ordpool-api.servic
 import { SeoService } from '../../../services/seo.service';
 import { SharedModule } from '../../../shared/shared.module';
 import {
+  AXIS_LABEL_COLOR,
   formatChartDescription,
   formatChartHeading,
+  SERIES_COLORS,
   STATS_INTERVAL_OPTIONS,
   getSeriesData,
   getTooltipContent,
@@ -35,7 +37,6 @@ import {
     UpperCasePipe,
     TitleCasePipe,
     AsyncPipe,
-    DecimalPipe,
     RouterLink,
     SharedModule,
     GraphsModule
@@ -44,6 +45,7 @@ import {
 export class OrdpoolStatsComponent {
   
   loading = false;
+  readonly round = Math.round;
 
   /** The interval selector's options. */
   readonly intervalOptions = STATS_INTERVAL_OPTIONS;
@@ -112,6 +114,7 @@ export class OrdpoolStatsComponent {
     }));
 
     return {
+      color: SERIES_COLORS,
       tooltip: {
         trigger: 'axis',
         axisPointer: {
@@ -141,22 +144,27 @@ export class OrdpoolStatsComponent {
           color: 'white'
         },
       },
-      // The grid's left edge follows the widest y-axis label (containLabel),
+      // The grid's left edge follows the widest y-axis label (outerBounds),
       // so "800,000" is drawn whole at any width instead of past the canvas.
       grid: {
         left: 8,
         right: 16,
-        containLabel: true,
+        outerBoundsMode: 'same',
+        outerBoundsContain: 'axisLabel',
       },
       xAxis: {
         type: 'time',
         splitNumber: this.isMobile() ? 5 : 10,
         axisLabel: {
           hideOverlap: true,
+          color: AXIS_LABEL_COLOR,
         }
       },
       yAxis: {
-        type: 'value'
+        type: 'value',
+        axisLabel: {
+          color: AXIS_LABEL_COLOR,
+        }
       },
       series: getSeriesData(type, statistics).map(x => ({ 
         ...x, 

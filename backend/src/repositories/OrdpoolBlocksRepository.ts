@@ -1,4 +1,5 @@
 import {
+  Brc20DeployAttempt,
   Cat21Mint,
   compactToBrc20DeployAttempts,
   compactToMinimalCat21Mints,
@@ -12,10 +13,13 @@ import {
   sanitizeU128,
   sanitizeU64,
   sanitizeU8,
+  Src20DeployAttempt,
+  tickerKey,
   traitsToCompactColors,
 } from 'ordpool-parser';
 
-import DB from '../database';
+import { RowDataPacket } from 'mysql2';
+import DB, { GROUP_CONCAT_MAX_LEN, TransactionQuery } from '../database';
 import logger from '../logger';
 import config from '../config';
 
@@ -139,6 +143,8 @@ export interface OrdpoolDatabaseBlock {
   runeEtchAttempts: string;
   brc20DeployAttempts: string;
   src20DeployAttempts: string;
+  brc20DeployTermsCut: number;
+  src20DeployTermsCut: number;
   atomicalOps: string;
   counterpartyMessages: string;
 }
@@ -261,6 +267,77 @@ export const ORDPOOL_BLOCK_DB_FIELDS = `
 `;
 
 /**
+ * A text column inside a compact list, whose separators `,` and `|` can also
+ * be part of a ticker, a rune symbol or an amount of a deploy, which is free
+ * text as well (`"max":"21,090,109.42069"`). The same three characters as
+ * `escapeCompactField` in ordpool-parser, `%` first, so that its
+ * `compactTo...` functions read the text back unchanged.
+ */
+const compactText = (column: string): string =>
+  `REPLACE(REPLACE(REPLACE(${column}, '%', '%25'), ',', '%2C'), '|', '%7C')`;
+
+/** The activity lists of a block, by the name each has in the database row. */
+export type OrdpoolActivityList = 'runeMintActivity' | 'runeEtchAttempts' | 'brc20MintActivity' | 'brc20DeployAttempts'
+  | 'src20MintActivity' | 'src20DeployAttempts' | 'cat21MintActivity';
+
+/** A block's stats as the API returns them. */
+export interface OrdpoolBlockStats extends OrdpoolStats {
+  /** The lists that hold less than the block does because entries could not be read, or whose entries hold less than was inscribed. Absent when every list is complete. */
+  incompleteLists?: OrdpoolActivityList[];
+}
+
+/**
+ * One activity list of a block, read back from its compact text. Every free
+ * text in it is escaped, so a comma only ever separates: entries, and in the
+ * mint lists (`identifier,count`) also the two halves of an entry.
+ *
+ * What cannot be read is logged, left out and named in `incomplete`, so that a
+ * page can say it, and the block still comes: an
+ * entry the parser drops shows as a shorter list, and a list MariaDB cut at
+ * `group_concat_max_len` shows by its length, even where the cut falls between
+ * two entries. The cut keeps whole characters, so it can end up to three bytes
+ * below the limit.
+ */
+export function readActivityList<T>(height: number, name: OrdpoolActivityList, compact: string | null, commasPerEntry: 1 | 2, parse: (compact: string) => T[], incomplete: Set<OrdpoolActivityList>): T[] {
+  const warn = (reason: string): void => {
+    incomplete.add(name);
+    logger.warn(`Cannot read ${name} of block ${height} completely: ${reason}`, 'Ordpool');
+  };
+  if (!compact) {
+    return [];
+  }
+  try {
+    const list = parse(compact);
+    const entries = compact.split(',').length / commasPerEntry;
+    if (list.length !== entries) {
+      warn(`${list.length} of ${entries} entries are readable`);
+    }
+    if (Buffer.byteLength(compact) > GROUP_CONCAT_MAX_LEN - 4) {
+      warn(`the list reaches the limit of ${GROUP_CONCAT_MAX_LEN} bytes`);
+    }
+    return list;
+  } catch (e) {
+    warn(e instanceof Error ? e.message : String(e));
+    return [];
+  }
+}
+
+/**
+ * A term of a deploy as its column holds it. A number is stored without the
+ * zeros in front of it, which do not change its value but can make it any
+ * length. A text that is still longer than the column is cut, and `cut` says so.
+ */
+export function fitDeployTerm(term: string | undefined, maxLength: number): { value: string | null; cut: boolean } {
+  if (term === undefined || term === null) {
+    return { value: null, cut: false };
+  }
+  const value = /^\d+(\.\d*)?$/.test(term) ? term.replace(/^0+(?=\d)/, '') : term;
+  // The column counts characters, a string UTF-16 units, of which a character has at most two.
+  const kept = [...value.slice(0, 2 * maxLength)].slice(0, maxLength).join('');
+  return { value: kept, cut: kept.length < value.length };
+}
+
+/**
  * A block's seven activity lists, read only where a block is shown: each is
  * aggregated on its own table, correlated on `blocks.hash`. A row selected
  * without them carries no ordpool stats (`formatDbBlockIntoOrdpoolStats`).
@@ -271,11 +348,12 @@ export const ORDPOOL_ACTIVITY_DB_FIELDS = `
   -- (index on \`hash\`). Joining all seven 1:n tables before one GROUP BY would
   -- multiply their rows per block (tens of millions for a busy block).
   -- Ties are ordered by identifier, rows without a count by insertion order.
+  -- The deploys are not DISTINCT: a transaction can carry the same deploy twice.
   (SELECT GROUP_CONCAT(DISTINCT CONCAT(rune_mint.identifier, ',',  rune_mint.count)  ORDER BY rune_mint.count DESC, rune_mint.identifier ASC)
      FROM ordpool_stats_rune_mint rune_mint WHERE rune_mint.hash = blocks.hash) AS runeMintActivity,
-  (SELECT GROUP_CONCAT(DISTINCT CONCAT(brc20_mint.identifier, ',', brc20_mint.count) ORDER BY brc20_mint.count DESC, brc20_mint.identifier ASC)
+  (SELECT GROUP_CONCAT(DISTINCT CONCAT(${compactText('brc20_mint.identifier')}, ',', brc20_mint.count) ORDER BY brc20_mint.count DESC, brc20_mint.identifier ASC)
      FROM ordpool_stats_brc20_mint brc20_mint WHERE brc20_mint.hash = blocks.hash) AS brc20MintActivity,
-  (SELECT GROUP_CONCAT(DISTINCT CONCAT(src20_mint.identifier, ',', src20_mint.count) ORDER BY src20_mint.count DESC, src20_mint.identifier ASC)
+  (SELECT GROUP_CONCAT(DISTINCT CONCAT(${compactText('src20_mint.identifier')}, ',', src20_mint.count) ORDER BY src20_mint.count DESC, src20_mint.identifier ASC)
      FROM ordpool_stats_src20_mint src20_mint WHERE src20_mint.hash = blocks.hash) AS src20MintActivity,
 
   (SELECT GROUP_CONCAT(
@@ -293,7 +371,7 @@ export const ORDPOOL_ACTIVITY_DB_FIELDS = `
       COALESCE(rune_etch.rune_name, ''),    '|', --  3
       COALESCE(rune_etch.divisibility, ''), '|', --  4
       COALESCE(rune_etch.premine, ''),      '|', --  5
-      COALESCE(rune_etch.symbol, ''),       '|', --  6
+      COALESCE(${compactText('rune_etch.symbol')}, ''), '|', --  6
       COALESCE(rune_etch.cap, ''),          '|', --  7
       COALESCE(rune_etch.amount, ''),       '|', --  8
       COALESCE(rune_etch.offset_start, ''), '|', --  9
@@ -305,24 +383,29 @@ export const ORDPOOL_ACTIVITY_DB_FIELDS = `
   ) FROM ordpool_stats_rune_etch rune_etch WHERE rune_etch.hash = blocks.hash) AS runeEtchAttempts,
 
   (SELECT GROUP_CONCAT(
-    DISTINCT CONCAT(
+    CONCAT(
       COALESCE(brc20_deploy.txid, ''),       '|',
-      COALESCE(brc20_deploy.ticker, ''),     '|',
-      COALESCE(brc20_deploy.max_supply, ''), '|',
-      COALESCE(brc20_deploy.mint_limit, ''), '|',
-      COALESCE(brc20_deploy.decimals, '')
+      COALESCE(${compactText('brc20_deploy.ticker')}, ''), '|',
+      COALESCE(${compactText('brc20_deploy.max_supply')}, ''), '|',
+      COALESCE(${compactText('brc20_deploy.mint_limit')}, ''), '|',
+      COALESCE(${compactText('brc20_deploy.decimals')}, '')
     ) ORDER BY brc20_deploy.id ASC
   ) FROM ordpool_stats_brc20_deploy brc20_deploy WHERE brc20_deploy.hash = blocks.hash) AS brc20DeployAttempts,
 
   (SELECT GROUP_CONCAT(
-    DISTINCT CONCAT(
+    CONCAT(
       COALESCE(src20_deploy.txid, ''),       '|',
-      COALESCE(src20_deploy.ticker, ''),     '|',
-      COALESCE(src20_deploy.max_supply, ''), '|',
-      COALESCE(src20_deploy.mint_limit, ''), '|',
-      COALESCE(src20_deploy.decimals, '')
+      COALESCE(${compactText('src20_deploy.ticker')}, ''), '|',
+      COALESCE(${compactText('src20_deploy.max_supply')}, ''), '|',
+      COALESCE(${compactText('src20_deploy.mint_limit')}, ''), '|',
+      COALESCE(${compactText('src20_deploy.decimals')}, '')
     ) ORDER BY src20_deploy.id ASC
-  ) FROM ordpool_stats_src20_deploy src20_deploy WHERE src20_deploy.hash = blocks.hash) AS src20DeployAttempts
+  ) FROM ordpool_stats_src20_deploy src20_deploy WHERE src20_deploy.hash = blocks.hash) AS src20DeployAttempts,
+
+  (SELECT COALESCE(MAX(brc20_deploy.terms_cut), 0)
+     FROM ordpool_stats_brc20_deploy brc20_deploy WHERE brc20_deploy.hash = blocks.hash) AS brc20DeployTermsCut,
+  (SELECT COALESCE(MAX(src20_deploy.terms_cut), 0)
+     FROM ordpool_stats_src20_deploy src20_deploy WHERE src20_deploy.hash = blocks.hash) AS src20DeployTermsCut
 `;
 
 
@@ -397,8 +480,8 @@ const inscriptionSizeCols = (
 
 /**
  * Build a column entry whose placeholder is `LEFT(?, 20)` so MariaDB
- * truncates the value server-side. Used for the four `*_most_active_mint`
- * columns where the source string can exceed the column width.
+ * truncates the value server-side. Used for the `*_most_active_mint` columns
+ * that hold a ticker.
  */
 const truncatedMostActive = (
   col: string,
@@ -437,10 +520,15 @@ export const ORDPOOL_STATS_COLUMNS: OrdpoolStatColumn[] = [
   ...sectionCols('runes', 'runes', s => s.runes, [
     'uniqueMintsCount', 'uniqueMintsCountNonUncommon', 'topMintCount', 'topMintCountNonUncommon',
   ]),
-  truncatedMostActive('runes_most_active_mint',              'runesMostActiveMint',
-              s => s.runes.mostActiveMint,              (t, v) => { t.runes.mostActiveMint = v; }),
-  truncatedMostActive('runes_most_active_non_uncommon_mint', 'runesMostActiveNonUncommonMint',
-              s => s.runes.mostActiveNonUncommonMint,   (t, v) => { t.runes.mostActiveNonUncommonMint = v; }),
+  // A rune id always fits its column whole; cut, two of them could look the same.
+  {
+    col: 'runes_most_active_mint', alias: 'runesMostActiveMint',
+    val: s => s.runes.mostActiveMint, set: (t, v) => { t.runes.mostActiveMint = v; },
+  },
+  {
+    col: 'runes_most_active_non_uncommon_mint', alias: 'runesMostActiveNonUncommonMint',
+    val: s => s.runes.mostActiveNonUncommonMint, set: (t, v) => { t.runes.mostActiveNonUncommonMint = v; },
+  },
   truncatedMostActive('brc20_most_active_mint',              'brc20MostActiveMint',
               s => s.brc20.mostActiveMint,              (t, v) => { t.brc20.mostActiveMint = v; }),
   truncatedMostActive('src20_most_active_mint',              'src20MostActiveMint',
@@ -461,13 +549,28 @@ export const ORDPOOL_STATS_COLUMNS: OrdpoolStatColumn[] = [
 const ORDPOOL_STATS_INSERT_SQL = (() => {
   const cols = ['hash', 'height', ...ORDPOOL_STATS_COLUMNS.map(c => c.col)];
   const phs  = ['?',    '?',     ...ORDPOOL_STATS_COLUMNS.map(c => c.placeholder ?? '?')];
-  return `INSERT INTO ordpool_stats(${cols.join(', ')}) VALUES (${phs.join(', ')})`;
+  const updates = cols.slice(1).map(c => `${c} = VALUES(${c})`);
+  return `INSERT INTO ordpool_stats(${cols.join(', ')}) VALUES (${phs.join(', ')}) ON DUPLICATE KEY UPDATE ${updates.join(', ')}`;
 })();
+
+/** The tables with several rows per block, all written together with its `ordpool_stats` row. */
+export const ORDPOOL_SATELLITE_TABLES = [
+  'ordpool_stats_rune_mint',
+  'ordpool_stats_brc20_mint',
+  'ordpool_stats_src20_mint',
+  'ordpool_stats_cat21_mint',
+  'ordpool_stats_rune_etch',
+  'ordpool_stats_brc20_deploy',
+  'ordpool_stats_src20_deploy',
+  'ordpool_stats_atomical_op',
+  'ordpool_stats_counterparty',
+] as const;
 
 
 class OrdpoolBlocksRepository {
   /**
-   * Save indexed block data in the database
+   * Save indexed block data in the database, all tables in one transaction.
+   * A block that is already stored is replaced as a whole.
    */
   public async saveBlockOrdpoolStatsInDatabase(block: {
     id: string,
@@ -483,24 +586,43 @@ class OrdpoolBlocksRepository {
 
     try {
 
-      await this.saveTokenActivity(block.id, block.height, block.extras.ordpoolStats);
-
       const stats = block.extras.ordpoolStats;
-
-      // SQL is precomputed at module load; per-call work is just materialising
-      // the param values. Positional alignment is preserved because both
-      // the SQL and the params iterate ORDPOOL_STATS_COLUMNS in the same order.
-      const params = [block.id, block.height, ...ORDPOOL_STATS_COLUMNS.map(c => c.val(stats))];
-      await DB.query(ORDPOOL_STATS_INSERT_SQL, params, 'silent');
+      await DB.$transaction((query) => this.writeBlockOrdpoolStats(query, block.id, block.height, stats));
 
       logger.debug(`$saveBlockOrdpoolStatsInDatabase() - Block ${block.height} successfully stored!`, 'Ordpool');
 
     } catch (e: any) {
-      if (e.errno === 1062) {
-        logger.debug(`$saveBlockOrdpoolStatsInDatabase() - Block ${block.height} has already been indexed, ignoring`, 'Ordpool');
-      } else {
-        logger.err('Cannot save indexed block into ordpool_stats. Reason: ' + (e instanceof Error ? e.message : e), 'Ordpool');
-        throw e;
+      logger.err('Cannot save indexed block into ordpool_stats. Reason: ' + (e instanceof Error ? e.message : e), 'Ordpool');
+      throw e;
+    }
+  }
+
+  /** Writes the stats of one block into all their tables, in the transaction `query` belongs to. */
+  public async writeBlockOrdpoolStats(query: TransactionQuery, hash: string, height: number, stats: OrdpoolStats): Promise<void> {
+    // SQL is precomputed at module load; per-call work is just materialising
+    // the param values. Positional alignment is preserved because both
+    // the SQL and the params iterate ORDPOOL_STATS_COLUMNS in the same order.
+    const params = [hash, height, ...ORDPOOL_STATS_COLUMNS.map(c => c.val(stats))];
+
+    // The row of ordpool_stats comes first: its lock lets a second writer
+    // of the same block wait until this one is through.
+    await query(ORDPOOL_STATS_INSERT_SQL, params);
+    await this.clearTokenActivity(query, hash);
+    await this.saveTokenActivity(query, hash, height, stats);
+  }
+
+  /**
+   * Removes what the satellite tables hold for a block, so that an entry the
+   * analyser no longer finds does not stay behind. Only tables that hold rows
+   * get a DELETE: for a hash without rows it would lock the gap between its
+   * neighbours, and two new blocks written at the same time could wait for
+   * each other.
+   */
+  private async clearTokenActivity(query: TransactionQuery, hash: string): Promise<void> {
+    for (const table of ORDPOOL_SATELLITE_TABLES) {
+      const rows = await query<RowDataPacket[]>(`SELECT 1 FROM ${table} WHERE hash = ? LIMIT 1`, [hash]);
+      if (rows.length) {
+        await query(`DELETE FROM ${table} WHERE hash = ?`, [hash]);
       }
     }
   }
@@ -515,7 +637,7 @@ class OrdpoolBlocksRepository {
    * @param dbBlk - One row from BlocksRepository's ordpool-aware SELECT.
    * @returns Populated OrdpoolStats, or undefined for unindexed blocks.
    */
-  public formatDbBlockIntoOrdpoolStats(dbBlk: OrdpoolDatabaseBlock): OrdpoolStats | undefined {
+  public formatDbBlockIntoOrdpoolStats(dbBlk: OrdpoolDatabaseBlock): OrdpoolBlockStats | undefined {
 
     if (!dbBlk.analyserVersion) {
       return undefined;
@@ -528,7 +650,7 @@ class OrdpoolBlocksRepository {
 
     // Apply the spec: every ordpool_stats column → corresponding OrdpoolStats
     // field via the column's `set` function. Same source of truth as INSERT.
-    const result = getEmptyStats();
+    const result: OrdpoolBlockStats = getEmptyStats();
     const dbBlkAny = dbBlk as unknown as Record<string, unknown>;
     for (const c of ORDPOOL_STATS_COLUMNS) {
       c.set(result, dbBlkAny[c.alias]);
@@ -537,13 +659,26 @@ class OrdpoolBlocksRepository {
     // Satellite GROUP_CONCAT'd fields aren't part of the per-column spec
     // (they aggregate JOIN'd rows from sibling tables). Wire them in
     // separately via the existing compactor helpers.
-    result.runes.runeMintActivity     = compactToMintActivity(dbBlk.runeMintActivity);
-    result.runes.runeEtchAttempts     = compactToRuneEtchAttempts(dbBlk.runeEtchAttempts);
-    result.brc20.brc20MintActivity    = compactToMintActivity(dbBlk.brc20MintActivity);
-    result.brc20.brc20DeployAttempts  = compactToBrc20DeployAttempts(dbBlk.brc20DeployAttempts);
-    result.src20.src20MintActivity    = compactToMintActivity(dbBlk.src20MintActivity);
-    result.src20.src20DeployAttempts  = compactToSrc20DeployAttempts(dbBlk.src20DeployAttempts);
-    result.cat21.minimalCat21MintActivity = compactToMinimalCat21Mints(dbBlk.cat21MintActivity);
+    const { height } = dbBlk;
+    const incomplete = new Set<OrdpoolActivityList>();
+    result.runes.runeMintActivity     = readActivityList(height, 'runeMintActivity', dbBlk.runeMintActivity, 2, compactToMintActivity, incomplete);
+    result.runes.runeEtchAttempts     = readActivityList(height, 'runeEtchAttempts', dbBlk.runeEtchAttempts, 1, compactToRuneEtchAttempts, incomplete);
+    result.brc20.brc20MintActivity    = readActivityList(height, 'brc20MintActivity', dbBlk.brc20MintActivity, 2, compactToMintActivity, incomplete);
+    result.brc20.brc20DeployAttempts  = readActivityList(height, 'brc20DeployAttempts', dbBlk.brc20DeployAttempts, 1, compactToBrc20DeployAttempts, incomplete);
+    result.src20.src20MintActivity    = readActivityList(height, 'src20MintActivity', dbBlk.src20MintActivity, 2, compactToMintActivity, incomplete);
+    result.src20.src20DeployAttempts  = readActivityList(height, 'src20DeployAttempts', dbBlk.src20DeployAttempts, 1, compactToSrc20DeployAttempts, incomplete);
+    result.cat21.minimalCat21MintActivity = readActivityList(height, 'cat21MintActivity', dbBlk.cat21MintActivity, 1, compactToMinimalCat21Mints, incomplete);
+
+    if (dbBlk.brc20DeployTermsCut) {
+      incomplete.add('brc20DeployAttempts');
+    }
+    if (dbBlk.src20DeployTermsCut) {
+      incomplete.add('src20DeployAttempts');
+    }
+
+    if (incomplete.size) {
+      result.incompleteLists = [...incomplete];
+    }
 
     // atomicals.atomicalOps and counterparty.counterpartyMessages stay empty
     // here. Block-detail responses skip the per-row satellite arrays;
@@ -555,7 +690,8 @@ class OrdpoolBlocksRepository {
 
   /**
    * Inserts generic mint activity data in batches into the database.
-   * The identifier is always truncated to 20 chars
+   * A ticker is truncated to 20 chars. A rune id is stored whole: cut, two
+   * different ids could collide in the unique key.
    *
    * WARNING: Avoid setting the `batchSize` too high. A very large batch size may cause:
    * - Queries exceeding `max_allowed_packet` size in MySQL.
@@ -566,23 +702,50 @@ class OrdpoolBlocksRepository {
    * @param batchSize - Number of rows to include in a single batch (default: 100).
    */
   async batchInsertMintActivity(
-    tableName: string,
+    query: TransactionQuery,
+    tableName: 'ordpool_stats_rune_mint' | 'ordpool_stats_brc20_mint' | 'ordpool_stats_src20_mint',
     data: { hash: string; height: number; identifier: string; count: number }[],
     batchSize = 100
   ): Promise<void> {
+    const withKey = tableName !== 'ordpool_stats_rune_mint';
     for (let i = 0; i < data.length; i += batchSize) {
       const batch = data.slice(i, i + batchSize);
-      const values = batch.map(() => `(?, ?, LEFT(?, 20), ?)`).join(', ');
+      // `ticker_key` is what makes two spellings the same token ("ordi" and
+      // "ORDI"); a second row for it is an error, never an overwrite.
+      const columns = ['hash', 'height', 'identifier', 'count', ...(withKey ? ['ticker_key'] : [])];
+      const values = batch.map(() => withKey ? '(?, ?, LEFT(?, 20), ?, ?)' : '(?, ?, ?, ?)').join(', ');
+      const params = batch.flatMap(row => [row.hash, row.height, row.identifier, row.count, ...(withKey ? [tickerKey(row.identifier)] : [])]);
 
-      const query = `
-        INSERT INTO ${tableName} (hash, height, identifier, count)
-        VALUES ${values}
-        ON DUPLICATE KEY UPDATE count = VALUES(count)
-      `;
+      await query(`INSERT INTO ${tableName} (${columns.join(', ')}) VALUES ${values}`, params);
+    }
+  }
 
-      const params = batch.flatMap(row => [row.hash, row.height, row.identifier, row.count]);
-
-      await DB.query(query, params);
+  /**
+   * Inserts the BRC-20 or SRC-20 deploys of a block in batches, in the order of
+   * the list. The block's old rows are gone by then, so a second row for one key
+   * is an error, never an overwrite.
+   */
+  private async batchInsertDeploys(
+    query: TransactionQuery,
+    tableName: 'ordpool_stats_brc20_deploy' | 'ordpool_stats_src20_deploy',
+    hash: string,
+    height: number,
+    deploys: (Brc20DeployAttempt | Src20DeployAttempt)[],
+    batchSize = 100
+  ): Promise<void> {
+    const deploysOfTx = new Map<string, number>();
+    const rows = deploys.map(({ txId, ticker, maxSupply, mintLimit, decimals }) => {
+      const deployIndex = deploysOfTx.get(txId) ?? 0;
+      deploysOfTx.set(txId, deployIndex + 1);
+      const terms = [fitDeployTerm(maxSupply, 50), fitDeployTerm(mintLimit, 50), fitDeployTerm(decimals, 5)];
+      return [hash, height, txId ?? null, ticker ?? null, ...terms.map((t) => t.value), deployIndex, terms.some((t) => t.cut)];
+    });
+    for (let i = 0; i < rows.length; i += batchSize) {
+      const batch = rows.slice(i, i + batchSize);
+      await query(
+        `INSERT INTO ${tableName} (hash, height, txid, ticker, max_supply, mint_limit, decimals, deploy_index, terms_cut)
+         VALUES ${batch.map(() => '(?, ?, ?, LEFT(?, 20), ?, ?, ?, ?, ?)').join(', ')}`,
+        batch.flat());
     }
   }
 
@@ -597,6 +760,7 @@ class OrdpoolBlocksRepository {
    * @param batchSize - Number of rows to include in a single batch (default: 100).
    */
   async batchInsertCat21MintActivity(
+    query: TransactionQuery,
     mints: Cat21Mint[],
     batchSize: number = 100
   ): Promise<void> {
@@ -640,7 +804,7 @@ class OrdpoolBlocksRepository {
         ];
       });
 
-      const query = `
+      const sql = `
         INSERT INTO ordpool_stats_cat21_mint (
           hash, height, txid, tx_index, number, fee_rate, block_time,
           fee, size, weight, value, sat, first_owner,
@@ -675,20 +839,21 @@ class OrdpoolBlocksRepository {
           glasses_colors = VALUES(glasses_colors)
       `;
 
-      await DB.query(query, params);
+      await query(sql, params);
     }
   }
 
   /**
-   * Save mints, etchings and deployments into rdpool_stats_* tables.
+   * Save mints, etchings and deployments into ordpool_stats_* tables.
+   * @param query - Runs a statement in the transaction the block is stored in.
    * @param hash - The block hash.
    * @param height - The block height.
    * @param stats - The OrdpoolStats object containing the statistics to save.
    */
-  async saveTokenActivity(hash: string, height: number, stats: OrdpoolStats): Promise<void> {
+  async saveTokenActivity(query: TransactionQuery, hash: string, height: number, stats: OrdpoolStats): Promise<void> {
 
     // Store Rune Mint Activity in Batches
-    await this.batchInsertMintActivity('ordpool_stats_rune_mint',
+    await this.batchInsertMintActivity(query, 'ordpool_stats_rune_mint',
       stats.runes.runeMintActivity
         .map(([identifier, count]) => ({
           hash,
@@ -699,7 +864,7 @@ class OrdpoolBlocksRepository {
     );
 
     // Store BRC-20 Mint Activity in Batches
-    await this.batchInsertMintActivity('ordpool_stats_brc20_mint',
+    await this.batchInsertMintActivity(query, 'ordpool_stats_brc20_mint',
       stats.brc20.brc20MintActivity
         .map(([identifier, count]) => ({
           hash,
@@ -710,7 +875,7 @@ class OrdpoolBlocksRepository {
     );
 
     // Store SRC-20 Mint Activity in Batches
-    await this.batchInsertMintActivity('ordpool_stats_src20_mint',
+    await this.batchInsertMintActivity(query, 'ordpool_stats_src20_mint',
       stats.src20.src20MintActivity
         .map(([identifier, count]) => ({
           hash,
@@ -723,7 +888,7 @@ class OrdpoolBlocksRepository {
     // 😻 Store CAT-21 Mint Activity in Batches
     // should be always defined, for data from the analyser
     if (stats.cat21.cat21MintActivity) {
-      await this.batchInsertCat21MintActivity(stats.cat21.cat21MintActivity);
+      await this.batchInsertCat21MintActivity(query, stats.cat21.cat21MintActivity);
     }
 
     // Insert Rune Etch Attempts
@@ -742,7 +907,7 @@ class OrdpoolBlocksRepository {
       heightEnd,            // 12
       turbo                 // 13
     } of stats.runes.runeEtchAttempts) {
-      await DB.query(
+      await query(
         `INSERT INTO ordpool_stats_rune_etch (
             hash,
             height,
@@ -810,89 +975,15 @@ class OrdpoolBlocksRepository {
       );
     }
 
-    // Insert BRC-20 Deploy Attempts
-    for (const { txId, ticker, maxSupply, mintLimit, decimals } of stats.brc20.brc20DeployAttempts) {
-      await DB.query(
-        `INSERT INTO ordpool_stats_brc20_deploy (
-          hash,
-          height,
-          txid,       -- 1
-          ticker,     -- 2
-          max_supply, -- 3
-          mint_limit, -- 4
-          decimals    -- 5
-        )
-        VALUES (
-          ?,           -- hash
-          ?,           -- height
-          ?,           -- 1 (txid)
-          LEFT(?, 20), -- 2 (ticker)
-          LEFT(?, 50), -- 3 (max_supply)
-          LEFT(?, 50), -- 4 (mint_limit)
-          LEFT(?, 5)   -- 5 (decimals)
-        )
-        ON DUPLICATE KEY UPDATE
-          max_supply = VALUES(max_supply), -- 3
-          mint_limit = VALUES(mint_limit), -- 4
-          decimals   = VALUES(decimals)    -- 5
-        `,
-        [
-          hash,
-          height,
-          txId ?? null,
-          ticker ?? null,
-          maxSupply ?? null,
-          mintLimit ?? null,
-          decimals ?? null
-        ]
-      );
-    }
-
-    // Insert SRC-20 Deploy Attempts
-    for (const { txId, ticker, maxSupply, mintLimit, decimals } of stats.src20.src20DeployAttempts) {
-      await DB.query(
-        `INSERT INTO ordpool_stats_src20_deploy (
-          hash,
-          height,
-          txid,       -- 1
-          ticker,     -- 2
-          max_supply, -- 3
-          mint_limit, -- 4
-          decimals    -- 5
-        )
-        VALUES (
-          ?,           -- hash
-          ?,           -- height
-          ?,           -- 1 (txid)
-          LEFT(?, 20), -- 2 (ticker)
-          LEFT(?, 50), -- 3 (max_supply)
-          LEFT(?, 50), -- 4 (mint_limit)
-          LEFT(?, 5)   -- 5 (decimals)
-        )
-        ON DUPLICATE KEY UPDATE
-          max_supply = VALUES(max_supply), -- 3
-          mint_limit = VALUES(mint_limit), -- 4
-          decimals   = VALUES(decimals)    -- 5
-        `,
-        [
-          hash,
-          height,
-          txId ?? null,
-          ticker ?? null,
-          maxSupply ?? null,
-          mintLimit ?? null,
-          decimals ?? null
-        ]
-      );
-
-    }
+    await this.batchInsertDeploys(query, 'ordpool_stats_brc20_deploy', hash, height, stats.brc20.brc20DeployAttempts);
+    await this.batchInsertDeploys(query, 'ordpool_stats_src20_deploy', hash, height, stats.src20.src20DeployAttempts);
 
     // Insert Atomical operations (mint / update / FT UTXO transfer) into the
     // satellite table. Stored values are the raw single- or multi-letter
     // opcodes from the witness envelope; the consumer maps to display labels
     // via ordpool-parser's ATOMICAL_OPERATION_LABELS.
     for (const { txId, operation, ticker } of stats.atomicals.atomicalOps) {
-      await DB.query(
+      await query(
         `INSERT INTO ordpool_stats_atomical_op (hash, height, txid, operation, ticker)
          VALUES (?, ?, ?, ?, LEFT(?, 40))
          ON DUPLICATE KEY UPDATE ticker = VALUES(ticker)`,
@@ -903,7 +994,7 @@ class OrdpoolBlocksRepository {
     // Insert Counterparty messages into the satellite table. One row per
     // counterparty tx, capturing message_type for per-message-type charts.
     for (const { txId, messageType, messageTypeId } of stats.counterparty.counterpartyMessages) {
-      await DB.query(
+      await query(
         `INSERT INTO ordpool_stats_counterparty (hash, height, txid, message_type, message_type_id)
          VALUES (?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE

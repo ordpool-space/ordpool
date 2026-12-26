@@ -1,3 +1,4 @@
+import * as fs from 'fs';
 import config from '../../../config';
 import logger from '../../../logger';
 
@@ -25,15 +26,6 @@ export function isHiddenInscription(hidden: readonly string[], inscriptionIdOrTx
     return false;
   }
   return hidden.some((entry) => leadingTxid(entry) === txid);
-}
-
-/**
- * Returns true if the inscription id / txid is on the server-configured
- * hidden list. The list lives only in the server's (gitignored)
- * mempool-config.json under HIDDEN.INSCRIPTIONS and is never committed.
- */
-export function isHidden(inscriptionIdOrTxid: string): boolean {
-  return isHiddenInscription(config.HIDDEN.INSCRIPTIONS, inscriptionIdOrTxid);
 }
 
 /** A hidden-list entry: a txid, or an inscription id `<txid>i<n>`, any letter case. */
@@ -64,4 +56,78 @@ export function checkHiddenList(hidden: unknown = config.HIDDEN?.INSCRIPTIONS): 
   for (const index of invalid) {
     logger.err(`HIDDEN.INSCRIPTIONS entry at position ${index} is not a txid or inscription id; it hides nothing`, 'Ordpool');
   }
+}
+
+/**
+ * The hidden list of a file: one txid or inscription id per line, empty lines
+ * and spaces around an id allowed. Returns the txids, or the number of the
+ * first line that is neither.
+ */
+export function parseHiddenList(text: string): { txids: Set<string> } | { invalidLine: number } {
+  const txids = new Set<string>();
+  const lines = text.split('\n');
+  for (let n = 0; n < lines.length; n++) {
+    const entry = lines[n].trim();
+    if (entry === '') { continue; }
+    if (!HIDDEN_ENTRY.test(entry)) { return { invalidLine: n + 1 }; }
+    txids.add(entry.slice(0, 64).toLowerCase());
+  }
+  return { txids };
+}
+
+/**
+ * Reads the list from the file named by HIDDEN_LIST_FILE. The list lives only
+ * on the server and is never committed. A list that cannot be read as a whole
+ * is no list (undefined): the log says why, never what a line holds. Without a
+ * file nothing is hidden, except in production, where the file is expected.
+ */
+function readHiddenList(): Set<string> | undefined {
+  const file = process.env.HIDDEN_LIST_FILE;
+  if (!file) {
+    if (process.env.NODE_ENV !== 'production') { return new Set(); }
+    logger.err('HIDDEN_LIST_FILE is not set; content is not served', 'Ordpool');
+    return undefined;
+  }
+  let text: string;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (e) {
+    logger.err(`The hidden list cannot be read (${(e as NodeJS.ErrnoException).code}); content is not served`, 'Ordpool');
+    return undefined;
+  }
+  const list = parseHiddenList(text);
+  if ('invalidLine' in list) {
+    logger.err(`Line ${list.invalidLine} of the hidden list is not a txid or inscription id; content is not served`, 'Ordpool');
+    return undefined;
+  }
+  return list.txids;
+}
+
+let fromFile: { txids: Set<string> | undefined } | undefined;
+
+/** Reads the hidden list once; the file changes only with a restart. */
+export function loadHiddenList(): void {
+  fromFile = { txids: readHiddenList() };
+}
+
+function hiddenTxids(): Set<string> | undefined {
+  if (!fromFile) { loadHiddenList(); }
+  return fromFile?.txids;
+}
+
+/** Whether it is known what is hidden. Until it is, no content is served. */
+export function isHiddenListKnown(): boolean {
+  return hiddenTxids() !== undefined;
+}
+
+/**
+ * Whether the inscription id / txid is hidden: by the list file, or by
+ * HIDDEN.INSCRIPTIONS in the server's configuration. Everything counts as
+ * hidden while the list is not known.
+ */
+export function isHidden(inscriptionIdOrTxid: string): boolean {
+  const txids = hiddenTxids();
+  if (!txids) { return true; }
+  const txid = leadingTxid(inscriptionIdOrTxid);
+  return (txid !== null && txids.has(txid)) || isHiddenInscription(config.HIDDEN.INSCRIPTIONS, inscriptionIdOrTxid);
 }

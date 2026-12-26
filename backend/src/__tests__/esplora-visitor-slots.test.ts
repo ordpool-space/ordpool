@@ -23,10 +23,11 @@ jest.mock('../api/_ordpool/esplora-fetch', () => ({ __esModule: true, esploraFet
 jest.mock('../database', () => ({ __esModule: true, default: { query: jest.fn() } }));
 
 import {
-  esploraClientContext, EsploraBusyError, esploraVisitorSlot, lookupTrackedTx, sharedEsploraLimiter,
+  esploraClientContext, EsploraBusyError, coreVisitorSlot, esploraVisitorSlot, lookupTrackedTx, sharedEsploraLimiter,
 } from '../api/_ordpool/esplora-proxy-limits';
 import { $fetchTxByTxid } from '../api/explorer/_ordpool/ordpool-tx-fetch.helper';
 import { electrsTxFetcher } from '../api/_ordpool/ordpool-broadcast-log';
+import { RbitcoinReadiness, setEsploraReadiness } from '../api/_ordpool/rbitcoin-readiness';
 import bitcoinApi from '../api/bitcoin/bitcoin-api-factory';
 import { esploraFetch } from '../api/_ordpool/esplora-fetch';
 
@@ -80,6 +81,31 @@ describe('esploraVisitorSlot on a route', () => {
       expect([(await a1).body, (await b1).body]).toEqual(['ok 1', 'ok 3']);
       await until(() => sharedEsploraLimiter().active('block') === 0, 'slots freed');
     } finally {
+      server.closeAllConnections();
+      await new Promise((r) => server.close(() => r(undefined)));
+    }
+  });
+});
+
+describe('coreVisitorSlot on a route', () => {
+  test('shares the slots of its class, and is served while Esplora is not ready', async () => {
+    const app = express();
+    app.get('/core', coreVisitorSlot('tx'), (_req, res) => { res.send(`core ${sharedEsploraLimiter().active('tx')}`); });
+    app.get('/esplora', esploraVisitorSlot('tx'), (_req, res) => { res.send('esplora'); });
+    const server = http.createServer(app);
+    const url = await listen(server);
+    // A gate that has had no answer yet is closed.
+    setEsploraReadiness(new RbitcoinReadiness('http://127.0.0.1:9/readyz', jest.fn()));
+    try {
+      expect((await get(`${url}/esplora`, '203.0.113.1')).status).toBe(503);
+      expect(await get(`${url}/core`, '203.0.113.1')).toMatchObject({ status: 200, body: 'core 1' });
+      await until(() => sharedEsploraLimiter().active('tx') === 0, 'the slot is free');
+      const release = await occupy('tx', '203.0.113.1');
+      try {
+        expect(await get(`${url}/core`, '203.0.113.1')).toEqual({ status: 503, body: 'busy, retry shortly', retryAfter: '5' });
+      } finally { release(); }
+    } finally {
+      setEsploraReadiness(null);
       server.closeAllConnections();
       await new Promise((r) => server.close(() => r(undefined)));
     }

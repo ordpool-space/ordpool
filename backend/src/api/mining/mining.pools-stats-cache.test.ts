@@ -1,20 +1,24 @@
 /**
- * Regression test for the 2026-09-07 prod incident: /api/v1/mining/pools/:interval
- * ran its heavy blocks x pools x blocks_audits aggregation LIVE + uncached, so
- * ~42 req/min stacked ~100 concurrent copies of the same ~160s query and melted
- * shared MariaDB. The fix adds a short-TTL cache + single-flight +
- * stale-while-revalidate to `$getPoolsStats`; this pins that behaviour so a
- * regression that drops any of them (letting the stampede back in, or making
- * every TTL rollover await the cold recompute) fails loudly.
+ * /api/v1/mining/pools/:interval aggregates blocks x pools x blocks_audits, a
+ * query heavy enough to melt a shared MariaDB when requests stack up copies of
+ * it. `$getPoolsStats` therefore answers from one snapshot of all intervals:
+ * one build at a time, the old snapshot while a new one is built, and request
+ * volume never starts more than that. This pins that behaviour.
  *
- * The SUT is the cache/single-flight WRAPPER; its only DB-touching collaborator,
- * the private `$computePoolsStats`, is stubbed (IO boundary), and mining.ts's
- * heavy imports are mocked so the singleton loads without a DB.
+ * The SUT is `$getPoolsStats` with its cache; the repository that runs the
+ * query is the IO boundary and is mocked, as are mining.ts's other imports, so
+ * the singleton loads without a DB.
  */
+const mockPoolsInfo = jest.fn();
 jest.mock('../../database', () => ({ __esModule: true, default: { query: jest.fn() } }));
 jest.mock('../../config', () => ({ __esModule: true, default: { MEMPOOL: { NETWORK: 'mainnet' }, DATABASE: {} } }));
-jest.mock('../../repositories/BlocksRepository', () => ({ __esModule: true, default: {} }));
-jest.mock('../../repositories/PoolsRepository', () => ({ __esModule: true, default: {} }));
+jest.mock('../../logger', () => ({ __esModule: true, default: { err: jest.fn(), debug: jest.fn(), tags: { mining: 'Mining' } } }));
+jest.mock('../../repositories/BlocksRepository', () => ({ __esModule: true, default: { $blockCount: jest.fn(async () => 0) } }));
+jest.mock('../../repositories/PoolsRepository', () => ({
+  __esModule: true,
+  default: { $getPoolsInfoPerInterval: () => mockPoolsInfo() },
+  POOLS_STATS_INTERVALS: ['24h', '1m', 'all'],
+}));
 jest.mock('../../repositories/HashratesRepository', () => ({ __esModule: true, default: {} }));
 jest.mock('../../repositories/DifficultyAdjustmentsRepository', () => ({ __esModule: true, default: {} }));
 jest.mock('../../repositories/BlocksAuditsRepository', () => ({ __esModule: true, default: {} }));
@@ -24,110 +28,98 @@ jest.mock('../bitcoin/bitcoin-api-factory', () => ({ __esModule: true, default: 
 jest.mock('../loading-indicators', () => ({ __esModule: true, default: {} }));
 
 import mining from './mining';
+import MiningStatsCache from './mining-stats-cache';
 
-describe('mining.$getPoolsStats — cache + single-flight (prod-incident regression)', () => {
+/** One pool row per interval, in the shape of PoolsRepository.$getPoolsInfoPerInterval. */
+const info = (counts: Record<string, number>) => Object.fromEntries(['24h', '1m', 'all'].map((i) => [i, counts[i] ? [{
+  poolId: 1, name: 'Foundry USA', link: 'https://foundrydigital.com', slug: 'foundryusa', poolUniqueId: 111,
+  blockCount: counts[i], emptyBlocks: 0, avgMatchRate: 99.5, avgFeeDelta: 0,
+}] : []]));
+const blockCount = async (interval: string | null) => (await mining.$getPoolsStats(interval)).blockCount;
+const flush = async () => { for (let i = 0; i < 20; i++) { await Promise.resolve(); } };
+
+describe('mining.$getPoolsStats: cache + single-flight', () => {
 
   beforeEach(() => {
-    jest.restoreAllMocks();
-    // reset the singleton's cache state between tests (SingleFlightCache instance)
-    (mining as any).poolsStatsCache.clear();
+    mockPoolsInfo.mockReset();
+    // the singleton gets a fresh cache per test, built as the class builds it
+    const m = mining as any;
+    m.poolsStatsCache = new MiningStatsCache('poolsStats', m.$queryAllPoolsStats.bind(m), m.constructor.RESYNC_MS);
   });
 
   afterEach(() => {
     jest.useRealTimers();
-    jest.restoreAllMocks();
   });
 
   it('collapses concurrent misses into ONE underlying computation (single-flight)', async () => {
-    let resolveCompute!: (v: object) => void;
-    const compute = jest.spyOn(mining as any, '$computePoolsStats')
-      .mockImplementation(() => new Promise((r) => { resolveCompute = r as (v: object) => void; }));
+    let resolveQuery!: (v: object) => void;
+    mockPoolsInfo.mockImplementation(() => new Promise((r) => { resolveQuery = r; }));
 
     // 100 concurrent requests fired while the first computation is still pending
-    const calls = Array.from({ length: 100 }, () => mining.$getPoolsStats('1m'));
-    await Promise.resolve(); // let all 100 reach the wrapper
-    resolveCompute({ pools: [], blockCount: 0 });
-    const results = await Promise.all(calls);
+    const calls = Array.from({ length: 100 }, () => blockCount('1m'));
+    await flush();
+    resolveQuery(info({ '1m': 7 }));
 
-    // the stampede collapses to a single query
-    expect(compute).toHaveBeenCalledTimes(1);
-    results.forEach((r) => expect(r).toEqual({ pools: [], blockCount: 0 }));
+    expect(await Promise.all(calls)).toEqual(Array(100).fill(7));
+    expect(mockPoolsInfo).toHaveBeenCalledTimes(1);
   });
 
-  it('serves a cached result within the TTL without recomputing', async () => {
-    const compute = jest.spyOn(mining as any, '$computePoolsStats').mockResolvedValue({ pools: ['x'] });
+  it('serves a cached result without recomputing', async () => {
+    mockPoolsInfo.mockResolvedValue(info({ '1m': 7 }));
 
     const first = await mining.$getPoolsStats('1m');
     const second = await mining.$getPoolsStats('1m');
 
-    expect(compute).toHaveBeenCalledTimes(1); // second served from cache
+    expect(mockPoolsInfo).toHaveBeenCalledTimes(1);
     expect(second).toBe(first);
   });
 
-  it('keys the cache by interval (a different interval recomputes)', async () => {
-    const compute = jest.spyOn(mining as any, '$computePoolsStats')
-      .mockResolvedValueOnce({ pools: ['1m'] })
-      .mockResolvedValueOnce({ pools: ['24h'] });
+  it('answers every interval with its own numbers from the one computation', async () => {
+    mockPoolsInfo.mockResolvedValue(info({ '24h': 3, '1m': 7, all: 21 }));
 
-    const a = await mining.$getPoolsStats('1m');
-    const b = await mining.$getPoolsStats('24h');
-
-    expect(compute).toHaveBeenCalledTimes(2);
-    expect(a).toEqual({ pools: ['1m'] });
-    expect(b).toEqual({ pools: ['24h'] });
+    expect([await blockCount('1m'), await blockCount('24h'), await blockCount(null)]).toEqual([7, 3, 21]);
+    expect(mockPoolsInfo).toHaveBeenCalledTimes(1);
   });
 
-  it('collapses unknown/rotating intervals onto ONE canonical key (rotating-flood DoS guard)', async () => {
-    const compute = jest.spyOn(mining as any, '$computePoolsStats').mockResolvedValue({ pools: [] });
+  it('answers unknown/rotating intervals with the all-time numbers and no query of their own', async () => {
+    mockPoolsInfo.mockResolvedValue(info({ '1m': 7, all: 21 }));
 
-    // A crawler rotates the path segment; every unknown interval normalizes to
-    // all-time (getSqlInterval → null → key 'all'), so single-flight + the cache
-    // collapse them to ONE computation and the key set stays bounded.
-    await mining.$getPoolsStats('rand1');
-    await mining.$getPoolsStats('rand2');
-    await mining.$getPoolsStats('deadbeef');
-    await mining.$getPoolsStats(null); // explicit all-time is the same key
-
-    expect(compute).toHaveBeenCalledTimes(1);
+    expect([await blockCount('rand1'), await blockCount('rand2'), await blockCount('deadbeef'), await blockCount(null)]).toEqual([21, 21, 21, 21]);
+    expect(mockPoolsInfo).toHaveBeenCalledTimes(1);
   });
 
-  it('serves the STALE value immediately after TTL, refreshing in the background (stale-while-revalidate)', async () => {
+  it('serves the STALE value immediately once the snapshot is too old, refreshing in the background', async () => {
     jest.useFakeTimers();
     jest.setSystemTime(new Date('2026-01-01T00:00:00Z'));
-    const compute = jest.spyOn(mining as any, '$computePoolsStats')
-      .mockResolvedValueOnce({ pools: ['a'] })
-      .mockResolvedValueOnce({ pools: ['b'] });
+    let resolveRefresh!: (v: object) => void;
+    mockPoolsInfo
+      .mockResolvedValueOnce(info({ '1m': 7 }))
+      .mockImplementationOnce(() => new Promise((r) => { resolveRefresh = r; }));
 
-    const first = await mining.$getPoolsStats('1m');       // cold start: awaits -> 'a', cached
-    expect(first).toEqual({ pools: ['a'] });
+    expect(await blockCount('1m')).toBe(7);                // cold start: awaits the query
 
-    jest.setSystemTime(new Date('2026-01-01T00:06:00Z'));  // past the 5-min TTL
+    jest.setSystemTime(new Date('2026-01-01T00:09:59Z'));  // within the 10 minutes
+    expect(await blockCount('1m')).toBe(7);
+    expect(mockPoolsInfo).toHaveBeenCalledTimes(1);
 
-    // The post-TTL call returns the stale value AT ONCE (no cold recompute wait),
-    // while a single background refresh is kicked off.
-    const stale = await mining.$getPoolsStats('1m');
-    expect(stale).toEqual({ pools: ['a'] });               // stale, not 'b' yet
-    expect(compute).toHaveBeenCalledTimes(2);              // but a refresh started
+    jest.setSystemTime(new Date('2026-01-01T00:10:00Z'));  // too old
+    expect([await blockCount('1m'), await blockCount('1m')]).toEqual([7, 7]); // no wait for the running query
+    expect(mockPoolsInfo).toHaveBeenCalledTimes(2);        // one refresh for both requests
 
-    // Let the background refresh settle (flush microtasks so the cache's .then
-    // writes the new value and .finally clears the in-flight slot).
-    await Promise.resolve();
-    await Promise.resolve();
-
-    // Now the refreshed value is served from cache, with no further compute.
-    const fresh = await mining.$getPoolsStats('1m');
-    expect(fresh).toEqual({ pools: ['b'] });
-    expect(compute).toHaveBeenCalledTimes(2);
+    resolveRefresh(info({ '1m': 8 }));
+    await flush();
+    expect(await blockCount('1m')).toBe(8);
+    expect(mockPoolsInfo).toHaveBeenCalledTimes(2);
   });
 
   it('does NOT cache a failed computation and retries on the next call', async () => {
-    const compute = jest.spyOn(mining as any, '$computePoolsStats')
+    mockPoolsInfo
       .mockRejectedValueOnce(new Error('db storm'))
-      .mockResolvedValueOnce({ pools: ['ok'] });
+      .mockResolvedValueOnce(info({ '1m': 7 }));
 
     await expect(mining.$getPoolsStats('1m')).rejects.toThrow('db storm');
     // in-flight cleared + error not cached → retry recomputes and succeeds
-    await expect(mining.$getPoolsStats('1m')).resolves.toEqual({ pools: ['ok'] });
-    expect(compute).toHaveBeenCalledTimes(2);
+    expect(await blockCount('1m')).toBe(7);
+    expect(mockPoolsInfo).toHaveBeenCalledTimes(2);
   });
 });

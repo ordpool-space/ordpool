@@ -17,6 +17,7 @@ import { firstValueFrom } from 'rxjs';
 
 import { OrdpoolApiService } from '../../../services/ordinals/ordpool-api.service';
 import { OtsCalendarPickerService } from './ots-calendar-picker.service';
+import { BitcoinAttestationCheck, checkBitcoinAttestation } from './ots-proof-check';
 import { hexEncode } from './ots-store.service';
 
 /*
@@ -33,13 +34,7 @@ Test cases:
 */
 
 
-interface BitcoinAttestationView {
-  blockheight: number;
-  expectedMerkleRoot: string;
-  blockHash: string | null;
-  actualMerkleRoot: string | null;
-  blockTime: number | null;
-  match: boolean | null;
+interface BitcoinAttestationView extends BitcoinAttestationCheck {
   /** Structural facts about the OTS proof path. */
   math: MerkleMath | null;
   /** Bounds on the calendar-tree batch size, derived from
@@ -102,9 +97,22 @@ export class OtsVerifyComponent {
   status: Status = { kind: 'idle' };
   isDragging = false;
 
-  // Cache the most-recently-verified receipt so a follow-up file drop can
-  // compare against it without re-parsing.
-  private lastReceipt: { otsBytes: Uint8Array; recordedFileHashHex: string } | null = null;
+  /**
+   * Number of the newest drop. The dropzone stays open while a check runs, so
+   * a later drop or a reset can overtake it. Every check compares its own
+   * number after each wait and writes nothing once it is no longer the newest.
+   */
+  private newestRun = 0;
+
+  /** The verified receipt a follow-up file drop is compared with. */
+  private lastReceipt: ReceiptView | null = null;
+  /**
+   * The receipt or the file the running check works on. The other half of the
+   * pair, dropped meanwhile, starts a new check with both, so the first half
+   * is not lost.
+   */
+  private openReceipt: Uint8Array | null = null;
+  private openFile: File | null = null;
   // Cache a file's hash when it's dropped BEFORE a receipt -- the next
   // .ots drop will then complete the match automatically. Both arrival
   // orders (file→receipt and receipt→file) end in the same verdict.
@@ -140,9 +148,16 @@ export class OtsVerifyComponent {
   }
 
   reset(): void {
-    this.status = { kind: 'idle' };
+    this.newestRun++;
     this.lastReceipt = null;
     this.cachedFile = null;
+    this.openReceipt = null;
+    this.openFile = null;
+    this.show({ kind: 'idle' });
+  }
+
+  private show(status: Status): void {
+    this.status = status;
     this.cdr.markForCheck();
   }
 
@@ -156,84 +171,89 @@ export class OtsVerifyComponent {
   }
 
   private async handleFiles(files: File[]): Promise<void> {
+    const run = ++this.newestRun;
+    const openReceipt = this.openReceipt;
+    const openFile = this.openFile;
+    this.openReceipt = null;
+    this.openFile = null;
     try {
       // Categorise by magic-bytes sniff. We only need the first 32 bytes of
       // each file to identify a .ots; the data file stays as a streaming
       // File handle so big-file hashing later doesn't allocate a heap copy.
-      const cat: { ots: { name: string; bytes: Uint8Array }[]; data: File[] } = { ots: [], data: [] };
+      const ots: Uint8Array[] = [];
+      const data: File[] = [];
       for (const f of files) {
         const head = new Uint8Array(await f.slice(0, 32).arrayBuffer());
         if (looksLikeOts(head)) {
           // .ots receipts are tiny (a few hundred bytes typically). Reading
           // the whole thing into memory is fine.
-          cat.ots.push({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
+          ots.push(new Uint8Array(await f.arrayBuffer()));
         } else {
-          cat.data.push(f);
+          data.push(f);
         }
       }
+      if (run !== this.newestRun) return;
 
-      if (cat.ots.length === 0 && cat.data.length === 1) {
+      if (ots.length > 1) {
+        this.show({ kind: 'error', message: 'Drop one .ots receipt at a time.' });
+        return;
+      }
+      if (data.length === 1 && ots.length === 0) {
         if (this.lastReceipt) {
           // Receipt already verified, second drop is the match step.
-          await this.runFileMatch(cat.data[0]);
+          await this.runFileMatch(run, data[0], this.lastReceipt);
           return;
         }
-        // No receipt yet: hash the file and hold it. When the user
-        // drops the .ots next, verifyOts() will pick the cached hash
-        // up and produce a match verdict in one go.
-        await this.hashFileAndWaitForReceipt(cat.data[0]);
-        return;
-      }
-      if (cat.ots.length > 1) {
-        this.status = { kind: 'error', message: 'Drop one .ots receipt at a time.' };
-        this.cdr.markForCheck();
-        return;
-      }
-      if (cat.ots.length === 1) {
-        try {
-          await this.verifyOts(cat.ots[0].bytes);
-        } catch (e) {
-          const msg = errString(e);
-          // Specific mismatch: the receipt uses an op the parser cannot
-          // evaluate. Educate the user instead of dumping the raw error.
-          if (/not yet implemented|KECCAK256|RIPEMD160/i.test(msg)) {
-            this.status = {
-              kind: 'error',
-              message: 'This receipt uses ops ordpool cannot evaluate. For such a receipt use the official `ots` CLI.',
-            };
-            this.cdr.markForCheck();
-            return;
-          }
-          throw e;
+        if (!openReceipt) {
+          // No receipt yet: hash the file and hold it. When the user
+          // drops the .ots next, verifyOts() will pick the cached hash
+          // up and produce a match verdict in one go.
+          await this.hashFileAndWaitForReceipt(run, data[0]);
+          return;
         }
+        ots.push(openReceipt);
+      }
+      if (ots.length === 1) {
+        if (data.length === 0 && openFile) data.push(openFile);
+        this.openReceipt = ots[0];
+        const receipt = await this.verifyOts(run, ots[0]);
         // If a data file was dropped alongside, run the match step too.
-        if (cat.data.length === 1 && this.status.kind === 'verified') {
-          await this.runFileMatch(cat.data[0]);
-        }
+        if (receipt && data.length === 1) await this.runFileMatch(run, data[0], receipt);
         return;
       }
-      this.status = { kind: 'error', message: 'Drop a .ots receipt to verify.' };
-      this.cdr.markForCheck();
+      this.show({ kind: 'error', message: 'Drop a .ots receipt to verify.' });
     } catch (e) {
-      this.status = { kind: 'error', message: errString(e) };
-      this.cdr.markForCheck();
+      if (run !== this.newestRun) return;
+      this.openReceipt = null;
+      this.openFile = null;
+      const msg = errString(e);
+      // The receipt uses an op the parser cannot evaluate. Educate the user
+      // instead of dumping the raw error.
+      this.show({
+        kind: 'error',
+        message: /not yet implemented|KECCAK256|RIPEMD160/i.test(msg)
+          ? 'This receipt uses ops ordpool cannot evaluate. For such a receipt use the official `ots` CLI.'
+          : msg,
+      });
     }
   }
 
   /** File-before-receipt path: hash the file and wait. The next .ots
    *  drop will see `cachedFile` and produce the match verdict. */
-  private async hashFileAndWaitForReceipt(file: File): Promise<void> {
-    this.status = { kind: 'busy', message: 'Hashing your file (stays in your browser)…' };
-    this.cdr.markForCheck();
+  private async hashFileAndWaitForReceipt(run: number, file: File): Promise<void> {
+    this.openFile = file;
+    this.show({ kind: 'busy', message: 'Hashing your file (stays in your browser)…' });
     const digest = await sha256Stream(file);
+    if (run !== this.newestRun) return;
+    this.openFile = null;
     this.cachedFile = { hashHex: hexEncode(digest), filename: file.name };
-    this.status = { kind: 'awaiting-receipt', filename: file.name };
-    this.cdr.markForCheck();
+    this.show({ kind: 'awaiting-receipt', filename: file.name });
   }
 
-  private async verifyOts(bytes: Uint8Array): Promise<void> {
-    this.status = { kind: 'busy', message: 'Parsing the .ots receipt…' };
-    this.cdr.markForCheck();
+  /** Returns the verified receipt, or null when a later drop overtook this check. */
+  private async verifyOts(run: number, bytes: Uint8Array): Promise<ReceiptView | null> {
+    this.lastReceipt = null;
+    this.show({ kind: 'busy', message: 'Parsing the .ots receipt…' });
 
     if (this.knownNicknameByUri.size === 0) {
       try {
@@ -265,12 +285,9 @@ export class OtsVerifyComponent {
     const view: BitcoinAttestationView[] = [];
     for (let i = 0; i < bitcoinAtts.length; i++) {
       const a = bitcoinAtts[i];
-      this.status = {
-        kind: 'busy',
-        message: `Looking up Bitcoin block ${a.blockheight.toLocaleString()}…`,
-      };
-      this.cdr.markForCheck();
-      const att = await this.checkAttestation(a.blockheight, a.expectedMerkleRoot);
+      if (run !== this.newestRun) return null;
+      this.show({ kind: 'busy', message: `Looking up Bitcoin block ${a.blockheight}…` });
+      const att = await checkBitcoinAttestation(this.apiBase, a);
       const math = merkleMathByIndex[i] ?? null;
       // Resolve calendar identity via our indexer when possible: the
       // bitcoin attestation tells us the block; math.bitcoin.leafIndex
@@ -290,8 +307,18 @@ export class OtsVerifyComponent {
       });
     }
 
-    const recordedFileHashHex = hexEncode(parsed.fileHash);
-    this.lastReceipt = { otsBytes: bytes, recordedFileHashHex };
+    if (run !== this.newestRun) return null;
+    const receipt: ReceiptView = {
+      fileHashAlgo: parsed.fileHashAlgo,
+      fileHashHex: hexEncode(parsed.fileHash),
+      bitcoinAttestations: view,
+      pendingCalendars,
+      litecoinHeights,
+      ethereumHeights,
+      unknownAttestations: unknown,
+    };
+    this.openReceipt = null;
+    this.lastReceipt = receipt;
 
     // If the user dropped the original file BEFORE the receipt, we
     // already hashed it. Resolve the match in the same status flip
@@ -299,7 +326,7 @@ export class OtsVerifyComponent {
     const fileMatch: FileMatchView | null = this.cachedFile
       ? {
           yourFileHashHex: this.cachedFile.hashHex,
-          matchesReceipt: this.cachedFile.hashHex === recordedFileHashHex,
+          matchesReceipt: this.cachedFile.hashHex === receipt.fileHashHex,
           filename: this.cachedFile.filename,
         }
       : null;
@@ -309,78 +336,22 @@ export class OtsVerifyComponent {
     // stale file and render a false 'different file' mismatch.
     this.cachedFile = null;
 
-    this.status = {
-      kind: 'verified',
-      receipt: {
-        fileHashAlgo: parsed.fileHashAlgo,
-        fileHashHex: recordedFileHashHex,
-        bitcoinAttestations: view,
-        pendingCalendars,
-        litecoinHeights,
-        ethereumHeights,
-        unknownAttestations: unknown,
-      },
-      fileMatch,
-    };
-    this.cdr.markForCheck();
+    this.show({ kind: 'verified', receipt, fileMatch });
+    return receipt;
   }
 
-  private async runFileMatch(file: File): Promise<void> {
-    if (!this.lastReceipt) return;
-    // Capture the receipt view BEFORE we flip into busy so we don't lose it.
-    const receipt = this.status.kind === 'verified' ? this.status.receipt : null;
-    if (!receipt) return;
-
-    this.status = { kind: 'busy', message: 'Hashing your file (stays in your browser)…' };
-    this.cdr.markForCheck();
-
+  /** Compares a file with exactly the receipt that is shown beside the verdict. */
+  private async runFileMatch(run: number, file: File, receipt: ReceiptView): Promise<void> {
+    this.show({ kind: 'busy', message: 'Hashing your file (stays in your browser)…' });
     // Streaming SHA-256 -- handles arbitrarily large files without
     // materialising them as a single ArrayBuffer.
-    const digest = await sha256Stream(file);
-    const yourHashHex = hexEncode(digest);
-    const matches = yourHashHex === this.lastReceipt.recordedFileHashHex;
-
-    this.status = {
+    const yourFileHashHex = hexEncode(await sha256Stream(file));
+    if (run !== this.newestRun) return;
+    this.show({
       kind: 'verified',
       receipt,
-      fileMatch: { yourFileHashHex: yourHashHex, matchesReceipt: matches, filename: file.name },
-    };
-    this.cdr.markForCheck();
-  }
-
-  private async checkAttestation(
-    blockheight: number,
-    expectedRootInternal: Uint8Array,
-  ): Promise<Omit<BitcoinAttestationView, 'math' | 'calendarBatchBounds' | 'blockTxCountBounds' | 'calendarNickname'>> {
-    const expectedDisplayHex = hexEncode(this.reverseBytes(expectedRootInternal));
-    try {
-      const hashResp = await fetch(this.apiBase + '/api/block-height/' + blockheight);
-      if (!hashResp.ok) throw new Error('block-height ' + hashResp.status);
-      const blockHash = (await hashResp.text()).trim();
-
-      const blockResp = await fetch(this.apiBase + '/api/block/' + blockHash);
-      if (!blockResp.ok) throw new Error('block ' + blockResp.status);
-      const block = await blockResp.json() as { merkle_root?: string; timestamp?: number };
-
-      const actual = (block.merkle_root || '').toLowerCase();
-      return {
-        blockheight,
-        expectedMerkleRoot: expectedDisplayHex,
-        blockHash,
-        actualMerkleRoot: actual,
-        blockTime: block.timestamp ?? null,
-        match: !!actual && actual === expectedDisplayHex,
-      };
-    } catch {
-      return {
-        blockheight,
-        expectedMerkleRoot: expectedDisplayHex,
-        blockHash: null,
-        actualMerkleRoot: null,
-        blockTime: null,
-        match: null,
-      };
-    }
+      fileMatch: { yourFileHashHex, matchesReceipt: yourFileHashHex === receipt.fileHashHex, filename: file.name },
+    });
   }
 
   /** Best-effort: identify the calendar that anchored a confirmed
@@ -411,12 +382,5 @@ export class OtsVerifyComponent {
       ?? (() => { try { return new URL(u).hostname.split('.')[0]; } catch { return u; } })()
     ).join(', ');
   }
-
-  private reverseBytes(b: Uint8Array): Uint8Array {
-    const out = new Uint8Array(b.length);
-    for (let i = 0; i < b.length; i++) out[i] = b[b.length - 1 - i];
-    return out;
-  }
-
 }
 /* jscpd:ignore-end */

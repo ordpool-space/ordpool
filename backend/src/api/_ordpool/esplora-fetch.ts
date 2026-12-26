@@ -1,5 +1,6 @@
 import * as http from 'http';
 import config from '../../config';
+import { fetchForCaller, firstOf } from './visitor-work';
 import { closeEsploraGateOnSocketGone, esploraIsReady, EsploraNotReadyError } from './rbitcoin-readiness';
 
 /**
@@ -95,7 +96,8 @@ export function makeEsploraFetch(
   };
 }
 
-/** The production instance: the configured Esplora target, the global `fetch` for everything else. */
+/** The production instance: the configured Esplora target, the global `fetch` for everything else, with a deadline for a visitor. */
 export function esploraFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
-  return makeEsploraFetch(esploraTarget())(input, init);
+  return fetchForCaller((signal) =>
+    makeEsploraFetch(esploraTarget())(input, signal ? { ...init, signal: firstOf(init?.signal, signal) } : init));
 }

@@ -51,8 +51,10 @@ import {
   walletPickerView,
 } from 'ordpool-sdk';
 
+import { WalletHistoryService } from '../wallet-history/wallet-history.service';
 import { WalletConnectComponent } from './wallet-connect.component';
 import { cat21Config } from '@app/services/ordinals/sdk-tokens';
+import { StateService } from '@app/services/state.service';
 
 /** The SDK config the app provides; the watch-only probe takes its content-scan setting from it. */
 const SDK_CONFIG = { mempoolApiUrl: 'http://m', cat21ApiUrl: 'http://c', ordApiUrl: 'http://o', cat21OrdApiUrl: 'http://co', contentScan: { network: 'mainnet' } };
@@ -110,7 +112,9 @@ describe('WalletConnectComponent watch-only (xpub) flow', () => {
         { provide: WalletService, useValue: walletService },
         { provide: Cat21Service, useValue: { pendingMints$: jest.fn(() => of([])) } },
         { provide: cat21Config, useValue: SDK_CONFIG },
+        { provide: StateService, useValue: { network: '', conversions$: of(null), fiatCurrency$: of('USD') } },
         { provide: NgbModal, useValue: { open: jest.fn(), hasOpenModals: jest.fn(() => false) } },
+        { provide: WalletHistoryService, useValue: { entries: () => [], findings: () => ({}) } },
         { provide: HttpClient, useValue: http },
         { provide: ChangeDetectorRef, useValue: { markForCheck: jest.fn(), detectChanges: jest.fn() } },
         { provide: Router, useValue: { url: '/cat21-mint' } },
@@ -261,7 +265,9 @@ describe('WalletConnectComponent picker: platform + install-state detection', ()
         },
         { provide: Cat21Service, useValue: { pendingMints$: jest.fn(() => of([])) } },
         { provide: cat21Config, useValue: SDK_CONFIG },
+        { provide: StateService, useValue: { network: '', conversions$: of(null), fiatCurrency$: of('USD') } },
         { provide: NgbModal, useValue: { open: jest.fn(), hasOpenModals: jest.fn(() => false) } },
+        { provide: WalletHistoryService, useValue: { entries: () => [], findings: () => ({}) } },
         { provide: HttpClient, useValue: { get: jest.fn() } },
         { provide: ChangeDetectorRef, useValue: { markForCheck: jest.fn(), detectChanges: jest.fn() } },
         { provide: Router, useValue: router },
@@ -296,7 +302,10 @@ describe('WalletConnectComponent picker: platform + install-state detection', ()
     const view = viewNow();
     const opts = lastOptions();
     expect(opts.win).toBe(window);
-    expect(opts.currentUrl).toBe('/cat21-mint');
+    // The full address, so the SDK can build the wallet deep link back to this
+    // page with its query string intact; the SDK encodes it, the component does
+    // not. `router.url` (the bare path, set above) is only the SSR fallback.
+    expect(opts.currentUrl).toBe(window.location.href);
     // No local platform detection: deriving it here (e.g. from a viewport
     // breakpoint) is exactly what b508ec9's detectWalletPlatform(win) replaces.
     expect(opts.platform).toBeUndefined();

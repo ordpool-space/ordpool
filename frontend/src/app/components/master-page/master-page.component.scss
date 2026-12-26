@@ -232,6 +232,17 @@ nav {
   width: 100%;
 }
 
+// HACK -- Ordpool: on mobile the Connect button and the burger are grouped at
+// the right of the bar (see the template's grouped controls), while this badge
+// is absolutely positioned across the full bar width, so its centred "Offline"
+// / "Reconnecting..." pill lands on top of them. Drop the mobile badge onto its
+// own line just under the bar and let taps pass through, so Connect and the
+// burger stay both visible and tappable.
+.connection-badge.mobile {
+  top: calc(100% + 4px);
+  pointer-events: none;
+}
+
 .badge {
   margin: 0 auto;
   display: table;

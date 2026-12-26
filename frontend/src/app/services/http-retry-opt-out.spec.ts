@@ -32,7 +32,7 @@ describe('opting out of the interceptor retry', () => {
     ctl = TestBed.inject(HttpTestingController);
     const http = TestBed.inject(HttpClient);
     const state = { env: { ...defaultEnv, SERVICES_API: '/services' }, isBrowser: true, networkChanged$: new Subject<string>(), servicesBackendInfo$: new Subject() };
-    api = new ApiService(http, state as any, {} as any);
+    api = new ApiService(http, state as any, {} as any, {} as any);
     services = new ServicesApiServices(http, state as any, { getAuth: () => null } as any, { events: NEVER } as any);
   });
   afterEach(() => { jest.useRealTimers(); ctl.verify(); });

@@ -1,3 +1,10 @@
+<!-- A list the backend could not read completely says so: an empty one must not read as "there was nothing". -->
+<ng-template #listNote let-list let-length="length">
+  @if (isIncomplete(list)) {
+    <span class="status-detail" data-testid="ordpool-list-incomplete">{{ length ? 'Some entries are missing here because they' : 'The entries' }} could not be read. The numbers above include them.</span>
+  }
+</ng-template>
+
 @if (ordpoolStats) {
   <thead class="text-primary">
     <tr><th colspan="2">
@@ -13,18 +20,15 @@
       <ng-container *ngIf="showSkeleton; else skeletonRowsCat21">
         <tr>
           <td class="td-width">Mints</td>
-          <td>{{ ordpoolStats.amounts.cat21Mint }}</td>
+          <td>{{ ordpoolStats.amounts.cat21Mint | ordpoolCount }}</td>
         </tr>
         <tr>
           <td>Total Mint Fees</td>
           <td>
-            <app-amount [satoshis]="ordpoolStats.fees.cat21Mints" digitsInfo="1.2-3" [noFiat]="true"></app-amount>
-            <span class="fiat">
-              <app-fiat [blockConversion]="blockConversion" [value]="ordpoolStats.fees.cat21Mints" digitsInfo="1.0-0"></app-fiat>
-            </span>
+            <span data-testid="ordpool-mint-fees">{{ money(ordpoolStats.fees.cat21Mints) }}</span>
           </td>
         </tr>
-        <tr *ngIf="ordpoolStats.cat21?.minimalCat21MintActivity?.length">
+        <tr *ngIf="ordpoolStats.cat21?.minimalCat21MintActivity?.length || isIncomplete('cat21MintActivity')">
           <td>All Mints</td>
           <td>        
             <div *ngFor="let minimalCat21Mint of ordpoolStats.cat21?.minimalCat21MintActivity"
@@ -38,6 +42,7 @@
               </a>
 
             </div>
+            <ng-container *ngTemplateOutlet="listNote; context: { $implicit: 'cat21MintActivity', length: ordpoolStats.cat21?.minimalCat21MintActivity?.length }" />
           </td>
         </tr>
       </ng-container>
@@ -67,15 +72,12 @@
       <ng-container *ngIf="showSkeleton; else skeletonRowsInscriptions">
         <tr>
           <td>Mints</td>
-          <td>{{ ordpoolStats.amounts.inscriptionMint }}</td>
+          <td>{{ ordpoolStats.amounts.inscriptionMint | ordpoolCount }}</td>
         </tr>
         <tr>
           <td>Total Mint Fees</td>
           <td>
-            <app-amount [satoshis]="ordpoolStats.fees.inscriptionMints" digitsInfo="1.2-3" [noFiat]="true"></app-amount>
-            <span class="fiat">
-              <app-fiat [blockConversion]="blockConversion" [value]="ordpoolStats.fees.inscriptionMints" digitsInfo="1.0-0"></app-fiat>
-            </span>
+            <span data-testid="ordpool-mint-fees">{{ money(ordpoolStats.fees.inscriptionMints) }}</span>
           </td>
         </tr>
         <tr>
@@ -94,14 +96,9 @@
           <td class="pt-0" *ngIf="ordpoolStats.inscriptions.largestEnvelopeInscriptionId as largestEnvelopeInscriptionId">
             <app-mini-inscription-viewer [inscriptionId]="largestEnvelopeInscriptionId" />
             <a [routerLink]="['/tx/' | relativeUrl, largestEnvelopeInscriptionId.split('i')[0]]">
-              <app-truncate
-                [text]="largestEnvelopeInscriptionId"
-                [lastChars]="5"
-                [link]="['/tx/' | relativeUrl, largestEnvelopeInscriptionId.split('i')[0]]"
-                [maxWidth]="250"
-                ><app-clipboard [text]="largestEnvelopeInscriptionId" />
-              </app-truncate>
+              <span class="text-nowrap" [title]="largestEnvelopeInscriptionId" data-testid="largest-envelope-id">{{ largestEnvelopeInscriptionId | ordpoolShortId }}</span>
             </a>
+            <app-clipboard [text]="largestEnvelopeInscriptionId" />
           </td>
         </tr>
       </ng-container>
@@ -131,32 +128,26 @@
       <ng-container *ngIf="showSkeleton; else skeletonRowsInscriptions">
         <tr>
           <td>Etchings</td>
-          <td>{{ ordpoolStats.amounts.runeEtch }}</td>
+          <td>{{ ordpoolStats.amounts.runeEtch | ordpoolCount }}</td>
         </tr>
         <tr>
           <td>Mints</td>
-          <td>{{ ordpoolStats.amounts.runeMint }}</td>
+          <td>{{ ordpoolStats.amounts.runeMint | ordpoolCount }}</td>
         </tr>
         <tr>
           <td>Cenotaphs</td>
-          <td>{{ ordpoolStats.amounts.runeCenotaph }}</td>
+          <td>{{ ordpoolStats.amounts.runeCenotaph | ordpoolCount }}</td>
         </tr>
         <tr>
           <td>Total Mint Fees</td>
           <td>
-            <app-amount [satoshis]="ordpoolStats.fees.runeMints" digitsInfo="1.2-3" [noFiat]="true"></app-amount>
-            <span class="fiat">
-              <app-fiat [blockConversion]="blockConversion" [value]="ordpoolStats.fees.runeMints" digitsInfo="1.0-0"></app-fiat>
-            </span>
+            <span data-testid="ordpool-mint-fees">{{ money(ordpoolStats.fees.runeMints) }}</span>
           </td>
         </tr>
         <tr>
           <td>Total Mint Fees<br><small class="text-small">(excluding ⧉ UNCOMMON•GOODS)</small></td>
           <td>
-            <app-amount [satoshis]="ordpoolStats.fees.nonUncommonRuneMints" digitsInfo="1.2-3" [noFiat]="true"></app-amount>
-            <span class="fiat">
-              <app-fiat [blockConversion]="blockConversion" [value]="ordpoolStats.fees.nonUncommonRuneMints" digitsInfo="1.0-0"></app-fiat>
-            </span>
+            <span data-testid="ordpool-mint-fees">{{ money(ordpoolStats.fees.nonUncommonRuneMints) }}</span>
           </td>
         </tr>
         <tr>
@@ -178,26 +169,31 @@
               <strong class="text-secondary">None</strong>
             }
         </tr>
-        <tr *ngIf="ordpoolStats.runes.runeEtchAttempts.length">
+        <tr *ngIf="ordpoolStats.runes.runeEtchAttempts.length || isIncomplete('runeEtchAttempts')">
           <td>All Etchings</td>
           <td class="small">
             <ul class="list-unstyled">
               <li *ngFor="let runeEtchAttempt of ordpoolStats.runes.runeEtchAttempts">
-                <a [routerLink]="['/tx/' | relativeUrl, runeEtchAttempt.txId]">
-                  <strong>{{ runeEtchAttempt.symbol }} {{ runeEtchAttempt.runeName }}</strong>
+                <!-- An etching may leave the name out; ord then gives the rune a reserved one, which only its index knows. -->
+                <a [routerLink]="['/tx/' | relativeUrl, runeEtchAttempt.txId]" data-testid="ordpool-etching">
+                  <strong><bdi>{{ runeEtchAttempt.symbol }}</bdi> {{ runeEtchAttempt.runeName || (runeEtchAttempt.runeId ? 'Unnamed (' + runeEtchAttempt.runeId + ')' : 'Unnamed') }}</strong>
                 </a>
               </li>
             </ul>
+            <ng-container *ngTemplateOutlet="listNote; context: { $implicit: 'runeEtchAttempts', length: ordpoolStats.runes.runeEtchAttempts.length }" />
+          </td>
         </tr>
-        <tr *ngIf="ordpoolStats.runes.runeMintActivity.length">
+        <tr *ngIf="ordpoolStats.runes.runeMintActivity.length || isIncomplete('runeMintActivity')">
           <td>All Mints</td>
           <td>
             <div class="table">
               <div class="table-row" *ngFor="let runeMint of ordpoolStats.runes.runeMintActivity">
-                <div class="table-cell value small">{{ runeMint[1] | number }} <span class="text-muted">x</span> </div>
+                <div class="table-cell value small">{{ runeMint[1] | ordpoolCount }} <span class="text-muted">x</span> </div>
                 <div class="table-cell text small"><app-runestone-id-to-link [runeId]="runeMint[0]"/></div>
               </div>
             </div>
+            <ng-container *ngTemplateOutlet="listNote; context: { $implicit: 'runeMintActivity', length: ordpoolStats.runes.runeMintActivity.length }" />
+          </td>
         </tr>
       </ng-container>
       <ng-template #skeletonRowsInscriptions>
@@ -226,23 +222,20 @@
       <ng-container *ngIf="showSkeleton; else skeletonRowsInscriptions">
         <tr>
           <td>Deployments</td>
-          <td>{{ ordpoolStats.amounts.brc20Deploy }}</td>
+          <td>{{ ordpoolStats.amounts.brc20Deploy | ordpoolCount }}</td>
         </tr>
         <tr>
           <td>Mints</td>
-          <td>{{ ordpoolStats.amounts.brc20Mint }}</td>
+          <td>{{ ordpoolStats.amounts.brc20Mint | ordpoolCount }}</td>
         </tr>
         <tr>
           <td>Transfers</td>
-          <td>{{ ordpoolStats.amounts.brc20Transfer }}</td>
+          <td>{{ ordpoolStats.amounts.brc20Transfer | ordpoolCount }}</td>
         </tr>
         <tr>
           <td>Total Mint Fees</td>
           <td>
-            <app-amount [satoshis]="ordpoolStats.fees.brc20Mints" digitsInfo="1.2-3" [noFiat]="true"></app-amount>
-            <span class="fiat">
-              <app-fiat [blockConversion]="blockConversion" [value]="ordpoolStats.fees.brc20Mints" digitsInfo="1.0-0"></app-fiat>
-            </span>
+            <span data-testid="ordpool-mint-fees">{{ money(ordpoolStats.fees.brc20Mints) }}</span>
           </td>
         </tr>
         <tr>
@@ -255,7 +248,7 @@
             }
           </td>
         </tr>
-        <tr *ngIf="ordpoolStats.brc20.brc20DeployAttempts.length">
+        <tr *ngIf="ordpoolStats.brc20.brc20DeployAttempts.length || isIncomplete('brc20DeployAttempts')">
           <td>All Deployments</td>
           <td class="small">
             <ul class="list-unstyled">
@@ -265,16 +258,20 @@
                 </a>
               </li>
             </ul>
+            <ng-container *ngTemplateOutlet="listNote; context: { $implicit: 'brc20DeployAttempts', length: ordpoolStats.brc20.brc20DeployAttempts.length }" />
+          </td>
         </tr>
-        <tr *ngIf="ordpoolStats.brc20.brc20MintActivity.length">
+        <tr *ngIf="ordpoolStats.brc20.brc20MintActivity.length || isIncomplete('brc20MintActivity')">
           <td>All Mints</td>
           <td>
             <div class="table">
               <div class="table-row" *ngFor="let brc20Mint of ordpoolStats.brc20.brc20MintActivity">
-                <div class="table-cell value small">{{ brc20Mint[1] | number }} <span class="text-muted">x</span> </div>
+                <div class="table-cell value small">{{ brc20Mint[1] | ordpoolCount }} <span class="text-muted">x</span> </div>
                 <div class="table-cell text small">{{ brc20Mint[0] }}</div>
               </div>
             </div>
+            <ng-container *ngTemplateOutlet="listNote; context: { $implicit: 'brc20MintActivity', length: ordpoolStats.brc20.brc20MintActivity.length }" />
+          </td>
         </tr>
       </ng-container>
       <ng-template #skeletonRowsInscriptions>
@@ -303,23 +300,20 @@
       <ng-container *ngIf="showSkeleton; else skeletonRowsInscriptions">
         <tr>
           <td>Deployments</td>
-          <td>{{ ordpoolStats.amounts.src20Deploy }}</td>
+          <td>{{ ordpoolStats.amounts.src20Deploy | ordpoolCount }}</td>
         </tr>
         <tr>
           <td>Mints</td>
-          <td>{{ ordpoolStats.amounts.src20Mint }}</td>
+          <td>{{ ordpoolStats.amounts.src20Mint | ordpoolCount }}</td>
         </tr>
         <tr>
           <td>Transfers</td>
-          <td>{{ ordpoolStats.amounts.src20Transfer }}</td>
+          <td>{{ ordpoolStats.amounts.src20Transfer | ordpoolCount }}</td>
         </tr>
         <tr>
           <td>Total Mint Fees</td>
           <td>
-            <app-amount [satoshis]="ordpoolStats.fees.src20Mints" digitsInfo="1.2-3" [noFiat]="true"></app-amount>
-            <span class="fiat">
-              <app-fiat [blockConversion]="blockConversion" [value]="ordpoolStats.fees.src20Mints" digitsInfo="1.0-0"></app-fiat>
-            </span>
+            <span data-testid="ordpool-mint-fees">{{ money(ordpoolStats.fees.src20Mints) }}</span>
           </td>
         </tr>
         <tr>
@@ -332,7 +326,7 @@
             }
             </td>
         </tr>
-        <tr *ngIf="ordpoolStats.src20.src20DeployAttempts.length">
+        <tr *ngIf="ordpoolStats.src20.src20DeployAttempts.length || isIncomplete('src20DeployAttempts')">
           <td>All Deployments</td>
           <td class="small">
             <ul class="list-unstyled">
@@ -342,16 +336,20 @@
                 </a>
               </li>
             </ul>
+            <ng-container *ngTemplateOutlet="listNote; context: { $implicit: 'src20DeployAttempts', length: ordpoolStats.src20.src20DeployAttempts.length }" />
+          </td>
         </tr>
-        <tr *ngIf="ordpoolStats.src20.src20MintActivity.length">
+        <tr *ngIf="ordpoolStats.src20.src20MintActivity.length || isIncomplete('src20MintActivity')">
           <td>All Mints</td>
           <td>
             <div class="table">
               <div class="table-row" *ngFor="let src20Mint of ordpoolStats.src20.src20MintActivity">
-                <div class="table-cell value small">{{ src20Mint[1] | number }} <span class="text-muted">x</span> </div>
+                <div class="table-cell value small">{{ src20Mint[1] | ordpoolCount }} <span class="text-muted">x</span> </div>
                 <div class="table-cell text small">{{ src20Mint[0] }}</div>
               </div>
             </div>
+            <ng-container *ngTemplateOutlet="listNote; context: { $implicit: 'src20MintActivity', length: ordpoolStats.src20.src20MintActivity.length }" />
+          </td>
         </tr>
       </ng-container>
       <ng-template #skeletonRowsInscriptions>
@@ -387,7 +385,7 @@
           <td colspan="2" class="ordpool-status-cell">
             <span class="status-label">Outside the indexing range</span><br>
             <span class="status-detail">Block-level stats start at the height of the first inscription@if (firstStatsHeight() !== null) {
-              (block #{{ firstStatsHeight() | number }})}.
+              (block #{{ firstStatsHeight() }})}.
               Older Bitcoin assets such as Counterparty are still parsed when you
               open an individual transaction.</span>
           </td>
@@ -404,10 +402,10 @@
         <tr>
           <td>Position in queue</td>
           <td>
-            <strong>{{ queuePosition() | number }}</strong> blocks ahead
+            <strong>{{ queuePosition() | ordpoolCount }}</strong> blocks ahead
             @if (frontierHeight() !== null) {
               <span class="status-detail">
-                (frontier at #{{ frontierHeight() | number }})
+                (frontier at #{{ frontierHeight() }})
               </span>
             }
           </td>
@@ -416,7 +414,7 @@
           <tr>
             <td>Estimated time</td>
             <td>
-              ~{{ etaRange.lo | number }} to {{ etaRange.hi | number }} minutes
+              ~{{ etaRange.lo | ordpoolCount }} to {{ etaRange.hi | ordpoolCount }} minutes
               @if (blocksPerMinute(); as rate) {
                 <span class="status-detail">
                   (current rate {{ rate }} blocks / min)

@@ -4,16 +4,17 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, Validators } from '@angular/forms';
 import { BehaviorSubject, catchError, combineLatest, filter, firstValueFrom, map, of, shareReplay, take, tap } from 'rxjs';
 
-import { AssetConsent, AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, bucketOf, calculateRecommendedFundingSats, expertRequiredCause, isFundingSelectionChangedError, outpointKey, singleAddressCaveat, usesSingleAddress, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListDetails, droppedPickLine, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE, isConsentRefusalCode, LandingRefusal, ToldSentence } from 'ordpool-sdk';
-import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
+import { AssetConsent, AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, CandidateFeeRow, Cat21ApiService, Cat21MintOrchestrator, Cat21Service, CoinSentenceParts, ExpertRequiredCause, KnownOrdinalWallets, MintSnapshot, UtxoSimulationView, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, UtxoSimulationRow, WalletInfo, WalletService, bucketOf, calculateRecommendedFundingSats, expertRequiredCause, isFundingSelectionChangedError, outpointKey, singleAddressCaveat, usesSingleAddress, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, isSatAmount, shortenIdentifier, shortenOutpoint, FundingNoticePick, FundingNoticeView, expertRequiredListDetails, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE, isConsentRefusalCode, sentenceWithFiat, LandingRefusal, ToldSentence, historyEntryTxid, isSurelyUnsent, KnownOrdinalWalletType, signedTxOf } from 'ordpool-sdk';
 import { FiatRate, fiatRate$ } from '../fiat-available';
 import { shownFeeRate } from '../shown-fee-rate';
+import { CopyText } from '../copy-text';
 import { FeeSeed } from '../fee-seed';
-import { CoinListState, coinCardOf, coinLineTestId, fiatOf, landingMarkOf, noticeFor, splitCaveat, trackAssetLine, trackCoin } from '../calm-form';
+import { CoinListState, coinCardOf, coinLineTestId, amountPieces, droppedLineOf, fiatOf, moneyOf, landingMarkOf, noticeFor, splitCaveat, trackAssetLine, trackCoin } from '../calm-form';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 import { StateService } from '../../../services/state.service';
 import { SeoService } from '../../../services/seo.service';
 import { PsbtExportPromptService } from '../psbt-export-prompt/psbt-export-prompt.service';
+import { WalletHistoryService } from '../wallet-history/wallet-history.service';
 import { RuneEtchingResolverService } from '../rune-etching-resolver.service';
 
 export interface ViableSimulation {
@@ -60,6 +61,7 @@ export class Cat21MintComponent implements OnInit {
   private config = inject(cat21Config);
   private network = inject(bitcoinNetwork);
   private psbtExportPrompt = inject(PsbtExportPromptService);
+  private history = inject(WalletHistoryService);
   private runeResolver = inject(RuneEtchingResolverService);
   cd = inject(ChangeDetectorRef);
   seoService = inject(SeoService);
@@ -82,7 +84,14 @@ export class Cat21MintComponent implements OnInit {
     // What already sits on the funding coin's first sat, where the new cat
     // lands, from the same scanner the funding scan uses.
     catUtxoContent: this.scanner,
-    broadcast: (hex) => firstValueFrom(this.cat21.postTransaction(hex)),
+    broadcast: (hex) => {
+      this.attempt.txid = signedTxOf(hex)?.txid ?? null;
+      return firstValueFrom(this.cat21.postTransaction(hex));
+    },
+    // Our node: a mint whose coin is already spent may be out itself.
+    txStatus: this.history.node.txStatus,
+    // The signed mint is stored here before it is sent.
+    history: this.history.stores,
     network: this.network,
     // Derive the wallet topology from the connected wallet. A coin whose scan
     // NAMED its assets then produces a NOTICE on a separate-payment-address
@@ -304,7 +313,7 @@ export class Cat21MintComponent implements OnInit {
    * is cleared by the UTXO re-read the refusal starts, while the reader still
    * needs to see why the panel changed.
    */
-  readonly fundingReconfirm = signal<FundingReconfirmNotice | null>(null);
+  readonly fundingReconfirm = signal<CoinSentenceParts | null>(null);
 
   private readonly coinList = new CoinListState(() => this.fundingCta().kind === 'warning');
   readonly coinListOpen = this.coinList.open;
@@ -330,9 +339,13 @@ export class Cat21MintComponent implements OnInit {
     | { kind: 'notice'; assets: UtxoAssetDetail | undefined }
     | { kind: 'warning'; cause: ExpertRequiredCause | null; assets: UtxoAssetDetail | undefined }
     | { kind: 'insufficient' }
+    | { kind: 'waiting' }
     | { kind: 'scanning' }
     | { kind: 'blocked'; message: ToldSentence }
   >(() => {
+    // The change of a transaction sent from this page pays for this one, once a
+    // block holds it: the SDK's sentence stands for whatever the status is.
+    if (this.snap().insufficientFunds?.kind === 'waiting-for-block') { return { kind: 'waiting' }; }
     const status = this.snap().resolvedFundingStatus;
     switch (status) {
       case 'ready': return { kind: 'ready' };
@@ -369,7 +382,7 @@ export class Cat21MintComponent implements OnInit {
     return this.snap().previewUpToDate && (kind === 'ready' || kind === 'notice');
   });
 
-  /** What is missing when no coin pays: the SDK's sentence with the amount and the address, or null. */
+  /** What is missing when no coin pays, or what to wait for: the SDK's sentence, or null. */
   readonly insufficientFunds = computed(() => this.snap().insufficientFunds);
 
   /** Why the `warning` state blocks (`ExpertRequiredCause`); only `unknown-content` offers another scan. Null outside the `warning` state. */
@@ -441,10 +454,38 @@ export class Cat21MintComponent implements OnInit {
       : '',
   );
 
+  /** The mint of the last click, with its txid once it was handed to our node. */
+  private attempt: { txid: string | null } = { txid: null };
+  /** The txid of the last click's mint, set once the list below the form was read again. */
+  private readonly attempted = signal<string | null>(null);
+
+  /**
+   * A failed mint that may be on the network all the same and is not on the
+   * list below, because the browser could not keep it. The error names its
+   * txid then: nothing else on the page does.
+   */
+  readonly unlistedTxid = computed(() => {
+    const txid = this.attempted();
+    const { failureCode } = this.snap();
+    if (txid === null || failureCode === null || !this.mintCat21Error()) { return null; }
+    if (isSurelyUnsent(failureCode, { sentBefore: this.attemptSignedOutside() })) { return null; }
+    return this.history.entries().some((e) => historyEntryTxid(e) === txid) ? null : txid;
+  });
+  readonly clip = new CopyText();
+
+  /** A new click or another wallet: the last mint's txid belongs to neither. */
+  private newAttempt(): { txid: string | null } {
+    this.attempted.set(null);
+    this.clip.reset();
+    return this.attempt = { txid: null };
+  }
+
+  /** A wallet outside the browser can send what it signed by itself. */
+  private readonly attemptSignedOutside = signal(false);
+
   // We've-already-tried-to-mint marker so the error gets attributed to
   // the right alert (utxo loading error vs mint error). Flipped on
-  // mint() click; never reset (a successful mint route resets state
-  // wholesale via orchestrator.reset() if the user mints again).
+  // mint() click, and back when the person mints another cat.
   private mintAttempted = false;
   private isMintingFlow(): boolean { return this.mintAttempted; }
 
@@ -549,6 +590,7 @@ export class Cat21MintComponent implements OnInit {
         : null;
       if (key === lastWalletKey) return;
       lastWalletKey = key;
+      this.newAttempt();
 
       void this.orchestrator.setWallet(
         w
@@ -636,8 +678,10 @@ export class Cat21MintComponent implements OnInit {
   }
 
   /** Template handler: form submit / mint button. */
-  mintCat21(_wallet: WalletInfo): void {
+  mintCat21(wallet: WalletInfo): void {
     this.mintAttempted = true;
+    const attempt = this.newAttempt();
+    this.attemptSignedOutside.set(wallet.type === KnownOrdinalWalletType.xpub);
     // A new click confirms the coin the panel shows now.
     this.fundingReconfirm.set(null);
     // Watch-only (xpub) wallets sign via the export/paste bridge; injected
@@ -649,8 +693,13 @@ export class Cat21MintComponent implements OnInit {
     const prompt = (unsigned: { base64: string; hex: string }) =>
       firstValueFrom(this.psbtExportPrompt.promptForSignedPsbt(unsigned, 'cat21-mint'));
     this.orchestrator.mint(prompt)
-      .then(() => this.cd.markForCheck())
-      .catch((err: unknown) => this.onMintFailed(err));
+      // Whatever the attempt left in the history is in the list below the form.
+      .then(
+        ({ txId }) => { this.cd.markForCheck(); return this.history.attemptSucceeded(txId); },
+        (err: unknown) => { this.onMintFailed(err); return this.history.attemptFailed(); },
+      )
+      .catch((err: unknown) => console.error('[cat21-mint] the past mints cannot be read:', err))
+      .then(() => { if (this.attempt === attempt) { this.attempted.set(attempt.txid); } });
   }
 
   /**
@@ -663,7 +712,7 @@ export class Cat21MintComponent implements OnInit {
    */
   private onMintFailed(err: unknown): void {
     if (isFundingSelectionChangedError(err)) {
-      this.fundingReconfirm.set(fundingReconfirmNotice(err.message, err.droppedSelection));
+      this.fundingReconfirm.set(err.messageParts);
       this.orchestrator.setSelectedUtxo(null);
       void this.orchestrator.refreshUtxos();
     }
@@ -710,13 +759,27 @@ export class Cat21MintComponent implements OnInit {
   }
 
   /** The line for a replaced pick whose reason has no sentence of the page's own, from the SDK. */
-  readonly droppedLine = droppedPickLine;
+  readonly droppedLine = droppedLineOf;
+
+  readonly amountPieces = amountPieces;
+
+  /** A sentence of the SDK with the value of each amount in the visitor's currency, from the SDK. */
+  readonly sentence = sentenceWithFiat;
 
   /** A sat amount in the visitor's currency at the live rate, from the SDK; null without a rate. */
   readonly fiat = fiatOf;
 
-  /** A sat amount as every family surface writes it ("21 000 sat"), from the SDK. */
+  /** Sats with the fiat half in parentheses, for an amount inside a sentence. */
+  readonly money = moneyOf;
+
+  /** A sat amount as every family surface writes it ("21 000 sats"), from the SDK. */
   readonly sat = formatSatAmount;
+
+  /** `<txid>:<vout>` with only its txid shortened, from the SDK. */
+  readonly shortOutpoint = shortenOutpoint;
+
+  /** Whether a value can be shown as an amount: the formatters refuse anything else. */
+  readonly isSatAmount = isSatAmount;
   /** A whole number grouped the same way, for sizes in vB beside the amounts. */
   readonly grouped = formatSats;
   /** A txid shortened the SDK's way ("c1eac1ea…c1eac1ea"), as the coin cards show it. */
@@ -748,9 +811,21 @@ export class Cat21MintComponent implements OnInit {
     return this.runeResolver.resolved().get(name) ?? null;
   }
 
-  /** The success-panel "mint another" action: reload for a fresh mint. */
+  /**
+   * The success-panel "mint another" action: a fresh form on the same page.
+   * The page stays loaded, because the SDK keeps the coins this page has spent
+   * for as long as it is, and the index may still list them as free. The fee
+   * rate in the field stands, so the orchestrator gets it again.
+   */
   mintAnother(): void {
-    location.reload();
+    this.newAttempt();
+    this.mintAttempted = false;
+    this.attemptSignedOutside.set(false);
+    this.fundingReconfirm.set(null);
+    this.coinList.open.set(false);
+    this.orchestrator.reset();
+    if (this.cfeeRate.value && this.cfeeRate.valid) { this.orchestrator.setFeeRate(this.cfeeRate.value); }
+    this.cd.markForCheck();
   }
 
   toNumber(n: bigint): number {

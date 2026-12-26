@@ -2,7 +2,7 @@
  * @test-kind e2e
  * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, Xverse 2.3.2 (.crx, vault seeded by the SDK global-setup)
  * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs); ord /output/* (context route) -> cleanOutputFixture (ordpool-sdk) for every outpoint; Xverse's vendor backend -> installXverseOfflineRoutes (ordpool-sdk, captured); the asset-scanner test's page route lets the seeded cat coin's /output/* through to the real regtest cat21-ord and stock ord and hands every other outpoint to the context route; the broadcast-failure test's page route POST /api/tx -> a hand-written 400
- * Proves: the /cat21-mint page mints a CAT-21 through Xverse (locktime 21, every input sequence >= 0xfffffffe, output 0 at 546 sat, parses as a cat); fee tiles set the rate and rates below 0.1 keep Mint disabled; a cat-flagged coin names the cat on its card and picking the card spends it; a cancelled sign and a rejected broadcast show an error and no success; a typed rate (100, and 1 against a hot fee preset) is the on-chain rate
+ * Proves: the /cat21-mint page mints a CAT-21 through Xverse (locktime 21, every input sequence >= 0xfffffffe, output 0 at 546 sat, parses as a cat); fee tiles set the rate and rates below 0.1 keep Mint disabled; a cat-flagged coin names the cat on its card and picking the card spends it; a cancelled sign and a rejected broadcast show an error and no success, and the refused mint is "Not found" in the list of past mints; a typed rate (100, and 1 against a hot fee preset) is the on-chain rate
  */
 /* eslint-disable no-console */
 import { test, expect, BrowserContext, Page } from '@playwright/test';
@@ -44,6 +44,7 @@ import { rareSatAt } from './landing-rare';
 import { connectedWalletButton, readPaymentAddress } from './payment-address';
 import { coinCard, expectCatCoinRefusedThenPickAnother, openCoinList } from './coin-list';
 import { cleanOutputFixture } from 'ordpool-sdk/testing';
+import { pathsNotFound, refusedMintIsListed } from './refused-mint';
 
 /**
  * E2E (regtest mint) — ordpool /cat21-mint
@@ -771,6 +772,7 @@ test('broadcast failure surfaces as an error, not a fake success', async () => {
   await waitForElectrsSync(mineBlocks(1));
 
   const page = await context.newPage();
+  const notFound = pathsNotFound(page);
   // Reject every POST to /api/tx — the SDK broadcasts via
   // `${mempoolApiUrl}/api/tx`. Status 400 mirrors a real mempool
   // rejection shape; the body is opaque to the spec.
@@ -799,19 +801,25 @@ test('broadcast failure surfaces as an error, not a fake success', async () => {
   // Click Mint, complete the sign popup successfully; the broadcast
   // fails downstream.
   const knownBeforeBcast = new Set(context.pages());
-  await mintButton.click();
-  // Chromium logs the fulfilled 400 as a failed resource load on the app page.
-  errorGuard?.expectBrowserError(
-    /the server responded with a status of 400 \(Bad Request\)/,
-    'the spec fulfils POST /api/tx with 400 to prove the broadcast error path',
-  );
-  await approveXverseSignPopup({ context, knownPages: knownBeforeBcast, label: 'Xverse bcastSign' });
+  await refusedMintIsListed(page, notFound, async () => {
+    await mintButton.click();
+    // Chromium logs the fulfilled 400 as a failed resource load on the app page.
+    errorGuard?.expectBrowserError(
+      /the server responded with a status of 400 \(Bad Request\)/,
+      'the spec fulfils POST /api/tx with 400 to prove the broadcast error path',
+    );
+    errorGuard?.expectBrowserError(
+      /the server responded with a status of 404 \(Not Found\)/,
+      'the list of past mints asks the node for the refused mint, which it does not have',
+    );
+    await approveXverseSignPopup({ context, knownPages: knownBeforeBcast, label: 'Xverse bcastSign' });
 
-  // Error alert must appear; success alert must NOT.
-  const errorAlert = page.getByTestId('mint-error');
-  await expect(errorAlert).toBeVisible();
-  await shot(page, 'bcast-fail-01-error-alert');
-  await expect(page.getByTestId('mint-success')).toHaveCount(0);
+    // Error alert must appear; success alert must NOT.
+    const errorAlert = page.getByTestId('mint-error');
+    await expect(errorAlert).toBeVisible();
+    await shot(page, 'bcast-fail-01-error-alert');
+    await expect(page.getByTestId('mint-success')).toHaveCount(0);
+  });
 });
 
 // Fee-picker proof now lives inline in test 1, before the Mint click.

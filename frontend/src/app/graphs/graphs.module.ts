@@ -9,6 +9,7 @@ import { BlockFeesSubsidyGraphComponent } from '@components/block-fees-subsidy-g
 import { PriceChartComponent } from '@components/price-chart/price-chart.component';
 import { BlockRewardsGraphComponent } from '@components/block-rewards-graph/block-rewards-graph.component';
 import { BlockFeeRatesGraphComponent } from '@components/block-fee-rates-graph/block-fee-rates-graph.component';
+import { BlockGogglesGraphComponent } from '@components/block-goggles-graph/block-goggles-graph.component';
 import { BlockSizesWeightsGraphComponent } from '@components/block-sizes-weights-graph/block-sizes-weights-graph.component';
 import { FeeDistributionGraphComponent } from '@components/fee-distribution-graph/fee-distribution-graph.component';
 import { IncomingTransactionsGraphComponent } from '@components/incoming-transactions-graph/incoming-transactions-graph.component';
@@ -37,17 +38,16 @@ import { BlockHealthGraphComponent } from '@components/block-health-graph/block-
 import { AddressComponent } from '@components/address/address.component';
 import { WalletComponent } from '@components/wallet/wallet.component';
 import { WalletPreviewComponent } from '@components/wallet/wallet-preview.component';
-import { AddressGraphComponent } from '@components/address-graph/address-graph.component';
+import { AddressGraphModule } from '@components/address-graph/address-graph.module';
 import { TreasuriesGraphComponent } from '@components/treasuries/treasuries-graph/treasuries-graph.component';
 import { TreasuriesPieComponent } from '@components/treasuries/treasuries-pie/treasuries-pie.component';
 import { TreasuriesSupplyComponent } from '@components/treasuries/supply/treasuries-supply.component';
 import { TreasuriesVerifyProgressComponent } from '@components/treasuries/verify/treasuries-verify.component';
-import { UtxoGraphComponent } from '@components/utxo-graph/utxo-graph.component';
+import { UtxoGraphModule } from '@components/utxo-graph/utxo-graph.module';
 import { ActiveAccelerationBox } from '@components/acceleration/active-acceleration-box/active-acceleration-box.component';
 import { AddressesTreemap } from '@components/addresses-treemap/addresses-treemap.component';
-import { TaprootAddressScriptsComponent } from '@components/taproot-address-scripts/taproot-address-scripts.component';
+import { TaprootAddressScriptsModule } from '@components/taproot-address-scripts/taproot-address-scripts.module';
 import { CommonModule } from '@angular/common';
-import { AsmStylerPipe } from '@app/shared/pipes/asm-styler/asm-styler.pipe';
 // HACK -- Ordpool: the controls of the paged address history
 import { AddressPagerComponent } from '@components/_ordpool/address-paging/address-pager.component';
 
@@ -73,6 +73,7 @@ import { AddressPagerComponent } from '@components/_ordpool/address-paging/addre
     PriceChartComponent,
     BlockRewardsGraphComponent,
     BlockFeeRatesGraphComponent,
+    BlockGogglesGraphComponent,
     BlockSizesWeightsGraphComponent,
     FeeDistributionGraphComponent,
     IncomingTransactionsGraphComponent,
@@ -88,19 +89,19 @@ import { AddressPagerComponent } from '@components/_ordpool/address-paging/addre
     HashrateChartComponent,
     HashrateChartPoolsComponent,
     BlockHealthGraphComponent,
-    AddressGraphComponent,
     TreasuriesGraphComponent,
     TreasuriesPieComponent,
     TreasuriesSupplyComponent,
     TreasuriesVerifyProgressComponent,
-    UtxoGraphComponent,
     ActiveAccelerationBox,
     AddressesTreemap,
-    TaprootAddressScriptsComponent,
   ],
   imports: [
     CommonModule,
     SharedModule,
+    TaprootAddressScriptsModule,
+    AddressGraphModule,
+    UtxoGraphModule,
     GraphsRoutingModule,
     AddressPagerComponent, // HACK -- Ordpool: address paging
     NgxEchartsModule.forRoot({
@@ -110,9 +111,10 @@ import { AddressPagerComponent } from '@components/_ordpool/address-paging/addre
   exports: [
     NgxEchartsModule,
     ActiveAccelerationBox,
+    // HACK --- Ordpool: exported so the testHooks-only block-layout-tap mount
+    // (e2e/block-layout-tap) can render the real graph and prove its SVG does
+    // not overflow onto the "?" link beneath it at phone width.
+    FeeDistributionGraphComponent,
   ],
-  providers: [
-    AsmStylerPipe
-  ]
 })
 export class GraphsModule { }

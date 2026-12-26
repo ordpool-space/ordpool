@@ -1,6 +1,6 @@
 import { HttpClient, HttpErrorResponse, HttpHeaders } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
-import { catchError, map, Observable, of, shareReplay, tap, throwError } from 'rxjs';
+import { catchError, map, Observable, of, shareReplay, tap, throwError, switchMap } from 'rxjs';
 
 import { environment } from '../../../environments/environment';
 import { RuneBalance, WalletService, parseOrdJson, readRuneBalances } from 'ordpool-sdk';
@@ -58,6 +58,9 @@ export interface CachedOrdApiRune {
   rune: OrdApiRune;
 }
 
+
+/** How many pages of an inscription's parents are read to check its claims. */
+const MAX_PARENT_PAGES = 10;
 
 /**
  * Service to interact with the Ordinals Explorer REST API.
@@ -163,11 +166,16 @@ export class OrdApiService {
     }
 
     // Fetch data from the API and cache it
-    return this.getOrdJson<OrdApiRune>(`/rune/${blockHeight}:${transactionNumber}`, { lossless: true }).pipe(
+    return this.askRune(blockHeight, transactionNumber).pipe(
       tap(rune => {
         this.runeCache.set(cacheKey, { timestamp: now, rune });
       })
     );
+  }
+
+  /** ord's entry of a rune (`/rune/<id>`), asked for anew at every call. */
+  protected askRune(block: number | bigint, tx: number): Observable<OrdApiRune> {
+    return this.getOrdJson<OrdApiRune>(`/rune/${block}:${tx}`, { lossless: true });
   }
 
   private runeDetailsMap: Map<string, Observable<OrdApiRune>> = new Map();
@@ -207,9 +215,13 @@ export class OrdApiService {
    * 840000, tx 0f37c664…d196 mints `8400000:1` (a typo of 840000:1). ord mints
    * nothing for it and answers 404 on `/rune/<id>`. That 404 is the answer
    * "no such rune", so it becomes `rune: null`; any other failure still errors.
+   *
+   * `fresh` asks ord again: the mint count changes with every block, and whether
+   * a mint was within the cap can only be read from a count of that block or later.
    */
-  getRuneLookup(block: number | bigint, tx: number): Observable<RuneLookup> {
-    return this.getRuneDetails(block, tx).pipe(
+  getRuneLookup(block: number | bigint, tx: number, options: { fresh?: boolean } = {}): Observable<RuneLookup> {
+    const rune$ = options.fresh ? this.askRune(block, tx) : this.getRuneDetails(block, tx);
+    return rune$.pipe(
       map((rune): RuneLookup => ({ rune })),
       catchError((e: unknown) => e instanceof HttpErrorResponse && e.status === 404
         ? of<RuneLookup>({ rune: null })
@@ -223,12 +235,15 @@ export class OrdApiService {
    * The rune a transaction etched, as ord's `/tx/<txid>` names it, or `null`
    * when it etched none. Display read: ord decides whether an etching was
    * accepted, and for an unnamed etching this is the reserved name it got.
+   * A name is kept, `null` is not: ord also answers `null` for a transaction
+   * whose block it has not indexed yet.
    */
   getTxEtching(txid: string): Observable<string | null> {
     let etching$ = this.txEtchingMap.get(txid);
     if (!etching$) {
       etching$ = this.getOrdJson<{ etching: string | null }>(`/tx/${txid}`).pipe(
         map((tx) => tx.etching ?? null),
+        tap((etching) => { if (etching === null) this.txEtchingMap.delete(txid); }),
         shareReplay({ refCount: false, bufferSize: 1 }),
       );
       this.txEtchingMap.set(txid, etching$);
@@ -259,6 +274,28 @@ export class OrdApiService {
     return this.getOrdJson<{ indexed?: boolean; spent?: boolean; runes?: Record<string, unknown> }>(`/output/${outpoint}`, { lossless: true }).pipe(
       map((output) => ({ indexed: output.indexed === true, spent: output.spent === true, runes: readRuneBalances(output.runes) ?? {} })),
       catchError((e: unknown) => e instanceof HttpErrorResponse && e.status === 404 ? of(null) : throwError(() => e)),
+    );
+  }
+
+  /**
+   * Those of the `claimed` parents that ord lists for an inscription
+   * (`/r/parents/<id>[/<page>]`, 100 ids a page). ord lists a parent only when
+   * the inscribing transaction moved or created it. Reads until every claim is
+   * found, ord has no further page, or `MAX_PARENT_PAGES` are read. None for an
+   * inscription ord does not know (404). Display read; any other failure errors.
+   */
+  getListedParents(inscriptionId: string, claimed: readonly string[]): Observable<string[]> {
+    const read = (page: number, missing: ReadonlySet<string>): Observable<ReadonlySet<string>> =>
+      this.getOrdJson<{ ids: string[]; more: boolean }>(`/r/parents/${inscriptionId}${page ? `/${page}` : ''}`).pipe(
+        switchMap(({ ids, more }) => {
+          const listed = new Set(ids);
+          const left = new Set([...missing].filter((id) => !listed.has(id)));
+          return left.size && more && page + 1 < MAX_PARENT_PAGES ? read(page + 1, left) : of(left);
+        }),
+      );
+    return read(0, new Set(claimed)).pipe(
+      map((missing) => claimed.filter((id) => !missing.has(id))),
+      catchError((e: unknown) => e instanceof HttpErrorResponse && e.status === 404 ? of([]) : throwError(() => e)),
     );
   }
 

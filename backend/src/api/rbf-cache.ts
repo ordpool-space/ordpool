@@ -72,6 +72,7 @@ class RbfCache {
 
   private evictionCount = 0;
   private staleCount = 0;
+  private revision = 0;
 
   constructor() {
     setInterval(this.cleanup.bind(this), 1000 * 60 * 10);
@@ -81,35 +82,45 @@ class RbfCache {
    * Low level cache operations
    */
 
+  // The queue is only ever drained by updateCache(), which only runs with Redis
+  // enabled; without Redis every event would be retained for the process lifetime.
+  private queueCacheEvent(event: CacheEvent): void {
+    if (config.REDIS.ENABLED) {
+      this.cacheQueue.push(event);
+    }
+  }
+
   private addTx(txid: string, tx: MempoolTransactionExtended): void {
     this.txs.set(txid, tx);
-    this.cacheQueue.push({ op: CacheOp.Add, type: 'tx', txid });
+    this.queueCacheEvent({ op: CacheOp.Add, type: 'tx', txid });
   }
 
   private addTree(txid: string, tree: RbfTree): void {
     this.rbfTrees.set(txid, tree);
     this.dirtyTrees.add(txid);
-    this.cacheQueue.push({ op: CacheOp.Add, type: 'tree', txid });
+    this.revision++;
+    this.queueCacheEvent({ op: CacheOp.Add, type: 'tree', txid });
   }
 
   private addExpiration(txid: string, expiry: number): void {
     this.expiring.set(txid, expiry);
-    this.cacheQueue.push({ op: CacheOp.Add, type: 'exp', txid, value: expiry });
+    this.queueCacheEvent({ op: CacheOp.Add, type: 'exp', txid, value: expiry });
   }
 
   private removeTx(txid: string): void {
     this.txs.delete(txid);
-    this.cacheQueue.push({ op: CacheOp.Remove, type: 'tx', txid });
+    this.queueCacheEvent({ op: CacheOp.Remove, type: 'tx', txid });
   }
 
   private removeTree(txid: string): void {
     this.rbfTrees.delete(txid);
-    this.cacheQueue.push({ op: CacheOp.Remove, type: 'tree', txid });
+    this.revision++;
+    this.queueCacheEvent({ op: CacheOp.Remove, type: 'tree', txid });
   }
 
   private removeExpiration(txid: string): void {
     this.expiring.delete(txid);
-    this.cacheQueue.push({ op: CacheOp.Remove, type: 'exp', txid });
+    this.queueCacheEvent({ op: CacheOp.Remove, type: 'exp', txid });
   }
 
   /**
@@ -196,7 +207,7 @@ class RbfCache {
         this.setTreeMined(tree, txid);
         tree.mined = true;
         this.dirtyTrees.add(treeId);
-        this.cacheQueue.push({ op: CacheOp.Change, type: 'tree', txid: treeId });
+        this.queueCacheEvent({ op: CacheOp.Change, type: 'tree', txid: treeId });
       }
     }
     this.evict(txid);
@@ -243,6 +254,10 @@ class RbfCache {
 
   public getTx(txId: string): MempoolTransactionExtended | undefined {
     return this.txs.get(txId);
+  }
+
+  public getRevision(): number {
+    return this.revision;
   }
 
   public getRbfTree(txId: string): RbfTree | void {
@@ -361,6 +376,7 @@ class RbfCache {
   }
 
   private setTreeMined(tree: RbfTree, txid: string): void {
+    this.revision++;
     if (tree.tx.txid === txid) {
       tree.tx.mined = true;
     } else {
@@ -574,7 +590,7 @@ class RbfCache {
       const txs: IEsploraApi.Transaction[] = [];
       for (const txid of txids) {
         try {
-          const tx = await bitcoinApi.$getRawTransaction(txid, true, false);
+          const tx = await bitcoinApi.$getRawTransaction(txid);
           txs.push(tx);
         } catch (err) {
           // some 404s are expected, so continue quietly

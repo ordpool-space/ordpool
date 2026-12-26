@@ -1,8 +1,9 @@
+import { isAxiosError } from 'axios';
 import config from '../config';
 import bitcoinApi, { bitcoinCoreApi } from './bitcoin/bitcoin-api-factory';
 import logger from '../logger';
 import memPool from './mempool';
-import { BlockExtended, BlockExtension, BlockSummary, PoolTag, TransactionExtended, TransactionMinerInfo, CpfpSummary, MempoolTransactionExtended, TransactionClassified, BlockAudit, TransactionAudit, TemplateAlgorithm } from '../mempool.interfaces';
+import { BlockExtended, BlockExtension, BlockSummary, PoolTag, TransactionExtended, TransactionMinerInfo, CpfpSummary, MempoolTransactionExtended, TransactionClassified, BlockAudit, TransactionAudit, TransactionFlags } from '../mempool.interfaces';
 import { Common } from './common';
 import diskCache from './disk-cache';
 import transactionUtils from './transaction-utils';
@@ -42,11 +43,13 @@ import { calculateGoodBlockCpfp } from './cpfp';
 import blockProcessor, { BlockProcessingResult, detectTemplateAlgorithm, saveCpfpDataToCpfpSummary } from './block-processor';
 import mempool from './mempool';
 import CpfpRepository from '../repositories/CpfpRepository';
-import { parseDATUMTemplateCreator } from '../utils/bitcoin-script';
+import { isSv2Coinbase, parseDATUMTemplateCreator, parseDMNDTemplateCreator } from '../utils/bitcoin-script';
 import database from '../database';
 import { getBlockFirstSeenFromLogs, getOldestLogTimestampFromLogs, scanLogsForBlocksFirstSeen } from '../utils/file-read';
+import FlagValueRepository, { DataPerFlag, INDEXING_PRESETS, TARGET_FLAG_VALUES_VERSION } from '../repositories/FlagValueRepository';
 import { ORDPOOL_PARSER_FLAG_GENERATION } from './ordpool-parser-flag-version';
 import { LoopYielder } from './_ordpool/loop-yielder'; // HACK -- Ordpool: chunked loops in the hourly indexer
+import { SharedVisitorWork, visitorHasLeft } from './_ordpool/visitor-work'; // HACK -- Ordpool
 
 // HACK -- Ordpool: min summary version that carries ordpool flags. Older
 // rows fall through to a fresh classify. Tied to ORDPOOL_PARSER_FLAG_GENERATION
@@ -55,6 +58,7 @@ import { LoopYielder } from './_ordpool/loop-yielder'; // HACK -- Ordpool: chunk
 const ORDPOOL_BLOCK_SUMMARY_VERSION = ORDPOOL_PARSER_FLAG_GENERATION;
 
 class Blocks {
+  private readonly visitorWork = new SharedVisitorWork(); // HACK -- Ordpool
   private blocks: BlockExtended[] = [];
   private blockSummaries: BlockSummary[] = [];
   private currentBlockHeight = 0;
@@ -64,9 +68,12 @@ class Blocks {
   private quarterEpochBlockTime: number | null = null;
   private newBlockCallbacks: ((block: BlockExtended, txIds: string[], transactions: TransactionExtended[]) => void)[] = [];
   private classifyingBlocks: boolean = false;
+  private updatingBlocksMissingBip54Tag: boolean = false;
   private oldestCoreLogTimestamp: number | undefined | null = undefined;
 
   private mainLoopTimeout: number = 120000;
+  private indexingFlagValues: boolean = false;
+  private flagValuesDeleteQueue: number[]= [];
 
   constructor() { }
 
@@ -248,6 +255,20 @@ class Blocks {
     };
   }
 
+  /**
+   * HACK -- Ordpool: summary of a block we have no CPFP data for, from its
+   * Esplora transactions. The stored `rate` is the package rate, the same as in
+   * `$classifyBlocks`: a CPFP parent and its child share one rate. The block
+   * graph and the fee statistics read this field.
+   *
+   * @asyncUnsafe
+   */
+  public async $summarizeBlockWithPackageRates(hash: string, height: number, fallbackToCore: boolean): Promise<BlockSummary> {
+    const txs = (await bitcoinApi.$getTxsForBlock(hash, fallbackToCore)).map(tx => transactionUtils.extendMempoolTransaction(tx));
+    const cpfpSummary = saveCpfpDataToCpfpSummary(txs, calculateGoodBlockCpfp(height, txs, []));
+    return this.summarizeBlockTransactions(hash, height, cpfpSummary.transactions);
+  }
+
   private convertLiquidFees(block: IBitcoinApi.VerboseBlock): IBitcoinApi.VerboseBlock {
     block.tx.forEach(tx => {
       if (!isFinite(Number(tx.fee))) {
@@ -373,6 +394,8 @@ class Blocks {
 
         if (extras.pool.name === 'OCEAN') {
           extras.pool.minerNames = parseDATUMTemplateCreator(extras.coinbaseRaw);
+        } else if (extras.pool.name === 'DMND') {
+          extras.pool.minerNames = parseDMNDTemplateCreator(extras.coinbaseRaw);
         }
       }
 
@@ -396,6 +419,8 @@ class Blocks {
         }
       }
 
+      extras.coinbaseBip54 = Common.isBip54Coinbase(block, transactions[0]);
+      extras.sv2 = isSv2Coinbase(extras.coinbaseRaw);
       // HACK -- Ordpool stats
       if (block.height >= getFirstInscriptionHeight(config.MEMPOOL.NETWORK) && transactions?.length > 1) {
 
@@ -433,9 +458,9 @@ class Blocks {
     const totalFee = transactions.reduce((acc, tx) => acc + tx.fee, 0);
     const totalVsize = transactions.reduce((acc, tx) => acc + tx.vsize, 0);
     const totalReward = transactions[0].vout.reduce((acc, vout) => acc + vout.value, 0);
-    const sortedByFee = transactions.sort((a, b) => a.fee - b.fee);
-    const sortedByVsize = transactions.sort((a, b) => a.vsize - b.vsize);
-    const sortedByFeerate = transactions.sort((a, b) => (a.fee / a.weight) - (b.fee / b.weight));
+    const sortedByFee = [...transactions].sort((a, b) => a.fee - b.fee);
+    const sortedByVsize = [...transactions].sort((a, b) => a.vsize - b.vsize);
+    const sortedByFeerate = [...transactions].sort((a, b) => (a.fee / a.weight) - (b.fee / b.weight));
     const sortedFeerates = sortedByFeerate.map(tx => (tx.fee / (tx.weight / 4)));
     const avgfee = totalFee / transactions.length;
     const avgfeerate = totalFee / (block.weight / 4);
@@ -561,6 +586,7 @@ class Blocks {
       memPool.deleteFromMempoolCache(txId); // HACK -- Ordpool
       rbfCache.mined(txId);
     }
+    redisCache.queueTransactionsForRemoval(txIds);
 
     let candidates;
     let transactionIds: string[];
@@ -730,6 +756,205 @@ class Blocks {
     }
   }
 
+  /**
+   * [INDEXING] Index all blocks flag values for the goggles graph rendering
+   *
+   *  @asyncSafe
+   */
+  public async $generateFlagValuesDatabase(): Promise<void> {
+    const MAX_BLOCKS_PERQUERY = 144;
+    const INDEX_ACCELERATIONS = config.MEMPOOL.NETWORK === 'mainnet' && config.MEMPOOL_SERVICES.ACCELERATIONS;
+    const canReclassify = Common.gogglesIndexingEnabled() && config.MEMPOOL.BACKEND === 'esplora';
+    if (this.indexingFlagValues) {
+      return;
+    }
+
+    if (Common.blocksSummariesIndexingEnabled() === false || Common.isLiquid()) {
+      return;
+    }
+
+    this.indexingFlagValues = true;
+
+    const tipOfSummaries = await BlocksSummariesRepository.$getTipIndexed();
+    if (!tipOfSummaries) {
+      this.indexingFlagValues = false;
+      return;
+    }
+
+    let newlyIndexedBuckets = 0;
+    let outdatedUpdatedBuckets = 0;
+    let accFlagsUpdatedBuckets = 0;
+
+    while (this.flagValuesDeleteQueue.length > 0) { // Deletion of in-queue heights due to reorg
+      const deletionHeight = this.flagValuesDeleteQueue.shift();
+      if (deletionHeight === undefined) {
+        continue;
+      }
+      await FlagValueRepository.$deleteFlagValuesFromHeight(deletionHeight);
+    }
+
+    for (const preset of INDEXING_PRESETS) {
+      let seedHeight = preset.retentionSpan > -1 ? tipOfSummaries - preset.retentionSpan : 0;
+      if (config.MEMPOOL.INDEXING_BLOCKS_AMOUNT > 0) {
+        seedHeight = Math.max(seedHeight, tipOfSummaries - config.MEMPOOL.INDEXING_BLOCKS_AMOUNT + 1);
+      }
+      const firstBucket = Math.floor((tipOfSummaries + 1) / preset.bucketSize) * preset.bucketSize - preset.bucketSize;
+      const lastBucket = Math.max(0, Math.floor(seedHeight / preset.bucketSize) * preset.bucketSize);
+
+      // Deletion of flag values out of retention span
+      const tipAndTailOfFlagValues = await FlagValueRepository.$getTipAndTailIndexedByBucketSize(preset.bucketSize);
+      if (tipAndTailOfFlagValues && lastBucket > tipAndTailOfFlagValues.tail) { // Drop buckets that fell out of block span
+        logger.debug(`Deleting all the flag values ${preset.name} below height #${lastBucket}`, logger.tags.goggles);
+        await FlagValueRepository.$deleteFlagValuesBelowHeight(lastBucket, preset.bucketSize);
+      }
+
+      if (firstBucket < lastBucket) {
+        continue; // no complete bucket in range
+      }
+
+      const indexedBuckets = await FlagValueRepository.$getIndexedStartHeights(preset.bucketSize, firstBucket, lastBucket);
+      let totalAccFlagsPerBucket: Record<string, number> | undefined = undefined;
+      let nAccelerationsPerBucket: Record<string, number> = {};
+      if (INDEX_ACCELERATIONS) {
+        totalAccFlagsPerBucket = await FlagValueRepository.$getIndexedAccCountsPerStartHeight(preset.bucketSize);
+        nAccelerationsPerBucket = await AccelerationRepository.$getAccelerationCountsPerBucket(preset.bucketSize, lastBucket - 1, firstBucket + preset.bucketSize - 1);
+      }
+      let upToDateBucketsCount = 0;
+      for (const version of indexedBuckets.values()) {
+        if (!canReclassify || version >= TARGET_FLAG_VALUES_VERSION) {
+          upToDateBucketsCount++;
+        }
+      }
+
+      logger.debug(`Processing and indexing flag values from #${firstBucket} to #${lastBucket} ${preset.name}`, logger.tags.goggles);
+
+      let timer = Date.now() / 1000;
+      const startedAt = Date.now() / 1000;
+      let blocksComputedInTotal = 0;
+      let blocksUpdatedInTotal = 0;
+      let blocksComputedThisRun = 0;
+      const blocksToCompute = Math.max(0, firstBucket + preset.bucketSize - lastBucket - (upToDateBucketsCount * preset.bucketSize));
+      for (let bucketStart = firstBucket; bucketStart >= lastBucket; bucketStart -= preset.bucketSize) {
+        const bucketFirstHeight = bucketStart + preset.bucketSize - 1;
+        const bucketLastHeight = bucketStart - 1;
+
+        const accFlagCountInBucket = totalAccFlagsPerBucket?.[bucketStart] ?? 0; // tx_count from flag_values database in bucket
+        const nAccelerations = nAccelerationsPerBucket[bucketStart] ?? 0;
+        const shortOnAccFlags = totalAccFlagsPerBucket !== undefined && accFlagCountInBucket < nAccelerations;
+        const indexedVersion = indexedBuckets.get(bucketStart);
+        const isBucketIndexed = indexedVersion !== undefined;
+        const isOutdatedVersion = canReclassify && isBucketIndexed && indexedVersion < TARGET_FLAG_VALUES_VERSION;
+        let isBucketIndexedAndShortInAcc = false;
+
+        if (isBucketIndexed) {
+          if (isOutdatedVersion) {
+            logger.debug(`Re-indexing outdated ${preset.name} bucket #${bucketStart} (version ${indexedVersion} < ${TARGET_FLAG_VALUES_VERSION})`, logger.tags.goggles);
+          } else if (shortOnAccFlags) {
+            isBucketIndexedAndShortInAcc = true;
+            logger.debug(`Adding acceleration flags to already indexed ${preset.name} bucket #${bucketStart}: ${accFlagCountInBucket}/${nAccelerations} accelerations flagged`, logger.tags.goggles);
+          } else {
+            continue; // already indexed at current version and doesn't need update of acc flags
+          }
+        }
+        try {
+          let step = bucketFirstHeight;
+
+          const dataPerFlag: Record<string, DataPerFlag> = {};
+          let sumTimestamps = 0;
+          let nBlocks = 0;
+          let incomplete = false;
+
+          const isAccelerated = {};
+          if (INDEX_ACCELERATIONS) {
+            const txids = await AccelerationRepository.$getAccelerationsBetween(bucketLastHeight, bucketFirstHeight);
+            for (const txid of txids) {
+              isAccelerated[txid] = true;
+            }
+          }
+
+          // Incrementalized logic capped by max blocks per query, not bucket size
+          while (step > bucketLastHeight) {
+            const blocksPerQuery = Math.min(step - bucketLastHeight, MAX_BLOCKS_PERQUERY);
+            const cappedLastHeight = step - blocksPerQuery;
+
+            const blocks = await BlocksSummariesRepository.$getSummariesBetweenHeights(step, cappedLastHeight);
+            await Common.sleep$(250); // Don't query/index flag values too fast
+
+            if (!blocks || blocks.length < blocksPerQuery) {
+              incomplete = true;
+              break; // Incomplete bucket
+            }
+
+            // Flag values processing
+            for (const block of blocks) {
+              for (const tx of JSON.parse(block.transactions)) {
+                const flags = (isAccelerated[tx.txid] ? BigInt(tx.flags ?? 0) | TransactionFlags.acceleration : BigInt(tx.flags ?? 0)).toString();
+                if (dataPerFlag[flags] === undefined) {
+                  dataPerFlag[flags] = { txCount: 0, vSizeTotal: 0 };
+                }
+                dataPerFlag[flags].txCount++;
+                dataPerFlag[flags].vSizeTotal += tx.vsize;
+              }
+              sumTimestamps += block.timestamp;
+              if (isBucketIndexedAndShortInAcc) {
+                blocksUpdatedInTotal++;
+              } else {
+                blocksComputedInTotal++;
+              }
+              blocksComputedThisRun++;
+              nBlocks++;
+            }
+
+            // Logging
+            const elapsedSeconds = (Date.now() / 1000) - timer;
+            if (elapsedSeconds > 5) {
+              const runningFor = (Date.now() / 1000) - startedAt;
+              const blocksPerSecond = blocksComputedThisRun / elapsedSeconds;
+              if (isBucketIndexedAndShortInAcc) {
+                logger.debug(`Adding acceleration flags to ${preset.name} bucket #${bucketStart} | ${blocksUpdatedInTotal} blocks re-read | ~${blocksPerSecond.toFixed(2)} blocks/sec | elapsed: ${runningFor.toFixed(2)} seconds`, logger.tags.goggles);
+              } else {
+                const completion = blocksToCompute > 0 ? `${((blocksComputedInTotal / blocksToCompute) * 100).toFixed(2)}%` : 'n/a';
+                logger.debug(`Indexing flag values ${preset.name} | ${blocksComputedInTotal}/${blocksToCompute} (${completion}) | ~${blocksPerSecond.toFixed(2)} blocks/sec | elapsed: ${runningFor.toFixed(2)} seconds`, logger.tags.goggles);
+              }
+              timer = Date.now() / 1000;
+              blocksComputedThisRun = 0;
+            }
+
+            step -= blocksPerQuery;
+          }
+
+          if (incomplete) {
+            continue;
+          }
+
+          const avgTimestamp = sumTimestamps / nBlocks;
+          if (isBucketIndexed) {
+            await FlagValueRepository.$updateFlagValues(preset.bucketSize, bucketStart, dataPerFlag, avgTimestamp, TARGET_FLAG_VALUES_VERSION);
+            if (isOutdatedVersion) {
+              outdatedUpdatedBuckets++;
+            } else {
+              accFlagsUpdatedBuckets++;
+            }
+          } else {
+            await FlagValueRepository.$saveBatchFlagValues(preset.bucketSize, bucketStart, dataPerFlag, avgTimestamp, TARGET_FLAG_VALUES_VERSION);
+            newlyIndexedBuckets++;
+          }
+          nBlocks = 0;
+        } catch (e) {
+          logger.err(`Failed to index flag values between #${bucketStart} and #${bucketStart + preset.bucketSize - 1}. Reason: ${(e instanceof Error ? e.message : e)}`, logger.tags.goggles);
+        }
+      }
+      logger.debug(`Successfully indexed #${blocksComputedInTotal} blocks and re-read #${blocksUpdatedInTotal} blocks for acceleration flags ${preset.name} in ${((Date.now() / 1000) - startedAt).toFixed(2)} seconds`, logger.tags.goggles);
+    }
+    const summary = `Flag values indexing completed: indexed ${newlyIndexedBuckets} buckets, re-indexed ${outdatedUpdatedBuckets} outdated buckets, added acceleration flags to ${accFlagsUpdatedBuckets} buckets`;
+    if (newlyIndexedBuckets > 0 || outdatedUpdatedBuckets > 0 || accFlagsUpdatedBuckets > 0) {
+      logger.notice(summary, logger.tags.goggles);
+    } else {
+      logger.debug(summary, logger.tags.goggles);
+    }
+    this.indexingFlagValues = false;
+  }
+
   /** @asyncUnsafe */
   public async $indexBlockSummary(hash: string, height: number, stale?: boolean): Promise<void> {
     if (config.MEMPOOL.BACKEND === 'esplora') {
@@ -739,7 +964,7 @@ class Blocks {
         await this.$getStrippedBlockTransactions(hash, true, true, cpfpSummary, height); // This will index the block summary
       }
     } else {
-      await this.$getStrippedBlockTransactions(hash, true, true); // This will index the block summary
+      await this.$getStrippedBlockTransactions(hash, true, true, undefined, height); // This will index the block summary
     }
   }
 
@@ -831,6 +1056,8 @@ class Blocks {
         indexedThisRun = 0;
       }
     }
+    // expected_fees was just backfilled for these blocks, and that is what avgFeeDelta averages
+    void mining.$rebuildPoolsStatsCache();
     logger.debug(`Indexing block audit details completed`);
   }
 
@@ -847,6 +1074,7 @@ class Blocks {
 
     // classification requires an esplora backend
     if (!Common.gogglesIndexingEnabled() || config.MEMPOOL.BACKEND !== 'esplora') {
+      this.classifyingBlocks = false;
       return;
     }
 
@@ -861,6 +1089,7 @@ class Blocks {
 
     // nothing to do
     if (!unclassifiedBlocksList?.length && !unclassifiedTemplatesList?.length) {
+      this.classifyingBlocks = false;
       return;
     }
 
@@ -971,6 +1200,83 @@ class Blocks {
     }
 
     this.classifyingBlocks = false;
+    if (unclassifiedBlocksList.length) {
+      // rebuild any outdated flag_values buckets whose summaries are now reclassified
+      /* HACK -- Ordpool: off. flag_values.flag_value is BIGINT UNSIGNED (64 bits), ordpool flags reach bit 82, and the run reads the summaries of every block
+      void this.$generateFlagValuesDatabase();
+      */
+    }
+  }
+
+  /** @asyncSafe */
+  public async $updateBlocksMissingBip54Tag(): Promise<void> {
+    if (this.updatingBlocksMissingBip54Tag) {
+      return;
+    }
+
+    this.updatingBlocksMissingBip54Tag = true;
+
+    if (!Common.indexingEnabled() || Common.isLiquid()) {
+      return;
+    }
+
+    const blocksMissingCoinbaseBip54 = await BlocksRepository.$getBlocksMissingBip54Tag();
+
+    if (!blocksMissingCoinbaseBip54.length) {
+      this.updatingBlocksMissingBip54Tag = false;
+      return;
+   }
+
+    let timer = Date.now();
+    let updatedThisRun = 0;
+    let updatedInTotal = 0;
+    let numToUpdate = blocksMissingCoinbaseBip54.length;
+
+    logger.debug(`Updating blocks missing bip54 tag from #${blocksMissingCoinbaseBip54[0].height} to #${blocksMissingCoinbaseBip54[blocksMissingCoinbaseBip54.length - 1].height}`, logger.tags.mining);
+    for (const block of blocksMissingCoinbaseBip54) {
+      try {
+        let coinbaseTx: IEsploraApi.Transaction;
+        if (block.stale) {
+          coinbaseTx = await bitcoinCoreApi.$getCoinbaseTx(block.id);
+        } else {
+          try {
+            coinbaseTx = await bitcoinApi.$getCoinbaseTx(block.id);
+          } catch (e) {
+            if (!isAxiosError(e) || e.response?.status !== 404) {
+              throw e;
+            }
+            coinbaseTx = await bitcoinCoreApi.$getCoinbaseTx(block.id);
+          }
+        }
+
+        const coinbaseBip54 = Common.isBip54Coinbase(block, coinbaseTx);
+        if (coinbaseBip54 === null) {
+          numToUpdate--;
+          continue;
+        }
+
+        await BlocksRepository.$updateCoinbaseBip54(coinbaseBip54, block.id);
+        updatedInTotal++;
+        updatedThisRun++;
+
+      } catch (e) {
+        logger.warn(`Failed to update bip54 tag field in block #${block.height}. Reason: ` + (e instanceof Error ? e.message : e), logger.tags.mining);
+      }
+
+      const elapsedSeconds = (Date.now() - timer) / 1000;
+      if (elapsedSeconds > 5) {
+        const perSecond = updatedThisRun / elapsedSeconds;
+        const progress = (updatedInTotal / numToUpdate) * 100;
+        logger.debug(`Updated bip54 tag of #${block.height}: ${updatedInTotal} / ${numToUpdate}  (${progress.toFixed(2)}%) | ~${perSecond.toFixed(1)} blocks/s`, logger.tags.mining);
+        timer = Date.now();
+        updatedThisRun = 0;
+      }
+
+      await Common.sleep$(250); //Don't DoS the DB
+    }
+    logger.debug(`Update of blocks missing bip54 tag completed`, logger.tags.mining);
+
+    this.updatingBlocksMissingBip54Tag = false;
   }
 
   /**
@@ -1144,6 +1450,7 @@ class Blocks {
         cachedBlock.extras.firstSeen = firstSeen;
       }
     }
+    chainTips.updateStaleBlocksFirstSeen(results);
 
     logger.debug(`Indexed ${foundCount} / ${blocks.length} block first seen times in ${((Date.now() - startedAt) / 1000).toFixed(2)} seconds`);
   }
@@ -1259,6 +1566,7 @@ class Blocks {
       }
 
       const { rbfTransactions } = await this.$applyBlockTransactionsToMempool(txIds, cpfpSummary.transactions);
+      memPool.setRecentlyMined(block.id, block.previousblockhash, txIds);
       this.updateTimerProgress(timer, `applied mempool changes for ${this.currentBlockHeight}`);
 
       if (config.STATISTICS.ENABLED && config.DATABASE.ENABLED) {
@@ -1275,6 +1583,12 @@ class Blocks {
       if (Common.indexingEnabled()) {
         await blocksRepository.$saveBlockInDatabase(blockExtended);
         this.updateTimerProgress(timer, `saved ${this.currentBlockHeight} to database`);
+        // marked now but rebuilt later: a scheduled task is dropped if one is already running,
+        // and the mark is what makes that in-flight rebuild chain another one instead of
+        // publishing a result that predates this block. The delay lets the block's audit row
+        // land before the rebuild queries for it.
+        mining.markPoolsStatsDirty();
+        indexer.scheduleSingleTask('poolsStats', 30000);
 
         await AccelerationRepository.$indexAccelerationsForBlock(
           blockExtended,
@@ -1348,7 +1662,7 @@ class Blocks {
       if (config.REDIS.ENABLED) {
         await redisCache.$updateBlocks(this.blocks);
         await redisCache.$updateBlockSummaries(this.blockSummaries);
-        await redisCache.$removeTransactions(txIds);
+        await redisCache.$removeTransactions();
         await rbfCache.updateCache();
       }
 
@@ -1411,7 +1725,7 @@ class Blocks {
     }
     // not already indexed
     const hash = await bitcoinApi.$getBlockHash(height);
-    return this.$indexBlock(hash);
+    return this.visitorWork.run('block ' + hash, () => this.$indexBlock(hash)); // HACK -- Ordpool: visitors share it
   }
 
   /** @asyncUnsafe */
@@ -1466,7 +1780,9 @@ class Blocks {
       await DifficultyAdjustmentsRepository.$deleteAdjustementsFromHeight(forkTail.height);
       await cpfpRepository.$deleteClustersFrom(forkTail.height);
       await AccelerationRepository.$deleteAccelerationsFrom(forkTail.height);
+      this.flagValuesDeleteQueue.push(forkTail.height);
       chainTips.clearOrphanCacheAboveHeight(forkTail.height);
+      void mining.$rebuildPoolsStatsCache();
       this.updateTimerProgress(timer, `deleted stale block data`);
 
       this.blocks = newBlocks.reverse();
@@ -1540,11 +1856,22 @@ class Blocks {
     }
 
     // Bitcoin network, add our custom data on top
-    return await this.$indexBlock(hash);
+    return await this.visitorWork.run('block ' + hash, () => this.$indexBlock(hash)); // HACK -- Ordpool: visitors share it
+  }
+
+  /**
+   * HACK -- Ordpool: visitors who ask for the same block at the same time share one evaluation.
+   * @asyncUnsafe
+   */
+  public async $getStrippedBlockTransactions(hash: string, skipMemoryCache = false,
+    skipDBLookup = false, cpfpSummary?: CpfpSummary, blockHeight?: number): Promise<TransactionClassified[]>
+  {
+    const read = (): Promise<TransactionClassified[]> => this.$readStrippedBlockTransactions(hash, skipMemoryCache, skipDBLookup, cpfpSummary, blockHeight);
+    return skipMemoryCache || skipDBLookup || cpfpSummary ? read() : this.visitorWork.run('summary ' + hash, read);
   }
 
   /** @asyncUnsafe */
-  public async $getStrippedBlockTransactions(hash: string, skipMemoryCache = false,
+  private async $readStrippedBlockTransactions(hash: string, skipMemoryCache = false,
     skipDBLookup = false, cpfpSummary?: CpfpSummary, blockHeight?: number): Promise<TransactionClassified[]>
   {
     if (skipMemoryCache === false) {
@@ -1569,38 +1896,6 @@ class Blocks {
     }
 
     let height = blockHeight;
-    let summary: BlockSummary;
-    let summaryVersion = 0;
-    if (cpfpSummary && !Common.isLiquid()) {
-      // HACK -- Ordpool: async + Promise.all (getTransactionFlags now awaits parser)
-      const classifiedTxs = await Promise.all(cpfpSummary.transactions.map(async tx => {
-        let flags: string = '0';
-        try {
-          flags = await Common.getTransactionFlags(tx, height);
-        } catch (e) {
-          logger.warn('Failed to classify transaction: ' + (e instanceof Error ? e.message : e));
-        }
-        return {
-          txid: tx.txid,
-          time: tx.firstSeen,
-          fee: tx.fee || 0,
-          vsize: tx.vsize,
-          value: Math.round(tx.vout.reduce((acc, vout) => acc + (vout.value ? vout.value : 0), 0)),
-          rate: tx.effectiveFeePerVsize,
-          flags: flags,
-        };
-      }));
-      summary = {
-        id: hash,
-        transactions: classifiedTxs,
-      };
-      summaryVersion = cpfpSummary.version;
-    } else {
-      const txs = (await bitcoinApi.$getTxsForBlock(hash, true)).map(tx => transactionUtils.extendTransaction(tx));
-      // HACK -- Ordpool: async + v3
-      summary = await this.summarizeBlockTransactions(hash, height || 0, txs);
-      summaryVersion = ORDPOOL_BLOCK_SUMMARY_VERSION;
-    }
     if (height == null) {
       // If the block is orphaned, use the height from the chaintips cache
       const orphanedBlock = chainTips.getOrphanedBlock(hash);
@@ -1610,6 +1905,45 @@ class Blocks {
         const block = await bitcoinApi.$getBlock(hash);
         height = block.height;
       }
+    }
+
+    let summary: BlockSummary;
+    let summaryVersion = 0;
+    if (cpfpSummary && !Common.isLiquid()) {
+      // HACK -- Ordpool: async, one after another (see Common.classifyTransactions)
+      const classifiedTxs: TransactionClassified[] = [];
+      for (const tx of cpfpSummary.transactions) {
+        let flags: string = '0';
+        try {
+          flags = await Common.getTransactionFlags(tx, height);
+        } catch (e) {
+          logger.warn('Failed to classify transaction: ' + (e instanceof Error ? e.message : e));
+        }
+        classifiedTxs.push({
+          txid: tx.txid,
+          time: tx.firstSeen,
+          fee: tx.fee || 0,
+          vsize: tx.vsize,
+          value: Math.round(tx.vout.reduce((acc, vout) => acc + (vout.value ? vout.value : 0), 0)),
+          rate: tx.effectiveFeePerVsize,
+          flags: flags,
+        });
+      }
+      summary = {
+        id: hash,
+        transactions: classifiedTxs,
+      };
+      // HACK -- Ordpool: the version says which flags the row carries, and they are ours here too.
+      // summaryVersion = cpfpSummary.version;
+      summaryVersion = ORDPOOL_BLOCK_SUMMARY_VERSION;
+    } else {
+      // HACK -- Ordpool: package rates + v3
+      /*
+      const txs = (await bitcoinApi.$getTxsForBlock(hash, true)).map(tx => transactionUtils.extendTransaction(tx));
+      summary = this.summarizeBlockTransactions(hash, height, txs);
+      */
+      summary = await this.$summarizeBlockWithPackageRates(hash, height, true);
+      summaryVersion = ORDPOOL_BLOCK_SUMMARY_VERSION;
     }
 
     // Index the response if needed
@@ -1652,6 +1986,7 @@ class Blocks {
     }
 
     for (let i = 0; i < limit && currentHeight >= 0; i++) {
+      if (visitorHasLeft()) { break; } // HACK -- Ordpool
       let block = this.getBlocks().find((b) => b.height === currentHeight);
       if (block) {
         // Using the memory cache (find by height)
@@ -1682,14 +2017,8 @@ class Blocks {
     const blocks: any[] = [];
 
     while (fromHeight <= toHeight) {
-      let block: BlockExtended | null = await blocksRepository.$getBlockByHeight(fromHeight);
-      if (!block) {
-        await this.$indexBlockByHeight(fromHeight);
-        block = await blocksRepository.$getBlockByHeight(fromHeight);
-        if (!block) {
-          continue;
-        }
-      }
+      if (visitorHasLeft()) { break; } // HACK -- Ordpool
+      const block: BlockExtended = await this.$indexBlockByHeight(fromHeight); // early returns the block from database
 
       // Cleanup fields before sending the response
       const cleanBlock: any = {
@@ -1741,9 +2070,12 @@ class Blocks {
           let summary;
           let summaryVersion = 0;
           if (config.MEMPOOL.BACKEND === 'esplora') {
+            // HACK -- Ordpool: package rates + v3
+            /*
             const txs = (await bitcoinApi.$getTxsForBlock(cleanBlock.hash, cleanBlock.stale)).map(tx => transactionUtils.extendTransaction(tx));
-            // HACK -- Ordpool: async + v3
-            summary = await this.summarizeBlockTransactions(cleanBlock.hash, cleanBlock.height, txs);
+            summary = this.summarizeBlockTransactions(cleanBlock.hash, cleanBlock.height, txs);
+            */
+            summary = await this.$summarizeBlockWithPackageRates(cleanBlock.hash, cleanBlock.height, block.stale);
             summaryVersion = ORDPOOL_BLOCK_SUMMARY_VERSION;
           } else {
             // Call Core RPC
@@ -1841,7 +2173,7 @@ class Blocks {
     if (transactions?.length != null) {
       const { cpfpSummary } = await detectTemplateAlgorithm(height, transactions, [], true);
 
-      if (!stale) {
+      if (!stale && Common.cpfpIndexingEnabled() === true) {
         await this.$saveCpfp(hash, height, cpfpSummary);
       }
 

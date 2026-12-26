@@ -99,6 +99,23 @@ test('the box stays after a reload', async ({ page }) => {
   await expectRecoverable(page, node);
 });
 
+test('a pair stored under the earlier key is found after an update, sent, and what cannot be read stays', async ({ page }) => {
+  const node = await commitOnlyNode(page);
+  await inscribe(page);
+  await expect(page.getByTestId('inscribe-reveal-pending')).toBeVisible();
+  await page.evaluate(() => {
+    const [{ commit, reveal, inscriptionIds, createdAt }] = JSON.parse(localStorage.getItem('ordpool-wallet-history-mainnet') ?? '[]');
+    localStorage.removeItem('ordpool-wallet-history-mainnet');
+    localStorage.setItem('ordpool-signed-reveals-mainnet', JSON.stringify([{ v: 7 }, { v: 1, commit, reveal, inscriptionIds, createdAt, status: 'pending' }]));
+  });
+  node.takesReveal = true;
+  node.resent.length = 0;
+  await page.goto('/cat21-mint');
+  await expect.poll(() => node.resent).toEqual([node.revealHex]);
+  const statuses = () => page.evaluate(() => (JSON.parse(localStorage.getItem('ordpool-signed-reveals-mainnet') ?? '[]') as { v: number; status?: string }[]).map((r) => r.status ?? `v${r.v}`));
+  await expect.poll(async () => (await statuses()).sort()).toEqual(['pending', 'v7']);
+});
+
 test('the page is left while the pair is being sent: the box is there on return', async ({ page }) => {
   let answer = (): void => undefined;
   const node = await commitOnlyNode(page, new Promise<void>((r) => { answer = r; }));
@@ -142,7 +159,7 @@ test('a batch is kept with every inscription id, and other pages lead back to it
   const node = await commitOnlyNode(page);
   await inscribe(page, true);
   await expect(page.getByTestId('inscribe-reveal-pending')).toBeVisible();
-  const [record] = await page.evaluate(() => JSON.parse(localStorage.getItem('ordpool-signed-reveals-mainnet') ?? '[]') as { inscriptionIds: string[] }[]);
+  const [record] = await page.evaluate(() => JSON.parse(localStorage.getItem('ordpool-wallet-history-mainnet') ?? '[]') as { inscriptionIds: string[] }[]);
   expect(record.inscriptionIds).toEqual([`${node.revealTxId}i0`, `${node.revealTxId}i1`]);
   await page.goto('/cat21-mint');
   await expect(page.getByTestId('signed-reveal-notice')).toContainText('signed but not sent yet');
@@ -168,14 +185,66 @@ test('a pair the browser cannot save is not sent, and the page says why', async 
   await page.addInitScript(() => {
     const setItem = Storage.prototype.setItem;
     Storage.prototype.setItem = function (key: string, value: string) {
-      if (key.startsWith('ordpool-signed-reveals')) { throw new DOMException('full', 'QuotaExceededError'); }
+      if (key.startsWith('ordpool-wallet-history')) { throw new DOMException('full', 'QuotaExceededError'); }
       setItem.call(this, key, value);
     };
   });
   await inscribe(page);
-  await expect(page.getByTestId('inscribe-error-message')).toHaveText('Your browser could not save the second transaction, so nothing was sent. Free up storage for this site or leave private browsing, then try again.');
+  await expect(page.getByTestId('inscribe-error-message')).toHaveText('Your browser could not save the second transaction, so nothing was sent. If you inscribed a lot in the last hour, wait until that has six confirmations. In a private window, use a normal one. Then try again. Do not clear the data of this site: it may hold transactions you still need.');
   expect(node.revealHex).toBe('');
   expect(node.resent).toEqual([]);
+});
+
+test('a second transaction that is only in the page: every page says so, closing asks, until it is copied', async ({ page }) => {
+  await commitOnlyNode(page);
+  let signed: string[] = [];
+  // The coin is spent and the node does not know by whom (Core's reason for it), so the commit may be out.
+  await page.route(/\/api\/txs\/test$/, (r) => {
+    signed = r.request().postDataJSON() as string[];
+    return r.fulfill({ json: signed.map((h) => ({ txid: txidOf(h), allowed: false, 'reject-reason': 'bad-txns-inputs-missingorspent' })) });
+  });
+  await page.addInitScript(() => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (key.startsWith('ordpool-wallet-history')) { throw new DOMException('full', 'QuotaExceededError'); }
+      setItem.call(this, key, value);
+    };
+    // A page without a clipboard, as on an origin that is not secure.
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+  });
+  await inscribe(page);
+  await expect(page.getByTestId('inscribe-reveal-unsaved-hex')).toHaveValue(signed[1]);
+  await page.getByTestId('inscribe-reveal-copy').click();
+  await expect(page.getByTestId('inscribe-reveal-copy-failed')).toHaveText('Copying did not work. Select the text here and copy it yourself.');
+
+  await toMint(page);
+  const notice = page.getByTestId('unsaved-reveal-notice');
+  await expect(notice).toContainText('The second transaction of your inscription is only on this page. Copy it before you close it.');
+  const asked = page.waitForEvent('dialog');
+  await page.close({ runBeforeUnload: true });
+  const dialog = await asked;
+  expect(dialog.type()).toBe('beforeunload');
+  await dialog.dismiss();
+
+  await page.getByTestId('unsaved-reveal-notice-link').click();
+  await expect(notice).toHaveCount(0);
+  await page.evaluate(() => {
+    const w = window as unknown as { copiedText?: string };
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => { w.copiedText = text; } } });
+  });
+  await page.getByTestId('inscribe-reveal-copy').click();
+  await expect(page.getByTestId('inscribe-reveal-copy')).toHaveText('Copied');
+  expect(await page.evaluate(() => (window as unknown as { copiedText?: string }).copiedText)).toBe(signed[1]);
+  await toMint(page);
+  await expect(page.getByTestId('mint-cat-button')).toBeVisible();
+  await expect(notice).toHaveCount(0);
+
+  let askedAgain = false;
+  page.on('dialog', (d) => { askedAgain = true; void d.accept(); });
+  const closed = page.waitForEvent('close');
+  await page.close({ runBeforeUnload: true });
+  await closed;
+  expect(askedAgain).toBe(false);
 });
 
 for (const batch of [false, true]) {
@@ -184,7 +253,7 @@ for (const batch of [false, true]) {
     await page.addInitScript(() => {
       const setItem = Storage.prototype.setItem;
       Storage.prototype.setItem = function (key: string, value: string) {
-        if (key.startsWith('ordpool-signed-reveals')) { throw new DOMException('full', 'QuotaExceededError'); }
+        if (key.startsWith('ordpool-wallet-history')) { throw new DOMException('full', 'QuotaExceededError'); }
         setItem.call(this, key, value);
       };
     });

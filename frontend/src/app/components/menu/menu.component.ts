@@ -1,11 +1,12 @@
-import { Component, OnInit, Input, Output, EventEmitter, HostListener, OnDestroy } from '@angular/core';
-import { Observable } from 'rxjs';
+import { Component, OnInit, Input, Output, EventEmitter, HostListener, OnDestroy, Inject } from '@angular/core';
+import { Observable, of, Subscription } from 'rxjs';
 import { MenuGroup } from '@interfaces/services.interface';
-import { StorageService } from '@app/services/storage.service';
 import { Router, NavigationStart } from '@angular/router';
 import { StateService } from '@app/services/state.service';
 import { IUser, ServicesApiServices } from '@app/services/services-api.service';
 import { AuthServiceMempool } from '@app/services/auth.service';
+import { SERVICES_LOGOUT_ACTION } from '@app/shared/services-logout-action.token';
+import { isMobile, isServicesMenuPage } from '@app/shared/common.utils';
 
 @Component({
   selector: 'app-menu',
@@ -23,26 +24,29 @@ export class MenuComponent implements OnInit, OnDestroy {
   user$: Observable<IUser | null>;
   userAuth: any | undefined;
   isServicesPage = false;
+  authSubscription$: Subscription;
 
   constructor(
     private servicesApiServices: ServicesApiServices,
-    private storageService: StorageService,
     private router: Router,
     private stateService: StateService,
-    private authService: AuthServiceMempool
+    private authService: AuthServiceMempool,
+    @Inject(SERVICES_LOGOUT_ACTION) private servicesLogoutAction: () => void,
   ) {}
 
   ngOnInit(): void {
-    this.userAuth = this.storageService.getAuth();
-
     if (this.stateService.env.GIT_COMMIT_HASH_MEMPOOL_SPACE) {
-      this.userMenuGroups$ = this.servicesApiServices.getUserMenuGroups$();
       this.user$ = this.servicesApiServices.userSubject$;
+      this.authSubscription$ = this.authService.getAuth$().subscribe((auth) => {
+        this.userAuth = auth;
+        this.userMenuGroups$ = auth ? this.servicesApiServices.getUserMenuGroups$() : of([]);
+      });
     }
 
-    this.isServicesPage = this.router.url.includes('/services/');
+    this.isServicesPage = isServicesMenuPage(this.router.url);
     this.router.events.subscribe((event) => {
       if (event instanceof NavigationStart) {
+        this.isServicesPage = isServicesMenuPage(event.url);
         if (!this.isServicesPage) {
           this.toggleMenu(false);
         }
@@ -55,18 +59,18 @@ export class MenuComponent implements OnInit, OnDestroy {
     this.menuToggled.emit(toggled);
   }
 
-  isSmallScreen() {
-    return window.innerWidth <= 767.98;
-  }
-
   logout(): void {
-    this.servicesApiServices.logout$().subscribe(() => {
+    this.toggleMenu(false);
+    const logout$ = this.servicesApiServices.logout$();
+    this.authService.logout();
+    this.servicesApiServices.userSubject$.next(null);
+    this.servicesLogoutAction();
+    this.userMenuGroups$ = of([]);
+    logout$.subscribe(() => {
       this.loggedOut.emit(true);
       if (this.stateService.env.GIT_COMMIT_HASH_MEMPOOL_SPACE) {
-        this.userMenuGroups$ = this.servicesApiServices.getUserMenuGroups$();
-        this.authService.logout();
-        if (window.location.toString().includes('services')) {
-          this.router.navigateByUrl('/login');
+        if (window.location.toString().includes('/services/')) {
+          this.router.navigateByUrl('/');
         }
       }
     });
@@ -77,7 +81,7 @@ export class MenuComponent implements OnInit, OnDestroy {
       this.toggleMenu(false);
       return;
     }
-    if (!this.isServicesPage || this.isSmallScreen()) {
+    if (!this.isServicesPage || isMobile()) {
       this.toggleMenu(false);
     }
     this.router.navigateByUrl(link);
@@ -85,12 +89,11 @@ export class MenuComponent implements OnInit, OnDestroy {
 
   hamburgerClick() {
     this.toggleMenu(!this.navOpen);
-    this.stateService.menuOpen$.next(this.navOpen);
   }
 
   @HostListener('window:resize', ['$event'])
   onResize(event) {
-    if (this.isSmallScreen()) {
+    if (isMobile()) {
       this.toggleMenu(false);
     } else if (this.isServicesPage) {
       this.toggleMenu(true);
@@ -99,7 +102,7 @@ export class MenuComponent implements OnInit, OnDestroy {
 
   @HostListener('window:click', ['$event'])
   onClick(event) {
-    const isServicesPageOnMobile = this.isServicesPage && this.isSmallScreen();
+    const isServicesPageOnMobile = this.isServicesPage && isMobile();
     const cssClasses = event.target.className;
 
     if (!cssClasses.indexOf) { // Click on chart or non html thingy, close the menu
@@ -117,6 +120,9 @@ export class MenuComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    if (this.authSubscription$) {
+      this.authSubscription$.unsubscribe();
+    }
     this.stateService.menuOpen$.next(false);
   }
 }

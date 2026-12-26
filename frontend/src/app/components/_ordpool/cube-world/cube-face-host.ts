@@ -1,13 +1,15 @@
-import { formatNumber } from '@angular/common';
 import { inject, Injectable, LOCALE_ID } from '@angular/core';
-import { firstValueFrom } from 'rxjs';
+import { BehaviorSubject, combineLatest, distinctUntilChanged, firstValueFrom, map, of, switchMap } from 'rxjs';
 import { TransactionStripped } from '@interfaces/node-api.interface';
 import { Transaction } from '@interfaces/electrs.interface';
 import { ElectrsApiService } from '@app/services/electrs-api.service';
 import { OrdApiService } from '@app/services/ordinals/ord-api.service';
+import { PriceService } from '@app/services/price.service';
 import { StateService } from '@app/services/state.service';
 import { FeeRoundingPipe } from '@app/shared/pipes/fee-rounding/fee-rounding.pipe';
 import { isCoinbasePlaceholder } from '@components/_ordpool/block-layout/coinbase-placeholder';
+import { fiatOf } from '../calm-form';
+import { FiatRate, fiatRate$, hasBlockPrices, minedRate$ } from '../fiat-available';
 import { CubeFaceDetailLoader } from './cube-face-detail';
 import { FaceTx } from './cube-face-content';
 import { FaceHost } from './cube-faces';
@@ -37,11 +39,28 @@ export class CubeFaceHosts {
   private stateService = inject(StateService);
   private electrs = inject(ElectrsApiService);
   private ordApi = inject(OrdApiService);
+  private priceService = inject(PriceService);
 
   create(world: FaceWorld): FaceHost {
     const feeRounding = new FeeRoundingPipe(this.locale);
+    // Every cube of a mined block shares its block's time, so the first loaded
+    // transaction tells the price of all of them.
+    const block$ = new BehaviorSubject<{ height: number; time: number } | null>(null);
+    const blockRate$ = block$.pipe(
+      switchMap((block) => (block
+        ? minedRate$(this.stateService, this.priceService, block.time).pipe(map((rate) => ({ height: block.height, rate })))
+        : of(null))),
+    );
+    let live: FiatRate | null = null;
+    let mined: { height: number; rate: FiatRate | null } | null = null;
+    const loadTransaction = world.loadTransaction ?? ((txid: string) => firstValueFrom(this.electrs.getTransaction$(txid)));
     const loader = new CubeFaceDetailLoader(
-      world.loadTransaction ?? ((txid) => firstValueFrom(this.electrs.getTransaction$(txid))),
+      async (txid) => {
+        const tx = await loadTransaction(txid);
+        const { block_height: height, block_time: time } = tx.status;
+        if (height !== undefined && time !== undefined && block$.value?.height !== height) block$.next({ height, time });
+        return tx;
+      },
       (block, tx) => this.runeName(block, tx),
     );
     return {
@@ -56,7 +75,22 @@ export class CubeFaceHosts {
       rate: (r) => (this.stateService.rateUnits$.value === 'wu'
         ? [feeRounding.transform(r / 4), 'sat/WU']
         : [feeRounding.transform(r), 'sat/vB']),
-      num: (n) => formatNumber(n, this.locale, '1.0-0'),
+      fiat: (sats) => {
+        const height = world.height();
+        if (height === null || !hasBlockPrices(this.stateService)) { return fiatOf(live, sats); }
+        // Where blocks have a price, their cubes never borrow the live rate or another block's.
+        return fiatOf(mined?.height === height ? mined.rate : null, sats);
+      },
+      watchFiat: (changed) => {
+        const watching = combineLatest([fiatRate$(this.stateService), blockRate$]).pipe(
+          distinctUntilChanged((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+        ).subscribe(([liveNow, minedNow]) => {
+          live = liveNow;
+          mined = minedNow;
+          changed();
+        });
+        return () => watching.unsubscribe();
+      },
       url: (txid) => `${this.stateService.env.MEMPOOL_WEBSITE_URL}/tx/${txid}`,
       detail: (txid, artifacts) => loader.load(txid, world.height(), this.stateService.network, artifacts),
       font: getComputedStyle(document.body).fontFamily || 'sans-serif',

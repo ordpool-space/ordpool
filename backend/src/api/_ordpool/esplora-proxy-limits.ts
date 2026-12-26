@@ -4,6 +4,7 @@ import { isIPv6 } from 'net';
 import config from '../../config';
 import logger from '../../logger';
 import { esploraIsReady, sendNotReady } from './rbitcoin-readiness';
+import { runForVisitor, VisitorWork } from './visitor-work';
 
 // HACK -- Ordpool: backpressure for the public Esplora proxy
 // (`electrs-proxy-middleware.ts`). The limits bound the uncached work in
@@ -55,6 +56,9 @@ export function esploraProxyLimitsFromConfig(): EsploraProxyLimitsConfig {
     statsIntervalMs: c.STATS_LOG_INTERVAL_MS,
   };
 }
+
+/** One client's requests may fill at most this part of a class' queue; the rest stays free for everyone else. */
+export const QUEUE_SHARE_PER_CLIENT = 1 / 4;
 
 /** Largest `limit` the proxy passes on: 100 on /txs and /txs/chain (the paging UI's largest page); 5000 on /txs/summary, rbitcoin's HISTORY_SUMMARY_MAX_LIMIT and electrs' summary length, so the balance chart covers the same history on either upstream. */
 export const MAX_HISTORY_LIMIT = 100;
@@ -145,23 +149,24 @@ class ClassState {
   canRun(client: string): boolean {
     return this.active < this.limits.concurrency && (this.byClient.get(client) ?? 0) < this.limits.perClient;
   }
+
+  canWait(client: string): boolean {
+    if (this.queue.length >= this.limits.maxQueue) { return false; }
+    const share = Math.ceil(this.limits.maxQueue * QUEUE_SHARE_PER_CLIENT);
+    return this.queue.filter((w) => w.client === client).length < share;
+  }
 }
 
 /** Counts in-flight upstream requests per class and client, and queues the rest. */
-export class EsploraProxyLimiter {
-  private readonly state: Record<EsploraRouteClass, ClassState>;
+export class EsploraProxyLimiter<C extends string = EsploraRouteClass> {
+  private readonly state: Record<C, ClassState>;
   private gated = 0;
 
-  constructor(limits: Readonly<Record<EsploraRouteClass, ClassLimits>>) {
-    this.state = {
-      address: new ClassState(limits.address),
-      tx: new ClassState(limits.tx),
-      block: new ClassState(limits.block),
-      broadcast: new ClassState(limits.broadcast),
-    };
+  constructor(limits: Readonly<Record<C, ClassLimits>>) {
+    this.state = Object.fromEntries((Object.keys(limits) as C[]).map((cls) => [cls, new ClassState(limits[cls])])) as Record<C, ClassState>;
   }
 
-  acquire(cls: EsploraRouteClass, client: string): LimiterTicket {
+  acquire(cls: C, client: string): LimiterTicket {
     const s = this.state[cls];
     let release: (() => void) | null = null;
     let waiter: Waiter | null = null;
@@ -174,7 +179,7 @@ export class EsploraProxyLimiter {
         resolve(release);
         return;
       }
-      if (s.queue.length >= s.limits.maxQueue) {
+      if (!s.canWait(client)) {
         s.stats.rejectedQueueFull++;
         resolve(null);
         return;
@@ -237,17 +242,17 @@ export class EsploraProxyLimiter {
   }
 
   /** Requests of `cls` in flight now. */
-  active(cls: EsploraRouteClass): number { return this.state[cls].active; }
+  active(cls: C): number { return this.state[cls].active; }
 
   /** Requests of `cls` waiting now. */
-  waiting(cls: EsploraRouteClass): number { return this.state[cls].queue.length; }
+  waiting(cls: C): number { return this.state[cls].queue.length; }
 
   /** A request refused before taking a slot because the upstream is not ready (rbitcoin-readiness.ts). */
   noteGated(): void { this.gated++; }
 
   /** One line per period: per class in flight, waiting, granted, refused and wait times, and the requests refused as not ready, since the last line. Resets the period counters. */
   statsLine(): string {
-    const parts = ESPLORA_ROUTE_CLASSES.map((cls) => {
+    const parts = (Object.keys(this.state) as C[]).map((cls) => {
       const s = this.state[cls];
       const st = s.stats;
       const avg = st.granted ? Math.round(st.waitSumMs / st.granted) : 0;
@@ -291,8 +296,8 @@ export function sharedEsploraLimiter(): EsploraProxyLimiter {
 
 /** No slot of the class became free within its wait. Answer 503 with Retry-After. */
 export class EsploraBusyError extends Error {
-  constructor(readonly cls: EsploraRouteClass) {
-    super(`esplora ${cls} slots busy`);
+  constructor(readonly cls: EsploraRouteClass | 'content') {
+    super(`${cls} slots busy`);
     this.name = 'EsploraBusyError';
   }
 }
@@ -302,7 +307,7 @@ export async function withEsploraSlot<T>(cls: EsploraRouteClass, client: string,
   const release = await limiter.acquire(cls, client).granted;
   if (!release) { throw new EsploraBusyError(cls); }
   try {
-    return await fn();
+    return await runForVisitor(new VisitorWork(), fn);
   } finally {
     release();
   }
@@ -311,20 +316,34 @@ export async function withEsploraSlot<T>(cls: EsploraRouteClass, client: string,
 /**
  * Express middleware for a visitor route whose handler calls Esplora: the
  * handler runs holding a slot of `cls` and the slot is freed when the response
- * closes. A request that gets no slot in time is 503 with Retry-After; one whose
- * client leaves while waiting leaves the queue.
+ * closes and no Esplora request of the handler is under way any more. A request
+ * that gets no slot in time is 503 with Retry-After; one whose client leaves
+ * while waiting leaves the queue.
  */
 export function esploraVisitorSlot(cls: EsploraRouteClass, limiter?: EsploraProxyLimiter, retryAfterS?: number): RequestHandler {
+  return visitorSlot(cls, true, limiter, retryAfterS);
+}
+
+/**
+ * The same for a route whose handler asks bitcoind only: it shares the slots of
+ * the class, and it is served while Esplora is not ready.
+ */
+export function coreVisitorSlot(cls: EsploraRouteClass, limiter?: EsploraProxyLimiter): RequestHandler {
+  return visitorSlot(cls, false, limiter);
+}
+
+function visitorSlot(cls: EsploraRouteClass, asksEsplora: boolean, limiter?: EsploraProxyLimiter, retryAfterS?: number): RequestHandler {
   return (req, res, next) => {
     const l = limiter ?? sharedEsploraLimiter();
-    if (!esploraIsReady()) {
+    if (asksEsplora && !esploraIsReady()) {
       l.noteGated();
       sendNotReady(res);
       return;
     }
     const ticket = l.acquire(cls, clientKey(req.headers['cf-connecting-ip'], req.socket?.remoteAddress));
     let release: (() => void) | null = null;
-    res.on('close', () => { if (release) { release(); } else { ticket.cancel(); } });
+    const work = new VisitorWork(undefined, () => res.destroyed);
+    res.on('close', () => { if (release) { work.whenIdle(release); } else { ticket.cancel(); } });
     ticket.granted.then((granted) => {
       if (!granted) {
         if (!res.headersSent && !res.destroyed) { sendBusy(res, retryAfterS); }
@@ -332,7 +351,7 @@ export function esploraVisitorSlot(cls: EsploraRouteClass, limiter?: EsploraProx
       }
       if (res.destroyed || res.writableEnded) { granted(); return; }
       release = granted;
-      next();
+      runForVisitor(work, () => next());
     });
   };
 }
@@ -343,20 +362,25 @@ export function sendBusy(res: Response, retryAfterS: number = esploraProxyLimits
   res.status(503).type('text/plain').send('busy, retry shortly');
 }
 
-const visitorClient = new AsyncLocalStorage<string>();
+const visitor = new AsyncLocalStorage<{ client: string, res: Response }>();
 
 /**
  * Express middleware that records the visitor for the rest of the request, so
  * a helper deep below (`ordpool-tx-fetch.helper.ts`) can take a slot only when
  * it really calls Esplora (a transaction outside the mempool).
  */
-export function esploraClientContext(req: Request, _res: Response, next: NextFunction): void {
-  visitorClient.run(clientKey(req.headers['cf-connecting-ip'], req.socket?.remoteAddress), () => next());
+export function esploraClientContext(req: Request, res: Response, next: NextFunction): void {
+  visitor.run({ client: clientKey(req.headers['cf-connecting-ip'], req.socket?.remoteAddress), res }, () => next());
 }
 
 /** The visitor of the current request, or undefined outside one (the backend's own work). */
 export function currentEsploraClient(): string | undefined {
-  return visitorClient.getStore();
+  return visitor.getStore()?.client;
+}
+
+/** Whether the visitor of the current request has closed the connection. */
+export function visitorIsGone(): boolean {
+  return visitor.getStore()?.res.destroyed === true;
 }
 
 /** The websocket's `track-tx` lookup of a txid outside the mempool: one Esplora read holding a slot of class tx for the connection's visitor. */

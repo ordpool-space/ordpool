@@ -307,10 +307,8 @@ body .bitcoin-block:has(app-iso-cube) .block-height {
 }
 
 // ─── Pending pulse ─────────────────────────────────────────────────
-// Upstream breathes the mempool strip (and loading blocks) between
-// opacity 0.7 and 1.0, dimming the whole pending side by a third every
-// two seconds. With the cubes' own glow a lighter breath is enough to
-// read as "pending". !important because upstream's `.flashing` is a
+// The mempool strip (and loading blocks) breathes between opacity 0.85
+// and 1.0 to read as "pending". !important because `.flashing` is a
 // view-encapsulated selector we can't outrank from here.
 @keyframes ordpool-cube-pulse {
   0% { opacity: 0.85; }
@@ -320,6 +318,20 @@ body .bitcoin-block:has(app-iso-cube) .block-height {
 app-mempool-blocks .flashing,
 app-blockchain-blocks .flashing {
   animation-name: ordpool-cube-pulse !important;
+}
+// On touch devices the pulse is dropped entirely. It animates the opacity
+// of the whole `.flashing` wrapper, a GPU-promoted layer (will-change,
+// translateZ(0)) that holds every iso-cube (SVG with drop-shadow,
+// color-mix, clip-path and matrix transforms), which can be heavy on a
+// phone. `will-change` and `translateZ(0)` come off too, so no promoted
+// layer is left behind.
+@media (hover: none) and (pointer: coarse) {
+  app-mempool-blocks .flashing,
+  app-blockchain-blocks .flashing {
+    animation: none !important;
+    will-change: auto !important;
+    transform: none !important;
+  }
 }
 
 // The .time-ltr path (mempool's "newest blocks on the right" preference)

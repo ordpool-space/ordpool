@@ -6,6 +6,12 @@ import logger, { LogLevel } from './logger';
 import { FieldPacket, OkPacket, PoolOptions, ResultSetHeader, RowDataPacket } from 'mysql2/typings/mysql';
 import { execSync } from 'child_process';
 
+// HACK -- Ordpool: bytes after which MariaDB cuts an activity list of a block
+export const GROUP_CONCAT_MAX_LEN = 5120000;
+
+/** HACK -- Ordpool: runs one statement on the connection of a transaction. */
+export type TransactionQuery = <T extends RowDataPacket[][] | RowDataPacket[] | OkPacket | OkPacket[] | ResultSetHeader>(sql: string, params?: unknown[]) => Promise<T>;
+
  class DB {
   constructor() {
     if (config.DATABASE.SOCKET !== '') {
@@ -22,6 +28,7 @@ import { execSync } from 'child_process';
     password: config.DATABASE.PASSWORD,
     connectionLimit: config.DATABASE.POOL_SIZE,
     supportBigNumbers: true,
+    jsonStrings: true,
     timezone: '+00:00',
   };
 
@@ -120,6 +127,37 @@ import { execSync } from 'child_process';
     }
   }
 
+  /**
+   * HACK -- Ordpool: runs `work` in one transaction on a connection of its own.
+   * Everything it writes becomes visible at once or, if it throws, not at all.
+   * `$atomicQuery` takes a fixed list of statements; here a statement can depend
+   * on what an earlier one read. When MariaDB picks the transaction as the
+   * victim of a deadlock it has already undone it, so it runs again from the
+   * start, at most three times.
+   * @asyncUnsafe
+   */
+  public async $transaction<R>(work: (query: TransactionQuery) => Promise<R>): Promise<R> {
+    this.checkDBFlag();
+    const pool = await this.getPool();
+    for (let attempt = 1; ; attempt++) {
+      const connection = await pool.getConnection();
+      try {
+        await connection.beginTransaction();
+        const result = await work(async (sql, params) => (await connection.query({ sql, timeout: config.DATABASE.TIMEOUT }, params))[0] as never);
+        await connection.commit();
+        connection.release();
+        return result;
+      } catch (e) {
+        // A connection that is destroyed takes its open transaction with it,
+        // also where a ROLLBACK can no longer be sent (timeout, lost server).
+        connection.destroy();
+        if ((e as { errno?: number }).errno !== 1213 || attempt === 3) {
+          throw e;
+        }
+        logger.warn(`Database transaction met a deadlock, attempt ${attempt} of 3`, 'Ordpool');
+      }
+    }
+  }
 
   /** @asyncSafe */
   public async checkDbConnection() {
@@ -178,7 +216,7 @@ import { execSync } from 'child_process';
   }
 
   /** @asyncSafe */
-  private async getPool(): Promise<Pool> {
+  public async getPool(): Promise<Pool> {
     if (this.pool === null) {
       this.pool = createPool(this.poolConfig);
       this.pool.on('connection', function (newConnection: PoolConnection) {
@@ -186,7 +224,7 @@ import { execSync } from 'child_process';
         newConnection.query(`SET time_zone='+00:00'`);
 
         // HACK for Ordpool: increase the GROUP_CONCAT maximum length for the current session to 5MB
-        newConnection.query(`SET SESSION group_concat_max_len = 5120000`);
+        newConnection.query(`SET SESSION group_concat_max_len = ${GROUP_CONCAT_MAX_LEN}`);
       });
     }
     return this.pool;

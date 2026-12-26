@@ -8,6 +8,8 @@
       "node"
     ],
     "paths": {
+      // The bundler's way to a worker has no counterpart under Jest
+      "@app/components/_ordpool/digital-artifact-viewer/code-viewer/create-highlight-worker": ["src/app/components/_ordpool/digital-artifact-viewer/code-viewer/create-highlight-worker.jest"],
       "@app/*": ["src/app/*"],
       "@components/*": ["src/app/components/*"],
       "@environments/*": ["src/environments/*"],

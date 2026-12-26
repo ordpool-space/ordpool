@@ -220,7 +220,7 @@ export function pendingDecisionText(reason: UnknownReason | 'cap-reached-since',
 
 /** What one output received from the transaction, as ord indexed it. */
 export type OutputReceived =
-  | { vout: number; kind: 'received'; piles: string[] }
+  | { vout: number; kind: 'received'; piles: { amount: string; name: string }[] }
   | { vout: number; kind: 'none' }
   | { vout: number; kind: 'spent' }
   | { vout: number; kind: 'unknown' };
@@ -228,7 +228,7 @@ export type OutputReceived =
 /**
  * One output's line from ord's `/output` answer: the balances it holds
  * (all from this transaction, which created it), rendered as ord renders a
- * pile followed by the rune name. ord drops a spent output's balances, so a
+ * pile and, apart from it, the rune name. ord drops a spent output's balances, so a
  * spent output says so instead of "no runes". `null` (ord knows no such
  * output) or `undefined` (no answer): unknown.
  */
@@ -238,7 +238,7 @@ export function outputReceived(
 ): OutputReceived {
   if (!answer) return { vout, kind: 'unknown' };
   if (answer.spent) return { vout, kind: 'spent' };
-  const piles = Object.entries(answer.runes).map(([name, balance]) => `${formatRunePile(balance)} ${name}`);
+  const piles = Object.entries(answer.runes).map(([name, balance]) => ({ amount: formatRunePile(balance), name }));
   return piles.length ? { vout, kind: 'received', piles } : { vout, kind: 'none' };
 }
 

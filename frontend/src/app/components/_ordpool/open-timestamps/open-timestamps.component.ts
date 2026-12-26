@@ -7,6 +7,9 @@ import {
   OrdpoolOtsRow,
 } from '../../../services/ordinals/ordpool-api.service';
 import { SeoService } from '../../../services/seo.service';
+import { StateService } from '../../../services/state.service';
+import { moneyOf } from '../calm-form';
+import { fiatRate$ } from '../fiat-available';
 import { OtsStoreService } from '../ots-stamp-verify/ots-store.service';
 
 /*
@@ -38,6 +41,8 @@ export class OpenTimestampsComponent implements OnInit, OnDestroy {
   private seo = inject(SeoService);
   private store = inject(OtsStoreService);
   private destroy$ = new Subject<void>();
+  readonly fiatRate$ = fiatRate$(inject(StateService));
+  readonly money = moneyOf;
 
   localStorageAvailable = this.store.localStorageAvailable;
 

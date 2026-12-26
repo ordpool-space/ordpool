@@ -1,6 +1,7 @@
 import { NextFunction, Request, RequestHandler, Response } from 'express';
+import * as http from 'http';
 import * as https from 'https';
-import logger from './logger';
+import { StreamingProxy } from './api/_ordpool/stream-from-upstream';
 
 // HACK --- Ordpool: proxy /resources/inscription-assets/* to the SPA host.
 //
@@ -19,14 +20,19 @@ import logger from './logger';
 //
 // All inscription-assets are immutable build outputs; we keep upstream's
 // Cache-Control if present, otherwise fill in a long-lived default.
-export function createInscriptionAssetsProxyMiddleware(spaHost = 'ordpool.space'): RequestHandler {
+export function createInscriptionAssetsProxyMiddleware(
+  spaHost = 'ordpool.space',
+  streaming = new StreamingProxy(),
+  request: (options: https.RequestOptions) => http.ClientRequest = https.request,
+): RequestHandler {
   return (req: Request, res: Response, next: NextFunction) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       return next();
     }
     const upstreamPath = `/resources/inscription-assets${req.url}`;
-    const proxyReq = https.request(
-      {
+    streaming.stream('assets', req, res, {
+      label: 'inscription-assets proxy',
+      open: () => request({
         host: spaHost,
         port: 443,
         path: upstreamPath,
@@ -36,22 +42,14 @@ export function createInscriptionAssetsProxyMiddleware(spaHost = 'ordpool.space'
           'accept-encoding': req.headers['accept-encoding'] || 'identity',
           'user-agent': 'ordpool-backend-asset-proxy',
         },
-      },
-      (upstreamRes) => {
+      }),
+      responseHeaders: (upstreamRes) => {
         const headers = { ...upstreamRes.headers };
         if (!headers['cache-control']) {
           headers['cache-control'] = 'public, max-age=86400, immutable';
         }
-        res.writeHead(upstreamRes.statusCode || 502, headers);
-        upstreamRes.pipe(res);
+        return headers;
       },
-    );
-    proxyReq.on('error', (err) => {
-      logger.warn(`inscription-assets proxy error for ${req.method} ${upstreamPath}: ${err.message}`);
-      if (!res.headersSent) {
-        res.status(502).send('inscription-assets proxy error');
-      }
     });
-    proxyReq.end();
   };
 }

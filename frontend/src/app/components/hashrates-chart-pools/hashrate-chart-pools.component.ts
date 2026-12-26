@@ -1,6 +1,6 @@
 import { ownRetry } from '@app/services/http-retry.interceptor'; // HACK -- Ordpool
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, Inject, Input, LOCALE_ID, OnInit, HostBinding } from '@angular/core';
-import { EChartsOption } from '@app/graphs/echarts';
+import { EChartsOption, echarts } from '@app/graphs/echarts';
 import { Observable } from 'rxjs';
 import { delay, map, retryWhen, share, startWith, switchMap, tap } from 'rxjs/operators';
 import { ApiService } from '@app/services/api.service';
@@ -12,6 +12,7 @@ import { MiningService } from '@app/services/mining.service';
 import { download } from '@app/shared/graphs.utils';
 import { ActivatedRoute } from '@angular/router';
 import { StateService } from '@app/services/state.service';
+import { isMobile } from '@app/shared/common.utils';
 
 interface Hashrate {
   timestamp: number;
@@ -215,10 +216,10 @@ export class HashrateChartPoolsComponent implements OnInit {
         right: this.right,
         left: this.left,
         bottom: 70,
-        top: this.isMobile() ? 10 : 50,
+        top: isMobile() ? 10 : 50,
       },
       tooltip: {
-        show: !this.isMobile(),
+        show: !isMobile(),
         trigger: 'axis',
         axisPointer: {
           type: 'line'
@@ -237,7 +238,7 @@ export class HashrateChartPoolsComponent implements OnInit {
           data.sort((a, b) => b.data[1] - a.data[1]);
           for (const pool of data) {
             if (pool.data[1] > 0) {
-              tooltip += `${pool.marker} ${pool.seriesName}: ${pool.data[1].toFixed(2)}%<br>`;
+              tooltip += `${pool.marker} ${echarts.format.encodeHTML(pool.seriesName)}: ${pool.data[1].toFixed(2)}%<br>`;
             }
           }
           return tooltip;
@@ -245,12 +246,13 @@ export class HashrateChartPoolsComponent implements OnInit {
       },
       xAxis: data.series.length === 0 ? undefined : {
         type: 'time',
-        splitNumber: this.isMobile() ? 5 : 10,
+        splitNumber: isMobile() ? 5 : 10,
         axisLabel: {
           hideOverlap: true,
         }
       },
-      legend: (this.isMobile() || data.series.length === 0) ? undefined : {
+      legend: (isMobile() || data.series.length === 0) ? undefined : {
+        top: 'top',
         data: data.legends
       },
       yAxis: data.series.length === 0 ? undefined : {
@@ -298,10 +300,6 @@ export class HashrateChartPoolsComponent implements OnInit {
 
   onChartInit(ec) {
     this.chartInstance = ec;
-  }
-
-  isMobile() {
-    return (window.innerWidth <= 767.98);
   }
 
   onSaveChart() {

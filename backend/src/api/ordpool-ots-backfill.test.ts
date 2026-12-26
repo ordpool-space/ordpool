@@ -142,9 +142,9 @@ describe('OrdpoolOtsBackfill.walkBackward', () => {
       // Discriminate error markers via a unique key -- ElectrsTxLite naturally
       // has a `.status` field (block info), so we can't use 'status' in r.
       if ('__httpError' in r) {
-        return { ok: false, status: r.__httpError, json: async () => ({}) } as any;
+        return new Response('{}', { status: r.__httpError });
       }
-      return { ok: true, status: 200, json: async () => r } as any;
+      return new Response(JSON.stringify(r));
     }) as any;
   }
 
@@ -249,31 +249,25 @@ describe('OrdpoolOtsBackfill.getSeedTxid', () => {
 
   it('returns the OLDEST tx in transactions[] (the last array entry)', async () => {
     const backfill = new OrdpoolOtsBackfill('http://e.test');
-    backfill.setFetch((async () => ({
-      ok: true, status: 200,
-      json: async () => ({
+    backfill.setFetch((async () => new Response(JSON.stringify({
         transactions: [
           { txid: 'newest' },
           { txid: 'middle' },
           { txid: 'oldest' },
         ],
-      }),
-    })) as any);
+      }))) as any);
     expect(await backfill.getSeedTxid('http://cal.test/')).toBe('oldest');
   });
 
   it('returns null when transactions[] is empty', async () => {
     const backfill = new OrdpoolOtsBackfill('http://e.test');
-    backfill.setFetch((async () => ({
-      ok: true, status: 200,
-      json: async () => ({ transactions: [] }),
-    })) as any);
+    backfill.setFetch((async () => new Response(JSON.stringify({ transactions: [] }))) as any);
     expect(await backfill.getSeedTxid('http://cal.test/')).toBeNull();
   });
 
   it('returns null on HTTP error', async () => {
     const backfill = new OrdpoolOtsBackfill('http://e.test');
-    backfill.setFetch((async () => ({ ok: false, status: 503 })) as any);
+    backfill.setFetch((async () => new Response('', { status: 503 })) as any);
     expect(await backfill.getSeedTxid('http://cal.test/')).toBeNull();
   });
 });

@@ -9,6 +9,7 @@ import { StorageService } from '@app/services/storage.service';
 import { EChartsOption } from '@app/graphs/echarts';
 import { feeLevels, chartColors } from '@app/app.constants';
 import { download, formatterXAxis, formatterXAxisLabel } from '@app/shared/graphs.utils';
+import { isMobile } from '@app/shared/common.utils';
 
 @Component({
   selector: 'app-mempool-graph',
@@ -25,7 +26,7 @@ import { download, formatterXAxis, formatterXAxisLabel } from '@app/shared/graph
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class MempoolGraphComponent implements OnInit, OnChanges {
-  @Input() data: any[];
+  @Input() data: OptimizedMempoolStats[];
   @Input() filterSize = 100000;
   @Input() limitFilterFee = 1;
   @Input() hideCount: boolean = true;
@@ -37,6 +38,7 @@ export class MempoolGraphComponent implements OnInit, OnChanges {
   @Input() showZoom = true;
   @Input() windowPreferenceOverride: string;
   @Input() isLoading: boolean;
+  @Input() error: any;
 
   mempoolVsizeFeesData: any;
   mempoolVsizeFeesOptions: EChartsOption;
@@ -72,7 +74,11 @@ export class MempoolGraphComponent implements OnInit, OnChanges {
   }
 
   ngOnChanges(changes) {
-    if (!this.data) {
+    if (this.isLoading) {
+      return;
+    }
+    if (!this.data || (this.data && this.data.length === 0) || this.error) {
+      this.mountMessageOnChart();
       return;
     }
     this.isWidget = this.template === 'widget';
@@ -221,7 +227,7 @@ export class MempoolGraphComponent implements OnInit, OnChanges {
       hover: true,
       color: this.inverted ? [...newColors].reverse() : newColors,
       tooltip: {
-        show: !this.isMobile(),
+        show: !isMobile(),
         trigger: 'axis',
         alwaysShowContent: false,
         position: (pos, params, el, elRect, size) => {
@@ -376,7 +382,7 @@ export class MempoolGraphComponent implements OnInit, OnChanges {
           </div>`;
         }
       },
-      dataZoom: (this.isWidget && this.isMobile()) ? null : [{
+      dataZoom: (this.isWidget && isMobile()) ? null : [{
         type: 'inside',
         realtime: true,
         zoomLock: (this.isWidget) ? true : false,
@@ -455,6 +461,25 @@ export class MempoolGraphComponent implements OnInit, OnChanges {
     };
   }
 
+  mountMessageOnChart() {
+    let errorMessage = $localize`:error.general-loading-data:Error loading data.`;
+    if (!this.error && this.data && this.data.length === 0) { // Empty array
+      errorMessage = $localize`No data to display yet. Try again later.`;
+    }
+
+    this.mempoolVsizeFeesOptions = {
+      title: {
+        textStyle: {
+          color: 'grey',
+          fontSize: 15
+        },
+        text: errorMessage,
+        left: 'center',
+        top: 'center',
+      },
+    };
+  }
+
   getTotalValues = (values: any) => {
     let totalValueTemp = 0;
     const totalValueArray = [];
@@ -493,10 +518,6 @@ export class MempoolGraphComponent implements OnInit, OnChanges {
       }
     }
     this.chartColorsOrdered =  chartColors.slice(0, this.feeLevelsOrdered.length);
-  }
-
-  isMobile() {
-    return window.innerWidth <= 767.98;
   }
 
   onSaveChart(timespan) {

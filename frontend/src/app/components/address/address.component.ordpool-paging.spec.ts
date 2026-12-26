@@ -30,9 +30,12 @@ interface Setup {
   history?: () => any;
   address?: any;
   itemsPerPage?: number;
+  path?: string;
 }
 
-function setup({ paging, query = {}, chain = () => of(descPage(1, 25)), mempool = () => of([]), history = () => of([confirmed(900, 5)]), address = ADDRESS_ANSWER, itemsPerPage = 25 }: Setup) {
+function setup({ paging, query = {}, chain = () => of(descPage(1, 25)), mempool = () => of([]), history = () => of([confirmed(900, 5)]), address = ADDRESS_ANSWER, itemsPerPage = 25, path = 'address/:id' }: Setup) {
+  // a copy per test: the component hands these objects on, and a test can change them
+  address = JSON.parse(JSON.stringify(address));
   const electrs = {
     getAddress$: jest.fn(() => of(address)),
     getPubKeyAddress$: jest.fn(() => of(address)),
@@ -44,8 +47,13 @@ function setup({ paging, query = {}, chain = () => of(descPage(1, 25)), mempool 
     getScriptHashMempoolTransactions$: jest.fn(mempool),
     getAddressUtxos$: jest.fn(() => of([])),
     getScriptHashUtxos$: jest.fn(() => of([])),
+    getScriptHashAddress$: jest.fn(() => of(address)),
+    getScriptHashTransactionsByHash$: jest.fn(history),
+    getScriptHashUtxosByHash$: jest.fn(() => of([])),
   };
   const mempoolTransactions$ = new Subject<any>();
+  const mempoolRemovedTransactions$ = new Subject<any>();
+  const blockTransactions$ = new Subject<any>();
   const state = {
     network: '',
     env: { OFFICIAL_MEMPOOL_SPACE: false, ORDPOOL_ADDRESS_PAGING: paging, ITEMS_PER_PAGE: itemsPerPage },
@@ -53,20 +61,22 @@ function setup({ paging, query = {}, chain = () => of(descPage(1, 25)), mempool 
     loadingIndicators$: of({}),
     connectionState$: NEVER,
     mempoolTransactions$,
-    mempoolRemovedTransactions$: NEVER,
-    blockTransactions$: NEVER,
+    mempoolRemovedTransactions$,
+    blockTransactions$,
     accelerations$: NEVER,
+    multiScriptPubkeyTransactions$: NEVER,
   };
-  const ws = { want: jest.fn(), startTrackAddress: jest.fn(), stopTrackingAddress: jest.fn(), ensureTrackAccelerations: jest.fn(), stopTrackAccelerations: jest.fn() };
+  const ws = { want: jest.fn(), startTrackAddress: jest.fn(), stopTrackingAddress: jest.fn(), startTrackScriptPubkeys: jest.fn(), stopTrackingScriptPubkeys: jest.fn(), ensureTrackAccelerations: jest.fn(), stopTrackAccelerations: jest.fn() };
   const seo = { setTitle: jest.fn(), setDescription: jest.fn(), logSoft404: jest.fn() };
   const queryParamMap = new BehaviorSubject(convertToParamMap(query));
-  const route = { paramMap: new BehaviorSubject(convertToParamMap({ id: address.address })), queryParamMap, fragment: of(null) };
+  const route = { paramMap: new BehaviorSubject(convertToParamMap({ id: address.address })), queryParamMap, fragment: of(null), snapshot: { routeConfig: { path } } };
   const api = { getTransactionTimes$: jest.fn((txids: string[]) => of(txids.map((_, i) => 100 + i))), validateAddress$: jest.fn() };
   const component = new AddressComponent(
     route as any, electrs as any, ws as any, state as any, { playSound: jest.fn() } as any,
     api as any, seo as any, new UntypedFormBuilder(),
+    { nativeElement: document.createElement('div') } as any, { runOutsideAngular: (fn: () => unknown) => fn(), run: (fn: () => unknown) => fn() } as any,
   );
-  return { component, electrs, queryParamMap, mempoolTransactions$, api };
+  return { component, electrs, queryParamMap, mempoolTransactions$, mempoolRemovedTransactions$, blockTransactions$, api };
 }
 
 const txids = (c: AddressComponent) => c.transactions?.map((t) => t.txid);
@@ -220,6 +230,61 @@ describe('AddressComponent history paging', () => {
       expect(txids(older.component)).toEqual(before);
       expect(older.component.newTransactionsAvailable).toBe(true);
       older.component.ngOnDestroy();
+    });
+
+    it('the unconfirmed total follows live transactions on a page that does not list them', () => {
+      const { component, mempoolTransactions$, mempoolRemovedTransactions$, blockTransactions$ } = setup({ paging: true, query: { page: '2' } });
+      component.ngOnInit();
+      expect([component.mempoolStats.tx_count, component.chainStats.tx_count]).toEqual([0, 2]);
+
+      mempoolTransactions$.next(unconfirmed(777));
+      expect(component.mempoolStats.tx_count).toBe(1);
+      mempoolTransactions$.next(unconfirmed(777));
+      expect(component.mempoolStats.tx_count).toBe(1);
+      mempoolRemovedTransactions$.next(unconfirmed(777));
+      expect(component.mempoolStats.tx_count).toBe(0);
+
+      mempoolTransactions$.next(unconfirmed(778));
+      expect(component.mempoolStats.tx_count).toBe(1);
+      blockTransactions$.next(confirmed(778, 1001));
+      expect([component.mempoolStats.tx_count, component.chainStats.tx_count]).toEqual([0, 3]);
+      component.ngOnDestroy();
+    });
+
+    it('an unconfirmed row the page loaded with is not counted again', () => {
+      const { component, mempoolTransactions$ } = setup({
+        paging: true, mempool: () => of([unconfirmed(777)]),
+        address: { ...ADDRESS_ANSWER, mempool_stats: { ...EMPTY_STATS, tx_count: 1 } },
+      });
+      component.ngOnInit();
+      expect(txids(component)[0]).toBe(id(777));
+      mempoolTransactions$.next(unconfirmed(777));
+      expect(component.mempoolStats.tx_count).toBe(1);
+      component.ngOnDestroy();
+    });
+
+    it('the totals follow live transactions while a page loads', () => {
+      const answer = new Subject<any>();
+      const { component, mempoolTransactions$, blockTransactions$ } = setup({ paging: true, chain: () => answer });
+      component.ngOnInit();
+      expect(component.transactions).toBeNull();
+      mempoolTransactions$.next(unconfirmed(777));
+      mempoolTransactions$.next(unconfirmed(778));
+      expect(component.mempoolStats.tx_count).toBe(2);
+      blockTransactions$.next(confirmed(777, 1001));
+      expect([component.mempoolStats.tx_count, component.chainStats.tx_count]).toEqual([1, 3]);
+      component.ngOnDestroy();
+    });
+
+    it('a script hash page loads the history by its hash, without pages', () => {
+      const hash = 'ab'.repeat(32);
+      const { component, electrs } = setup({ paging: true, path: 'scripthash/:id', address: { ...ADDRESS_ANSWER, address: hash, is_scripthash: true } });
+      component.ngOnInit();
+      expect(component.pagingActive).toBe(false);
+      expect(electrs.getScriptHashTransactionsByHash$).toHaveBeenCalledWith(hash);
+      expect(electrs.getAddressChainTransactions$).not.toHaveBeenCalled();
+      expect(txids(component)).toEqual([id(900)]);
+      component.ngOnDestroy();
     });
 
     it('has no infinite scroll', () => {

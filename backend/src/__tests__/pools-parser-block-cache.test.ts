@@ -24,6 +24,7 @@ jest.mock('../api/mining/mining', () => ({ __esModule: true, default: {} }));
 jest.mock('../api/transaction-utils', () => ({ __esModule: true, default: {} }));
 jest.mock('../api/blocks', () => ({ __esModule: true, default: { getBlocks: () => [] } }));
 
+import { PoolConnection } from 'mysql2/promise';
 import poolsParser from '../api/pools-parser';
 
 // An entry in the bundled pools-v2.json format (`tags`, which setMiningPools turns into `regexes`).
@@ -32,6 +33,9 @@ const inDb = (over: Partial<{ name: string; link: string }> = {}) => ({
   id: 70, name: POOL.name, link: POOL.link, slug: 'foundryusa',
   addresses: JSON.stringify(POOL.addresses), regexes: JSON.stringify(POOL.tags), ...over,
 });
+
+// Every write goes through the mocked PoolsRepository, which receives it as an argument.
+const connection = {} as unknown as PoolConnection;
 
 describe('migratePoolsJson and the block caches', () => {
   beforeEach(() => {
@@ -42,14 +46,14 @@ describe('migratePoolsJson and the block caches', () => {
 
   test('unchanged pool definitions keep the cached blocks (every ordpool start runs this)', async () => {
     mockPoolInDb.mockResolvedValue(inDb());
-    await poolsParser.migratePoolsJson();
+    await poolsParser.migratePoolsJson(connection);
     expect(mockDiskIgnore).not.toHaveBeenCalled();
     expect(mockRedisIgnore).not.toHaveBeenCalled();
   });
 
   test('a changed pool definition drops the cached blocks, which may carry the old pool', async () => {
     mockPoolInDb.mockResolvedValue(inDb({ link: 'https://old.example' }));
-    await poolsParser.migratePoolsJson();
+    await poolsParser.migratePoolsJson(connection);
     expect(mockDiskIgnore).toHaveBeenCalledTimes(1);
     expect(mockRedisIgnore).toHaveBeenCalledTimes(1);
   });

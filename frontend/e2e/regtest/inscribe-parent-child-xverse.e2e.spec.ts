@@ -1,13 +1,16 @@
 /**
  * @test-kind e2e
  * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, a real parent inscription on the Xverse ordinals address (seedDirtyCoin 'inscription', ord wallet inscribe), Xverse 2.3.2 (.crx, vault seeded by the SDK global-setup)
- * Faked:  Xverse's vendor backend -> installXverseOfflineRoutes (ordpool-sdk, captured); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs)
- * Proves: a batch inscribed by click on /inscribe with a parent id is the parent's child at stock ord (/r/children of the parent, the child's parents), the reveal spends the parent and returns it to the ordinals address with its value, and the wallet signs twice
+ * Faked:  on the transaction page, what the slot has no server for: the ordpool backend's pools, blocks, CPFP, RBF and timestamp answers and the preview of the content; Xverse's vendor backend -> installXverseOfflineRoutes (ordpool-sdk, captured); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs)
+ * Proves: a batch inscribed by click on /inscribe with a parent id is the parent's child at stock ord (/r/children of the parent, the child's parents), the reveal spends the parent and returns it to the ordinals address with its value, and the wallet signs twice; the transaction page calls that parent a parent, and the same id named by an inscription that did not move it a claim
  */
 /* eslint-disable no-console */
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
+import { schnorr } from '@noble/curves/secp256k1';
+import * as btc from '@scure/btc-signer';
+import { encodeParentInscriptionId, Network, ORD_TAGS, toScureNetwork } from 'ordpool-sdk';
 
 import {
   approveXverseSignPopup,
@@ -23,6 +26,7 @@ import {
   waitForElectrsSync,
   waitForOrdStockSync,
   waitForTxConfirmed,
+  waitForUtxoAt,
 } from 'ordpool-sdk/e2e';
 import { readOrdinalsAddress, readPaymentAddress } from './payment-address';
 import { openConnectedXverse, reloadConnectedXverse, unlockXverse } from './xverse-page';
@@ -48,6 +52,8 @@ const SEED_USER_DATA_DIR =
 const RESULTS_DIR = path.resolve(__dirname, '../../test-results');
 
 let context: BrowserContext;
+/** The child the first test inscribes, for the second one. */
+let inscribed: { parentId: string; childTxid: string };
 
 test.describe.configure({ mode: 'serial' });
 
@@ -111,7 +117,11 @@ test('batch with a parent: the parent returns to its address with its value, sto
   await page.getByTestId('inscribe-batch-parent-add').click();
   await page.getByTestId('inscribe-batch-parent-id-0').fill(parentId);
   const resolved = page.getByTestId('inscribe-batch-parents-resolved');
-  await expect(resolved).toContainText(`parent ${parentId.slice(0, 12)}`);
+  // The id is shortened in the middle, the tooltip and the link carry the whole one.
+  const shownParent = resolved.getByTestId('inscribe-batch-parent-id');
+  await expect(shownParent).toHaveText(`${parentId.slice(0, 8)}\u2026${parentId.slice(-8)}`);
+  await expect(shownParent).toHaveAttribute('title', parentId);
+  await expect(shownParent).toHaveAttribute('href', new RegExp(`/tx/${parentId.split('i')[0]}$`));
   await expect(resolved).toContainText('returns to itself');
   const fee = page.locator('[data-testid="inscribe-fee-rate"]');
   await fee.fill('1');
@@ -130,7 +140,7 @@ test('batch with a parent: the parent returns to its address with its value, sto
   expect(revealTxId).toMatch(/^[0-9a-f]{64}$/);
   const reveal = revealTxId as string;
   // The pair the wallet signed twice for is kept in the browser until it confirms.
-  const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('ordpool-signed-reveals-regtest') ?? '[]') as { reveal: { txid: string }; inscriptionIds: string[] }[]);
+  const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('ordpool-wallet-history-regtest') ?? '[]') as { reveal: { txid: string }; inscriptionIds: string[] }[]);
   expect(kept.map((r) => [r.reveal.txid, r.inscriptionIds])).toContainEqual([reveal, [`${reveal}i0`]]);
   await waitForElectrsSync(mineBlocks(1));
   await waitForTxConfirmed(reveal);
@@ -155,4 +165,73 @@ test('batch with a parent: the parent returns to its address with its value, sto
   expect(parentNow.satpoint.endsWith(':0')).toBe(true);
   expect(parentNow.address).toBe(ordinalsAddress);
   expect(parentNow.value).toBe(parent.value);
+  inscribed = { parentId, childTxid: reveal };
+});
+
+/**
+ * A text inscription that names `parentId` in its parent field and does not
+ * move it. The SDK refuses to build one, so the envelope is written here; its
+ * leaf ends in OP_TRUE and needs no signature.
+ */
+async function inscribeClaiming(parentId: string): Promise<string> {
+  const text = (t: string): Uint8Array => new TextEncoder().encode(t);
+  const network = toScureNetwork(Network.Regtest);
+  const leaf = btc.Script.encode([
+    'OP_0', 'IF', text('ord'),
+    new Uint8Array([ORD_TAGS.content_type]), text('text/plain;charset=utf-8'),
+    new Uint8Array([ORD_TAGS.parent]), encodeParentInscriptionId(parentId),
+    'OP_0', text('names a parent'), 'ENDIF', 'OP_1',
+  ]);
+  const key = (): Uint8Array => schnorr.getPublicKey(schnorr.utils.randomPrivateKey());
+  const commit = btc.p2tr(key(), { script: leaf }, network, true);
+  const address = commit.address!; // why: p2tr of a valid x-only key always has an address
+  rpc('-rpcwallet=ordpool-e2e', 'sendtoaddress', address, '0.0001');
+  await waitForElectrsSync(mineBlocks(1));
+  const coin = await waitForUtxoAt(address, 10_000);
+  const reveal = new btc.Transaction({ allowUnknownInputs: true });
+  reveal.addOutputAddress(btc.p2tr(key(), undefined, network).address!, 9_000n, network); // why: as above
+  const controlBlock = btc.TaprootControlBlock.encode(commit.tapLeafScript![0][0]); // why: the payment above has exactly this one leaf
+  reveal.addInput({ txid: coin.txid, index: coin.vout, finalScriptWitness: [leaf, controlBlock] });
+  const txid = rpc('sendrawtransaction', reveal.hex).trim();
+  await waitForElectrsSync(mineBlocks(1));
+  await waitForTxConfirmed(txid);
+  await waitForOrdStockSync(Number(rpc('getblockcount').trim()));
+  return txid;
+}
+
+test('the transaction page: a parent ord lists is a parent, the same id merely named is a claim', async () => {
+  const { parentId, childTxid } = inscribed;
+  const claimTxid = await inscribeClaiming(parentId);
+
+  // What the page asks stock ord: the listed parents, none for the claim, 404 for an unknown inscription.
+  expect(await stockOrd(`/r/parents/${childTxid}i0`)).toMatchObject({ ids: [parentId], more: false });
+  expect(await stockOrd(`/r/parents/${childTxid}i0/1`)).toMatchObject({ ids: [], more: false });
+  expect(await stockOrd(`/r/parents/${claimTxid}i0`)).toMatchObject({ ids: [], more: false });
+  expect((await fetch(`${regtestServiceUrls().ordStock}/r/parents/${'0'.repeat(64)}i0`, { headers: { Accept: 'application/json' } })).status).toBe(404);
+
+  const page = await context.newPage();
+  // Shapes of api.ordpool.space, 2026-12-25.
+  const answers: [RegExp, unknown][] = [
+    [/\/api\/v1\/mining\/pools\/1m$/, { pools: [], blockCount: 0, lastEstimatedHashrate: 0 }],
+    [/\/api\/v1\/blocks\/\d+$/, []],
+    [/\/api\/v1\/block\/[0-9a-f]{64}$/, { extras: { pool: { id: 0, name: 'Unknown', slug: 'unknown' } } }],
+    [/\/api\/v1\/cpfp\/[0-9a-f]{64}$/, { ancestors: [] }],
+    [/\/api\/v1\/tx\/[0-9a-f]{64}\/rbf$/, { replacements: null, replaces: null }],
+    [/\/api\/v1\/ordpool\/ots\/tx\/[0-9a-f]{64}$/, { found: false }],
+  ];
+  for (const [url, json] of answers) { await page.route(url, (r) => r.fulfill({ json })); }
+  await page.route(/\/preview\//, (r) => r.fulfill({ contentType: 'text/html', body: '' }));
+
+  for (const [txid, shown, absent, label] of [
+    [childTxid, 'parents-listed', 'parents-claimed', 'Parent Inscription'],
+    [claimTxid, 'parents-claimed', 'parents-listed', 'Claims parent (not verified)'],
+  ]) {
+    // The page shows one artifact at a time, and the reveal with nLockTime=21 mints a cat besides the inscription.
+    await page.goto(`${regtestServiceUrls().app}/tx/${txid}?artifact=${txid}i0`, { waitUntil: 'domcontentloaded' });
+    await expect(page.getByTestId(shown).getByTestId('parents-label')).toHaveText(label);
+    await expect(page.getByTestId(shown).locator('a[title]')).toHaveAttribute('title', parentId);
+    await expect(page.getByTestId(absent)).toHaveCount(0);
+    await shot(page, shown);
+  }
+  await page.close();
 });

@@ -15,7 +15,7 @@ class OrdpoolDatabaseMigration {
   // counters move on different cadences but every generation bump must
   // come with a matching migration block; see
   // src/api/ordpool-parser-flag-version.ts for the linkage.
-  private static currentVersion = 14;
+  private static currentVersion = 16;
 
   private queryTimeout = 3600_000;
 
@@ -784,6 +784,70 @@ class OrdpoolDatabaseMigration {
           INDEX idx_first_accepted_at (first_accepted_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
       `);
+    }
+
+    // A ticker is stored and compared exactly as it was inscribed: `_bin` tells
+    // upper from lower case and accents apart, `nopad` also "ordi" from "ordi "
+    // (`utf8mb4_bin` pads with spaces, so both would share one unique key).
+    // ticker_key names the token behind the spellings (tickerKey in
+    // ordpool-parser), one row per token and block. It is NULL in rows written
+    // by a version that does not know the column.
+    // WAIT ends the start with an error when another connection holds a table,
+    // where the server default would let it hang for a day. ALTER TABLE commits
+    // by itself, so a start that failed here can leave some tables done: every
+    // statement can run again on a table that already has its new shape.
+    if (version <= 14) {
+      const exact = 'CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin';
+      for (const table of ['ordpool_stats_brc20_mint', 'ordpool_stats_src20_mint']) {
+        queries.push(`ALTER TABLE ${table} WAIT 10
+          MODIFY COLUMN identifier VARCHAR(20) ${exact} NOT NULL,
+          ADD COLUMN IF NOT EXISTS ticker_key VARCHAR(20) ${exact} DEFAULT NULL,
+          ADD UNIQUE KEY IF NOT EXISTS hash_ticker_key (hash, ticker_key);`);
+      }
+      for (const table of ['ordpool_stats_brc20_deploy', 'ordpool_stats_src20_deploy']) {
+        queries.push(`ALTER TABLE ${table} WAIT 10 MODIFY COLUMN ticker VARCHAR(20) ${exact} NOT NULL;`);
+      }
+      queries.push(`ALTER TABLE ordpool_stats_atomical_op WAIT 10 MODIFY COLUMN ticker VARCHAR(40) ${exact} DEFAULT NULL;`);
+
+      // Each column holds the largest value the parser can hand over, so no value
+      // of a block is refused or cut: a rune id is u64:u32 (20 + 1 + 10 digits),
+      // an address at most 90 characters (BIP 173), and the fees of a block's
+      // mints together can pass the 42.9 BTC an INT UNSIGNED holds.
+      queries.push(`ALTER TABLE ordpool_stats_rune_mint WAIT 10 MODIFY COLUMN identifier VARCHAR(31) CHARACTER SET ascii COLLATE ascii_bin NOT NULL;`);
+      queries.push(`ALTER TABLE ordpool_stats_cat21_mint WAIT 10 MODIFY COLUMN first_owner VARCHAR(90) NOT NULL;`);
+      queries.push(`ALTER TABLE ordpool_stats WAIT 10
+        MODIFY COLUMN runes_most_active_mint VARCHAR(31) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+        MODIFY COLUMN runes_most_active_non_uncommon_mint VARCHAR(31) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+        ${[
+          'rune_mints', 'non_uncommon_rune_mints', 'brc20_mints', 'src20_mints', 'cat21_mints', 'atomicals',
+          'inscription_mints', 'inscription_image_mints', 'inscription_text_mints', 'inscription_json_mints',
+        ].map((fee) => `MODIFY COLUMN fees_${fee} BIGINT UNSIGNED NOT NULL DEFAULT 0`).join(',\n        ')};`);
+      // Blocks skipped because a value did not fit, or because two cut values were
+      // the same, are tried again. Any other skipped block stays skipped: these
+      // columns do not make it readable.
+      queries.push(`DELETE FROM ordpool_stats_skipped
+        WHERE last_error LIKE 'Data too long for column%' OR last_error LIKE 'Out of range value for column%' OR last_error LIKE 'Duplicate entry%';`);
+    }
+
+    // A transaction can deploy one ticker several times: deploy_index, the place
+    // of a deploy among those of its transaction, gives each its own row.
+    // terms_cut marks a row whose max, limit or decimals did not fit the column.
+    // Old and new key change in one statement, so the table always has one, and
+    // LOCK=NONE refuses the change if it would block readers or writers. The
+    // defaults let a version that does not know the columns go on writing.
+    if (version <= 15) {
+      for (const table of ['ordpool_stats_brc20_deploy', 'ordpool_stats_src20_deploy']) {
+        queries.push(`ALTER TABLE ${table} WAIT 10
+          ADD COLUMN IF NOT EXISTS deploy_index INT UNSIGNED NOT NULL DEFAULT 0,
+          ADD COLUMN IF NOT EXISTS terms_cut BOOLEAN NOT NULL DEFAULT FALSE,
+          ADD UNIQUE KEY IF NOT EXISTS hash_deploy (hash, ticker, txid, deploy_index),
+          DROP KEY IF EXISTS hash,
+          LOCK=NONE;`);
+      }
+      // Statistics of version 2 have every deploy in a row of its own. Whether a
+      // stored block does cannot be read off its rows, the new columns hold their
+      // defaults, so tasks/_ordpool/recalculate-blocks.ts has to take it again.
+      queries.push('UPDATE ordpool_stats SET analyser_version = 1 WHERE analyser_version = 2;');
     }
 
     return queries;

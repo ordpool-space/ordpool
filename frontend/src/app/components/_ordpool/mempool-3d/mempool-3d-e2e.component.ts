@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, inject, NgZone } from '@angular/core';
 import { TransactionStripped } from '@interfaces/node-api.interface';
 import { Transaction } from '@interfaces/electrs.interface';
-import { Mempool3dComponent } from './mempool-3d.component';
+import { SharedModule } from '@app/shared/shared.module';
 import { CubeFilter, NO_FILTER } from './mempool-cube-layout';
 import { BlockLayoutKind } from '@components/_ordpool/block-layout/block-layout';
 
@@ -32,17 +32,15 @@ type Fixture = { transactions: TransactionStripped[] };
     <span data-testid="e2e-tx-count">{{ transactions?.length ?? 0 }}</span>
     <div class="e2e-host" data-testid="mempool-3d-e2e-host">
       @if (transactions) {
-        <app-mempool-3d [transactions]="transactions" [loadTransaction]="loadTransaction" [filter]="filter" [layout]="layout" (txHover)="record('hover', $event)" (txClick)="record('click', $event)"
-          data-testid="mempool-3d"></app-mempool-3d>
+        <app-cube-stage [transactions]="transactions" [blockVSize]="1000000" [loadTransaction]="loadTransaction" [filter]="filter" [layout]="layout"
+          (txHover)="record('hover', $event)" (txClick)="record('click', $event)"></app-cube-stage>
       } @else {
         <div data-testid="mempool-3d-e2e-missing-fixture">No fixture: set window.__mempool3dFixture before navigation.</div>
       }
     </div>
   `,
-  styles: [`
-    .e2e-host { display: block; width: 600px; max-width: 100vw; }
-  `],
-  imports: [Mempool3dComponent],
+  styleUrls: ['./mempool-3d-e2e.component.scss'],
+  imports: [SharedModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   standalone: true,
 })

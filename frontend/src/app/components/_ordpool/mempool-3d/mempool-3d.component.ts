@@ -1,4 +1,5 @@
-import { AfterViewInit, ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, EventEmitter, inject, Injector, Input, NgZone, OnDestroy, Output, ViewChild } from '@angular/core';
+import { AfterViewInit, ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, EventEmitter, HostBinding, inject, Injector, Input, NgZone, OnDestroy, Output, TemplateRef, ViewChild } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { environment } from '@environments/environment';
 import { TransactionStripped } from '@interfaces/node-api.interface';
 import { Transaction } from '@interfaces/electrs.interface';
@@ -12,6 +13,13 @@ import { WebGLUnavailableError } from '@components/_ordpool/cube-world/webgl-una
 import { WalkOverlayComponent } from '@components/_ordpool/cube-world/walk-overlay.component';
 import { isCoinbasePlaceholder } from '@components/_ordpool/block-layout/coinbase-placeholder';
 import { CubeFilter, cubeColor, hexToRgb, layoutMempoolCubes, MempoolCubeLayout, NO_FILTER, Rgb as CubeRgb } from './mempool-cube-layout';
+import { FullscreenIconComponent } from '@components/_ordpool/cube-world/fullscreen-icon.component';
+import { StageFullscreen } from '@components/_ordpool/cube-world/stage-fullscreen';
+import { WalkPanelComponent, WalkPanelPlace } from './walk-panel.component';
+import { cachedTransactions } from './cached-transactions';
+import { ElectrsApiService } from '@app/services/electrs-api.service';
+import type { TargetBox } from '@components/_ordpool/cube-world/walk-target';
+import { firstValueFrom } from 'rxjs';
 import { BlockLayoutKind, DEFAULT_BLOCK_LAYOUT, vbytesPerUnit } from '@components/_ordpool/block-layout/block-layout';
 
 /** Field of view of the iso view: narrow, so the cubes keep their parallel edges. */
@@ -30,6 +38,13 @@ export interface CubeHover {
 
 /** Below this vsize a cube is too small to show a recognisable image (the 2D drawing's threshold). */
 const IMAGE_MIN_VSIZE = 250;
+
+/** The room the page gives the panel below the stage; a longer one scrolls with the page. */
+const PANEL_ROOM_PX = 440;
+/** The site's header stays at the top of the window while the page scrolls. */
+const HEADER_PX = 64;
+/** How often the walk looks for the cube in front. */
+const PANEL_LOOK_MS = 100;
 
 /** A pointer that moved less than this between press and release clicked; more, it dragged the view. */
 const CLICK_SLOP_PX = 6;
@@ -51,19 +66,35 @@ const CLICK_SLOP_PX = 6;
   template: `
     <div #host class="mempool3d-host" data-testid="mempool3d-host">
       <app-walk-overlay #overlay></app-walk-overlay>
-      <button type="button" class="btn btn-sm walk-toggle" (click)="toggleWalk()" [class.active]="walking"
-        [attr.aria-pressed]="walking" data-testid="mempool3d-walk-toggle">
-        @if (walking) { <span i18n="mempool-3d.leave-walk">Back to the view</span> } @else { <span i18n="mempool-3d.walk">Walk</span> }
-      </button>
+      <div class="view-buttons">
+        @if (fullscreenElement) {
+          <button type="button" class="btn btn-sm fullscreen-toggle" (click)="screen.toggle()"
+            [attr.aria-label]="fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'" data-testid="mempool3d-fullscreen-toggle">
+            <app-fullscreen-icon [active]="fullscreen"></app-fullscreen-icon>
+          </button>
+        }
+        <button type="button" class="btn btn-sm walk-toggle" (click)="toggleWalk()" [class.active]="walking"
+          [attr.aria-pressed]="walking" data-testid="mempool3d-walk-toggle">
+          @if (walking) { <span i18n="mempool-3d.leave-walk">Back to the view</span> } @else { <span i18n="mempool-3d.walk">Walk</span> }
+        </button>
+      </div>
+      @if (panel) {
+        <app-walk-panel [txid]="panel.txid" [place]="panelPlace" (open)="openPanelTx($event)">
+          <ng-container [ngTemplateOutlet]="walkTooltip" [ngTemplateOutletContext]="{ $implicit: panel }"></ng-container>
+        </app-walk-panel>
+      }
     </div>`,
   styles: [`
     :host { display: block; width: 100%; aspect-ratio: 1 / 1; }
     .mempool3d-host { position: relative; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; }
     .mempool3d-host > canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important; display: block; }
-    .walk-toggle { position: absolute; right: 8px; bottom: 8px; z-index: 5; background: var(--panel-bg); border: 1px solid var(--panel-border); color: #fff; }
-    .walk-toggle.active { background: var(--primary); border-color: var(--primary); color: #000; }
+    :host(.fills-screen) { aspect-ratio: auto; height: 100%; }
+    .view-buttons { position: absolute; right: 8px; bottom: 8px; z-index: 5; display: flex; gap: 8px; }
+    .view-buttons .btn { background: var(--panel-bg); border: 1px solid var(--panel-border); color: #fff; }
+    .fullscreen-toggle { width: 32px; padding: 6px; }
+    .view-buttons .walk-toggle.active { background: var(--primary); border-color: var(--primary); color: #000; }
   `],
-  imports: [WalkOverlayComponent],
+  imports: [NgTemplateOutlet, WalkOverlayComponent, WalkPanelComponent, FullscreenIconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   standalone: true,
 })
@@ -79,6 +110,15 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
 
   @ViewChild('host', { static: true }) host!: ElementRef<HTMLDivElement>;
   @ViewChild('overlay', { static: true }) overlay!: WalkOverlayComponent;
+
+  /**
+   * What fills the screen in fullscreen: the box around this view that also
+   * holds the reader's tooltip, as the browser shows nothing outside it.
+   * Null: the view offers no fullscreen.
+   */
+  @Input() fullscreenElement: HTMLElement | null = null;
+  /** The fullscreen began or ended; the owner of `fullscreenElement` gives it its size (stage-fullscreen.scss). */
+  @Output() fullscreenChange = new EventEmitter<{ on: boolean; byHand: boolean }>();
 
   /** Virtual bytes of a full block, for the cube sizes. */
   @Input() blockVSize = 1_000_000;
@@ -127,6 +167,31 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
   /** The reader is walking, or on the way in. */
   walking = false;
 
+  /**
+   * The owner's transaction tooltip, docked: the walk shows it for the cube in front
+   * or the tapped one, so a transaction reads the same as under the pointer.
+   */
+  @Input({ required: true }) walkTooltip!: TemplateRef<{ $implicit: TransactionStripped }>;
+  /** The transaction the walk's tooltip is about; null without one. */
+  panel: TransactionStripped | null = null;
+  /** The walk's tooltip appeared or went: with touch it hangs below the stage, over whatever the page has there. */
+  @Output() panelShown = new EventEmitter<boolean>();
+  /** The reader steers by touch, so the panel keeps clear of the sticks. */
+  private touchUi = false;
+  /** With touch the panel hangs below the stage; where the stage fills the screen there is no below. */
+  get panelPlace(): WalkPanelPlace {
+    if (!this.touchUi) return 'corner';
+    return this.fullscreen ? 'top' : 'below';
+  }
+
+  readonly screen = new StageFullscreen(() => this.fullscreenElement, () => {
+    this.fullscreenChange.emit({ on: this.screen.on, byHand: this.screen.byHand });
+    // Back on the page mid-walk: the stage and its panel need their room there.
+    if (!this.screen.on && this.walking) requestAnimationFrame(() => { if (this.walking) this.bringWalkIntoView?.(); });
+    this.cd.markForCheck();
+  });
+  @HostBinding('class.fills-screen') get fullscreen(): boolean { return this.screen.on; }
+
   /** Hands the newest transactions to the scene; set once it is built. */
   private apply: (() => void) | null = null;
   /** Applies the newest transactions now, or once the cubes in motion have come to rest; set once the scene is built. */
@@ -135,6 +200,8 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
   private recolour: (() => void) | null = null;
   /** Starts or ends the walk; set once the scene is built. */
   private setWalk: ((on: boolean) => void) | null = null;
+  /** Scrolls the page to the stage and the room its panel needs; set once the scene is built. */
+  private bringWalkIntoView: (() => void) | null = null;
   private cleanup: (() => void) | null = null;
   private destroyed = false;
 
@@ -158,12 +225,30 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.destroyed = true;
+    this.walking = false;
+    this.screen.dispose();
     this.teardown();
   }
 
   toggleWalk(): void {
     this.walking = !this.walking;
+    const fills = this.walking && this.screen.enterForWalk();
+    if (!this.walking) this.screen.endWalk();
     this.setWalk?.(this.walking);
+    if (this.walking && !fills) this.bringWalkIntoView?.();
+  }
+
+  openPanelTx(keyModifier: boolean): void {
+    if (this.panel) this.openTx(this.panel, keyModifier);
+  }
+
+  /** The transaction's page replaces this one, unless it goes to a new tab: the fullscreen ends with this page. */
+  private openTx(tx: TransactionStripped, keyModifier: boolean): void {
+    if (!keyModifier && this.fullscreen) {
+      this.walking = false;
+      this.screen.leave();
+    }
+    this.txClick.emit({ tx, keyModifier });
   }
 
   private teardown(): void {
@@ -171,6 +256,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
     this.applySoon = null;
     this.recolour = null;
     this.setWalk = null;
+    this.bringWalkIntoView = null;
     const c = this.cleanup;
     this.cleanup = null;
     c?.();
@@ -178,7 +264,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
 
   private async build(): Promise<void> {
     const [THREE, { OrbitControls }, { Capsule }, { EffectComposer }, { SAOPass }, { SSAARenderPass }, css3d, {
-      addSunLighting, BoxGridCollider, CameraFly, centredBox, createSunLighting, createTronGrid, CUBE_GAP, CUBE_QUALITY_PREFERENCE, CubeDresser, CubeFaceHosts, CubeField, CubeStage,
+      addSunLighting, BoxGridCollider, CameraFly, centredBox, createSunLighting, createTronGrid, CUBE_GAP, CUBE_QUALITY_PREFERENCE, CubeDresser, CubeOutline, TapWatch, WalkTarget, CubeFaceHosts, CubeField, CubeStage,
       extentNdc, fitDistance, FOV_WALK, ISO_DIR, isMobileLike, LADDER, lookAtCube, prefersReducedMotion, QualityDriver, skylineSpawnZ,
       startWalk, WORLD_UP,
     }] = await Promise.all([
@@ -264,6 +350,18 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
     undo.push(() => field.dispose());
 
     // ---- what the cubes show: images everywhere, faces and cats up close ----
+    const electrs = this.injector.get(ElectrsApiService);
+    // The faces and the panel share the transactions they load.
+    const loadTransaction = cachedTransactions(this.loadTransaction ?? ((txid) => firstValueFrom(electrs.getTransaction$(txid))),
+      (tx) => this.blockHeight === null || !!tx.status?.confirmed);
+    const faceHost = this.injector.get(CubeFaceHosts).create({
+      summary: (id) => byId.get(id),
+      height: () => this.blockHeight,
+      color: (id) => field.colorOf(id),
+      loadTransaction,
+      // A drawing landed: one more frame, through the refined path when the view is still.
+      changed: () => stage.requestRender(),
+    });
     const dresser = new CubeDresser(THREE, css3d, {
       group: field.group,
       canvas: stage.renderer.domElement,
@@ -271,14 +369,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
       boxes: (now) => field.boxesAt(now),
       boxOf: (id, now) => field.boxOf(id, now),
       setImages: (rects) => field.setImages(rects),
-    }, this.injector.get(CubeFaceHosts).create({
-      summary: (id) => byId.get(id),
-      height: () => this.blockHeight,
-      color: (id) => field.colorOf(id),
-      loadTransaction: this.loadTransaction,
-      // A drawing landed: one more frame, through the refined path when the view is still.
-      changed: () => stage.requestRender(),
-    }));
+    }, faceHost);
     field.setImageAtlas(dresser.atlas.texture);
     undo.push(() => dresser.dispose());
 
@@ -322,8 +413,14 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
       camera.far = isoDistance * 100;
       camera.updateProjectionMatrix();
     };
+    /** The direction from the orbit's centre to the camera as the walk ended, for a reader who had moved the view. */
+    const ownDir = new THREE.Vector3();
+    /** Where the flight back from the walk ends: the reader's own direction or the iso view, at the distance that fits. */
+    const orbitPose = () => userMoved ? ownDir.clone().setLength(isoDistance).add(controls.target) : isoPose;
     const reframe = () => {
       fitIso();
+      // Leaving the walk ends its fullscreen, so the stage changes shape during the flight back.
+      if (state === 'fly-out') fly.landAt(orbitPose());
       if (state !== 'orbit') return;
       isoPlanes();
       // A reader who moved the camera keeps their view.
@@ -351,17 +448,63 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
       { scene, canvas: stage.renderer.domElement, overlay: this.overlay, figureMoved: () => sun.markShadowsDirty(), undo },
       { camera, collider, spawn: walkSpawn(), worldRadius: grid.fadeEndRadius },
     );
+    /** The cubes the walk's panel can be about, where they are heading. */
+    const panelBoxes = new Map<string, TargetBox>();
     /** The cubes as the walk collides with them: where they are heading, a street narrower. */
     const updateCollider = () => {
       const boxes: CubeBox[] = [];
-      for (const t of field.targets().values()) {
+      panelBoxes.clear();
+      for (const [id, t] of field.targets()) {
         const edge = t.size - CUBE_GAP;
-        boxes.push({ minX: t.x - half, maxX: t.x - half + edge, minZ: t.z - half, maxZ: t.z - half + edge, height: edge });
+        const box = { minX: t.x - half, maxX: t.x - half + edge, minZ: t.z - half, maxZ: t.z - half + edge, height: edge };
+        boxes.push(box);
+        // The coinbase placeholder is no transaction to tell about.
+        if (!isCoinbasePlaceholder(id)) panelBoxes.set(id, { id, ...box });
       }
       collider.setBoxes(boxes);
       const s = walkSpawn();
       walk.setSpawn(s.x, s.z);
     };
+
+    // ---- the walk's info panel ----------------------------------------------
+    const target = new WalkTarget();
+    const outline = new CubeOutline(THREE, field.group, orange);
+    undo.push(() => outline.dispose());
+    let lookedAt = 0;
+    const showPanel = (panel: TransactionStripped | null) => this.zone.run(() => {
+      if (!!panel !== !!this.panel) this.panelShown.emit(!!panel);
+      this.panel = panel;
+      this.touchUi = this.overlay.root.nativeElement.classList.contains('touch-on');
+      this.cd.markForCheck();
+    });
+    const tellAbout = (id: string | null) => showPanel(id === null ? null : this.latest?.find((t) => t.txid === id) ?? null);
+    /** Scrolls the page just far enough to have the whole stage on the screen, and `below` it the room for the panel. */
+    const bringIntoView = (below: number) => {
+      const r = hostEl.getBoundingClientRect();
+      const top = r.top - HEADER_PX;
+      const by = top < 0 ? top : Math.min(top, Math.max(0, r.bottom + below - window.innerHeight));
+      if (by !== 0) window.scrollBy({ top: by, behavior: reducedMotion ? 'auto' : 'smooth' });
+    };
+    /** Once per walking frame: which cube the panel is about, and the frame around it. */
+    const followTarget = (now: number) => {
+      if (now - lookedAt >= PANEL_LOOK_MS) {
+        lookedAt = now;
+        const feet = walk.capsule.start;
+        const changed = target.update(panelBoxes, { x: feet.x, y: feet.y - walk.capsule.radius, z: feet.z, yaw: walk.yaw }, now);
+        if (changed || this.panel?.txid !== (target.id ?? undefined)) tellAbout(target.id);
+        else if (this.panel && this.touchUi !== this.overlay.root.nativeElement.classList.contains('touch-on')) showPanel(this.panel);
+      }
+      field.setHighlight(target.id);
+      outline.show(target.id === null ? null : field.boxOf(target.id, now), camera.position);
+    };
+    const dropTarget = () => {
+      target.clear();
+      field.setHighlight(null);
+      outline.show(null, camera.position);
+      tellAbout(null);
+    };
+
+    this.bringWalkIntoView = () => bringIntoView(walk.startsWithTouchUi ? PANEL_ROOM_PX : 0);
 
     const FLY_MS = reducedMotion ? 1 : 1500;
     const fly = new CameraFly(THREE, camera);
@@ -379,8 +522,10 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         state = 'fly-in';
       } else if (!on && (state === 'walk' || state === 'fly-in')) {
         walk.end();
+        dropTarget();
         fitIso();
-        fly.start(userMoved ? camera.position.clone().sub(controls.target).setLength(isoDistance).add(controls.target) : isoPose,
+        ownDir.copy(camera.position).sub(controls.target);
+        fly.start(orbitPose(),
           userMoved ? controls.target : isoTarget, new THREE.Vector3(0, 1, 0), FOV_ISO, FLY_MS, performance.now());
         state = 'fly-out';
       }
@@ -423,6 +568,8 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         byId.set(tx.txid, tx);
       }
       pointerDirty = true;
+      // A tap while the cubes still moved may have chosen one that leaves now.
+      hoverCheckedIn = null;
       const firstLayout = layout === null;
       layout = next;
       field.setLayout(next.slots, colors, performance.now());
@@ -451,6 +598,8 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
     let hoveredId: string | null = null;
     let pinned = false;
     let pressedAt: { x: number; y: number } | null = null;
+    /** The list the hovered cube was last looked up in; a different one may no longer hold it. */
+    let hoverCheckedIn: readonly TransactionStripped[] | null = null;
     const emitHover = (h: CubeHover | null) => this.zone.run(() => this.txHover.emit(h));
     const setHover = (id: string | null, at: { clientX: number; clientY: number } | null, pin: boolean) => {
       if (id === hoveredId && pin === pinned && !pin) return;
@@ -489,13 +638,15 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         // A tap shows the tooltip and pins it, as in the 2D drawing; a tap
         // on the same cube or on empty floor lets it go.
         setHover(id === hoveredId && pinned ? null : id, pointer, id !== null);
+        // A lifted finger points at nothing: no cube that moves here later is hovered.
+        pointer = null;
         return;
       }
       const tx = id ? byId.get(id) : undefined;
       // The coinbase placeholder shows its note on hover, but is no transaction to open.
       if (tx && !isCoinbasePlaceholder(tx.txid)) {
         const keyModifier = e.shiftKey || e.ctrlKey || e.metaKey || e.button === 1;
-        this.zone.run(() => this.txClick.emit({ tx, keyModifier }));
+        this.zone.run(() => this.openTx(tx, keyModifier));
       }
     };
     canvas.addEventListener('pointermove', onPointerMove);
@@ -507,6 +658,47 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
       canvas.removeEventListener('pointerleave', onPointerLeave);
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointerup', onPointerUp);
+    });
+
+    // ---- taps on the walk --------------------------------------------------
+    // Listened for on the host: the stick zones cover the canvas's lower half
+    // and take its touches. A tap on the move stick itself is steering.
+    const taps = new TapWatch();
+    const STICK_RADIUS_PX = 60;
+    const onStick = (e: PointerEvent) => {
+      const z = this.overlay.joyZoneL.nativeElement.getBoundingClientRect();
+      return Math.hypot(e.clientX - (z.left + z.width / 2), e.clientY - (z.top + z.height / 2)) <= STICK_RADIUS_PX;
+    };
+    const onWalkDown = (e: PointerEvent) => {
+      const on = e.target as Node;
+      const zones = [this.overlay.joyZoneL.nativeElement, this.overlay.joyZoneR.nativeElement];
+      const mouse = e.pointerType === 'mouse';
+      if (state !== 'walk' || !(on === canvas || zones.some((z) => z.contains(on)))) return;
+      // A mouse that looks around chooses what is in the middle of the view; a free one takes the look first.
+      if (mouse ? document.pointerLockElement !== canvas : zones[0].contains(on) && onStick(e)) return;
+      taps.press(e.pointerId, e.clientX, e.clientY, e.timeStamp);
+    };
+    const onWalkMove = (e: PointerEvent) => taps.move(e.pointerId, e.clientX, e.clientY);
+    const onWalkUp = (e: PointerEvent) => {
+      if (!taps.release(e.pointerId, e.clientX, e.clientY, e.timeStamp) || state !== 'walk') return;
+      const r = canvas.getBoundingClientRect();
+      if (document.pointerLockElement === canvas) ndc.set(0, 0);
+      else ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      raycaster.setFromCamera(ndc, camera);
+      const id = field.pick(raycaster);
+      target.tap(id !== null && panelBoxes.has(id) ? id : null, performance.now());
+      tellAbout(target.id);
+    };
+    const onWalkCancel = (e: PointerEvent) => taps.cancel(e.pointerId);
+    hostEl.addEventListener('pointerdown', onWalkDown, true);
+    hostEl.addEventListener('pointermove', onWalkMove, true);
+    hostEl.addEventListener('pointerup', onWalkUp, true);
+    hostEl.addEventListener('pointercancel', onWalkCancel, true);
+    undo.push(() => {
+      hostEl.removeEventListener('pointerdown', onWalkDown, true);
+      hostEl.removeEventListener('pointermove', onWalkMove, true);
+      hostEl.removeEventListener('pointerup', onWalkUp, true);
+      hostEl.removeEventListener('pointercancel', onWalkCancel, true);
     });
 
     // ---- frame loop --------------------------------------------------------
@@ -538,7 +730,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         case 'walk': {
           cameraMoving = true;
           const dt = physicsClock.getDelta();
-          if (stage.offScreen) walk.skipFrame(); else { walk.frame(dt); figure.frame(dt); }
+          if (stage.offScreen) walk.skipFrame(); else { walk.frame(dt); figure.frame(dt); followTarget(now); }
           break;
         }
         case 'fly-out':
@@ -564,6 +756,11 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         // where they came to rest.
         sun.markShadowsDirty();
         if (!moving && !cameraMoving) stage.settle();
+      }
+      // Another block, or the transaction left this one: its tooltip goes, a pinned one too.
+      if (hoveredId !== null && (!this.latest || hoverCheckedIn !== this.latest)) {
+        hoverCheckedIn = this.latest;
+        if (!this.latest?.some((t) => t.txid === hoveredId)) setHover(null, null, false);
       }
       // Hover follows the pointer, and the cubes or the view moving under a still one.
       // One pick per frame at most, only in the overview.
@@ -593,7 +790,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
 
     if (environment.testHooks) {
       // The component's walk switch, for the hook's methods (whose `this` is the hook).
-      const walkTo = (on: boolean) => { this.walking = on; this.setWalk?.(on); };
+      const walkTo = (on: boolean) => { this.walking = on; this.setWalk?.(on); if (on) this.bringWalkIntoView?.(); };
       const hook = {
         get state() { return state; },
         get cubes() { return field.count; },
@@ -663,6 +860,19 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
         },
         get pos() { return [walk.capsule.end.x, walk.capsule.end.y, walk.capsule.end.z]; },
         get onFloor() { return walk.onFloor; },
+        /** The cube the walk's panel is about, and whether a tap chose it. */
+        get panelTarget() { return { id: target.id, tapped: target.tapped }; },
+        /** Puts the walker in front of cube `txid`, `gap` from its near face, looking at it. */
+        standAt(txid: string, gap = 0.4) {
+          const b = panelBoxes.get(txid);
+          if (!b || state !== 'walk') return false;
+          const x = (b.minX + b.maxX) / 2;
+          const z = b.maxZ + walk.capsule.radius + gap;
+          walk.capsule.translate(new THREE.Vector3(x - walk.capsule.start.x, walk.capsule.radius - walk.capsule.start.y, z - walk.capsule.start.z));
+          walk.velocity.set(0, 0, 0);
+          walk.yaw = 0;
+          return true;
+        },
         get vel() { return [walk.velocity.x, walk.velocity.y, walk.velocity.z]; },
         /** The left stick's and the right stick's deflection, as nipplejs reports them to the walk. */
         get joy() { return { fwd: walk.joy.fwd, right: walk.joy.right }; },

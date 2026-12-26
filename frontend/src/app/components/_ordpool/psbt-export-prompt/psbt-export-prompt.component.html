@@ -10,9 +10,7 @@
     sign it in your own wallet (Sparrow, Electrum, Coldcard, ...), then paste
     the signed PSBT back to finalize and broadcast the mint.
   </p>
-  <p *ngIf="operation === 'inscription'" class="do-not-broadcast" data-testid="psbt-export-do-not-broadcast">
-    Only sign it in your wallet, do not broadcast it there. This page sends it together with the second transaction, and without that one your inscription is lost.
-  </p>
+  <p *ngIf="warnings[operation] as warning" class="do-not-broadcast" data-testid="psbt-export-do-not-broadcast">{{ warning }}</p>
 
   <label class="form-label">Unsigned PSBT (base64)</label>
   <textarea data-testid="psbt-export-unsigned" class="form-control psbt mb-2" rows="3" readonly [value]="unsigned.base64"></textarea>

@@ -1,5 +1,5 @@
 import { computed, Signal, signal } from '@angular/core';
-import { CandidateFeeRow, formatFiatAmount, CoinCardContentLine, CoinCardView, coinCardView, FundingNoticeOptions, FundingNoticePick, FundingNoticeView, fundingNoticeView, FundingRecommendationStatus, LandingRefusal, outpointKey, toAssetDetail, TxnOutput, usesSingleAddress, UtxoScanBucket, UtxoScanState, WalletInfo } from 'ordpool-sdk';
+import { CandidateFeeRow, formatFiatAmount, formatSatsWithFiat, CoinCardContentLine, CoinCardView, coinCardView, DroppedSelection, droppedPickLine, FundingNoticeOptions, FundingNoticePick, FundingNoticeView, fundingNoticeView, FundingRecommendationStatus, LandingRefusal, outpointKey, toAssetDetail, TxnOutput, usesSingleAddress, UtxoScanBucket, UtxoScanState, WalletInfo } from 'ordpool-sdk';
 import type { FiatRate } from './fiat-available';
 
 /**
@@ -30,6 +30,23 @@ export class CoinListState {
   show(): void { this.open.set(true); }
 }
 
+
+/**
+ * The SDK's line for a pick it set aside. Every reason is named, so one the
+ * SDK adds fails the build here instead of leaving the notice empty.
+ */
+export function droppedLineOf(dropped: Pick<DroppedSelection, 'reason'>): string | null {
+  switch (dropped.reason) {
+    case 'gone':
+    case 'below-requirement':
+    case 'contents-changed':
+    case 'not-scanned':
+    case 'scan-failed':
+      return droppedPickLine(dropped);
+  }
+  const _exhaustive: never = dropped.reason;
+  return _exhaustive;
+}
 
 /** A coin-list row as both forms build it: the coin, its scan, the bucket it reads as, and whether the SDK's simulation says it can fund the action at this rate. */
 export interface CoinRow {
@@ -76,12 +93,23 @@ export function coinCardOf(row: CoinRow, snap: CoinCardSnapshot, fee: CandidateF
       pickedOutpoint: snap.resolvedFundingUtxo ? outpointKey(snap.resolvedFundingUtxo) : null,
       // A coin the simulation cannot fund at this rate is the one card that
       // cannot be picked; its fee row says so even before the flow prices it.
-      fee: row.available ? fee : { txid: row.paymentOutput.txid, vout: row.paymentOutput.vout, finalFeeSats: null, vsize: null, absorbedSubDustSats: null, unavailableReason: fee?.unavailableReason ?? null },
+      fee: row.available ? fee : { txid: row.paymentOutput.txid, vout: row.paymentOutput.vout, finalFeeSats: null, vsize: null, absorbedSubDustSats: null, unavailableReason: fee?.unavailableReason ?? null, unavailableReasonParts: fee?.unavailableReasonParts },
       runeEtchingTxid,
       // The fee in the page's chosen currency, as the cost line shows it.
       fiat,
     },
   );
+}
+
+/**
+ * A card's amount label in the two pieces its line may break between: the
+ * sats, and their value in parentheses (empty without a rate). The label
+ * holds no other break point, so on a narrow phone it would push the card
+ * past its column.
+ */
+export function amountPieces(label: string): [sats: string, value: string] {
+  const at = label.indexOf('(');
+  return at === -1 ? [label, ''] : [label.slice(0, at), label.slice(at)];
 }
 
 /**
@@ -131,6 +159,14 @@ export function noticeFor(pick: FundingNoticePick | null, status: FundingNoticeO
     topology: wallet ? (usesSingleAddress(wallet) ? 'one-address-for-everything' : 'separate-payment-address') : undefined,
     runeEtchingTxid,
   });
+}
+
+/**
+ * A sat amount with its fiat half in parentheses, "3 000 sats ($1.95)", and
+ * sats alone without a rate: for an amount inside a sentence.
+ */
+export function moneyOf(rate: FiatRate | null, sats: number): string {
+  return formatSatsWithFiat(sats, rate?.rate ?? null, { currency: rate?.currency ?? 'USD' });
 }
 
 /**

@@ -8,7 +8,7 @@ import { TransactionStripped } from '@interfaces/node-api.interface';
 import { ApiService } from '@app/services/api.service';
 import { BitmapApiService, BitmapResponse, BitmapResult } from '../../../../services/ordinals/bitmap-api.service';
 import { bitmapBrandOrange } from './bitmap-brand-color';
-import { walkStartsWithTouchUi } from '@components/_ordpool/cube-world/walk-touch';
+import { StageFullscreen } from '@components/_ordpool/cube-world/stage-fullscreen';
 
 /**
  * The states the viewer can be in, as a discriminated union so each one
@@ -70,21 +70,10 @@ export class BitmapViewerComponent {
   // While true, the 3D renderer is mid-back-fly to its initial iso pose.
   // When the renderer emits exitDone we commit mode='2d' and tear it down.
   exiting = false;
-  fullscreen = false;
-  /**
-   * Fullscreen is filled in by hand rather than by the browser. Safari on
-   * the iPhone implements the Fullscreen API for video elements only, so
-   * `requestFullscreen` is simply absent on a div there and the stage would
-   * stay a 600 px square: the one case the fullscreen exists for, since a
-   * phone in landscape is where the extra room matters.
-   */
-  pseudoFullscreen = false;
-  /**
-   * The walk switched fullscreen on by itself (touch screens, see
-   * togglePfp), so leaving the walk switches it off again. A fullscreen the
-   * reader chose with the button stays: it is theirs to end.
-   */
-  private walkOwnsFullscreen = false;
+  private readonly screen = new StageFullscreen(() => this.stage?.nativeElement, () => this.cdr.markForCheck());
+  get fullscreen(): boolean { return this.screen.on; }
+  /** The stage is pinned over the viewport by hand (see StageFullscreen). */
+  get pseudoFullscreen(): boolean { return this.screen.byHand; }
   /** Why the last attempt at 3D ended, until the next attempt starts. */
   threeDNote: ThreeDNote | null = null;
   /** 3D is mounting: the three.js chunk and the scene build sit in here. */
@@ -114,7 +103,7 @@ export class BitmapViewerComponent {
   private endThreeD(note: ThreeDNote): void {
     this.threeDNote = note;
     this.sceneLoading = false;
-    this.leaveFullscreen();
+    this.screen.leave();
     this.cdr.markForCheck();
   }
 
@@ -124,24 +113,8 @@ export class BitmapViewerComponent {
   }
 
   constructor() {
-    const onFsChange = () => {
-      // Sync our local state with the browser's actual fullscreen element.
-      // User can leave fullscreen via ESC too -- this catches that path.
-      // Skipped while the stage is filling the viewport by hand: the
-      // browser holds no fullscreen element then, and reading one would
-      // undo the flag we set ourselves.
-      if (this.pseudoFullscreen) return;
-      this.fullscreen = document.fullscreenElement === this.stage?.nativeElement;
-      // Left by the reader mid-walk: a later end of the walk has nothing to undo.
-      if (!this.fullscreen) this.walkOwnsFullscreen = false;
-      this.cdr.markForCheck();
-    };
-    document.addEventListener('fullscreenchange', onFsChange);
     this.destroyRef.onDestroy(() => {
-      document.removeEventListener('fullscreenchange', onFsChange);
-      // A viewer torn down while it was filling the viewport would
-      // otherwise leave the document unscrollable.
-      this.setPseudoFullscreen(false);
+      this.screen.dispose();
       // Torn down inside the page (the artifact pager moved on) while
       // showing 3D: take the claim out of the address bar, or the URL keeps
       // naming a view that is no longer on screen. Not while the router is
@@ -154,52 +127,8 @@ export class BitmapViewerComponent {
   }
 
   toggleFullscreen(): void {
-    const el = this.stage?.nativeElement;
-    if (!el) return;
-    if (typeof el.requestFullscreen !== 'function') {
-      this.setPseudoFullscreen(!this.pseudoFullscreen);
-      return;
-    }
-    if (document.fullscreenElement === el) {
-      document.exitFullscreen?.();
-    } else {
-      el.requestFullscreen?.();
-    }
+    this.screen.toggle();
   }
-
-  /** Leave fullscreen, whichever kind the stage is in. */
-  private leaveFullscreen(): void {
-    this.setPseudoFullscreen(false);
-    if (this.stage && document.fullscreenElement === this.stage.nativeElement) {
-      document.exitFullscreen?.();
-    }
-  }
-
-  /**
-   * The hand-made fullscreen: the stage is pinned over the viewport and the
-   * document behind it stops scrolling. The browser owns no part of this,
-   * so Escape has to be wired up here too.
-   */
-  private setPseudoFullscreen(on: boolean): void {
-    if (this.pseudoFullscreen === on) return;
-    this.pseudoFullscreen = on;
-    this.fullscreen = on;
-    if (!on) this.walkOwnsFullscreen = false;
-    if (on) {
-      this.bodyOverflow = document.body.style.overflow;
-      document.body.style.overflow = 'hidden';
-      document.addEventListener('keydown', this.onPseudoFullscreenKey);
-    } else {
-      document.body.style.overflow = this.bodyOverflow;
-      document.removeEventListener('keydown', this.onPseudoFullscreenKey);
-    }
-    this.cdr.markForCheck();
-  }
-
-  private bodyOverflow = '';
-  private readonly onPseudoFullscreenKey = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape') this.setPseudoFullscreen(false);
-  };
 
   @Input()
   public set height(h: number | null | undefined) {
@@ -240,12 +169,11 @@ export class BitmapViewerComponent {
     if (this.mode !== '2d') {
       this.writeDeepLink(false);
     }
-    this.leaveFullscreen();
+    this.screen.leave();
     this.mode = '2d';
     this.exiting = false;
     this.sceneLoading = false;
     this.threeDNote = null;
-    this.walkOwnsFullscreen = false;
     this.cdr.markForCheck();
   }
 
@@ -313,15 +241,7 @@ export class BitmapViewerComponent {
       this.writeDeepLink(true);
     } else if (!this.exiting) {
       this.exiting = true;
-      this.endWalkFullscreen();
-    }
-  }
-
-  /** Leave the fullscreen the walk switched on by itself, and only that one. */
-  private endWalkFullscreen(): void {
-    if (this.walkOwnsFullscreen) {
-      this.walkOwnsFullscreen = false;
-      this.leaveFullscreen();
+      this.screen.endWalk();
     }
   }
 
@@ -364,25 +284,10 @@ export class BitmapViewerComponent {
     const enteringPfp = this.mode !== 'pfp';
     this.mode = enteringPfp ? 'pfp' : '3d';
     if (!enteringPfp) {
-      this.endWalkFullscreen();
+      this.screen.endWalk();
     }
-    // A walk that opens with joysticks goes fullscreen on entry. Without
-    // this the canvas stays at its aspect-ratio 1/1, max-width 600 px size:
-    // rotating the phone gives more viewport but the canvas doesn't grow.
-    // Fullscreen tracks the actual viewport, so orientation changes work
-    // automatically. The browser requires this be called within a user-
-    // gesture handler -- the click on the PFP toggle qualifies.
-    if (enteringPfp && walkStartsWithTouchUi() && !document.fullscreenElement && !this.pseudoFullscreen) {
-      const el = this.stage?.nativeElement;
-      this.walkOwnsFullscreen = true;
-      if (el && typeof el.requestFullscreen === 'function') {
-        el.requestFullscreen();
-      } else {
-        // No Fullscreen API on this element (Safari on the iPhone): pin the
-        // stage over the viewport ourselves, or the walk happens in a
-        // 600 px square on the device with the least room to spare.
-        this.setPseudoFullscreen(true);
-      }
+    if (enteringPfp) {
+      this.screen.enterForWalk();
     }
   }
 
@@ -413,6 +318,6 @@ export class BitmapViewerComponent {
   }
 
   formatHeight(h: number): string {
-    return h.toLocaleString('en-US');
+    return String(h);
   }
 }

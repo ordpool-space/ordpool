@@ -8,10 +8,13 @@ import { Filter, FilterMode, TransactionFlags, toFilters } from '@app/shared/fil
 import { Block } from '@interfaces/electrs.interface.js';
 import { DigitalArtifact, DigitalArtifactAnalyserService, OrdpoolTransactionFlags, ordpoolFlagsShownAt } from 'ordpool-parser';
 import { StateService } from '@app/services/state.service'; // HACK -- Ordpool flag windows
-import { Observable, catchError, of, startWith } from 'rxjs';
+import { Observable, catchError, of, startWith, switchMap, timer } from 'rxjs';
 import { DigitalArtifactsFetcherService } from '@app/services/ordinals/digital-artifacts-fetcher.service';
 import { computeTooltipPosition } from './block-overview-tooltip.position';
 import { isCoinbasePlaceholder } from '@components/_ordpool/block-layout/coinbase-placeholder'; // HACK -- Ordpool coinbase placeholder
+
+/** HACK -- Ordpool 3D view: a docked tooltip waits this long on a transaction before it loads it. */
+const DOCKED_LOAD_DELAY_MS = 250;
 
 @Component({
   selector: 'app-block-overview-tooltip',
@@ -32,6 +35,9 @@ export class BlockOverviewTooltipComponent implements OnChanges, AfterViewInit, 
   @Input() filterMode: FilterMode = 'and';
   // HACK -- Ordpool flag windows: the block the tx is in, null while it is unconfirmed
   @Input() blockHeight: number | null = null;
+
+  // HACK -- Ordpool 3D view: the tooltip stands in the walk's panel, which places it, instead of at a cursor.
+  @Input() docked = false;
 
   private digitalArtifactsFetcher = inject(DigitalArtifactsFetcherService);
   private stateService = inject(StateService); // HACK -- Ordpool flag windows
@@ -168,7 +174,12 @@ export class BlockOverviewTooltipComponent implements OnChanges, AfterViewInit, 
 
       // HACK -- fetch artifacts for tooltip
       if (this.tx && DigitalArtifactAnalyserService.hasAnyOrdpoolFlag(this.tx)) {
-        this.digitalArtifacts$ = this.digitalArtifactsFetcher.fetchArtifacts(this.txid).pipe(
+        const txid = this.txid;
+        // Docked, it follows the walker past many cubes: only one that stays in front loads its transaction.
+        const artifacts$ = this.docked
+          ? timer(DOCKED_LOAD_DELAY_MS).pipe(switchMap(() => this.digitalArtifactsFetcher.fetchArtifacts(txid)))
+          : this.digitalArtifactsFetcher.fetchArtifacts(txid);
+        this.digitalArtifacts$ = artifacts$.pipe(
           startWith(undefined),
           catchError(err => of(null))
         );

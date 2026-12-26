@@ -1,3 +1,5 @@
+@use '../../cube-world/stage-fullscreen' as *;
+
 .bitmap-stage {
   position: relative;
   display: block;
@@ -94,15 +96,7 @@
 }
 
 .bitmap-stage.is-fullscreen {
-  max-width: none;
-  width: 100vw;
-  height: 100vh;
-  // Dynamic viewport height, where it exists: on a phone the URL bar and
-  // the toolbar eat into 100vh, and the walk is exactly where that missing
-  // strip shows up. Ordered so a browser without dvh keeps the vh above.
-  height: 100dvh;
-  aspect-ratio: auto;
-  background: #11131a;
+  @include stage-fills-screen;
 
   // Renderer's own :host has max-width: 600px and aspect-ratio: 1 / 1 baked
   // in -- override from here so the WebGL canvas fills the fullscreen
@@ -117,12 +111,8 @@
   }
 }
 
-// The browser promotes a real fullscreen element to its own layer; a stage
-// filling the viewport by hand has to be pinned there itself.
 .bitmap-stage.is-pseudo-fullscreen {
-  position: fixed;
-  inset: 0;
-  z-index: 1080;
+  @include stage-pinned;
 }
 
 // Covers the stage while the three.js chunk loads and the scene builds.

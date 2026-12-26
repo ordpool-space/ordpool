@@ -29,6 +29,7 @@ import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten
 import { CapAddressPipe } from '@app/shared/pipes/cap-address-pipe/cap-address-pipe';
 import { AppPreloadingStrategy } from '@app/app.preloading-strategy';
 import { ServicesApiServices } from '@app/services/services-api.service';
+import { AnalyticsService } from '@app/services/analytics.service';
 import { DatePipe } from '@angular/common';
 import { HttpRetryInterceptor } from '@app/services/http-retry.interceptor';
 import { DigitalArtifactsFetcherService } from '@app/services/ordinals/digital-artifacts-fetcher.service';
@@ -38,7 +39,6 @@ import { cat21Config, bitcoinNetwork, contentScanFor } from '@app/services/ordin
 import { environment } from '@environments/environment';
 import { BlockstreamApiService } from '@app/services/ordinals/blockstream-api.service';
 
-import { HIGHLIGHT_OPTIONS } from 'ngx-highlightjs';
 
 const providers = [
   ElectrsApiService,
@@ -62,6 +62,7 @@ const providers = [
   AppPreloadingStrategy,
   ServicesApiServices,
   PreloadService,
+  AnalyticsService,
   { provide: HTTP_INTERCEPTORS, useClass: HttpCacheInterceptor, multi: true },
   { provide: ZONE_SERVICE, useClass: ZoneService },
   DigitalArtifactsFetcherService,
@@ -96,36 +97,27 @@ const providers = [
   { provide: Cat21Service, useFactory: () => new Cat21Service(inject(cat21Config), inject(bitcoinNetwork)) },
   // HACK -- HttpRetryInterceptor
   { provide: HTTP_INTERCEPTORS, useClass: HttpRetryInterceptor, multi: true },
-  { provide: HIGHLIGHT_OPTIONS,
-    useValue: {
-      coreLibraryLoader: () => import('highlight.js/lib/core'),
-      languages: {
-        json: () => import('highlight.js/lib/languages/json'),
-        yaml: () => import('highlight.js/lib/languages/yaml'),
-        javascript: () => import('highlight.js/lib/languages/javascript'),
-        css: () => import('highlight.js/lib/languages/css'),
-      },
-    }
-  }
 ];
 
-@NgModule({ declarations: [
-        AppComponent,
-    ],
-    bootstrap: [AppComponent], imports: [BrowserModule,
-        AppRoutingModule,
-        BrowserAnimationsModule,
-        SharedModule,
-      ],
-      providers: [
-        provideHttpClient(withInterceptorsFromDi()),
-        DatePipe,
-        ...providers
-      ] })
+@NgModule({
+  declarations: [
+    AppComponent,
+  ],
+  bootstrap: [AppComponent], imports: [BrowserModule,
+    AppRoutingModule,
+    BrowserAnimationsModule,
+    SharedModule,
+  ],
+  providers: [
+    provideHttpClient(withInterceptorsFromDi()),
+    DatePipe,
+    ...providers
+  ]
+})
 export class AppModule { }
 
 @NgModule({})
-export class MempoolSharedModule{
+export class MempoolSharedModule {
   static forRoot(): ModuleWithProviders<MempoolSharedModule> {
     return {
       ngModule: AppModule,

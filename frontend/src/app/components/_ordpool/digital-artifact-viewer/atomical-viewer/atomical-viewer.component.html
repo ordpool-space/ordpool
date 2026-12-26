@@ -7,7 +7,7 @@
   <br>
   <app-artifact-outcome-note *ngIf="showDetails" [kind]="'atomical'" [txid]="_atomical.transactionId" />
 
-  @for (preview of filePreviews; track preview.file.name) {
+  @for (preview of pageOf(filePreviews, filesPage); track preview.file.name) {
     @if (preview.isImage && preview.dataUri) {
       <img [src]="preview.dataUri" [alt]="preview.file.name" class="atomical-preview mt-2">
     }
@@ -19,7 +19,7 @@
         <strong>Args</strong>
         <table class="table table-borderless table-striped mt-2">
           <tbody>
-            @for (entry of argEntries; track entry.key) {
+            @for (entry of pageOf(argEntries, argsPage); track entry.key) {
               <tr>
                 <td><code>{{ entry.key }}</code></td>
                 <td class="atomical-arg-value">{{ entry.value }}</td>
@@ -27,6 +27,7 @@
             }
           </tbody>
         </table>
+        <app-list-pager [size]="argEntries.length" [(page)]="argsPage" label="Argument pages"></app-list-pager>
       </div>
     }
 
@@ -35,15 +36,16 @@
         <strong>Files</strong>
         <table class="table table-borderless table-striped mt-2">
           <tbody>
-            @for (file of files; track file.name) {
+            @for (file of pageOf(files, filesPage); track file.name) {
               <tr>
                 <td><code>{{ file.name }}</code></td>
                 <td>{{ file.contentType }}</td>
-                <td class="text-end">{{ file.data.length | number }} bytes</td>
+                <td class="text-end">{{ file.data.length | ordpoolCount }} bytes</td>
               </tr>
             }
           </tbody>
         </table>
+        <app-list-pager [size]="files.length" [(page)]="filesPage" label="File pages"></app-list-pager>
       </div>
     }
 
@@ -51,7 +53,7 @@
       <tbody>
         <tr>
           <td>CBOR payload size</td>
-          <td>{{ payloadSize | number }} bytes</td>
+          <td>{{ payloadSize | ordpoolCount }} bytes</td>
         </tr>
       </tbody>
     </table>

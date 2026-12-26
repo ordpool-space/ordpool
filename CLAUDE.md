@@ -55,6 +55,11 @@ This repo is a `mempool/mempool` fork, so `.github/workflows/` carries both our 
 Why: upstream never linted, so the inherited code carries a large lint backlog; auto-format rewrites upstream lines into permanent merge conflicts.
 <!-- long-rule: forbidden-list + merge checklist -->
 
+## HARD RULE: One colour scheme
+- ordpool.space has exactly one colour scheme, the default one. No light scheme, no second scheme, no chooser. Do not propose or build one.
+- mempool's `app-theme-selector` and `theme-*.scss` files are inherited code: they stay in the tree so upstream merges stay clean, and no page of ours offers them.
+Why: maintainer's decision.
+
 ## HARD RULE: edge caching is Cloudflare's job, not mempool's nginx
 - API edge caching is delegated to the Cloudflare edge. We do NOT run mempool's self-hosted nginx `proxy_cache` tier. Do not re-litigate or "simplify" this away.
 - `backend/src/api/_ordpool/single-flight-cache.ts` (single-flight + SWR) covers the one thing Cloudflare's free plan can't: with no origin shield, concurrent edge-misses all reach origin. It is NOT redundant with the edge cache. Never delete it because "Cloudflare caches now".

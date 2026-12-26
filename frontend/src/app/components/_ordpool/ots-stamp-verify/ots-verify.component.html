@@ -65,11 +65,11 @@
               @for (att of status.receipt.bitcoinAttestations; track att.blockheight; let i = $index) {
                 @if (att.match === true && i === 0) {
                   <div class="alert alert-success mb-3">
-                    <h3 class="h5 mb-1">✓ <code>{{ status.fileMatch.filename }}</code> existed by Bitcoin block {{ att.blockheight | number }}</h3>
+                    <h3 class="h5 mb-1">✓ <code>{{ status.fileMatch.filename }}</code> existed by Bitcoin block {{ att.blockheight }}</h3>
                     <p class="mb-0 smaller-text">
                       File hash matches the receipt; receipt's Merkle root matches the block.
                       @if (att.blockTime) {
-                        Mined {{ att.blockTime * 1000 | date:'medium' }}.
+                        Mined <app-ordpool-moment [at]="att.blockTime * 1000" />.
                       }
                     </p>
                   </div>
@@ -156,13 +156,13 @@
                       }.
                     </strong>
                     Receipt anchored to Bitcoin block
-                    <a [routerLink]="['/block/' | relativeUrl, att.blockheight]" class="alert-link">{{ att.blockheight | number }}</a>.
+                    <a [routerLink]="['/block/' | relativeUrl, att.blockheight]" class="alert-link">{{ att.blockheight }}</a>.
                     Merkle root matches.
                   </p>
                 } @else if (att.match === false) {
                   <p class="mb-1">
                     <strong>Mismatch.</strong> The receipt claims block
-                    {{ att.blockheight | number }}, but the Merkle root in the
+                    {{ att.blockheight }}, but the Merkle root in the
                     receipt does not match the actual block's Merkle root.
                   </p>
                   <p class="smaller-text mb-0 text-muted">
@@ -171,7 +171,7 @@
                   </p>
                 } @else {
                   <p class="mb-0">
-                    Could not look up Bitcoin block {{ att.blockheight | number }}.
+                    Could not look up Bitcoin block {{ att.blockheight }}.
                     Receipt's Merkle root: <code>{{ att.expectedMerkleRoot }}</code>.
                   </p>
                 }
@@ -194,7 +194,7 @@
                       <dt>Position in calendar tree</dt>
                       <dd>
                         leaf <strong>#{{ cal.leafIndex }}</strong>@if (att.calendarBatchBounds; as b) {,
-                          out of between {{ b.min }} and {{ b.max }} (≈ 2<sup>{{ cal.depth }}</sup>)
+                          out of between {{ b.min | ordpoolCount }} and {{ b.max | ordpoolCount }} (≈ 2<sup>{{ cal.depth }}</sup>)
                         }.
                       </dd>
                     }
@@ -206,7 +206,7 @@
                       <dt>Anchor tx position in block</dt>
                       <dd>
                         tx <strong>#{{ btc.leafIndex }}</strong>@if (att.blockTxCountBounds; as b) {,
-                          out of between {{ b.min }} and {{ b.max }} transactions in block {{ att.blockheight | number }}
+                          out of between {{ b.min | ordpoolCount }} and {{ b.max | ordpoolCount }} transactions in block {{ att.blockheight }}
                         }.
                       </dd>
                     }

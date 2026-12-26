@@ -1,7 +1,9 @@
 import config from '../config';
 import logger from '../logger';
-import { BlockExtended } from '../mempool.interfaces';
+import { BlockExtended, StaleTipBlock } from '../mempool.interfaces';
 import BlocksSummariesRepository from '../repositories/BlocksSummariesRepository';
+import BlocksRepository from '../repositories/BlocksRepository';
+import pLimit from '../utils/p-limit';
 import bitcoinApi, { bitcoinCoreApi } from './bitcoin/bitcoin-api-factory';
 import bitcoinClient from './bitcoin/bitcoin-client';
 import { IEsploraApi } from './bitcoin/esplora-api.interface';
@@ -15,40 +17,62 @@ export interface ChainTip {
   status: 'invalid' | 'active' | 'valid-fork' | 'valid-headers' | 'headers-only';
 };
 
+export interface TxOverlap {
+  shared: number;
+  staleOnly: number;
+  canonicalOnly: number;
+}
+
 export interface StaleTip extends ChainTip {
-  stale: BlockExtended;
-  canonical: BlockExtended;
+  stale: StaleTipBlock;
+  canonical: StaleTipBlock;
+  resolvedBy?: StaleTipBlock;
+  txOverlap?: TxOverlap;
 }
 
 export interface OrphanedBlock {
   height: number;
   hash: string;
+  branchlen: number;
   status: 'valid-fork' | 'valid-headers' | 'headers-only';
   prevhash: string;
 }
 
 class ChainTips {
   private chainTips: ChainTip[] = [];
-  private staleTips: Record<number, StaleTip> = {};
+  private validChainTips: ChainTip[] = []; // 'valid-fork' and 'valid-headers' only, in descending height order
+  private staleBlocks: Record<string, BlockExtended> = {};
+  private txOverlaps = new Map<string, TxOverlap>();
+  private txOverlapRequests = new Map<string, Promise<TxOverlap | undefined>>();
+  private txOverlapFailures = new Map<string, number>(); // last failure time by block pair
+  // uncached overlaps hit Core and the esplora backend, so bound them across all page requests and cache warming
+  private txOverlapLimiter = pLimit(4);
   private orphanedBlocks: { [hash: string]: OrphanedBlock } = {};
   private blockCache: { [hash: string]: OrphanedBlock } = {};
   private orphansByHeight: { [height: number]: OrphanedBlock[] } = {};
   private indexingOrphanedBlocks = false;
   private indexingQueue: { blockhash?: string, block?: IEsploraApi.Block, tip: OrphanedBlock }[] = [];
 
-  private staleTipsCacheSize = 50;
+  private staleBlocksCacheSize = 50;
+  private txOverlapsCacheSize = 200;
+  private txOverlapRetryInterval = 10 * 60 * 1000;
   private maxIndexingQueueSize = 100;
 
   /** @asyncSafe */
   public async updateOrphanedBlocks(): Promise<void> {
     try {
       this.chainTips = await bitcoinClient.getChainTips();
+      this.validChainTips = this.chainTips.filter(tip => tip.status === 'valid-fork' || tip.status === 'valid-headers').sort((a, b) => b.height - a.height);
 
-      const activeTipHeight = this.chainTips.find(tip => tip.status === 'active')?.height || (await bitcoinApi.$getBlockHeightTip());
-      let minIndexHeight = 0;
-      const indexedBlockAmount = Math.min(config.MEMPOOL.INDEXING_BLOCKS_AMOUNT, activeTipHeight);
-      if (indexedBlockAmount > 0) {
-        minIndexHeight = Math.max(0, activeTipHeight - indexedBlockAmount + 1);
+      const activeTipHeight = this.chainTips.find(tip => tip.status === 'active')?.height ?? (await bitcoinApi.$getBlockHeightTip());
+      const indexingEnabled = Common.indexingEnabled();
+      let minIndexHeight = Infinity;
+      if (indexingEnabled) {
+        if (config.MEMPOOL.INDEXING_BLOCKS_AMOUNT < 0) {
+          minIndexHeight = 0;
+        } else if (config.MEMPOOL.INDEXING_BLOCKS_AMOUNT > 0) {
+          minIndexHeight = Math.max(0, activeTipHeight - config.MEMPOOL.INDEXING_BLOCKS_AMOUNT + 1);
+        }
       }
 
       const start = Date.now();
@@ -69,12 +93,13 @@ class ChainTips {
                 orphan = {
                   height: block.height,
                   hash: block.id,
+                  branchlen: chain.branchlen,
                   status: chain.status,
                   prevhash: block.previousblockhash,
                 };
                 this.blockCache[hash] = orphan;
-                // don't index stale blocks below the INDEXING_BLOCKS_AMOUNT cutoff
-                if (block.height >= minIndexHeight) {
+                // don't index stale blocks when indexing is disabled or below the INDEXING_BLOCKS_AMOUNT cutoff
+                if (indexingEnabled && block.height >= minIndexHeight) {
                   if (this.indexingQueue.length < this.maxIndexingQueueSize) {
                     this.indexingQueue.push({ block, tip: orphan });
                   } else {
@@ -119,16 +144,12 @@ class ChainTips {
         this.orphansByHeight[orphan.height].push(orphan);
       }
 
-      const heightsToKeep = new Set(this.chainTips.filter(tip => tip.status !== 'active').map(tip => tip.height));
-      const heightsToRemove: number[] = Object.keys(this.staleTips).map(Number).filter(height => !heightsToKeep.has(height));
-      for (const height of heightsToRemove) {
-        delete this.staleTips[height];
-      }
-
-      this.trimStaleTipsCache();
+      this.trimStaleBlocksCache();
 
       // index new orphaned blocks in the background
-      void this.$indexOrphanedBlocks();
+      if (indexingEnabled) {
+        void this.$indexOrphanedBlocks();
+      }
 
       logger.debug(`Updated orphaned blocks cache. Fetched ${newOrphans} new orphaned blocks. Total ${allOrphans.length}`);
     } catch (e) {
@@ -138,13 +159,13 @@ class ChainTips {
 
   /** @asyncSafe */
   private async $indexOrphanedBlocks(): Promise<void> {
-    if (this.indexingOrphanedBlocks) {
+    if (!Common.indexingEnabled() || this.indexingOrphanedBlocks) {
       return;
     }
     this.indexingOrphanedBlocks = true;
     while (this.indexingQueue.length > 0) {
       // eslint-disable-next-line @typescript-eslint/no-non-null-assertion, prefer-const
-      let { blockhash, block, tip } = this.indexingQueue.shift()!;
+      let { blockhash, block } = this.indexingQueue.shift()!;
       if (!block && !blockhash) {
         continue;
       }
@@ -156,28 +177,30 @@ class ChainTips {
           continue;
         }
         let staleBlock: BlockExtended | undefined;
-        const alreadyIndexed = await BlocksSummariesRepository.$isSummaryIndexed(block.id);
-        const needToCache = Object.keys(this.staleTips).length < this.staleTipsCacheSize || block.height > Object.keys(this.staleTips).map(Number).sort((a, b) => b - a)[this.staleTipsCacheSize - 1];
-        if (!alreadyIndexed) {
+        const blockIndexed = await BlocksRepository.$isBlockIndexed(block.id);
+        const needSummary = Common.blocksSummariesIndexingEnabled() && !(await BlocksSummariesRepository.$isSummaryIndexed(block.id));
+        const needToCache = this.shouldCacheStaleBlock(block.id, block.height);
+        if (!blockIndexed) {
           staleBlock = await blocks.$indexBlock(block.id, block, true);
+        }
+        if (needSummary) {
           await blocks.$indexBlockSummary(block.id, block.height, true);
+        }
+        if (!blockIndexed || needSummary) {
           // don't DDOS core by indexing too fast
           await Common.sleep$(5000);
-        } else if (needToCache) {
+        }
+        if (!staleBlock && needToCache) {
           staleBlock = await blocks.$getBlock(block.id, true) as BlockExtended;
         }
 
         if (staleBlock && needToCache) {
-          const canonicalBlock = await blocks.$indexBlockByHeight(staleBlock.height, false, false); // HACK -- Ordpool: the stale list shows fees, size, pool and time of the canonical block, no ordpool stats
-          this.staleTips[staleBlock.height] = {
-            height: staleBlock.height,
-            hash: staleBlock.id,
-            branchlen: tip.height - staleBlock.height,
-            status: tip.status,
-            stale: staleBlock,
-            canonical: canonicalBlock,
-          };
-          this.trimStaleTipsCache();
+          // ensure the canonical block is correctly indexed
+          await blocks.$indexBlockByHeight(staleBlock.height, false, false); // HACK -- Ordpool: the stale list shows no ordpool stats
+          this.cacheStaleBlock(staleBlock);
+          // warm the overlap cache so the stale tips page doesn't compute it on demand
+          const canonicalHash = await bitcoinApi.$getBlockHash(staleBlock.height);
+          await this.$getTxOverlap(staleBlock.id, canonicalHash);
         }
       } catch (e) {
         logger.err(`Failed to index orphaned block ${block?.id} at height ${block?.height}. Reason: ${e instanceof Error ? e.message : e}`);
@@ -186,12 +209,51 @@ class ChainTips {
     this.indexingOrphanedBlocks = false;
   }
 
-  private trimStaleTipsCache(): void {
-    const staleTipHeights = Object.keys(this.staleTips).map(Number).sort((a, b) => b - a);
-    if (staleTipHeights.length > this.staleTipsCacheSize) {
-      const heightsToDiscard = staleTipHeights.slice(this.staleTipsCacheSize);
-      for (const height of heightsToDiscard) {
-        delete this.staleTips[height];
+  private shouldCacheStaleBlock(hash: string, height: number): boolean {
+    // already cached
+    if (this.staleBlocks[hash]) {
+      return false;
+    }
+
+    // cache is not full
+    const cachedBlocks = Object.values(this.staleBlocks);
+    if (cachedBlocks.length < this.staleBlocksCacheSize) {
+      return true;
+    }
+
+    // otherwise cache if this block is newer than the oldest in the cache
+    const oldestCachedHeight = cachedBlocks.reduce((min, block) => Math.min(min, block.height), Infinity);
+    return height >= oldestCachedHeight;
+  }
+
+  public updateStaleBlocksFirstSeen(results: { hash: string; firstSeen: number | null }[]): void {
+    for (const { hash, firstSeen } of results) {
+      const staleBlock = this.staleBlocks[hash];
+      if (staleBlock?.extras) {
+        staleBlock.extras.firstSeen = firstSeen;
+      }
+    }
+  }
+
+  private cacheStaleBlock(block: BlockExtended): void {
+    this.staleBlocks[block.id] = block;
+    this.trimStaleBlocksCache();
+  }
+
+  // evict the oldest stale blocks until the cache is within the size limit
+  private trimStaleBlocksCache(): void {
+    // sort by height
+    const cachedBlocks = Object.values(this.staleBlocks).sort((a, b) => {
+      if (b.height !== a.height) {
+        return b.height - a.height;
+      }
+      // tie-break by hash
+      return a.id.localeCompare(b.id);
+    });
+    // delete everything beyond the size limit
+    if (cachedBlocks.length > this.staleBlocksCacheSize) {
+      for (const block of cachedBlocks.slice(this.staleBlocksCacheSize)) {
+        delete this.staleBlocks[block.id];
       }
     }
   }
@@ -208,8 +270,154 @@ class ChainTips {
     return this.chainTips;
   }
 
-  public getStaleTips(): StaleTip[] {
-    return Object.values(this.staleTips).sort((a, b) => b.height - a.height);
+  /**
+   * get paginated stale chain tips
+   * @param fromHeight - start height (exclusive)
+   * @param count - requested page size (target, but not strictly enforced)
+   *
+   * @asyncSafe
+   */
+  public async $getStaleTipsPage(fromHeight: number | undefined, count: number): Promise<StaleTip[]> {
+    let index = fromHeight === undefined ? 0 : this.validChainTips.findIndex(tip => tip.height < fromHeight);
+    // no tips beyond the requested height, we can return early
+    if (index === -1) {
+      return [];
+    }
+
+    // tips with missing block data are skipped, so keep fetching until the page is full
+    const tips: StaleTip[] = [];
+    while (tips.length < count && index < this.validChainTips.length) {
+      let end = Math.min(index + count - tips.length, this.validChainTips.length);
+      // stretch the batch to include any remaining blocks at the last included height to avoid pagination gaps with a height-based cursor
+      while (end < this.validChainTips.length && this.validChainTips[end].height === this.validChainTips[end - 1].height) {
+        end++;
+      }
+      tips.push(...await this.$hydrateStaleTips(this.validChainTips.slice(index, end)));
+      index = end;
+    }
+
+    return tips;
+  }
+
+  /** @asyncSafe */
+  private async $hydrateStaleTips(staleTips: ChainTip[]): Promise<StaleTip[]> {
+    // use the in-memory caches when possible, and fetch everything else in a single query
+    const recentBlocks = new Map(blocks.getBlocks().map(block => [block.height, block]));
+    const canonicalByHeight = new Map<number, StaleTipBlock>();
+    const staleByHash = new Map<string, StaleTipBlock>();
+    const missingHeights = new Set<number>();
+    const missingHashes = new Set<string>();
+    for (const staleTip of staleTips) {
+      for (const height of [staleTip.height, staleTip.height + 1]) {
+        const recentBlock = recentBlocks.get(height);
+        if (recentBlock) {
+          canonicalByHeight.set(height, toStaleTipBlock(recentBlock));
+        } else {
+          missingHeights.add(height);
+        }
+      }
+      const cachedStale = this.staleBlocks[staleTip.hash];
+      if (cachedStale) {
+        staleByHash.set(staleTip.hash, toStaleTipBlock(cachedStale));
+      } else {
+        missingHashes.add(staleTip.hash);
+      }
+    }
+
+    if (config.DATABASE.ENABLED && (missingHeights.size > 0 || missingHashes.size > 0)) {
+      const indexedBlocks = await BlocksRepository.$getStaleTipBlocks([...missingHeights], [...missingHashes]);
+      for (const block of indexedBlocks) {
+        if (missingHashes.has(block.id)) {
+          staleByHash.set(block.id, block);
+        } else {
+          canonicalByHeight.set(block.height, block);
+        }
+      }
+    }
+
+    const tips: StaleTip[] = [];
+    for (const staleTip of staleTips) {
+      const stale = staleByHash.get(staleTip.hash);
+      const canonical = canonicalByHeight.get(staleTip.height);
+      // skip tips with missing block data
+      if (!stale || !canonical) {
+        continue;
+      }
+      tips.push({
+        ...staleTip,
+        stale,
+        canonical,
+        resolvedBy: canonicalByHeight.get(staleTip.height + 1),
+      });
+    }
+
+    const overlaps = await Promise.allSettled(tips.map(tip => this.$getTxOverlap(tip.stale.id, tip.canonical.id)));
+    overlaps.forEach((overlap, index) => {
+      if (overlap.status === 'fulfilled') {
+        tips[index].txOverlap = overlap.value;
+      }
+    });
+    return tips;
+  }
+
+  /** @asyncSafe */
+  private async $getTxOverlap(staleHash: string, canonicalHash: string): Promise<TxOverlap | undefined> {
+    const key = `${staleHash}:${canonicalHash}`;
+    const cached = this.txOverlaps.get(key);
+    if (cached) {
+      return cached;
+    }
+    // don't hammer Core and the esplora backend if they can't serve these blocks
+    const failedAt = this.txOverlapFailures.get(key);
+    if (failedAt && Date.now() - failedAt < this.txOverlapRetryInterval) {
+      return undefined;
+    }
+
+    // share the computation between concurrent requests for the same tips
+    let request = this.txOverlapRequests.get(key);
+    if (!request) {
+      request = this.txOverlapLimiter(() => this.$computeTxOverlap(staleHash, canonicalHash))
+        .finally(() => this.txOverlapRequests.delete(key));
+      this.txOverlapRequests.set(key, request);
+    }
+    return request;
+  }
+
+  /** @asyncSafe */
+  private async $computeTxOverlap(staleHash: string, canonicalHash: string): Promise<TxOverlap | undefined> {
+    let staleTxids: string[];
+    let canonicalTxids: string[];
+    try {
+      // the esplora backend doesn't index stale blocks, so go straight to Core
+      [staleTxids, canonicalTxids] = await Promise.all([
+        bitcoinCoreApi.$getTxIdsForBlock(staleHash),
+        bitcoinApi.$getTxIdsForBlock(canonicalHash),
+      ]);
+    } catch (e) {
+      logger.warn(`Cannot compare transactions of stale block ${staleHash} and canonical block ${canonicalHash}, retrying in ${this.txOverlapRetryInterval / 60000} minutes. Reason: ${e instanceof Error ? e.message : e}`);
+      this.txOverlapFailures.set(`${staleHash}:${canonicalHash}`, Date.now());
+      return undefined;
+    }
+
+    // skip the coinbase, which always differs between competing blocks
+    const staleSet = new Set(staleTxids.slice(1));
+    const shared = canonicalTxids.slice(1).filter(txid => staleSet.has(txid)).length;
+    const txOverlap: TxOverlap = {
+      shared,
+      staleOnly: staleSet.size - shared,
+      canonicalOnly: canonicalTxids.length - 1 - shared,
+    };
+
+    const key = `${staleHash}:${canonicalHash}`;
+    this.txOverlapFailures.delete(key);
+    this.txOverlaps.set(key, txOverlap);
+    if (this.txOverlaps.size > this.txOverlapsCacheSize) {
+      const oldestKey = this.txOverlaps.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.txOverlaps.delete(oldestKey);
+      }
+    }
+    return txOverlap;
   }
 
   clearOrphanCacheAboveHeight(height: number): void {
@@ -232,6 +440,23 @@ class ChainTips {
   public getOrphanedBlock(hash: string): OrphanedBlock | undefined {
     return this.orphanedBlocks[hash] || this.blockCache[hash];
   }
+}
+
+function toStaleTipBlock({ id, height, timestamp, size, weight, tx_count, extras }: BlockExtended): StaleTipBlock {
+  return {
+    id,
+    height,
+    timestamp,
+    size,
+    weight,
+    tx_count,
+    extras: {
+      medianFee: extras.medianFee,
+      feeRange: extras.feeRange,
+      pool: extras.pool,
+      firstSeen: extras.firstSeen,
+    },
+  };
 }
 
 export default new ChainTips();

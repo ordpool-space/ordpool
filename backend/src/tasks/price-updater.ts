@@ -9,6 +9,7 @@ import CoinbaseApi from './price-feeds/coinbase-api';
 import GeminiApi from './price-feeds/gemini-api';
 import KrakenApi from './price-feeds/kraken-api';
 import FreeCurrencyApi from './price-feeds/free-currency-api';
+import { fitsStoredPrices, isPriceTime } from './_ordpool/price-slots'; // HACK -- Ordpool
 
 export interface PriceFeed {
   name: string;
@@ -277,11 +278,10 @@ class PriceUpdater {
     if (config.DATABASE.ENABLED === true && this.cyclePosition === 0) {
       // Save everything in db
       try {
-        const p = 60 * 60 * 1000; // milliseconds in an hour
-        const nowRounded = new Date(Math.round(new Date().getTime() / p) * p); // https://stackoverflow.com/a/28037042
-        await PricesRepository.$savePrices(nowRounded.getTime() / 1000, this.latestPrices);
+        const now = Math.floor(new Date().getTime() / 1000);
+        await PricesRepository.$savePrices(now - now % 3600, this.latestPrices);
       } catch (e) {
-        logger.err(`Cannot save latest prices into db. Trying again in 5 minutes. Reason: ${(e instanceof Error ? e.message : e)}`);
+        logger.err(`Cannot save latest prices into db. The next historical backfill will fill this hour. Reason: ${(e instanceof Error ? e.message : e)}`);
       }
     }
 
@@ -314,11 +314,11 @@ class PriceUpdater {
     const existingPriceTimes = await PricesRepository.$getPricesTimes();
 
     // Insert MtGox weekly prices
-    const pricesJson: any[] = JSON.parse(fs.readFileSync(path.join(__dirname, 'mtgox-weekly.json')).toString());
+    const pricesJson: any[] = JSON.parse(fs.readFileSync(path.join(__dirname, 'price-feeds/mtgox-weekly.json')).toString());
     const prices = this.getEmptyPricesObj();
     let insertedCount: number = 0;
     for (const price of pricesJson) {
-      if (existingPriceTimes.includes(price['ct'])) {
+      if (existingPriceTimes.has(price['ct'])) {
         continue;
       }
 
@@ -375,7 +375,11 @@ class PriceUpdater {
     const grouped = {};
     for (const historicalEntry of historicalPrices) {
       for (const time in historicalEntry) {
-        if (existingPriceTimes.includes(parseInt(time, 10))) {
+        if (existingPriceTimes.has(parseInt(time, 10))) {
+          continue;
+        }
+        // HACK -- Ordpool
+        if (!isPriceTime(Number(time))) {
           continue;
         }
 
@@ -396,7 +400,13 @@ class PriceUpdater {
 
     // Average prices and insert everything into the db
     let totalInserted = 0;
+    const storedPrices = await PricesRepository.$getPricesTimesAndId(); // HACK -- Ordpool
     for (const time in grouped) {
+      // HACK -- Ordpool: with one exchange there is no median, so its price must fit the stored ones
+      if (grouped[time].USD.length === 1 && !fitsStoredPrices(Number(time), grouped[time].USD[0], storedPrices)) {
+        logger.warn(`Ignoring the BTC/USD price ${grouped[time].USD[0]} for ${time}: one exchange reports it, and it does not fit the stored prices`, logger.tags.mining);
+        continue;
+      }
       const prices: ApiPrice = this.getEmptyPricesObj();
       for (const currency in grouped[time]) {
         if (grouped[time][currency].length === 0) {

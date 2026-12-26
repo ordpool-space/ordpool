@@ -198,6 +198,10 @@ const e2eRoutes: Routes = environment.testHooks ? [
     path: 'e2e/mempool-3d',
     loadComponent: () => import('@components/_ordpool/mempool-3d/mempool-3d-e2e.component').then(m => m.Mempool3dE2EComponent),
   },
+  {
+    path: 'e2e/block-layout-tap',
+    loadComponent: () => import('@components/_ordpool/block-layout-tap/block-layout-tap-e2e.component').then(m => m.BlockLayoutTapE2EComponent),
+  },
 ] : [];
 
 let routes: Routes = [

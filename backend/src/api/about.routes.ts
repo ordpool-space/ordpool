@@ -11,6 +11,8 @@ import config from '../config';
 // sections behind `*ngIf="list.length"` so empty lists vanish
 // silently, no red rows in DevTools, no console errors.
 
+const PROXY_PATH_SEGMENT_REGEX = /^(?!\.{1,2}$)[^\p{Cc}/?#\\]{1,256}$/u;
+
 class AboutRoutes {
   public initRoutes(app: Application) {
     app

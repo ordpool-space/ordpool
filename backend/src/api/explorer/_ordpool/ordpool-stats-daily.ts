@@ -1,7 +1,8 @@
 import { getFirstInscriptionHeight } from 'ordpool-parser';
 
 import config from '../../../config';
-import DB from '../../../database';
+import { RowDataPacket } from 'mysql2';
+import DB, { TransactionQuery } from '../../../database';
 import logger from '../../../logger';
 import { ChartType, Interval } from './ordpool-statistics-interface';
 import { windowCondition } from './get-sql-interval';
@@ -389,6 +390,99 @@ export function getSatelliteRollupRead(chartType: ChartType, interval: Interval,
     WHERE ${windowCondition(interval, 'd.day', 'CURDATE()')}
     GROUP BY ${groupBy.join(', ')}
     ORDER BY minTime DESC${cfg.discriminator ? `, d.${cfg.discriminator.col}` : ''}`;
+}
+
+/** The satellite rollups whose source tables belong to the stats of a block. The calendar commits (`ots`) come from their own poller. */
+const BLOCK_SATELLITE_ROLLUPS = SATELLITE_ROLLUPS.flatMap((cfg) => cfg.discriminator ? [{ ...cfg, discriminator: cfg.discriminator }] : []);
+
+/**
+ * Builds the rows of one calendar day anew, in the transaction `query` belongs
+ * to. The rows go first: an upsert alone would leave a message type or an
+ * operation standing that no block of the day has any more.
+ */
+export async function rebuildDay(query: TransactionQuery, day: string, firstInscriptionHeight: number): Promise<void> {
+  const ofDay = onDay(day);
+  await query('DELETE FROM ordpool_stats_daily WHERE `day` = ?', [day]);
+  await query(buildUpsertQuery(firstInscriptionHeight, ofDay));
+  for (const cfg of BLOCK_SATELLITE_ROLLUPS) {
+    await rebuildSatelliteDay(query, cfg, day, firstInscriptionHeight);
+  }
+}
+
+/** Builds the calendar commits of one day anew, in the transaction `query` belongs to. */
+export async function rebuildOtsDay(query: TransactionQuery, day: string, firstInscriptionHeight: number): Promise<void> {
+  await rebuildSatelliteDay(query, SATELLITE_ROLLUPS.find((cfg) => cfg.chartType === 'ots')!, day, firstInscriptionHeight); // why: the constant above holds it
+}
+
+async function rebuildSatelliteDay(query: TransactionQuery, cfg: SatelliteRollup, day: string, firstInscriptionHeight: number): Promise<void> {
+  const ofDay = onDay(day);
+  await query(`DELETE FROM ${cfg.rollupTable} WHERE \`day\` = ?`, [day]);
+  await query(buildSatelliteUpsert(cfg, firstInscriptionHeight, ofDay));
+}
+
+/** The condition for the blocks of one day: a range on the column itself, so that only they are read and locked. */
+function onDay(day: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+    throw new Error(`Not a calendar day: ${day}`);
+  }
+  return `\n        AND b.blockTimestamp >= '${day}' AND b.blockTimestamp < '${day}' + INTERVAL 1 DAY`;
+}
+
+/** One value per period out of the values of its blocks, as MariaDB's aggregate of the same name forms it. */
+function aggregate(agg: RollupAgg, values: unknown[]): number | null {
+  const present = values.filter((v) => v !== null && v !== undefined).map(Number);
+  if (!present.length) { return null; }
+  switch (agg) {
+    case 'MIN': return present.reduce((a, b) => Math.min(a, b));
+    case 'MAX': return present.reduce((a, b) => Math.max(a, b));
+    default: return present.reduce((a, b) => a + b, 0);
+  }
+}
+
+/** Sums of fee rates are added up in another order than MariaDB does, so the last digits may differ. */
+const sameNumber = (a: number | null, b: number | null): boolean =>
+  a === b || (a !== null && b !== null && Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b)));
+
+/**
+ * Compares the rows of one day with its blocks, added up here and not by the
+ * query that built them. Returns one line per value that differs.
+ */
+export async function findDayDifferences(query: TransactionQuery, day: string, firstInscriptionHeight: number): Promise<string[]> {
+  const differences: string[] = [];
+  const compare = (name: string, stored: unknown, counted: number | null): void => {
+    const value = stored === null || stored === undefined ? null : Number(stored);
+    if (!sameNumber(value, counted)) { differences.push(`${name}: stored ${value}, counted ${counted}`); }
+  };
+  const ofDay = 'b.stale = 0 AND b.height >= ? AND b.blockTimestamp >= ? AND b.blockTimestamp < ? + INTERVAL 1 DAY';
+  const params = [firstInscriptionHeight, day, day];
+
+  const blocks = await query<RowDataPacket[]>(`SELECT bos.*, b.height AS blockHeight FROM blocks b LEFT JOIN ordpool_stats bos ON bos.hash = b.hash WHERE ${ofDay}`, params);
+  const [row] = await query<RowDataPacket[]>('SELECT * FROM ordpool_stats_daily WHERE `day` = ?', [day]);
+  if (!row) { return blocks.length ? ['ordpool_stats_daily: no row'] : []; }
+  compare('minHeight', row.minHeight, aggregate('MIN', blocks.map((b) => b.blockHeight)));
+  compare('maxHeight', row.maxHeight, aggregate('MAX', blocks.map((b) => b.blockHeight)));
+  for (const { col, agg } of distinctRollupColumns()) {
+    const values = blocks.map((b) => b[col]);
+    if (agg === 'AVG') {
+      compare(`${col}_sum`, row[`${col}_sum`], aggregate('SUM', values));
+      compare(`${col}_cnt`, row[`${col}_cnt`], values.filter((v) => v !== null).length);
+    } else {
+      compare(col, row[col], aggregate(agg, values));
+    }
+  }
+
+  for (const cfg of BLOCK_SATELLITE_ROLLUPS) {
+    const kind = cfg.discriminator.col;
+    const entries = await query<RowDataPacket[]>(`SELECT sat.${kind} AS kind FROM ${cfg.sourceTable} sat JOIN blocks b ON ${cfg.joinKey} = b.hash WHERE ${ofDay}`, params);
+    const counted = new Map<string, number>();
+    for (const { kind: k } of entries) { counted.set(k, (counted.get(k) ?? 0) + 1); }
+    const stored = await query<RowDataPacket[]>(`SELECT ${kind} AS kind, count FROM ${cfg.rollupTable} WHERE \`day\` = ?`, [day]);
+    const storedCounts = new Map(stored.map((r) => [r.kind as string, r.count as number]));
+    for (const k of new Set([...counted.keys(), ...storedCounts.keys()])) {
+      compare(`${cfg.rollupTable} ${k}`, storedCounts.get(k), counted.get(k) ?? null);
+    }
+  }
+  return differences;
 }
 
 export const REFRESH_INTERVAL_MS = 3 * 60 * 1000;

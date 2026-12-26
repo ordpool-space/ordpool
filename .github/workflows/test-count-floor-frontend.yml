@@ -11,12 +11,13 @@
 name: Test Count Floor (frontend)
 
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - 'frontend/**'
       - '.github/workflows/test-count-floor-frontend.yml'
   push:
-    branches: [main, stage_prod, stage_test]
+    branches: [main, stage_prod, stage_test, 'ci/**']
     paths:
       - 'frontend/**'
       - '.github/workflows/test-count-floor-frontend.yml'

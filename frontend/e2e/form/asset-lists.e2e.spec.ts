@@ -143,7 +143,7 @@ for (const width of [1280, 390]) {
     // The coin card says it in the label of its list.
     await page.getByRole('button', { name: 'Choose a coin' }).click();
     const card = page.locator('[data-testid="utxo-row"][data-bucket="assets"]');
-    await expect(card.getByTestId('utxo-row-assets').getByTestId('asset-list').locator('summary')).toHaveText('More than 1,000 rare sats');
+    await expect(card.getByTestId('utxo-row-assets').getByTestId('asset-list').locator('summary')).toHaveText('More than 1\u00a0000 rare sats');
     await card.getByTestId('utxo-row-pick').click();
     const lists = page.locator('[data-form-section="action"]').getByTestId('asset-list');
     await expect(lists.first()).toBeVisible();

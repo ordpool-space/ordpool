@@ -1,7 +1,13 @@
 import { NextFunction, Request, RequestHandler, Response } from 'express';
 import * as http from 'http';
 import { isIP } from 'net';
+import { isValidInscriptionId } from 'ordpool-parser';
 import logger from './logger';
+import { isHidden, isHiddenListKnown } from './api/explorer/_ordpool/hidden-content';
+import { refusedAsServiceWorker, setContentPolicy } from './api/_ordpool/content-policy';
+import { clientKey, sendBusy } from './api/_ordpool/esplora-proxy-limits';
+import { isOwnSpelling, readRecursionPath } from './api/_ordpool/recursion-routes';
+import { STREAMING_PROXY_LIMITS, StreamingProxy } from './api/_ordpool/stream-from-upstream';
 
 // HACK --- Ordpool: answer the recursion endpoints from our ord instance.
 //
@@ -26,7 +32,10 @@ import logger from './logger';
 // Status, Content-Type and Cache-Control come from the ord instance. The
 // request goes out with `Accept-Encoding: identity`, so the body arrives
 // uncompressed and no Content-Encoding has to be relayed; the Cloudflare edge
-// compresses toward the browser.
+// compresses toward the browser. The Content-Security-Policy is our own
+// (`content-policy.ts`): `/r/undelegated-content/<id>` serves inscribed bytes.
+// Which paths exist and which of them serve content is in
+// `api/_ordpool/recursion-routes.ts`.
 
 /** The ord instance on happysrv (INFRA.md, port 3838). */
 export const DEFAULT_ORD_RECURSION_URL = 'http://127.0.0.1:3838';
@@ -60,11 +69,82 @@ export function visitorIpToForward(remoteAddress: string | undefined, header: st
   return isIP(ip) === 0 ? null : ip;
 }
 
+/** How long the ord instance may take to say which inscription is on a sat, answer included. */
+const SAT_LOOKUP_MS = 10_000;
+
+/** Content the ord instance answers stays a day in the browser, as from our own content routes; every other answer about it is not kept. */
+const CONTENT_FROM_ORD_CACHE_CONTROL = 'public, max-age=86400, no-transform';
+
+function refuse(res: Response, status: number, text: string): void {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(status).type('text/plain').send(text);
+}
+
 /** The response headers relayed from the ord instance. */
 const RELAYED_HEADERS = ['content-type', 'cache-control'] as const;
 
-export function createRecursionProxyMiddleware(ordBaseUrl: string = DEFAULT_ORD_RECURSION_URL): RequestHandler {
+export function createRecursionProxyMiddleware(ordBaseUrl: string = DEFAULT_ORD_RECURSION_URL, streaming = new StreamingProxy(), satLookupMs = SAT_LOOKUP_MS): RequestHandler {
   const ord = new URL(ordBaseUrl);
+
+  /**
+   * The inscription on a sat; undefined when there is none. An answer that is
+   * neither is an error. A sat can get another inscription, so what this says
+   * is used for this one request.
+   */
+  async function inscriptionOnSat(path: string, visitorIp: string | null, signal: AbortSignal): Promise<string | undefined> {
+    const answer = await fetch(new URL(path, ord), {
+      headers: { 'accept': 'application/json', ...(visitorIp !== null ? { 'cf-connecting-ip': visitorIp } : {}) },
+      redirect: 'error',
+      signal,
+    });
+    if (answer.status === 400 || answer.status === 404) {
+      await answer.body?.cancel();
+      return undefined;
+    }
+    if (!answer.ok) { throw new Error(`status ${answer.status}`); }
+    const { id } = await answer.json() as { id?: unknown };
+    if (id === null) { return undefined; }
+    if (typeof id !== 'string' || !isValidInscriptionId(id)) { throw new Error('no inscription id'); }
+    return id;
+  }
+
+  /** Continues as a request for `/content/<id>`, which knows what is hidden, a delegate's target included. */
+  async function answerContentOfSat(path: string, req: Request, res: Response, next: NextFunction): Promise<void> {
+    const ticket = streaming.limiter.acquire('recursion', clientKey(req.headers['cf-connecting-ip'], req.socket.remoteAddress));
+    const left = new AbortController();
+    const leave = (): void => { left.abort(); ticket.cancel(); };
+    res.on('close', leave);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let id: string | undefined;
+    try {
+      if (!await ticket.granted) {
+        if (!res.destroyed) {
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          res.setHeader('Cache-Control', 'no-store');
+          sendBusy(res, STREAMING_PROXY_LIMITS.retryAfterS);
+        }
+        return;
+      }
+      timer = setTimeout(() => left.abort(new Error('no answer in time')), satLookupMs);
+      id = await inscriptionOnSat(path, visitorIpToForward(req.socket.remoteAddress, req.headers['cf-connecting-ip']), left.signal);
+    } catch (e) {
+      if (res.destroyed) { return; }
+      logger.warn(`recursion upstream error for ${req.method} ${req.originalUrl}: ${e instanceof Error ? e.message : e}`);
+      refuse(res, 502, 'recursion upstream error');
+      return;
+    } finally {
+      clearTimeout(timer);
+      res.off('close', leave);
+      ticket.cancel();
+    }
+    if (id === undefined) {
+      refuse(res, 404, 'Inscription not found.');
+      return;
+    }
+    req.url = `/content/${id}`;
+    next();
+  }
 
   return (req: Request, res: Response, next: NextFunction) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -83,6 +163,22 @@ export function createRecursionProxyMiddleware(ordBaseUrl: string = DEFAULT_ORD_
       return next();
     }
 
+    if (refusedAsServiceWorker(req, res)) { return; }
+    setContentPolicy(res);
+
+    const asked = readRecursionPath(target.pathname);
+    if (asked === undefined) { refuse(res, 404, 'Not found.'); return; }
+    if (asked === 'malformed') { refuse(res, 400, 'Invalid path.'); return; }
+    if (asked.answer === 'content of sat') {
+      void answerContentOfSat(asked.path, req, res, next);
+      return;
+    }
+    if (asked.answer === 'content') {
+      if (!isHiddenListKnown()) { refuse(res, 503, 'Content is not available right now.'); return; }
+      if (isHidden(asked.id)) { refuse(res, 451, 'This content is unavailable.'); return; }
+    }
+    const path = asked.answer === 'content' ? asked.path : target.pathname + target.search;
+
     const headers: http.OutgoingHttpHeaders = {
       'accept': req.headers.accept || '*/*',
       'accept-encoding': 'identity',
@@ -90,32 +186,27 @@ export function createRecursionProxyMiddleware(ordBaseUrl: string = DEFAULT_ORD_
     const visitorIp = visitorIpToForward(req.socket.remoteAddress, req.headers['cf-connecting-ip']);
     if (visitorIp !== null) { headers['cf-connecting-ip'] = visitorIp; }
 
-    const proxyReq = http.request({
-      host: ord.hostname,
-      port: Number(ord.port || 80),
-      path: target.pathname + target.search,
-      method: req.method,
-      headers,
-    }, (ordRes) => {
-      const headers: http.OutgoingHttpHeaders = { 'access-control-allow-origin': '*' };
-      for (const name of RELAYED_HEADERS) {
-        const value = ordRes.headers[name];
-        if (value !== undefined) { headers[name] = value; }
-      }
-      res.writeHead(ordRes.statusCode || 502, headers);
-      ordRes.on('error', (err) => {
-        logger.warn(`recursion proxy stream error for ${req.method} ${target.pathname}: ${err.message}`);
-        res.destroy(err);
-      });
-      ordRes.pipe(res);
+    streaming.stream('recursion', req, res, {
+      label: 'recursion upstream',
+      ownHeaders: { 'Access-Control-Allow-Origin': '*' },
+      open: () => http.request({
+        host: ord.hostname,
+        port: Number(ord.port || 80),
+        path,
+        method: req.method,
+        headers,
+      }),
+      responseHeaders: (ordRes) => {
+        const relayed: http.OutgoingHttpHeaders = { 'access-control-allow-origin': '*' };
+        for (const name of RELAYED_HEADERS) {
+          const value = ordRes.headers[name];
+          if (value !== undefined) { relayed[name] = value; }
+        }
+        if (asked.answer === 'content') {
+          relayed['cache-control'] = ordRes.statusCode === 200 && isOwnSpelling(req.originalUrl) ? CONTENT_FROM_ORD_CACHE_CONTROL : 'no-store';
+        }
+        return relayed;
+      },
     });
-    proxyReq.on('error', (err) => {
-      logger.warn(`recursion proxy error for ${req.method} ${target.pathname}: ${err.message}`);
-      if (!res.headersSent) {
-        res.setHeader('Access-Control-Allow-Origin', '*');
-        res.status(502).send('recursion upstream error');
-      }
-    });
-    proxyReq.end();
   };
 }

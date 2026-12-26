@@ -16,8 +16,23 @@
   min-width: 380px !important;
   font-size: 1rem;
 
+  // The title stands on the menu's own ground: Bootstrap's header fill is a
+  // light grey in every colour scheme, and the title is white in the dark ones.
   .popover-header {
+    background-color: transparent;
     border-bottom: 1px solid #f8f9fa; // $light
+  }
+
+  // Quieter than the text, from the text's own colour: --transparent-fg and
+  // --grey stay under 4.5:1 in some of the colour schemes.
+  .pending-note {
+    color: color-mix(in srgb, var(--fg) 75%, transparent);
+  }
+
+  .pending-cats {
+    max-height: 200px;
+    overflow: auto;
+    border: 1px solid orange;
   }
 }
 

@@ -3,6 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { ParsedStamp } from 'ordpool-parser';
 
 import { StampViewerComponent } from './stamp-viewer.component';
+import { ORDPOOL_FORMAT_PIPES } from '../../formats.pipe';
 
 // The fields the viewer reads, in the shape ordpool-parser d8caafa returns
 // (src/types/parsed-stamp.ts: fileSuffix, cpid, classification).
@@ -14,7 +15,7 @@ function stamp(fields: { classification: ParsedStamp['classification']; cpid: st
 }
 
 function render(p: ParsedStamp): HTMLElement {
-  TestBed.configureTestingModule({ declarations: [StampViewerComponent], schemas: [NO_ERRORS_SCHEMA] });
+  TestBed.configureTestingModule({ imports: [...ORDPOOL_FORMAT_PIPES], declarations: [StampViewerComponent], schemas: [NO_ERRORS_SCHEMA] });
   const fixture = TestBed.createComponent(StampViewerComponent);
   fixture.componentInstance.showDetails = true;
   fixture.componentInstance.parsedStamp = p;

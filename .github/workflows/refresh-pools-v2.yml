@@ -11,11 +11,22 @@
 #   - backend/src/tasks/_ordpool/pools-v2.json  (from mempool/mining-pools)
 #   - frontend/src/resources/mining-pools/*.svg (from mempool/mining-pool-logos)
 #
+# The pool list is checked entry by entry with
+# scripts/check-pool-definitions.py. One refused entry fails the run, and
+# nothing is committed.
+#
 # Logo sync rules:
 #   - ADD new logos that exist upstream but not locally.
 #   - UPDATE local logos whose git blob SHA differs from upstream.
 #   - NEVER DELETE local logos (old logos stay even if upstream removes
 #     them; preserves history of retired pools).
+#   - CHECK all logos with scripts/check-pool-logos.py before the commit.
+#     One refused logo fails the run, and nothing is committed, neither
+#     the other logos nor pools-v2.json.
+#
+# The commit goes to main only. It carries the CI-skip marker, so it has
+# no runs: a head of main made by this workflow is not a tested one. Before
+# a release that contains it, start the lanes on it by hand.
 #
 # Upstream's sync-assets.js (frontend/sync-assets.js) was the original
 # build-time sync. Its mining-pool-logos branch is disabled in the same
@@ -30,7 +41,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write   # to push directly to main and stage_prod
+  contents: write   # to push directly to main
 
 jobs:
   refresh:
@@ -38,7 +49,6 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          fetch-depth: 0       # need full history to push both branches
           ref: main
 
       - name: Refresh bundled pools-v2.json from mempool/mining-pools
@@ -55,6 +65,8 @@ jobs:
             echo "Refusing pools-v2.json with suspicious size $SZ bytes"
             exit 1
           fi
+          # Every entry must be one the backend can hold and match with.
+          python3 -I scripts/check-pool-definitions.py /tmp/pools-v2.upstream.json
           # Unconditional overwrite. If bytes are identical, git status
           # below sees no change and we exit clean.
           cp /tmp/pools-v2.upstream.json backend/src/tasks/_ordpool/pools-v2.json
@@ -85,6 +97,11 @@ jobs:
 
           # Process substitution keeps counters in the outer shell.
           while IFS=$'\t' read -r upstream_sha upstream_name; do
+            # The name goes into a path and a URL below, so it is checked first.
+            if [[ ! "$upstream_name" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+              printf 'REFUSED: logo with the file name %q\n' "$upstream_name"
+              exit 1
+            fi
             local_file="frontend/src/resources/mining-pools/$upstream_name"
             if [ -f "$local_file" ]; then
               local_sha=$(git hash-object "$local_file")
@@ -104,6 +121,10 @@ jobs:
           done < <(jq -r '.[] | select(.name | endswith(".svg")) | "\(.sha)\t\(.name)"' /tmp/upstream-listing.json)
 
           echo "Logo sync summary: added=$ADDED, updated=$UPDATED, unchanged=$UNCHANGED"
+
+      # Reads the files as they lie in the tree, the same bytes the commit takes.
+      - name: Check the logos
+        run: python3 -I scripts/check-pool-logos.py frontend/src/resources/mining-pools
 
       - name: Check for changes
         id: diff
@@ -133,7 +154,7 @@ jobs:
           echo "logos_updated=$LOGOS_UPDATED" >> "$GITHUB_OUTPUT"
           echo "changed=true"                 >> "$GITHUB_OUTPUT"
 
-      - name: Commit and push to main + stage_prod
+      - name: Commit and push to main
         if: steps.diff.outputs.changed == 'true'
         env:
           JSON_CHANGED:   ${{ steps.diff.outputs.json_changed }}
@@ -168,13 +189,3 @@ jobs:
 
           # Push the new commit to main.
           git push origin main
-
-          # Mirror to stage_prod. Fetch first so we know its tip.
-          git fetch origin stage_prod
-          git checkout stage_prod
-          # Fast-forward stage_prod onto main's new tip. If stage_prod
-          # is ahead of main for any other reason (branch-sync convention
-          # keeps them in lock-step), --ff-only fails loudly and the
-          # workflow stops; a maintainer resolves.
-          git merge --ff-only main
-          git push origin stage_prod

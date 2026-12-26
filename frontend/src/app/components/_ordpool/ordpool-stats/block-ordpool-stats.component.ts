@@ -4,6 +4,9 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { Cat21ParserService, MinimalCat21Mint, OrdpoolStats } from 'ordpool-parser';
 
 import { Price } from '../../../services/price.service';
+import { StateService } from '../../../services/state.service';
+import { moneyOf } from '../calm-form';
+import { blockRate, fiatRate$ } from '../fiat-available';
 import {
   BlockIndexingStatus,
   getBlockIndexingStatus,
@@ -13,6 +16,9 @@ import {
 } from '../../../services/ordinals/indexer-progress.service';
 import { SharedModule } from '../../../shared/shared.module';
 import { MiniInscriptionViewerComponent } from '../digital-artifact-viewer/inscription-viewer/mini-inscription-viewer.component';
+
+/** A block's stats as our backend returns them; `incompleteLists` names the lists it could not read completely. */
+export type OrdpoolBlockStats = OrdpoolStats & { incompleteLists?: string[] };
 
 /** The protocol sections of the block page that fold away when empty. */
 export type OrdpoolStatsSection = 'cat21' | 'inscriptions' | 'runes' | 'brc20' | 'src20';
@@ -49,7 +55,7 @@ export function sectionActivity(section: OrdpoolStatsSection, amounts: OrdpoolSt
 })
 export class BlockOrdpoolStatsComponent implements OnChanges {
 
-  @Input() ordpoolStats: OrdpoolStats | undefined = undefined;
+  @Input() ordpoolStats: OrdpoolBlockStats | undefined = undefined;
   @Input() blockId: string | undefined = undefined;
   @Input() set blockHeight(value: number | undefined) {
     this.height.set(value);
@@ -83,9 +89,25 @@ export class BlockOrdpoolStatsComponent implements OnChanges {
     return sectionActivity(section, this.ordpoolStats.amounts) > 0;
   }
 
+  isIncomplete(list: string): boolean {
+    return this.ordpoolStats?.incompleteLists?.includes(list) ?? false;
+  }
+
   toggle(section: OrdpoolStatsSection): void {
     const open = this.isOpen(section);
     this.toggled.update((choices) => ({ ...choices, [section]: !open }));
+  }
+
+  private stateService = inject(StateService);
+  private liveRate = toSignal(fiatRate$(this.stateService), { initialValue: null });
+  private currency = toSignal(this.stateService.fiatCurrency$);
+
+  /**
+   * The fees of one protocol in sats with their fiat half, at the rate mempool's
+   * own rows of this table use: the block's price, else the live rate.
+   */
+  money(sats: number): string {
+    return moneyOf(this.blockConversion ? blockRate(this.blockConversion, this.currency() ?? 'USD') : this.liveRate(), sats);
   }
 
   private indexerProgress = inject(IndexerProgressService);

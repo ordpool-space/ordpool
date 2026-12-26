@@ -1,5 +1,5 @@
 import { TransactionFlags } from '@app/shared/filters.utils';
-import { getVarIntLength, parseMultisigScript, isPoint, parseTapscriptMultisig, parseTapscriptUnanimousMultisig, ScriptInfo } from '@app/shared/script.utils';
+import { getVarIntLength, parseMultisigScript, isPoint, parseTapscriptMultisig, parseTapscriptUnanimousMultisig, ScriptInfo, isPqbV1Script, isPostQuantumInput, postQuantumScheme, pqbUnlockItems, extractInputWitnessScriptHex, extractLastPushHex, isShortNonceDERSig } from '@app/shared/script.utils';
 import { Transaction, Vin, Vout } from '@interfaces/electrs.interface';
 import { CpfpInfo, RbfInfo, TransactionStripped } from '@interfaces/node-api.interface';
 import { StateService } from '@app/services/state.service';
@@ -175,6 +175,15 @@ export const SighashLabels: Record<number, string> = {
 export interface SigInfo {
   signature: string;
   sighash: SighashValue;
+  pqPuzzle?: string;
+}
+
+export function getSigLabel(sig: SigInfo): string {
+  const base = SighashLabels[sig.sighash];
+  if (sig.pqPuzzle) {
+    return $localize`:@@pq.sig.puzzle-signature:${base}:sighash: (${sig.pqPuzzle}:scheme: puzzle signature)`;
+  }
+  return base;
 }
 
 export class Sighash {
@@ -275,7 +284,20 @@ export function extractSchnorrSignatures(witnesses: string[]): SigInfo[] {
 }
 
 export function processInputSignatures(vin: Vin): SigInfo[] {
+  // before the switch: a PQB lock from a PSBT is typed multisig
+  if (isPqbV1Script(vin.prevout?.scriptpubkey)) {
+    // only item 60 is the owner's signature; the menu secrets at 53, 55 and 58 are DER-shaped too
+    return extractDERSignaturesWitness(pqbUnlockItems(vin.scriptsig_asm)?.[60].split(' ').slice(1));
+  }
   const addressType = vin.prevout?.scriptpubkey_type as AddressType;
+  const bareScheme = addressType !== 'op_return' ? postQuantumScheme(vin.prevout?.scriptpubkey) : undefined;
+  // PQSB needs ECDSA signatures, so a taproot script is never PQSB: skip parsing it (inscriptions can be megabytes)
+  const witnessScript = addressType !== 'v1_p2tr' ? extractInputWitnessScriptHex(vin) : undefined;
+  const witnessScheme = witnessScript ? postQuantumScheme(witnessScript) : undefined;
+  const redeemScript = addressType === 'p2sh' && !vin.witness?.length ? extractLastPushHex(vin.scriptsig) : undefined;
+  const redeemScheme = redeemScript ? postQuantumScheme(redeemScript) : undefined;
+  const isPqsb = bareScheme === 'pqsb' || witnessScheme === 'pqsb' || redeemScheme === 'pqsb';
+
   let signatures: SigInfo[] = [];
   switch(addressType) {
     case 'p2pk':
@@ -301,8 +323,17 @@ export function processInputSignatures(vin: Vin): SigInfo[] {
       signatures = extractSchnorrSignatures(taprootInfo.stack);
     } break;
     default:
-      // non-signed input types?
+      if (bareScheme === 'pqsb') {
+        signatures = extractDERSignaturesASM(vin.scriptsig_asm);
+      }
       break;
+  }
+  if (isPqsb) {
+    for (const sig of signatures) {
+      if (isShortNonceDERSig(sig.signature)) {
+        sig.pqPuzzle = 'PQSB';
+      }
+    }
   }
   return signatures;
 }
@@ -717,7 +748,7 @@ function isNonStandardLegacySigops(tx: Transaction, height?: number, network?: s
 // A witness program is any valid scriptpubkey that consists of a 1-byte push opcode
 // followed by a data push between 2 and 40 bytes.
 // https://github.com/bitcoin/bitcoin/blob/2c79abc7ad4850e9e3ba32a04c530155cda7f980/src/script/script.cpp#L224-L240
-function isWitnessProgram(scriptpubkey: string): false | { version: number, program: string } {
+export function isWitnessProgram(scriptpubkey: string): false | { version: number, program: string } {
   if (scriptpubkey.length < 8 || scriptpubkey.length > 84) {
     return false;
   }
@@ -897,6 +928,9 @@ export async function getTransactionFlags(
     if (vin.prevout?.scriptpubkey_address) {
       reusedInputAddresses[vin.prevout?.scriptpubkey_address] = (reusedInputAddresses[vin.prevout?.scriptpubkey_address] || 0) + 1;
     }
+    if (isPostQuantumInput(vin)) {
+      flags |= TransactionFlags.post_quantum;
+    }
     inValues[vin.prevout?.value || Math.random()] = (inValues[vin.prevout?.value || Math.random()] || 0) + 1;
   }
   if (rbf) {
@@ -931,6 +965,9 @@ export async function getTransactionFlags(
       case 'v1_p2tr': flags |= TransactionFlags.p2tr; break;
       case 'op_return': flags |= TransactionFlags.op_return; break;
     }
+    if (vout.scriptpubkey_type !== 'op_return' && postQuantumScheme(vout.scriptpubkey)) {
+      flags |= TransactionFlags.post_quantum;
+    }
     if (vout.scriptpubkey_address) {
       reusedOutputAddresses[vout.scriptpubkey_address] = (reusedOutputAddresses[vout.scriptpubkey_address] || 0) + 1;
     }
@@ -957,7 +994,15 @@ export async function getTransactionFlags(
   // fast but bad heuristic to detect possible coinjoins
   // (at least 5 inputs and 5 outputs, less than half of which are unique amounts, with no address reuse)
   const addressReuse = Object.keys(reusedOutputAddresses).reduce((acc, key) => Math.max(acc, (reusedInputAddresses[key] || 0) + (reusedOutputAddresses[key] || 0)), 0) > 1;
-  if (!addressReuse && tx.vin.length >= 5 && tx.vout.length >= 5 && (Object.keys(inValues).length + Object.keys(outValues).length) <= (tx.vin.length + tx.vout.length) / 2 ) {
+  const tokenRelated = (flags & (TransactionFlags.inscription | TransactionFlags.op_return)) !== 0n;
+  if (!addressReuse &&
+      tx.vin.length >= 5 &&
+      tx.vout.length >= 5 &&
+      (Object.keys(inValues).length + Object.keys(outValues).length) <= (tx.vin.length + tx.vout.length) / 2 &&
+      !tokenRelated &&
+      tx.vin.length / tx.vout.length < 5 &&
+      tx.vin.length / tx.vout.length > 0.2
+      ) {
     flags |= TransactionFlags.coinjoin;
   }
   // more than 5:1 input:output ratio
@@ -1508,6 +1553,11 @@ function fromBuffer(buffer: Uint8Array, network: string, inputs?: PsbtKeyValueMa
 export type PsbtKeyValue = { keyData: Uint8Array; value: Uint8Array; };
 export type PsbtKeyValueMap = Map<number, PsbtKeyValue[]>;
 
+export const PSBT_GLOBAL = {
+  UNSIGNED_TX: 0x00,
+  GENERIC_SIGNED_MESSAGE: 0x09,
+};
+
 export const PSBT_IN = {
   NON_WITNESS_UTXO: 0x00,
   WITNESS_UTXO: 0x01,
@@ -1653,9 +1703,10 @@ function decodePsbt(psbtBuffer: Uint8Array): { rawTx: Uint8Array; inputs: PsbtKe
  * @param rawTx - The unsigned transaction as Uint8Array
  * @param inputs - Array of input maps containing key-value pairs for each input
  * @param outputs - Array of output maps containing key-value pairs for each output
+ * @param globals - Global key-value pairs for the PSBT
  * @returns PSBT buffer as Uint8Array
  */
-export function encodePsbt(rawTx: Uint8Array, inputs: PsbtKeyValueMap[], outputs: PsbtKeyValueMap[]): Uint8Array {
+export function encodePsbt(rawTx: Uint8Array, inputs: PsbtKeyValueMap[], outputs: PsbtKeyValueMap[], globals: PsbtKeyValueMap = new Map()): Uint8Array {
   const result: number[] = [];
 
   // Magic bytes: "psbt" in ASCII
@@ -1685,7 +1736,15 @@ export function encodePsbt(rawTx: Uint8Array, inputs: PsbtKeyValueMap[], outputs
 
   // GLOBAL MAP
   // Add unsigned transaction (key type 0x00)
-  writeKeyValue(0x00, new Uint8Array(), rawTx);
+  writeKeyValue(PSBT_GLOBAL.UNSIGNED_TX, new Uint8Array(), rawTx);
+  for (const [keyType, items] of globals) {
+    if (keyType === PSBT_GLOBAL.UNSIGNED_TX) {
+      throw new Error('PSBT global map must not include UNSIGNED_TX (0x00); provide it via rawTx');
+    }
+    for (const record of items) {
+      writeKeyValue(keyType, record.keyData, record.value);
+    }
+  }
 
   // End global map
   result.push(0x00);
@@ -2044,6 +2103,26 @@ export function addressToScriptPubKey(address: string, network: string): { scrip
   }
   
   return { scriptPubKey: null, type };
+}
+
+export function isValidAddress(address: string, network: string): boolean {
+  if (!['', 'mainnet', 'testnet', 'testnet4', 'signet'].includes(network || '') || address.startsWith('0')) {
+    return true;
+  }
+  const hrp = ['testnet', 'testnet4', 'signet'].includes(network) ? 'tb1' : 'bc1';
+  if (address.toLowerCase().startsWith(hrp)) {
+    const spk = [address.toLowerCase(), address.toUpperCase()].includes(address) && bech32ToSpk(address, network);
+    if (!spk) {
+      return false;
+    }
+    const version = parseInt(spk.slice(0, 2), 16);
+    const length = parseInt(spk.slice(2, 4), 16);
+    const { encoding } = bech32Decode(address);
+    return version === 0
+      ? encoding === 'bech32' && (length === 20 || length === 32)
+      : version <= 0x60 && encoding === 'bech32m' && length >= 2 && length <= 40;
+  }
+  return base58ToSpk(address, network) !== null;
 }
 
 function p2pkh(pubKeyHash: string, network: string): string {

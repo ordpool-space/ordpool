@@ -178,6 +178,17 @@ export default defineConfig({
       },
     },
     {
+      // The "Block order" help link ("?") on the mempool-block layout at phone
+      // width: the fee distribution graph above it must not overflow onto it
+      // and swallow the tap (e2e/block-layout-tap mount).
+      name: 'block-layout',
+      testDir: './e2e/block-layout',
+      use: {
+        ...devices['Pixel 7'],
+        launchOptions: { args: launchArgs('block-layout') },
+      },
+    },
+    {
       name: 'mobile',
       testDir: './e2e/bitmap/mobile',
       // Pixel 7: hasTouch=true, isMobile=true, 412×915 viewport, dpr=2.625.

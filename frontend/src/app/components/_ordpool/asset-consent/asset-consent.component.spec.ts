@@ -50,6 +50,20 @@ describe('AssetConsentComponent', () => {
     fixture.componentInstance.consentsChange.subscribe((c) => handed.push(c));
   });
 
+  it('a confirmation ends with the question: destroyed, the component hands over an empty list', () => {
+    show([request([[inscription(1), fee]])]);
+    box().click();
+    expect(handed.map((c) => c.length)).toEqual([1]);
+    fixture.destroy();
+    expect(handed.map((c) => c.length)).toEqual([1, 0]);
+  });
+
+  it('destroyed without a tick, it reports nothing: the page holds no confirmation', () => {
+    show([request([[inscription(1), fee]])]);
+    fixture.destroy();
+    expect(handed).toEqual([]);
+  });
+
   it('two destinations: each counting statement is followed by the list of its own assets, never a merged one', () => {
     const toRecipient = range(1, 12).map(inscription);
     const toMiner = range(101, 11).map(inscription);

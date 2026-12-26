@@ -70,4 +70,25 @@ describe('OrdApiService.getRuneLookup', () => {
     const { service } = serviceAnswering(503);
     await expect(firstValueFrom(service.getRuneLookup(840000, 1))).rejects.toBeInstanceOf(HttpErrorResponse);
   });
+
+  it('fresh: reads the mint count again, where the plain lookup keeps the first answer', async () => {
+    const body = { entry: { spaced_rune: 'FULL', mints: 4 } };
+    const { service } = serviceAnswering(200, body);
+    const mints = async (options?: { fresh?: boolean }) => (await firstValueFrom(service.getRuneLookup(900000, 7, options))).rune?.entry.mints;
+    expect(await mints()).toBe(4);
+    body.entry.mints = 5;
+    expect(await mints()).toBe(4);
+    expect(await mints({ fresh: true })).toBe(5);
+  });
+
+  it('getTxEtching asks again after "none", which ord also says before it has the block, and keeps a name', async () => {
+    const body = { etching: null as string | null };
+    const { service, requested } = serviceAnswering(200, body);
+    const etching = () => firstValueFrom(service.getTxEtching('ab'.repeat(32)));
+    expect(await etching()).toBe(null);
+    body.etching = 'FRESH•RUNE';
+    expect(await etching()).toBe('FRESH•RUNE');
+    expect(await etching()).toBe('FRESH•RUNE');
+    expect(requested).toHaveLength(2);
+  });
 });

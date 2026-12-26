@@ -22,7 +22,6 @@ import { BlockLayoutService } from '@components/_ordpool/block-layout/block-layo
 // HACK -- Ordpool 3D view
 import { StorageService } from '@app/services/storage.service';
 import { SegmentedOption } from '@components/_ordpool/segmented-switch/segmented-switch.component';
-import { CubeHover } from '@components/_ordpool/mempool-3d/mempool-3d.component';
 import { CubeFilter } from '@components/_ordpool/mempool-3d/mempool-cube-layout';
 import { detectWebGL2, initialMempoolView, MEMPOOL_VIEW_PREFERENCE, MempoolView } from '@components/_ordpool/mempool-3d/mempool-view-preference';
 
@@ -139,7 +138,6 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
   ];
   /** The drawn transactions in their order, for the cube field; null while the classic drawing shows. */
   cubeTransactions: TransactionStripped[] | null = null;
-  cubeHover: CubeHover | null = null;
 
   constructor(
     readonly ngZone: NgZone,
@@ -326,7 +324,6 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
     if (view === this.view) return;
     MEMPOOL_VIEW_PREFERENCE.write(this.storageService, view);
     this.view = view;
-    this.cubeHover = null;
     if (this.cubesShown && this.animationFrameRequest) {
       cancelAnimationFrame(this.animationFrameRequest);
       this.animationFrameRequest = null;
@@ -348,7 +345,6 @@ export class BlockOverviewGraphComponent implements AfterViewInit, OnDestroy, On
   // HACK -- Ordpool 3D view: 3D could not run here; the classic drawing takes over for this visit.
   fallBackToClassic(): void {
     this.view = 'classic';
-    this.cubeHover = null;
     this.cubeTransactions = null;
     this.scene?.setLayout(this.blockLayoutService.layout);
     this.start();

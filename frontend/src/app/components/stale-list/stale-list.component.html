@@ -4,7 +4,7 @@
 
   <div class="clearfix"></div>
 
-  <div class="chain-tips" [ngStyle]="{ 'min-height': '295px', 'opacity': isLoading ? '0.75' : '1' }">
+  <div class="chain-tips" *ngIf="{ overlapColors: overlapColors$ | async } as theme" infiniteScroll [alwaysCallback]="true" [infiniteScrollDistance]="2" [infiniteScrollThrottle]="50" (scrolled)="loadMore()" [ngStyle]="{ 'min-height': '295px', 'opacity': isLoading ? '0.75' : '1' }">
     <ng-container *ngIf="chainTips$ | async as chainTips">
       <div *ngFor="let chainTip of chainTips" class="chain-tip">
         <p class="info">
@@ -17,7 +17,7 @@
               <span *ngSwitchCase="'invalid'" class="badge bg-info" i18n="chain-tips.invalid">Invalid</span>
               <span *ngSwitchDefault>{{ chainTip.status }}</span>
             </span>
-            <span class="badge bg-secondary depth-badge" i18n="chain-tips.depth">Depth {{ chainTip.branchlen + 1 }}</span>
+            <span class="badge bg-secondary depth-badge" i18n="chain-tips.depth">Depth {{ chainTip.branchlen }}</span>
           </span>
         </p>
         <div class="stale-tip-wrapper">
@@ -35,7 +35,7 @@
                 </div>
                 <div class="block-body">
                   <div *ngIf="chainTip.stale?.extras; else emptyStaleBlockFees" class="fees">
-                    ~<app-fee-rate [fee]="chainTip.stale.extras.medianFee" unitClass="" rounding="1.0-0"></app-fee-rate>
+                    ~<app-fee-rate [fee]="chainTip.stale.extras.medianFee" unitClass="" [rounding]="chainTip.stale.extras.medianFee >= 10 ? '1.0-0' : null"></app-fee-rate>
                   </div>
                   <ng-template #emptyStaleBlockFees>
                     <div class="fees">
@@ -54,7 +54,7 @@
                   </ng-template>
                   <div class="block-size" *ngIf="chainTip.stale?.size" [innerHTML]="'&lrm;' + (chainTip.stale.size | bytes: 2)"></div>
                   <div class="transaction-count" *ngIf="chainTip.stale?.tx_count">
-                    {{ chainTip.stale.tx_count | number }} transaction<ng-container *ngIf="chainTip.stale.tx_count !== 1">s</ng-container>
+                    <ng-container *ngTemplateOutlet="chainTip.stale.tx_count === 1 ? transactionsSingular : transactionsPlural; context: {$implicit: chainTip.stale.tx_count | number}"></ng-container>
                   </div>
                   <!-- HACK -- Ordpool: the cube's right face carries this now
                        (see #isoRight). Commented out rather than hidden: the
@@ -68,15 +68,7 @@
                 </div>
               </div>
               <div class="animated" *ngIf="chainTip.stale?.extras?.pool != undefined">
-                <a class="badge" [class.miner-name]="chainTip.stale.extras.pool.minerNames?.length > 1 && chainTip.stale.extras.pool.minerNames[1] != ''" [routerLink]="[('/mining/pool/' + chainTip.stale.extras.pool.slug) | relativeUrl]">
-                  <ng-container *ngIf="chainTip.stale.extras.pool.minerNames?.length > 1 && chainTip.stale.extras.pool.minerNames[1] != ''; else staleBlockCentralisedPool">
-                    <app-mining-pool [slug]="chainTip.stale.extras.pool.slug" [name]="chainTip.stale.extras.pool.name" [logoStyle]="'filter: grayscale(100%) brightness(1.5);'" [showName]="false"></app-mining-pool>
-                    {{ chainTip.stale.extras.pool.minerNames[1] }}
-                  </ng-container>
-                  <ng-template #staleBlockCentralisedPool>
-                    <app-mining-pool [slug]="chainTip.stale.extras.pool.slug" [name]="chainTip.stale.extras.pool.name"></app-mining-pool>
-                  </ng-template>
-                </a>
+                <ng-container *ngTemplateOutlet="poolBadge; context: { $implicit: chainTip.stale }"></ng-container>
               </div>
             </div>
 
@@ -93,7 +85,7 @@
                 </app-iso-cube>
                 <div class="block-body">
                   <div *ngIf="chainTip.canonical?.extras; else emptyCanonicalBlockFees" class="fees">
-                    ~<app-fee-rate [fee]="chainTip.canonical.extras.medianFee" unitClass="" rounding="1.0-0"></app-fee-rate>
+                    ~<app-fee-rate [fee]="chainTip.canonical.extras.medianFee" unitClass="" [rounding]="chainTip.canonical.extras.medianFee >= 10 ? '1.0-0' : null"></app-fee-rate>
                   </div>
                   <ng-template #emptyCanonicalBlockFees>
                     <div class="fees">
@@ -112,7 +104,7 @@
                   </ng-template>
                   <div class="block-size" *ngIf="chainTip.canonical?.size" [innerHTML]="'&lrm;' + (chainTip.canonical.size | bytes: 2)"></div>
                   <div class="transaction-count" *ngIf="chainTip.canonical?.tx_count">
-                    {{ chainTip.canonical.tx_count | number }} transaction<ng-container *ngIf="chainTip.canonical.tx_count !== 1">s</ng-container>
+                    <ng-container *ngTemplateOutlet="chainTip.canonical.tx_count === 1 ? transactionsSingular : transactionsPlural; context: {$implicit: chainTip.canonical.tx_count | number}"></ng-container>
                   </div>
                   <!-- HACK -- Ordpool: the cube's right face carries this now
                        (see #isoRight); same reason as the stale block above.
@@ -123,33 +115,116 @@
                 </div>
               </div>
               <div class="animated" *ngIf="chainTip.canonical?.extras?.pool != undefined">
-                <a class="badge" [class.miner-name]="chainTip.canonical.extras.pool.minerNames?.length > 1 && chainTip.canonical.extras.pool.minerNames[1] != ''" [routerLink]="[('/mining/pool/' + chainTip.canonical.extras.pool.slug) | relativeUrl]">
-                  <ng-container *ngIf="chainTip.canonical.extras.pool.minerNames?.length > 1 && chainTip.canonical.extras.pool.minerNames[1] != ''; else canonicalBlockCentralisedPool">
-                    <app-mining-pool [slug]="chainTip.canonical.extras.pool.slug" [name]="chainTip.canonical.extras.pool.name" [logoStyle]="'filter: grayscale(100%) brightness(1.5);'" [showName]="false"></app-mining-pool>
-                    {{ chainTip.canonical.extras.pool.minerNames[1] }}
-                  </ng-container>
-                  <ng-template #canonicalBlockCentralisedPool>
-                    <app-mining-pool [slug]="chainTip.canonical.extras.pool.slug" [name]="chainTip.canonical.extras.pool.name"></app-mining-pool>
-                  </ng-template>
-                </a>
+                <ng-container *ngTemplateOutlet="poolBadge; context: { $implicit: chainTip.canonical }"></ng-container>
+              </div>
+            </div>
+          </div>
+
+          <div class="tip-details" *ngIf="chainTip.details.seenDelta != null || chainTip.details.sharedPercent != null || chainTip.resolvedBy">
+            <div class="detail" *ngIf="chainTip.details.seenDelta != null">
+              <div class="detail-label" i18n="chain-tips.time-difference">Time difference</div>
+              <div class="detail-value" [ngSwitch]="chainTip.details.seenFirst">
+                <ng-container *ngSwitchCase="'both'">&lt; 1 <span class="symbol">s</span></ng-container>
+                <ng-container *ngSwitchDefault>{{ chainTip.details.seenDelta | number: '1.0-1' }} <span class="symbol">s</span></ng-container>
+              </div>
+              <div class="detail-sub" [ngSwitch]="chainTip.details.seenFirst">
+                <ng-container *ngSwitchCase="'stale'" i18n="chain-tips.stale-block-seen-first">Stale block seen first</ng-container>
+                <ng-container *ngSwitchCase="'canonical'" i18n="chain-tips.winning-block-seen-first">Winning block seen first</ng-container>
+                <ng-container *ngSwitchCase="'both'" i18n="chain-tips.seen-at-the-same-time">Seen at the same time</ng-container>
+              </div>
+            </div>
+
+            <div class="detail" *ngIf="chainTip.txOverlap && chainTip.details.sharedPercent != null">
+              <div class="detail-label" i18n="chain-tips.shared-transactions">Shared transactions</div>
+              <div class="overlap" tabindex="0" [ngbTooltip]="overlapTooltip" [tooltipContext]="{ overlap: chainTip.txOverlap, colors: theme.overlapColors }" placement="bottom" tooltipClass="overlap-ngb-tooltip" container="body">
+                <div class="overlap-cells">
+                  <span *ngFor="let kind of chainTip.details.overlapCells" [style.background]="theme.overlapColors[kind]"></span>
+                </div>
+                <span class="overlap-percent">{{ chainTip.details.sharedPercent | number: '1.1-1' }}%</span>
+              </div>
+            </div>
+
+            <div class="detail" *ngIf="chainTip.resolvedBy">
+              <div class="detail-label" i18n="chain-tips.resolved-by">Resolved by</div>
+              <div class="detail-value resolved-by">
+                <a [routerLink]="[('/block/' + chainTip.resolvedBy.id) | relativeUrl]">{{ chainTip.resolvedBy.height }}</a>
+                <span class="animated" *ngIf="chainTip.resolvedBy.extras?.pool != undefined">
+                  <ng-container *ngTemplateOutlet="poolBadge; context: { $implicit: chainTip.resolvedBy }"></ng-container>
+                </span>
+              </div>
+              <div class="detail-sub">
+                <app-time kind="span" [time]="chainTip.details.resolvedAfter" [fastRender]="true"></app-time>
               </div>
             </div>
           </div>
         </div>
       </div>
 
-      <div class="no-chain-tips" *ngIf="!chainTips?.length">
+      <div class="no-chain-tips" *ngIf="indexingRequired && !isLoading">
+        <p i18n="chain-tips.indexing-required">Indexing is required to view stale chain tips.</p>
+      </div>
+
+      <div class="no-chain-tips" *ngIf="!chainTips?.length && !isLoading && !error && !indexingRequired">
         <p i18n="chain-tips.no-stale-blocks-yet">This node hasn't seen any stale blocks yet!</p>
       </div>
     </ng-container>
+
+    <div *ngIf="isLoadingMore" class="text-center loading-more">
+      <div class="spinner-border" role="status"></div>
+    </div>
+
+    <div *ngIf="error && !isLoading && !isLoadingMore" class="alert alert-danger text-center loading-more" role="alert">
+      <span i18n="chain-tips.load-error">Failed to load more stale chain tips.</span>
+      <button type="button" class="btn btn-sm btn-danger ms-2" (click)="retryLoadMore()" i18n="chain-tips.retry">Retry</button>
+    </div>
   </div>
 
 </div>
 
+<ng-template #transactionsSingular let-i i18n="shared.transaction-count.singular">{{ i }} transaction</ng-template>
+<ng-template #transactionsPlural let-i i18n="shared.transaction-count.plural">{{ i }} transactions</ng-template>
+
+<ng-template #poolBadge let-block>
+  <a class="badge" [class.miner-name]="block.extras.pool.minerNames?.length > 1 && block.extras.pool.minerNames[1] != ''" [routerLink]="[('/mining/pool/' + block.extras.pool.slug) | relativeUrl]">
+    <ng-container *ngIf="block.extras.pool.minerNames?.length > 1 && block.extras.pool.minerNames[1] != ''; else centralisedPool">
+      <ng-container *ngIf="block.extras.pool.minerSlug && block.extras.pool.minerName; else minerName">
+        <app-mining-pool [slug]="block.extras.pool.minerSlug" [name]="block.extras.pool.minerName" [showName]="false"></app-mining-pool>
+        {{ block.extras.pool.minerName }}
+      </ng-container>
+      <ng-template #minerName>
+        <app-mining-pool [slug]="block.extras.pool.slug" [name]="block.extras.pool.name" [logoStyle]="'filter: grayscale(100%) brightness(1.5);'" [showName]="false"></app-mining-pool>
+        {{ block.extras.pool.minerNames[1] }}
+      </ng-template>
+    </ng-container>
+    <ng-template #centralisedPool>
+      <app-mining-pool [slug]="block.extras.pool.slug" [name]="block.extras.pool.name"></app-mining-pool>
+    </ng-template>
+  </a>
+</ng-template>
+
+<ng-template #overlapTooltip let-overlap="overlap" let-colors="colors">
+  <table class="overlap-legend">
+    <tbody>
+      <tr>
+        <td class="label"><span class="dot" [style.background]="colors.staleOnly"></span><ng-container i18n="chain-tips.lost-in-stale">Lost in stale</ng-container></td>
+        <td class="value">{{ overlap.staleOnly | number }}</td>
+      </tr>
+      <tr>
+        <td class="label"><span class="dot" [style.background]="colors.shared"></span><ng-container i18n="chain-tips.in-both-blocks">In both blocks</ng-container></td>
+        <td class="value">{{ overlap.shared | number }}</td>
+      </tr>
+      <tr>
+        <td class="label"><span class="dot" [style.background]="colors.canonicalOnly"></span><ng-container i18n="chain-tips.only-in-winning">Only in winning</ng-container></td>
+        <td class="value">{{ overlap.canonicalOnly | number }}</td>
+      </tr>
+    </tbody>
+  </table>
+</ng-template>
+
 <!-- HACK -- Ordpool: iso cube faces shared by the stale and the winning block above -->
 <ng-template #isoTop let-b>
   <ng-container *ngIf="b?.extras">
-    ~<app-fee-rate [fee]="b.extras.medianFee" unitClass="" rounding="1.0-0"></app-fee-rate>
+    ~<app-fee-rate [fee]="b.extras.medianFee" unitClass="" [rounding]="b.extras.medianFee >= 10 ? '1.0-0' : null"></app-fee-rate>
   </ng-container>
 </ng-template>
 <ng-template #isoLeft let-b>

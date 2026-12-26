@@ -18,14 +18,11 @@ function electrsWith(fee: number): typeof fetch {
   const url = `${config.ESPLORA.REST_API_URL.replace(/\/$/, '')}/tx/${TXID}`;
   return (async (input: any) => {
     if ((typeof input === 'string' ? input : input.url) !== url) throw new Error(`unexpected ${input}`);
-    return {
-      ok: true, status: 200,
-      json: async () => ({
-        txid: TXID, fee, weight: 609,
-        vin: [{ txid: 'aa'.repeat(32) }],
-        vout: [{ value: 9194, scriptpubkey: '0014' + '11'.repeat(20) }, { value: 0, scriptpubkey: '6a20' + ROOT }],
-      }),
-    };
+    return new Response(JSON.stringify({
+      txid: TXID, fee, weight: 609, status: { confirmed: true, block_hash: '0'.repeat(64), block_height: 979320, block_time: 1796757557 },
+      vin: [{ txid: 'aa'.repeat(32) }],
+      vout: [{ value: 9194, scriptpubkey: '0014' + '11'.repeat(20) }, { value: 0, scriptpubkey: '6a20' + ROOT }],
+    }));
   }) as any;
 }
 

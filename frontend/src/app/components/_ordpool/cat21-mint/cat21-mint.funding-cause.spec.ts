@@ -16,7 +16,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { of } from 'rxjs';
 
-import { MintSnapshot, namedAssetLines, ContentScanPort, coinsUnavailableFailure, describeTxFailure, singleAddressCaveat, TxnOutput, WalletInfo, shortenIdentifier, formatFiatAmount, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate, parseCatId } from 'ordpool-sdk';
+import { MintSnapshot, namedAssetLines, ContentScanPort, coinsUnavailableFailure, describeTxFailure, singleAddressCaveat, TxnOutput, WalletInfo, WalletService, shortenIdentifier, formatFiatAmount, formatSatAmount, formatSats, LEDGER_LABELS, COST_LINE_LABELS, feeSatsAtRate, parseCatId } from 'ordpool-sdk';
+import { WalletHistoryService } from '../wallet-history/wallet-history.service';
 /** cat21.space's page for a sat and for a cat, where the SDK's card and notice link them. */
 const cat21SatUrl = (sat: number | string): string => `https://cat21.space/sat/${sat}`;
 const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${catNumber}`;
@@ -24,14 +25,15 @@ const cat21CatUrl = (catNumber: number): string => `https://cat21.space/cat/${ca
 import { fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 import { SeoService } from '../../../services/seo.service';
 import { StateService } from '../../../services/state.service';
+import { fiatOf } from '../calm-form';
 import {
-  CoinScan, electrsUtxo, FakeNetwork, inputOutpoint, installLeatherSigner, oneAddressWallet, outpointOf, sdkProviders,
-  separateAddressLeatherWallet, separateAddressWallet, settle, textOf,
-  leavingInscriptionFixture, shortId,
+  CoinScan, electrsUtxo, FakeNetwork, inputOutpoint, installLeatherSigner, installRefusingCat21Wallet, oneAddressWallet, outpointOf, sdkProviders,
+  separateAddressCat21Wallet, separateAddressLeatherWallet, separateAddressWallet, settle, textOf,
+  leavingInscriptionFixture,
 } from '../funding-panel.spec-harness';
 import { Cat21MintComponent } from './cat21-mint.component';
-import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
 import { catOutputFixture, cleanOutputFixture, inscribedOutputFixture, notIndexedOutputFixture, rareSatOutputFixture, recommendedFeesFixture, runeOutputFixture } from 'ordpool-sdk/testing';
+import { ORDPOOL_FORMAT_PIPES } from '../formats.pipe';
 
 /** mempool's router-prefix pipe; identity here, the funding panel only reads the link target. */
 @Pipe({ name: 'relativeUrl' })
@@ -71,7 +73,7 @@ const UNKNOWN_CONTENT_TEXT = (layout: string): string =>
  * The cost line for a priced coin: the SDK's simulation in sats and vB. The
  * fiat half shows only with a live rate, and this harness has none.
  */
-const TOTAL_LINE = /^You pay [\d ]+ sat [\d ]+ vB$/;
+const TOTAL_LINE = /^You pay [\d ]+ sats [\d ]+ vB$/;
 
 /** Covers the mint at the fixture's fee rate, and is at or below the auto-scan ceiling, so the row is scanned too. */
 const COVERING_SCANNED = 20_000;
@@ -115,8 +117,8 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
     catNumbers?.forEach((number, id) => net.catNumbers.set(id, number));
     net.install();
     TestBed.configureTestingModule({
-      declarations: [Cat21MintComponent, AssetConsentComponent, AssetCountsComponent, AssetListComponent, ShortenStringPipe],
-      imports: [CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
+      declarations: [Cat21MintComponent, AssetConsentComponent, AssetCountsComponent, AssetListComponent],
+      imports: [...ORDPOOL_FORMAT_PIPES, CommonModule, ReactiveFormsModule, FormsModule, RelativeUrlStubPipe],
       schemas: [NO_ERRORS_SCHEMA],
       providers: [
         ...sdkProviders(wallet),
@@ -616,6 +618,90 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       expect(textOf(q('[data-testid="mint-success"]'))).toContain('Your CAT-21 transaction has now been submitted to the mempool.');
     });
   });
+  describe('a mint whose sending failed names its txid when the list below cannot', () => {
+    let leather: ReturnType<typeof installLeatherSigner>;
+    beforeEach(() => { localStorage.clear(); leather = installLeatherSigner(); });
+    afterEach(() => { jest.restoreAllMocks(); leather.uninstall(); localStorage.clear(); });
+
+    const UNSURE = 'The transaction may have been sent. Check your wallet activity before you try again.';
+    const REFUSED = 'sendrawtransaction RPC error: {"code":-26,"message":"min relay fee not met, 100 < 141"}';
+
+    it.each<[string, { full: boolean; status: number; body: string }, { sentence: string; named: boolean; listed: number }]>([
+      ['no clear answer, the browser has no room', { full: true, status: 502, body: 'no answer' }, { sentence: UNSURE, named: true, listed: 0 }],
+      ['no clear answer, kept: the list names it', { full: false, status: 502, body: 'no answer' }, { sentence: UNSURE, named: false, listed: 1 }],
+      ['refused for sure, the browser has no room', { full: true, status: 400, body: REFUSED }, { sentence: describeTxFailure(REFUSED).userMessage, named: false, listed: 0 }],
+    ])('%s', async (_, { full, status, body }, { sentence, named, listed }) => {
+      await boot(separateAddressLeatherWallet(), electrsUtxo('f', COVERING_SCANNED), cleanOutputFixture());
+      net.broadcastReject = body;
+      net.broadcastRejectStatus = status;
+      if (full) {
+        const setItem = Storage.prototype.setItem;
+        jest.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+          if (key.startsWith('ordpool-wallet-history-')) { throw new DOMException('full', 'QuotaExceededError'); }
+          setItem.call(this, key, value);
+        });
+      }
+      const reload = jest.spyOn(TestBed.inject(WalletHistoryService), 'attemptFailed');
+
+      mintButton().click();
+      await settle(() => fixture.detectChanges(), () => reload.mock.calls.length > 0 && component.mintCat21Error() !== '');
+      await reload.mock.results[0].value;
+      await settle(() => fixture.detectChanges(), () => (q('[data-testid="mint-error-txid"]') !== null) === named);
+
+      const { id } = btc.Transaction.fromRaw(hex.decode(net.broadcasts[0]));
+      expect(textOf(q('[data-testid="mint-error"]'))).toBe(sentence);
+      expect(q('[data-testid="mint-error-txid"] [title]')?.getAttribute('title') ?? null).toBe(named ? id : null);
+      expect(textOf(q('[data-testid="mint-error-txid"]'))).toBe(named ? `Transaction ${shortenIdentifier(id)} Copy` : '');
+      expect(TestBed.inject(WalletHistoryService).entries()).toHaveLength(listed);
+      // The lookup that follows asks and sends nothing.
+      await TestBed.inject(WalletHistoryService).sendMissing();
+      expect(TestBed.inject(WalletHistoryService).findings()[id]).not.toBe('waiting');
+      expect(net.broadcasts).toHaveLength(1);
+      expect(q('[data-testid="mint-error-txid"] a')).toBeNull();
+    });
+
+    it('is copied whole, is there to copy by hand when the clipboard refuses, and goes with the next click and another wallet', async () => {
+      const wallet = separateAddressLeatherWallet();
+      await boot(wallet, electrsUtxo('f', COVERING_SCANNED), cleanOutputFixture());
+      net.broadcastReject = 'no answer';
+      net.broadcastRejectStatus = 502;
+      // Read-only storage: the mint is on no list.
+      jest.spyOn(TestBed.inject(WalletHistoryService).stores.storage, 'save').mockRejectedValue(new Error('full'));
+      const named = (): boolean => q('[data-testid="mint-error-txid"]') !== null;
+      const fail = async (): Promise<string> => {
+        mintButton().click();
+        fixture.detectChanges();
+        expect(named()).toBe(false);
+        await settle(() => fixture.detectChanges(), named);
+        return btc.Transaction.fromRaw(hex.decode(net.broadcasts[net.broadcasts.length - 1])).id;
+      };
+      const id = await fail();
+
+      const writeText = jest.fn<Promise<void>, [string]>().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('denied'));
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+      const copy = (): HTMLElement | null => q('[data-testid="mint-error-copy"]');
+      copy()?.click();
+      await settle(() => fixture.detectChanges(), () => textOf(copy()) === 'Copied');
+      expect(q('[data-testid="mint-error-copy-failed"]')).toBeNull();
+      copy()?.click();
+      await settle(() => fixture.detectChanges(), () => q('[data-testid="mint-error-copy-failed"]') !== null);
+      expect(textOf(q('[data-testid="mint-error-copy-failed"]'))).toBe(`Copying did not work. Select the text here and copy it yourself. ${id}`);
+      expect(writeText.mock.calls).toEqual([[id], [id]]);
+      Reflect.deleteProperty(navigator, 'clipboard');
+
+      await fail();
+      expect(q('[data-testid="mint-error-copy-failed"]')).toBeNull();
+      expect(component.unlistedTxid()).not.toBeNull();
+      TestBed.inject(WalletService).disconnectWallet();
+      fixture.detectChanges();
+      expect(named()).toBe(false);
+      // The error of another wallet never names it.
+      const page = component as unknown as { snap: WritableSignal<MintSnapshot> };
+      page.snap.set({ ...page.snap(), state: 'error', ...describeTxFailure('Failed to fetch'), failureCode: 'broadcast-outcome-unknown' });
+      expect(component.mintCat21Error()).not.toBe('');
+      expect(component.unlistedTxid()).toBeNull();
+    });
+  });
   // mint() reads the rate at the click but the pick from the last finished
   // recompute; the button waits for the recompute of a new rate.
   describe('a fee rate change', () => {
@@ -674,7 +760,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       component.openCoinList();
       fixture.detectChanges();
       // "Fee N sat, including M sat of change too small to send back"
-      const line = textOf(q('[data-testid="utxo-row-fee"]')).match(/^Fee ([\d\s]+) sat, including ([\d\s]+) sat of change too small to send back$/);
+      const line = textOf(q('[data-testid="utxo-row-fee"]')).match(/^Fee ([\d\s]+) sats, including ([\d\s]+) sats of change too small to send back$/);
       if (!line) { throw new Error(`fee line: ${textOf(q('[data-testid="utxo-row-fee"]'))}`); }
       const [cardFee, cardLeftover] = [line[1], line[2]].map((n) => Number(n.replace(/\s/g, '')));
       expect(cardFee).toBe(coin.value - postage);
@@ -687,11 +773,11 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       expect(leftover?.classList.contains('mint-ledger-part')).toBe(true);
       const rows = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.mint-ledger > .mint-ledger-row'));
       expect(textOf(rows[rows.indexOf(leftover as Element) - 1]?.firstElementChild ?? null)).toBe(LEDGER_LABELS.networkFee);
-      const sats = (el: Element): number => Number(textOf(el.children[1]).replace(/ sat$/, '').replace(/\s/g, ''));
+      const sats = (el: Element): number => Number(textOf(el.children[1]).replace(/ sats$/, '').replace(/\s/g, ''));
       expect(sats(leftover as Element)).toBe(cardLeftover);
       const mainSum = rows.filter((r) => !r.classList.contains('mint-ledger-part')).reduce((sum, r) => sum + sats(r), 0);
       expect(mainSum).toBe(component.totalMintSpendSats());
-      expect(textOf(q('[data-testid="cost-price"]'))).toMatch(new RegExp(`^You pay ${formatSats(mainSum).replace(/\s+/g, ' ')} sat`));
+      expect(textOf(q('[data-testid="cost-price"]'))).toMatch(new RegExp(`^You pay ${formatSats(mainSum).replace(/\s+/g, ' ')} sats`));
 
       mintButton().click();
       await settle(() => fixture.detectChanges(), () => net.broadcasts.length > 0 || component.mintCat21Error() !== '');
@@ -738,14 +824,14 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       // The Network fee row of the Details grid: label, sats, fiat, vB.
       const feeCells = Array.from(q('[data-testid="mint-fee-row"]')?.children ?? []).map((c) => textOf(c));
       expect(feeCells[0]).toBe('Network fee');
-      const shownFee = Number(feeCells[1].replace(/ sat$/, '').replace(/\s/g, ''));
+      const shownFee = Number(feeCells[1].replace(/ sats$/, '').replace(/\s/g, ''));
       expect(shownFee).toBeGreaterThan(0);
       // SEAM (load-bearing): the coin card names the same fee, from the SDK's
       // candidateFees row of the coin the mint spends.
       component.openCoinList();
       fixture.detectChanges();
       const cardFee = textOf(q('[data-testid="utxo-row-fee"]'));
-      expect(cardFee).toBe(`Fee ${shownFee.toLocaleString('en-US').replace(/,/g, ' ')} sat`);
+      expect(cardFee).toBe(`Fee ${shownFee.toLocaleString('en-US').replace(/,/g, ' ')} sats`);
 
       mintButton().click();
       await settle(() => fixture.detectChanges(), () => net.broadcasts.length > 0 || component.mintCat21Error() !== '');
@@ -809,24 +895,24 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
   // figure cat21.space and cubes show for the same sats.
   describe('fiat amounts', () => {
     it('the cost line and the Details column show formatFiatAmount at the live rate, in the visitor\'s currency', async () => {
-      conversions = { USD: 90_000, EUR: 80_000 };
+      conversions = { time: Math.floor(Date.now() / 1000), USD: 90_000, EUR: 80_000 };
       fiatCurrency = 'EUR';
       await boot(separateAddressWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
       const total = component.totalMintSpendSats();
       expect(total).toBeGreaterThan(0);
       const eur = (sats: number): string => (formatFiatAmount(sats, 80_000, { currency: 'EUR' }) ?? '').replace(/\s+/g, ' ');
-      expect(textOf(q('[data-testid="cost-price"]'))).toBe(`You pay ${formatSats(total ?? 0).replace(/\s+/g, ' ')} sat (${eur(total ?? 0)})`);
+      expect(textOf(q('[data-testid="cost-price"]'))).toBe(`You pay ${formatSats(total ?? 0).replace(/\s+/g, ' ')} sats (${eur(total ?? 0)})`);
 
       q('[data-testid="mint-cost-details"] summary')?.dispatchEvent(new Event('click'));
       fixture.detectChanges();
       const feeCells = Array.from(q('[data-testid="mint-fee-row"]')?.children ?? []).map((c) => textOf(c));
-      const fee = Number(feeCells[1].replace(/ sat$/, '').replace(/\s/g, ''));
+      const fee = Number(feeCells[1].replace(/ sats$/, '').replace(/\s/g, ''));
       expect(feeCells[2]).toBe(eur(fee));
     });
 
     it('without a live rate the form shows sats alone', async () => {
       await boot(separateAddressWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
-      expect(textOf(q('[data-testid="cost-price"]'))).toMatch(/^You pay [\d ]+ sat$/);
+      expect(textOf(q('[data-testid="cost-price"]'))).toMatch(/^You pay [\d ]+ sats$/);
     });
   });
 
@@ -851,6 +937,41 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       expect(line).not.toContain('{"code"');
       expect(line).not.toContain('sendrawtransaction');
       expect(q('[data-testid="mint-success"]')).toBeNull();
+    });
+  });
+
+  // A wallet that no longer knows this site is gone from the page the moment
+  // it says so. The sentence that tells why has to outlast it.
+  describe('a wallet that no longer knows this site', () => {
+    let cat21: ReturnType<typeof installRefusingCat21Wallet>;
+    afterEach(() => cat21.uninstall());
+
+    /** One click on the button, answered by the wallet with `code`. */
+    async function refusedWith(code: number): Promise<void> {
+      cat21 = installRefusingCat21Wallet(code);
+      await boot(separateAddressCat21Wallet(), electrsUtxo('f', COVERING_SCANNED), cleanOutputFixture());
+      mintButton().click();
+      await settle(() => fixture.detectChanges(), () => q('[data-testid="mint-error"]') !== null);
+      expect(cat21.asked).toEqual(['signPsbt']);
+      expect(net.broadcasts).toEqual([]);
+    }
+
+    it('is forgotten, and its sentence stays above the connect button', async () => {
+      await refusedWith(16);
+      expect(TestBed.inject(WalletService).connectedWallet$.getValue()).toBeNull();
+      expect(q('[data-testid="mint-cat-button"]')).toBeNull();
+      const connect = q('[data-testid="connect-wallet-trigger"]');
+      const sentence = q('[data-testid="mint-error"]');
+      expect(textOf(connect)).toBe('Connect a wallet');
+      expect(textOf(sentence)).toBe('Your wallet is not connected to this site any more. Connect it and try again.');
+      expect(sentence && connect && (sentence.compareDocumentPosition(connect) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
+    });
+
+    it('any other refusal leaves the wallet connected and the button in place', async () => {
+      await refusedWith(4001);
+      expect(TestBed.inject(WalletService).connectedWallet$.getValue()).toEqual(separateAddressCat21Wallet());
+      expect(q('[data-testid="mint-cat-button"]')).not.toBeNull();
+      expect(textOf(q('[data-testid="mint-error"]'))).not.toMatch(/not connected|words for developers/);
     });
   });
 
@@ -912,6 +1033,79 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       expect(link?.getAttribute('rel')).toBe('noopener');
     });
   });
+  // An index lists a spent coin as free until it has read the transaction that
+  // spends it. The page knows better (ordpool-sdk own-spends.ts), and keeps
+  // knowing it from one mint to the next.
+  describe('a second mint right after the first', () => {
+    const WAIT = 'A transaction you sent from this page is not confirmed yet, and your other coins do not cover this one. Wait for the next block, then try again.';
+    let leather: ReturnType<typeof installLeatherSigner>;
+    afterEach(() => leather.uninstall());
+
+    const signedCoins = (): string[] => leather.requests.map((r) => inputOutpoint(r.psbt, r.signAtIndex));
+
+    /** One mint from the click to the success panel. */
+    async function send(): Promise<void> {
+      mintButton().click();
+      await settle(() => fixture.detectChanges(), () => component.mintCat21Success() !== undefined || component.mintCat21Error() !== '');
+      expect(component.mintCat21Error()).toBe('');
+    }
+
+    /** The success panel's button, then the form again with its funding settled. */
+    async function startAgain(): Promise<void> {
+      const again = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button')).find((b) => textOf(b) === 'Mint another cat');
+      if (!again) { throw new Error('no way to mint again'); }
+      again.click();
+      await settle(() => fixture.detectChanges(), () => component.fundingCta().kind !== 'scanning' && !component.utxoLoading());
+    }
+
+    it('spends the other coin, although the index still lists the first as free', async () => {
+      leather = installLeatherSigner();
+      const first = electrsUtxo('e', COVERING_SCANNED);
+      const second = electrsUtxo('f', COVERING_SCANNED + 5_000);
+      await boot(separateAddressLeatherWallet(), [[first, cleanOutputFixture()], [second, cleanOutputFixture()]], null);
+      await send();
+      expect(signedCoins()).toEqual([outpointOf(first)]);
+
+      await startAgain();
+      expect(component.resolvedFundingCoin()).toMatchObject({ txid: second.txid, vout: second.vout });
+      await send();
+      expect(signedCoins()).toEqual([outpointOf(first), outpointOf(second)]);
+      expect(net.broadcasts).toHaveLength(2);
+    });
+
+    it('waits for the block when no other coin covers it: the SDK\'s sentence, no address, the button closed', async () => {
+      leather = installLeatherSigner();
+      await boot(separateAddressLeatherWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      await send();
+      await startAgain();
+      expect(component.insufficientFunds()?.kind).toBe('waiting-for-block');
+      expect(q('[data-testid="funding-insufficient-message"]')?.textContent).toBe(WAIT);
+      expect(q('[data-testid="funding-insufficient-copy"]')).toBeNull();
+      expect(mintButton().disabled).toBe(true);
+      expect(signedCoins()).toHaveLength(1);
+    });
+
+    // The change is listed before a block holds it, and ord reads no coin that
+    // is in no block. The sentence stands instead of a warning about the coin.
+    it('waits as well when the only coin is the change ord cannot read yet, without a warning about it', async () => {
+      leather = installLeatherSigner();
+      const wallet = separateAddressLeatherWallet();
+      await boot(wallet, electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      await send();
+      const sent = btc.Transaction.fromRaw(hex.decode(net.broadcasts[0]));
+      const change = { ...electrsUtxo('a', Number(sent.getOutput(sent.outputsLength - 1).amount)), txid: sent.id, vout: sent.outputsLength - 1 };
+      net.utxosByAddress.set(wallet.paymentAddress, [change]);
+      net.scans.set(outpointOf(change), 'ord-unavailable');
+
+      await startAgain();
+      expect(component.fundingStatus()).toBe('expert-required');
+      expect(q('[data-testid="funding-insufficient-message"]')?.textContent).toBe(WAIT);
+      expect(q('[data-testid="funding-warning"]')).toBeNull();
+      expect(component.showCoinList()).toBe(false);
+      expect(mintButton().disabled).toBe(true);
+    });
+  });
+
   // When no coin pays, the line is the SDK's sentence word for word, with the
   // amount its verdict was computed at. An empty fee field never reaches the
   // orchestrator, so the amount stays the one of the last valid rate and is
@@ -936,7 +1130,7 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
 
       const required = missing().requiredSats ?? 0;
       expect(required).not.toBe(atFirstRate);
-      const sentence = `There is not enough bitcoin in your wallet to pay for this mint at this fee rate. Send at least ${formatSats(required)} sats to ${wallet.paymentAddress}, or lower the fee rate.`;
+      const sentence = `There is not enough bitcoin in your wallet to pay for this mint at this fee rate. Send at least ${formatSatAmount(required)} to ${wallet.paymentAddress}, or lower the fee rate.`;
       expect(shown()).toBe(sentence);
       expect((q('[data-testid="funding-insufficient-copy"]') as unknown as { text: string }).text).toBe(wallet.paymentAddress);
 
@@ -945,6 +1139,14 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       fixture.detectChanges();
       expect(component.verdictFeeRate()).toBe(7);
       expect(shown()).toBe(sentence);
+    });
+
+    it('gives the amount its value in the visitor\'s currency', async () => {
+      conversions = { time: Math.floor(Date.now() / 1000), USD: 50_000 };
+      await boot(separateAddressWallet(), electrsUtxo('9', 600), cleanOutputFixture());
+      const required = missing().requiredSats ?? 0;
+      expect(shown()).toBe(missing().userMessage.replace(formatSatAmount(required), `${formatSatAmount(required)}\u00a0(${fiatOf({ currency: 'USD', rate: 50_000 }, required)})`));
+      expect(shown()).toContain('($');
     });
   });
 

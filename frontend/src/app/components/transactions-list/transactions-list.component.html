@@ -1,6 +1,7 @@
 <div infiniteScroll [alwaysCallback]="true" [infiniteScrollDistance]="2" [infiniteScrollUpDistance]="1.5" [infiniteScrollThrottle]="50" (scrolled)="onScroll()">
 
 <ng-container *ngFor="let tx of transactions; let i = index; trackBy: trackByFn">
+  <ng-container *ngIf="txHeaderTemplate" [ngTemplateOutlet]="txHeaderTemplate" [ngTemplateOutletContext]="{ $implicit: tx, index: i }"></ng-container>
   <div *ngIf="!transactionPage" class="header-bg box tx-page-container">
     <a class="tx-link" [routerLink]="['/tx/' | relativeUrl, tx.txid]">
       <app-truncate [text]="tx.txid"></app-truncate>
@@ -30,7 +31,7 @@
             <ng-template ngFor let-vin let-vindex="index" [ngForOf]="tx.vin.slice(0, getVinLimit(tx))" [ngForTrackBy]="trackByIndexFn">
               <tr [ngClass]="{
                 'assetBox': (assetsMinimal && vin.prevout && assetsMinimal[vin.prevout.asset] && !vin.is_coinbase && vin.prevout.scriptpubkey_address && tx._unblinded) || inputIndex === vindex,
-                'highlight': this.addresses.length && ((vin.prevout?.scriptpubkey_type !== 'p2pk' && addresses.includes(vin.prevout?.scriptpubkey_address)) || this.addresses.includes(vin.prevout?.scriptpubkey.slice(2, -2))),
+                'highlight': this.addresses.length && ((vin.prevout?.scriptpubkey_type !== 'p2pk' && addresses.includes(vin.prevout?.scriptpubkey_address)) || this.addresses.includes(vin.prevout?.scriptpubkey.slice(2, -2)) || addresses.includes(vin.prevout?.scriptpubkey)),
                 'sigged': selectedSig && selectedSig.txIndex === i && sigHighlights.vin[vindex],
               }">
                 <td class="arrow-td">
@@ -61,7 +62,7 @@
                   <td class="sig-td">
                     <div class="sig-stack">
                       @if (!tx['_sigs']?.[vindex]?.length) {
-                        <span class="sig sig-key sig-no-lock" ngbTooltip="unsigned">
+                        <span class="sig sig-key sig-no-lock" ngbTooltip="unsigned" i18n-ngbTooltip="shared.unsigned">
                           <fa-icon [icon]="['fas', 'lock-open']" [fixedWidth]="true"></fa-icon>
                         </span>
                       } @else {
@@ -69,12 +70,13 @@
                           @if (idx < 7) {
                             <span
                               class="sig sig-key sighash-{{sig.sighash}}"
+                              [class.sig-puzzle]="sig.pqPuzzle"
                               (mouseenter)="showSigInfo(i, vindex, sig)"
                               (mouseleave)="hideSigInfo()"
-                              [ngbTooltip]="sighashLabels[sig.sighash]"
+                              [ngbTooltip]="getSigLabel(sig)"
                               [class.hovered]="selectedSig && selectedSig.txIndex === i && selectedSig.vindex === vindex && selectedSig.sig === sig"
                             >
-                              <fa-icon [icon]="['fas', 'key']" [fixedWidth]="true"></fa-icon>
+                              <fa-icon [icon]="['fas', sig.pqPuzzle ? 'atom' : 'key']" [fixedWidth]="true"></fa-icon>
                             </span>
                           }
                         }
@@ -112,7 +114,13 @@
                           [similarity]="similarityMatches.get(tx.txid)?.get(vin.prevout.scriptpubkey_address)"
                         ></app-address-text>
                         <ng-template #vinScriptPubkeyType>
-                          {{ vin.prevout.scriptpubkey_type?.toUpperCase() }}
+                          @if (vin.prevout.postQuantumScriptHash; as scriptHash) {
+                            <a class="address" [routerLink]="['/scripthash/' | relativeUrl, scriptHash]" [title]="scriptHash">
+                              <app-truncate [text]="scriptHash" [lastChars]="8"></app-truncate>
+                            </a>
+                          } @else {
+                            {{ vin.prevout.scriptpubkey_type?.toUpperCase() }}
+                          }
                         </ng-template>
                         <div>
                           <app-address-labels  [vin]="vin" [channel]="tx._channels && tx._channels.inputs[vindex] ? tx._channels.inputs[vindex] : null"></app-address-labels>
@@ -160,6 +168,7 @@
                           <td style="text-align: left;">
                             <app-asm
                               [asm]="vin.scriptsig_asm"
+                              [markers]="vin.postQuantumUnlockMarkers"
                               [annotations]="{ signatures: tx['_sigmap'], selectedSig: selectedSig?.txIndex === i && selectedSig?.vindex === vindex ? selectedSig.sig : null, p2sh: vin.prevout?.scriptpubkey_type === 'p2sh' && !vin.witness }"
                               (showSigInfo)="showSigInfo(i, vindex, $event)"
                               (hideSigInfo)="hideSigInfo()"
@@ -175,33 +184,37 @@
                         <td i18n="transactions-list.witness">Witness</td>
                         <td style="text-align: left;">
                           <ng-container *ngFor="let witness of vin.witness; index as windex">
+                            @if (vin.postQuantumWitnessUnlockMarkers?.[windex]) {
+                              <span class="marker">{{ vin.postQuantumWitnessUnlockMarkers[windex] }}</span>
+                            }
                             <p class="witness-item">
                               <ng-container *ngIf="tx['_sigmap']?.[witness] as sigInfo">
                                 <span class="sig sig-key sig-inline sighash-{{sigInfo.sig.sighash}}"
+                                      [class.sig-puzzle]="sigInfo.sig.pqPuzzle"
                                       [class.hovered]="selectedSig && selectedSig.txIndex === i && selectedSig.vindex === vindex && selectedSig.sig === sigInfo.sig"
-                                      (mouseenter)="showSigInfo(i, vindex, sigInfo.sig)" 
-                                      (mouseleave)="hideSigInfo()" 
-                                      [ngbTooltip]="sighashLabels[sigInfo.sig.sighash]">
-                                  <fa-icon [icon]="['fas', 'key']" [fixedWidth]="true"></fa-icon>
+                                      (mouseenter)="showSigInfo(i, vindex, sigInfo.sig)"
+                                      (mouseleave)="hideSigInfo()"
+                                      [ngbTooltip]="getSigLabel(sigInfo.sig)">
+                                  <fa-icon [icon]="['fas', sigInfo.sig.pqPuzzle ? 'atom' : 'key']" [fixedWidth]="true"></fa-icon>
                                 </span>
                               </ng-container>
                               @if (windex === vin.taprootInfo?.controlBlockIndex) {
-                                <span class="control-block" ngbTooltip="taproot control block" (click)="toggleTaprootControlBlock(vindex)">
+                                <span class="control-block" ngbTooltip="taproot control block" i18n-ngbTooltip="transactions-list.taproot.control-block" (click)="toggleTaprootControlBlock(vindex)">
                                   <fa-icon [icon]="['fas', 'code-fork']" [fixedWidth]="true" [rotate]="180"></fa-icon>
                                 </span>
-                                <ng-container *ngTemplateOutlet="taprootControlBlock; context: { $implicit: vin.taprootInfo?.scriptPath, controlBlock: witness, truncate: !showFullWitness[vindex][windex] }"></ng-container>
+                                <ng-container *ngTemplateOutlet="taprootControlBlock; context: { $implicit: vin.taprootInfo?.scriptPath, controlBlock: witness, truncate: !showFullWitness[vindex]?.[windex] }"></ng-container>
                               } @else if (windex === vin.taprootInfo?.scriptIndex || (windex === vin.witness.length - 1 && ['p2sh', 'v0_p2wsh'].includes(vin.prevout?.scriptpubkey_type) && vin.scriptsig.length !== 46)) {
-                                <span class="script" ngbTooltip="script">
+                                <span class="script" ngbTooltip="script" i18n-ngbTooltip="shared.script">
                                   <fa-icon [icon]="['fas', 'code']" [fixedWidth]="true"></fa-icon>
                                 </span>
                               } @else if (windex === vin.taprootInfo?.annexIndex) {
-                                <span class="annex" ngbTooltip="annex">
+                                <span class="annex" ngbTooltip="annex" i18n-ngbTooltip="transactions-list.taproot.annex">
                                   <fa-icon [icon]="['fas', 'paperclip']" [fixedWidth]="true"></fa-icon>
                                 </span>
                               }
                               @if (windex !== vin.taprootInfo?.controlBlockIndex) {
                                 @if (witness.length > 1000) {
-                                  @if (!showFullWitness[vindex][windex]) {
+                                  @if (!showFullWitness[vindex]?.[windex]) {
                                     {{ witness | slice:0:1000 }}
                                   } @else {
                                     {{ witness }}
@@ -209,28 +222,29 @@
                                 } @else if (witness) {
                                   <ng-container *ngIf="tx['_sigmap']?.[witness]?.sig.sighash !== 0 && tx['_sigmap']?.[witness] as sigInfo; else plainSig">
                                     <span class="witness">
-                                      {{witness.slice(0, -2)}}<span class="sig sighash-{{sigInfo.sig.sighash}}" 
+                                      {{witness.slice(0, -2)}}<span class="sig sighash-{{sigInfo.sig.sighash}}"
+                                            [class.sig-puzzle]="sigInfo.sig.pqPuzzle"
                                             [class.hovered]="selectedSig && selectedSig.txIndex === i && selectedSig.vindex === vindex && selectedSig.sig === sigInfo.sig"
-                                            (mouseenter)="showSigInfo(i, vindex, sigInfo.sig)" 
-                                            (mouseleave)="hideSigInfo()" 
-                                            [ngbTooltip]="sighashLabels[sigInfo.sig.sighash]">{{witness.slice(-2)}}</span>
+                                            (mouseenter)="showSigInfo(i, vindex, sigInfo.sig)"
+                                            (mouseleave)="hideSigInfo()"
+                                            [ngbTooltip]="getSigLabel(sigInfo.sig)">{{witness.slice(-2)}}</span>
                                     </span>
                                   </ng-container>
                                   <ng-template #plainSig>
                                     {{ witness }}
                                   </ng-template>
                                 } @else {
-                                  &lt;empty&gt;
+                                  <ng-container i18n="shared.empty">&lt;empty&gt;</ng-container>
                                 }
                               }
                             </p>
                             @if (witness.length > 1000) {
                               <div style="display: flex;">
-                                @if (!showFullWitness[vindex][windex]) {
+                                @if (!showFullWitness[vindex]?.[windex]) {
                                   <span>...</span>
                                 }
                                 <label class="btn btn-sm btn-primary mt-2" (click)="toggleShowFullWitness(vindex, windex)" style="margin-left: auto;">
-                                  @if (!showFullWitness[vindex][windex]) {
+                                  @if (!showFullWitness[vindex]?.[windex]) {
                                     <span i18n="show-all">Show all</span>
                                   } @else {
                                     <span i18n="show-less">Show less</span>
@@ -243,7 +257,9 @@
                       </tr>
                       <tr *ngIf="vin.inner_redeemscript_asm">
                         <td i18n="transactions-list.p2sh-redeem-script">P2SH redeem script</td>
-                        <td style="text-align: left;" [innerHTML]="vin.inner_redeemscript_asm | asmStyler"></td>
+                        <td style="text-align: left;">
+                          <app-asm [asm]="vin.inner_redeemscript_asm" [markers]="vin.postQuantumRedeemMarkers"></app-asm>
+                        </td>
                       </tr>
                       @if (vin.taprootInfo?.scriptPath && showTaprootControlBlock[vindex]) {
                         <tr>
@@ -272,7 +288,7 @@
                             <td i18n="transactions-list.p2wsh-witness-script">P2WSH witness script</td>
                           </ng-template>
                           <td style="text-align: left;">
-                            <div [innerHTML]="vin.inner_witnessscript_asm | asmStyler: (showFullScript[vindex] ? 0 : 1000)"></div>
+                            <app-asm [asm]="vin.inner_witnessscript_asm" [crop]="showFullScript[vindex] ? 0 : 1000" [markers]="vin.postQuantumWitnessMarkers"></app-asm>
                             <div *ngIf="vin.inner_witnessscript_asm.length > 1000" style="display: flex;">
                               <span *ngIf="!showFullScript[vindex]">...</span>
                               <label class="btn btn-sm btn-primary mt-2" (click)="toggleShowFullScript(vindex)" style="margin-left: auto;">
@@ -283,6 +299,22 @@
                           </td>
                         }
                       </tr>
+                      @if (vin.pqsbParameters) {
+                        <tr>
+                          <td i18n="transactions-list.pqsb-spend">PQSB spend</td>
+                          <td style="text-align: left; padding: 0px;">
+                            <table class="table table-borderless control-block-info pqsb-parameters">
+                              <tr></tr>
+                              @for (parameter of vin.pqsbParameters; track parameter.label) {
+                                <tr>
+                                  <td>{{ parameter.label }}</td>
+                                  <td>{{ parameter.value }}</td>
+                                </tr>
+                              }
+                            </table>
+                          </td>
+                        </tr>
+                      }
                       <tr>
                         <td i18n="transactions-list.nsequence">nSequence</td>
                         <td style="text-align: left;">{{ formatHex(vin.sequence) }}</td>
@@ -290,7 +322,9 @@
                       <ng-template [ngIf]="vin.prevout">
                         <tr>
                           <td i18n="transactions-list.previous-output-script">Previous output script</td>
-                          <td style="text-align: left;" [innerHTML]="vin.prevout.scriptpubkey_asm | asmStyler"></td>
+                          <td style="text-align: left;">
+                            <app-asm [asm]="vin.prevout.scriptpubkey_asm" [markers]="vin.prevout.postQuantumMarkers"></app-asm>
+                          </td>
                         </tr>
                         <tr>
                           <td i18n="transactions-list.previous-output-type">Previous output type</td>
@@ -323,7 +357,7 @@
             <ng-template ngFor let-vout let-vindex="index" [ngForOf]="tx.vout.slice(0, getVoutLimit(tx))" [ngForTrackBy]="trackByIndexFn">
               <tr [ngClass]="{
                 'assetBox': assetsMinimal && assetsMinimal[vout.asset] && vout.scriptpubkey_address && tx.vin && !tx.vin[0].is_coinbase && tx._unblinded || outputIndex === vindex,
-                'highlight': this.addresses.length && ((vout.scriptpubkey_type !== 'p2pk' && addresses.includes(vout.scriptpubkey_address)) || this.addresses.includes(vout.scriptpubkey.slice(2, -2))),
+                'highlight': this.addresses.length && ((vout.scriptpubkey_type !== 'p2pk' && addresses.includes(vout.scriptpubkey_address)) || this.addresses.includes(vout.scriptpubkey.slice(2, -2)) || addresses.includes(vout.scriptpubkey)),
                 'sigged': selectedSig && selectedSig.txIndex === i && sigHighlights.vout[vindex],
               }">
                 <td class="address-cell">
@@ -367,13 +401,13 @@
                         } @else {
                           <a placement="bottom" style="cursor: pointer;">
                             @if ((vout.scriptpubkey_asm | hex2ascii).length > 200) {
-                              <span *ngIf="vout.scriptpubkey_asm !== 'OP_RETURN'" class="badge bg-secondary scriptmessage opreturn-msg" (click)="toggleShowFullOpReturnPreview(vindex)">{{ vout.scriptpubkey_asm | hex2ascii | slice:0:200 }}</span>
+                              <span *ngIf="vout.scriptpubkey_asm !== 'OP_RETURN'" class="badge bg-secondary scriptmessage opreturn-msg" (click)="toggleShowFullOpReturnPreview(tx.txid, vindex)">{{ vout.scriptpubkey_asm | hex2ascii | slice:0:200 }}</span>
                               <ng-container *ngIf="(showDetails$ | async) === false">
                                 @if ((vout.scriptpubkey_asm | hex2ascii).length > 200) {
-                                  @if (!showFullOpReturnPreview[vindex]) {
-                                    <span class="badge bg-primary" (click)="toggleShowFullOpReturnPreview(vindex)">Show more</span>
+                                  @if (!showFullOpReturnPreview[tx.txid + '-vout-' + vindex]) {
+                                    <span class="badge bg-primary" (click)="toggleShowFullOpReturnPreview(tx.txid, vindex)" i18n="show-more">Show more</span>
                                   } @else {
-                                    <span class="badge bg-primary" (click)="toggleShowFullOpReturnPreview(vindex)">Show less</span>
+                                    <span class="badge bg-primary" (click)="toggleShowFullOpReturnPreview(tx.txid, vindex)" i18n="show-less">Show less</span>
                                   }
                                 }
                               </ng-container>
@@ -383,7 +417,15 @@
                           </a>
                         }
                       </ng-template>
-                      <ng-template #otherPubkeyType>{{ vout.scriptpubkey_type | scriptpubkeyType }}</ng-template>
+                      <ng-template #otherPubkeyType>
+                        @if (vout.postQuantumScriptHash; as scriptHash) {
+                          <a class="address" [routerLink]="['/scripthash/' | relativeUrl, scriptHash]" [title]="scriptHash">
+                            <app-truncate [text]="scriptHash" [lastChars]="8"></app-truncate>
+                          </a>
+                        } @else {
+                          {{ vout.scriptpubkey_type | scriptpubkeyType }}
+                        }
+                      </ng-template>
                     </ng-template>
                   </ng-template>
                 </td>
@@ -409,7 +451,7 @@
                       <fa-icon [icon]="['fas', 'arrow-alt-circle-right']" [fixedWidth]="true"></fa-icon>
                     </span>
                     <ng-template #spent>
-                      <a *ngIf="tx._outspends[vindex].txid else outputNoTxId" [routerLink]="['/tx/' | relativeUrl, tx._outspends[vindex].txid]"  [fragment]="'vin=' + tx._outspends[vindex].vin" class="red">
+                      <a *ngIf="tx._outspends[vindex].txid else outputNoTxId" [routerLink]="['/tx/' | relativeUrl, tx._outspends[vindex].txid]"  [fragment]="tx._outspends[vindex].vin !== undefined ? 'vin=' + tx._outspends[vindex].vin : undefined" class="red">
                         <fa-icon [icon]="['fas', 'arrow-alt-circle-right']" [fixedWidth]="true"></fa-icon>
                       </a>
                       <ng-template #outputNoTxId>
@@ -431,7 +473,7 @@
                     <app-ord-data [runestone]="showOrdData[tx.txid + '-vout-' + vindex]['runestone']" [runeInfo]="showOrdData[tx.txid + '-vout-' + vindex]['runeInfo']" [type]="'vout'"></app-ord-data>
                 </td>
               </tr>
-              <tr *ngIf="vout.scriptpubkey_type === 'op_return' && showFullOpReturnPreview[vindex]" [ngClass]="{
+              <tr *ngIf="vout.scriptpubkey_type === 'op_return' && showFullOpReturnPreview[tx.txid + '-vout-' + vindex]" [ngClass]="{
                 'assetBox': assetsMinimal && assetsMinimal[vout.asset] && vout.scriptpubkey_address && tx.vin && !tx.vin[0].is_coinbase && tx._unblinded || outputIndex === vindex,
                 'highlight': addresses?.length && (addresses.includes(vout.scriptpubkey_address)),
                 'sigged': selectedSig && selectedSig.txIndex === i && sigHighlights.vout[vindex],
@@ -447,7 +489,7 @@
                       <tr>
                         <td i18n="transactions-list.scriptpubkey.asm|ScriptPubKey (ASM)">ScriptPubKey (ASM)</td>
                         <td style="text-align: left;">
-                          <app-asm [asm]="vout.scriptpubkey_asm" [crop]="showFullScriptPubkeyAsm[vindex] ? 0 : 1000"></app-asm>
+                          <app-asm [asm]="vout.scriptpubkey_asm" [crop]="showFullScriptPubkeyAsm[vindex] ? 0 : 1000" [markers]="vout.postQuantumMarkers"></app-asm>
                           <div *ngIf="vout.scriptpubkey_asm.length > 1000" style="display: flex;">
                             <span *ngIf="!showFullScriptPubkeyAsm[vindex]">...</span>
                             <label class="btn btn-sm btn-primary mt-2" (click)="toggleShowFullScriptPubkeyAsm(vindex)" style="margin-left: auto;">
@@ -475,18 +517,18 @@
                         </td>
                       </tr>
                       <tr *ngIf="vout.scriptpubkey_type == 'op_return'">
-                        <td>OP_RETURN <span>data</span></td>
+                        <td>OP_RETURN <span i18n="shared.data">data</span></td>
                         <td style="text-align: left; word-break: break-word; white-space: pre-line;">
-                          @if (!showFullOpReturnData[vindex]) {
+                          @if (!showFullOpReturnData[tx.txid + '-vout-' + vindex]) {
                             {{ (vout.scriptpubkey_asm | hex2ascii | slice:0:1000) }}
                           } @else {
                             {{ vout.scriptpubkey_asm | hex2ascii }}
                           }
                           <div *ngIf="(vout.scriptpubkey_asm | hex2ascii).length > 1000" style="display: flex;">
-                            <span *ngIf="!showFullOpReturnData[vindex]">...</span>
-                            <label class="btn btn-sm btn-primary mt-2" (click)="toggleShowFullOpReturnData(vindex)" style="margin-left: auto;">
-                              <span *ngIf="!showFullOpReturnData[vindex]" i18n="show-all">Show all</span>
-                              <span *ngIf="showFullOpReturnData[vindex]" i18n="show-less">Show less</span>
+                            <span *ngIf="!showFullOpReturnData[tx.txid + '-vout-' + vindex]">...</span>
+                            <label class="btn btn-sm btn-primary mt-2" (click)="toggleShowFullOpReturnData(tx.txid, vindex)" style="margin-left: auto;">
+                              <span *ngIf="!showFullOpReturnData[tx.txid + '-vout-' + vindex]" i18n="show-all">Show all</span>
+                              <span *ngIf="showFullOpReturnData[tx.txid + '-vout-' + vindex]" i18n="show-less">Show less</span>
                             </label>
                           </div>
                         </td>
@@ -572,13 +614,13 @@
 <ng-template #xRemaining let-x i18n="x-remaining">{{ x }} remaining</ng-template>
 
 <ng-template #taprootControlBlock let-scriptPath let-controlBlock="controlBlock" let-truncate="truncate">
-  <span class="leaf-version" ngbTooltip="leaf version and parity"> {{ controlBlock.slice(0, 2) }}</span>
+  <span class="leaf-version" ngbTooltip="leaf version and parity" i18n-ngbTooltip="transactions-list.taproot.leaf-version-parity"> {{ controlBlock.slice(0, 2) }}</span>
   @if (scriptPath.isNUMS) {
-    <span class="internal-key nums" ngbTooltip="internal key (NUMS point)">{{ scriptPath.internalKey }}</span>
+    <span class="internal-key nums" ngbTooltip="internal key (NUMS point)" i18n-ngbTooltip="transactions-list.taproot.internal-key-nums">{{ scriptPath.internalKey }}</span>
   } @else {
-    <span class="internal-key" ngbTooltip="internal key">{{ scriptPath.internalKey }}</span>
+    <span class="internal-key" ngbTooltip="internal key" i18n-ngbTooltip="transactions-list.taproot.internal-key">{{ scriptPath.internalKey }}</span>
   }
-  <span *ngFor="let branch of scriptPath.merkleBranches.slice(0, truncate ? 14 : scriptPath.merkleBranches.length); index as i" class="merkle-branch" ngbTooltip="taptree merkle branch {{ i + 1 }}">{{ branch }}</span>
+  <span *ngFor="let branch of scriptPath.merkleBranches.slice(0, truncate ? 14 : scriptPath.merkleBranches.length); index as i" class="merkle-branch" ngbTooltip="taptree merkle branch {{ i + 1 }}" i18n-ngbTooltip="transactions-list.taproot.merkle-branch">{{ branch }}</span>
 </ng-template>
 
 <ng-template #controlBlockInfo let-scriptPath>
@@ -595,7 +637,7 @@
     @if (scriptPath.isNUMS) {
       <tr>
         <td i18n="transactions-list.taproot.keypath">key path</td>
-        <td>disabled</td>
+        <td i18n="shared.disabled">disabled</td>
       </tr>
     }
     <tr>

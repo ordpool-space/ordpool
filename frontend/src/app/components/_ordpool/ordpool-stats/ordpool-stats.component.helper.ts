@@ -23,6 +23,26 @@ import {
 } from '../../../../../../backend/src/api/explorer/_ordpool/ordpool-statistics-interface';
 
 /**
+ * Series colors in the order the series come, readable on the dark page (the
+ * palette of ECharts' own `v5` theme). The library's default palette holds a
+ * dark grey that vanishes on it.
+ */
+export const SERIES_COLORS = [
+  '#5470c6',
+  '#91cc75',
+  '#fac858',
+  '#ee6666',
+  '#73c0de',
+  '#3ba272',
+  '#fc8452',
+  '#9a60b4',
+  '#ea7ccc',
+];
+
+/** Axis labels, from the same theme. */
+export const AXIS_LABEL_COLOR = '#6E7079';
+
+/**
  * Map an `ordpool_stats_atomical_op.operation` value to a human-readable
  * series label. The backend stores the raw opcode (`x`, `y`, `z`) for the
  * three single-letter ops; ATOMICAL_OPERATION_LABELS turns them into

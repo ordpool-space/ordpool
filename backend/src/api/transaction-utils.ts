@@ -44,7 +44,8 @@ class TransactionUtils {
       }
     }
     // retry direct from Core if first request failed
-    return this.$getTransactionExtended(txid, addPrevouts, lazyPrevouts, true, addMempoolData);
+    // HACK -- Ordpool: an esplora answer always carries the prevouts, and the fee, the sigops and the flags depend on them
+    return this.$getTransactionExtended(txid, addPrevouts || config.MEMPOOL.BACKEND === 'esplora', lazyPrevouts, true, addMempoolData);
   }
 
   /**

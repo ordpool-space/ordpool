@@ -10,14 +10,14 @@
     <ng-container i18n="ord.premine-n-runes">
       <span>Premine</span>
       <span class="amount"> {{ getAmount(runestone.etching.premine, runestone.etching.divisibility || 0)  >= 100000 ? (getAmount(runestone.etching.premine, runestone.etching.divisibility || 0) | amountShortener:undefined:undefined:true) : getAmount(runestone.etching.premine, runestone.etching.divisibility || 0) }} </span>
-      {{ runestone.etching.symbol }}
+      {{ isolateText(runestone.etching.symbol) }}
       <span class="name">{{ runestone.etching.runeName }}</span>
       <span> ({{ toNumber(runestone.etching.premine) / toNumber(supply(runestone.etching)) * 100 | amountShortener:0}}% of total supply)</span>
     </ng-container>
   } @else {
     <ng-container i18n="ord.etch-rune">
       <span>Etching of</span>
-      {{ runestone.etching.symbol }}
+      {{ isolateText(runestone.etching.symbol) }}
       <span class="name">{{ runestone.etching.runeName }}</span>
     </ng-container>
   }
@@ -58,7 +58,8 @@
 }
 
 <ng-template #runeName let-id>
-  {{ runeInfo[id]?.etching.symbol || '' }}
+  <!-- HACK -- Ordpool: any character may be a symbol, so it stays apart from the name -->
+  <bdi>{{ runeInfo[id]?.etching.symbol || '' }}</bdi>
   <a [routerLink]="id !== '1:0' ? ['/tx' | relativeUrl, runeInfo[id]?.txid] : null" [class.rune-link]="id !== '1:0'" [class.disabled]="id === '1:0'">
     <span class="name">{{ runeInfo[id]?.etching.runeName }}</span>
   </a>

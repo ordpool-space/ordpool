@@ -11,6 +11,7 @@ jest.mock('@app/services/ordinals/digital-artifacts-fetcher.service', () => ({
 
 import { ChangeDetectorRef, NgZone } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { Observable, of, throwError } from 'rxjs';
 
 import { DigitalArtifactsFetcherService } from '@app/services/ordinals/digital-artifacts-fetcher.service';
 import { BlockOverviewTooltipComponent } from './block-overview-tooltip.component';
@@ -165,5 +166,60 @@ describe('BlockOverviewTooltipComponent tags by block (flag windows)', () => {
 
   it.each(['testnet', 'testnet4', 'signet', 'regtest'])('names every tag at any height on %s', (network) => {
     expect(tagsAt(150, network)).toEqual({ keys: expect.arrayContaining(['ordpool_rune', 'ordpool_labitbu']), ots: true });
+  });
+});
+
+describe('BlockOverviewTooltipComponent docked in the walk\'s panel', () => {
+  const RUNE = OrdpoolTransactionFlags.ordpool_rune.toString();
+  const txOf = (id: string) => ({ txid: id.repeat(32), fee: 500, vsize: 100, value: 1_000, rate: 5, flags: RUNE });
+
+  function create(docked: boolean, answer: (txid: string) => Observable<unknown> = (txid) => of([{ uniqueId: txid }])) {
+    const asked: string[] = [];
+    TestBed.configureTestingModule({ providers: [
+      { provide: DigitalArtifactsFetcherService, useValue: { fetchArtifacts: (txid: string) => { asked.push(txid); return answer(txid); } } },
+      { provide: StateService, useValue: { network: '' } },
+    ] });
+    const tooltip = TestBed.runInInjectionContext(() => new BlockOverviewTooltipComponent({ markForCheck: jest.fn() } as unknown as ChangeDetectorRef, { run: (fn: () => void) => fn() } as unknown as NgZone));
+    tooltip.docked = docked;
+    const show = (id: string) => {
+      tooltip.tx = txOf(id);
+      tooltip.ngOnChanges({ tx: { currentValue: tooltip.tx } });
+      return tooltip.digitalArtifacts$;
+    };
+    return { asked, show };
+  }
+
+  afterEach(() => jest.useRealTimers());
+
+  it('loads only the transaction that stays in front, and shows nothing of the one before', () => {
+    jest.useFakeTimers();
+    const { asked, show } = create(true);
+    const passing: unknown[] = [];
+    const sub = show('aa').subscribe((a) => passing.push(a));
+    jest.advanceTimersByTime(100);
+    // The template's async pipe lets go of the old answer when the next cube comes.
+    sub.unsubscribe();
+    const staying: unknown[] = [];
+    show('bb').subscribe((a) => staying.push(a));
+    expect(staying).toEqual([undefined]);
+    jest.advanceTimersByTime(250);
+    expect(passing).toEqual([undefined]);
+    expect(staying).toEqual([undefined, [{ uniqueId: 'bb'.repeat(32) }]]);
+    expect(asked).toEqual(['bb'.repeat(32)]);
+  });
+
+  it('a transaction that cannot be loaded ends in the error the template shows (null), not in a loader', () => {
+    jest.useFakeTimers();
+    const { show } = create(true, () => throwError(() => new Error('down')));
+    const seen: unknown[] = [];
+    show('aa').subscribe((a) => seen.push(a));
+    jest.advanceTimersByTime(250);
+    expect(seen).toEqual([undefined, null]);
+  });
+
+  it('under the pointer it loads at once', () => {
+    const { asked, show } = create(false);
+    show('aa');
+    expect(asked).toEqual(['aa'.repeat(32)]);
   });
 });

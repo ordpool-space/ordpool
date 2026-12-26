@@ -82,11 +82,11 @@
   visibility: hidden;
 }
 
-// HACK -- Ordpool 3D view: the cube field covers the square of the drawing.
+// HACK -- Ordpool 3D view: the cube field covers the square of the drawing. No
+// z-index: its tooltip has to rise above the whole page.
 .ordpool-cube-field {
   position: absolute;
   inset: 0;
-  z-index: 1;
 }
 
 // HACK -- Ordpool block layout: the drawing fills its column, so its edges

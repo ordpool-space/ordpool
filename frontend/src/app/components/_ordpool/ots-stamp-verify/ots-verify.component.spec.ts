@@ -1,5 +1,6 @@
 import { ChangeDetectorRef } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { createHash } from 'crypto';
 import { of } from 'rxjs';
 import { ReadableStream } from 'stream/web';
 
@@ -288,6 +289,156 @@ describe('OtsVerifyComponent — state machine', () => {
     expect(comp.status.kind).toBe('awaiting-receipt');
   });
 
+  describe('a drop while a check is running', () => {
+    /** A second pending-only receipt: the first one with another file hash (bytes 33 to 64 of the format). */
+    const OTHER_FILE = new TextEncoder().encode('another file');
+    const receiptFor = (fileBytes: Uint8Array): Uint8Array => {
+      const bytes = b64ToUint8Array(INCOMPLETE_OTS_B64);
+      bytes.set(createHash('sha256').update(fileBytes).digest(), 33);
+      return bytes;
+    };
+    const originalFile = (): File => makeFile('incomplete.txt', b64ToUint8Array(INCOMPLETE_FILE_B64));
+    const originalReceipt = (): File => makeFile('incomplete.txt.ots', b64ToUint8Array(INCOMPLETE_OTS_B64));
+
+    /** The file's bytes arrive only after `open()`, like those of a large file. */
+    function slowFile(name: string, bytes: Uint8Array): { file: File; open: () => void } {
+      const file = makeFile(name, bytes);
+      const stream = file.stream.bind(file);
+      let open!: () => void;
+      const gate = new Promise<void>((r) => { open = r; });
+      (file as { stream: unknown }).stream = () => {
+        const reader = stream().getReader();
+        return new ReadableStream({ async pull(c) {
+          await gate;
+          const { done, value } = await reader.read();
+          if (done) c.close(); else c.enqueue(value);
+        } });
+      };
+      return { file, open };
+    }
+    const drop = (comp: OtsVerifyComponent, ...files: File[]): Promise<void> =>
+      (comp as unknown as { handleFiles(f: File[]): Promise<void> }).handleFiles(files);
+    const busyWith = async (comp: OtsVerifyComponent, word: string): Promise<void> => {
+      while (!(comp.status.kind === 'busy' && comp.status.message.includes(word))) await new Promise((r) => setTimeout(r));
+    };
+    const verdict = (comp: OtsVerifyComponent) => comp.status.kind === 'verified'
+      ? { receipt: comp.status.receipt.fileHashHex, file: comp.status.fileMatch?.filename, matches: comp.status.fileMatch?.matchesReceipt }
+      : comp.status;
+    const hashOf = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
+
+    it('another receipt while the file is hashed: the new receipt stands, without a verdict about the file', async () => {
+      const { comp } = makeComponent();
+      await drop(comp, originalReceipt());
+      const slow = slowFile('incomplete.txt', b64ToUint8Array(INCOMPLETE_FILE_B64));
+      const match = drop(comp, slow.file);
+      await busyWith(comp, 'Hashing');
+      await drop(comp, makeFile('other.ots', receiptFor(OTHER_FILE)));
+      slow.open();
+      await match;
+      expect(verdict(comp)).toEqual({ receipt: hashOf(OTHER_FILE), file: undefined, matches: undefined });
+
+      await drop(comp, makeFile('other.txt', OTHER_FILE));
+      expect(verdict(comp)).toEqual({ receipt: hashOf(OTHER_FILE), file: 'other.txt', matches: true });
+    });
+
+    it('another file while the first is hashed: the verdict is about the newer file and the shown receipt', async () => {
+      const { comp } = makeComponent();
+      await drop(comp, originalReceipt());
+      const slow = slowFile('other.txt', OTHER_FILE);
+      const first = drop(comp, slow.file);
+      await busyWith(comp, 'Hashing');
+      await drop(comp, originalFile());
+      slow.open();
+      await first;
+      expect(verdict(comp)).toEqual({ receipt: hashOf(b64ToUint8Array(INCOMPLETE_FILE_B64)), file: 'incomplete.txt', matches: true });
+    });
+
+    it('reset while the file is hashed: the page stays empty, and the next file waits for a receipt', async () => {
+      const { comp } = makeComponent();
+      await drop(comp, originalReceipt());
+      const slow = slowFile('incomplete.txt', b64ToUint8Array(INCOMPLETE_FILE_B64));
+      const match = drop(comp, slow.file);
+      await busyWith(comp, 'Hashing');
+      comp.reset();
+      slow.open();
+      await match;
+      expect(comp.status).toEqual({ kind: 'idle' });
+      await drop(comp, originalFile());
+      expect(comp.status.kind).toBe('awaiting-receipt');
+    });
+
+    it('reset while a first file is hashed: the file is forgotten', async () => {
+      const { comp } = makeComponent();
+      const slow = slowFile('other.txt', OTHER_FILE);
+      const hashing = drop(comp, slow.file);
+      await busyWith(comp, 'Hashing');
+      comp.reset();
+      slow.open();
+      await hashing;
+      expect(comp.status).toEqual({ kind: 'idle' });
+      await drop(comp, originalReceipt());
+      expect(verdict(comp)).toMatchObject({ file: undefined });
+    });
+
+    it('the receipt while its file is still hashed: both are checked together', async () => {
+      const { comp } = makeComponent();
+      const slow = slowFile('incomplete.txt', b64ToUint8Array(INCOMPLETE_FILE_B64));
+      const hashing = drop(comp, slow.file);
+      await busyWith(comp, 'Hashing');
+      const both = drop(comp, originalReceipt());
+      slow.open();
+      await Promise.all([hashing, both]);
+      expect(verdict(comp)).toEqual({ receipt: hashOf(b64ToUint8Array(INCOMPLETE_FILE_B64)), file: 'incomplete.txt', matches: true });
+    });
+
+    it('the file while its receipt is still checked: both are checked together', async () => {
+      const { comp, picker } = makeComponent();
+      let open!: () => void;
+      picker.pick.mockReturnValueOnce(new Promise((r) => { open = () => r([]); }));
+      const checking = drop(comp, originalReceipt());
+      await busyWith(comp, 'Parsing');
+      await drop(comp, originalFile());
+      open();
+      await checking;
+      expect(verdict(comp)).toEqual({ receipt: hashOf(b64ToUint8Array(INCOMPLETE_FILE_B64)), file: 'incomplete.txt', matches: true });
+    });
+
+    it('reset while the dropped file is still being opened: the page stays empty', async () => {
+      const { comp } = makeComponent();
+      const file = originalReceipt();
+      const slice = file.slice.bind(file);
+      let open!: () => void;
+      const gate = new Promise<void>((r) => { open = r; });
+      (file as { slice: unknown }).slice = (from: number, to: number) => ({ arrayBuffer: () => gate.then(() => slice(from, to).arrayBuffer()) });
+      const checking = drop(comp, file);
+      comp.reset();
+      open();
+      await checking;
+      expect(comp.status).toEqual({ kind: 'idle' });
+    });
+
+    it('an overtaken check that fails says nothing', async () => {
+      const { comp, picker } = makeComponent();
+      let open!: () => void;
+      picker.pick.mockReturnValueOnce(new Promise((r) => { open = () => r([]); }));
+      const broken = drop(comp, makeFile('broken.ots', b64ToUint8Array(INCOMPLETE_OTS_B64).slice(0, 70)));
+      await busyWith(comp, 'Parsing');
+      await drop(comp, originalReceipt());
+      open();
+      await broken;
+      expect(comp.status.kind).toBe('verified');
+    });
+
+    it('a receipt that cannot be read takes the older one with it: the next file is not compared with that', async () => {
+      const { comp } = makeComponent();
+      await drop(comp, originalReceipt());
+      await drop(comp, makeFile('broken.ots', b64ToUint8Array(INCOMPLETE_OTS_B64).slice(0, 70)));
+      expect(comp.status.kind).toBe('error');
+      await drop(comp, originalFile());
+      expect(comp.status.kind).toBe('awaiting-receipt');
+    });
+  });
+
   // ============================================================
   // Anchored receipt: merkle-math + calendar attribution
   // ============================================================
@@ -364,6 +515,20 @@ describe('OtsVerifyComponent — state machine', () => {
     let comp: OtsVerifyComponent;
     // typing helper so verifyHelloWorld doesn't need to leak the type
     void comp;
+
+    it('reset before the block is looked up: the page stays empty', async () => {
+      const { comp, picker } = makeComponent();
+      let open!: () => void;
+      picker.pick.mockReturnValueOnce(new Promise((r) => { open = () => r([]); }));
+      const checking = (comp as unknown as { handleFiles(f: File[]): Promise<void> })
+        .handleFiles([makeFile('hello-world.txt.ots', b64ToUint8Array(HELLO_WORLD_OTS_B64))]);
+      while (!picker.pick.mock.calls.length) await new Promise((r) => setTimeout(r));
+      comp.reset();
+      open();
+      await checking;
+      expect(comp.status).toEqual({ kind: 'idle' });
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+    });
 
     it('populates merkle math + bounds on the BitcoinAttestationView', async () => {
       const v = await verifyHelloWorld();

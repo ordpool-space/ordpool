@@ -22,11 +22,13 @@
  *     (`{ result: { hex } }`), signing with the harness key; electrs
  *     `POST /api/tx` answers the txid as text, as esplora API.md documents.
  */
+import { createHash } from 'crypto';
 import { secp256k1 } from '@noble/curves/secp256k1';
 import * as btc from '@scure/btc-signer';
 import { hex } from '@scure/base';
 import {
   Cat21ApiService, Cat21SdkConfig, Cat21Service, catIdOfCat21OrdKey, toScureNetwork, KnownOrdinalWalletType, LAST_CONNECTED_WALLET, Network, shortenIdentifier, TxnOutput, UtxoContentScanner, WalletInfo, WalletService,
+  outpointKey, shortenOutpoint,
 } from 'ordpool-sdk';
 import { electrsConfirmedUtxoFixture, catInscriptionFixture, inscribedAt0CoinAnswers, inscribedOutputFixture, OUTSPEND_ANSWERS, OutputFixture } from 'ordpool-sdk/testing';
 
@@ -61,15 +63,23 @@ function pubkeyFrom(byte: number): Uint8Array {
   return secp256k1.getPublicKey(privkeyFrom(byte), true);
 }
 
-/** The byte of the separate-address wallets' payment key, the key that signs a funding input. */
-const PAYMENT_KEY_BYTE = 0x11;
+/** A digest of the running test's name, so the coins and the address it uses belong to no other test of the file. */
+const testDigest = (): string => createHash('sha256').update(expect.getState().currentTestName ?? '').digest('hex');
+
+/**
+ * The payment key of the running test's wallets, the key that signs a funding
+ * input. Every test pays from an address of its own: the SDK counts the change
+ * of a transaction sent from this page as being on its way to that address,
+ * for as long as the module is loaded.
+ */
+const paymentKey = (): Uint8Array => hex.decode(testDigest());
 
 /**
  * A wallet whose payment and ordinals addresses are DIFFERENT (Xverse's
  * layout): `recommendFunding` sees topology `separate-payment-address`.
  */
 export function separateAddressWallet(): WalletInfo {
-  const pay = pubkeyFrom(PAYMENT_KEY_BYTE);
+  const pay = secp256k1.getPublicKey(paymentKey(), true);
   const ord = pubkeyFrom(0x22);
   return {
     type: KnownOrdinalWalletType.xverse,
@@ -109,11 +119,38 @@ export function installLeatherSigner(): { requests: LeatherSignRequest[]; uninst
       if (method !== 'signPsbt') { throw new Error(`the harness Leather answers signPsbt only, got ${method}`); }
       requests.push({ psbt: btc.Transaction.fromPSBT(hex.decode(params.hex)), signAtIndex: params.signAtIndex });
       const tx = btc.Transaction.fromPSBT(hex.decode(params.hex));
-      tx.signIdx(privkeyFrom(PAYMENT_KEY_BYTE), params.signAtIndex);
+      tx.signIdx(paymentKey(), params.signAtIndex);
       return { result: { hex: hex.encode(tx.toPSBT()) } };
     },
   };
   return { requests, uninstall: () => { delete win.LeatherProvider; } };
+}
+
+/** `separateAddressWallet`'s addresses and keys as a CAT-21 wallet, whose provider `installRefusingCat21Wallet` stands in for. */
+export function separateAddressCat21Wallet(): WalletInfo {
+  return { ...separateAddressWallet(), type: KnownOrdinalWalletType.cat21wallet };
+}
+
+/** What the CAT-21 wallet says beside its code. It is for developers and never shown. */
+export const CAT21_WALLET_WORDS = 'words for developers';
+
+/**
+ * A CAT-21 wallet that answers every request with the JSON-RPC error `code`.
+ * 16 is its answer to a site that is not connected (`UNAUTHENTICATED`,
+ * cat21-wallet `packages/rpc/src/rpc/schemas.ts`). Returns the methods asked,
+ * and a function that removes the provider again.
+ */
+export function installRefusingCat21Wallet(code: number): { asked: string[]; uninstall: () => void } {
+  const asked: string[] = [];
+  const win = window as unknown as { Cat21Provider?: unknown };
+  win.Cat21Provider = {
+    isCat21: true,
+    request: async (method: string) => {
+      asked.push(method);
+      throw { jsonrpc: '2.0', id: '1', error: { code, message: CAT21_WALLET_WORDS } };
+    },
+  };
+  return { asked, uninstall: () => { delete win.Cat21Provider; } };
 }
 
 /** The outpoint a PSBT input spends, as `txid:vout`. */
@@ -142,10 +179,13 @@ export function oneAddressWallet(): WalletInfo {
 
 /**
  * One confirmed electrs UTXO row: the SDK's captured `GET /address/:a/utxo`
- * row with its outpoint and value set per coin.
+ * row with its outpoint and value set per coin. Every test has coins of its
+ * own: the SDK keeps a coin the page has spent out of every later coin list,
+ * for as long as the module is loaded. Within one test the same `byte` is the
+ * same coin.
  */
 export function electrsUtxo(byte: string, value: number): TxnOutput {
-  return electrsConfirmedUtxoFixture({ txid: byte.repeat(64), vout: 0, value });
+  return electrsConfirmedUtxoFixture({ txid: byte.repeat(56) + testDigest().slice(0, 8), vout: 0, value });
 }
 
 export const outpointOf = (u: { txid: string; vout: number }): string => `${u.txid}:${u.vout}`;
@@ -168,15 +208,8 @@ export function ordInscriptionAnswer(id: string, coin: TxnOutput, address: strin
   };
 }
 
-/**
- * `id` as the `shortenString:16` pipe shows it: the first and last eight
- * characters around `...` (FAMILY_UX, "A long identifier is shortened in the
- * middle").
- */
-export const shortId = (id: string): string => (id.length <= 16 ? id : `${id.slice(0, 8)}...${id.slice(-8)}`);
-
 /** An outpoint as the funding panel shows it: the txid shortened, the vout whole. */
-export const shortOutpointOf = (u: { txid: string; vout: number }): string => `${shortId(u.txid)}:${u.vout}`;
+export const shortOutpointOf = (u: { txid: string; vout: number }): string => shortenOutpoint(outpointKey(u));
 
 /** The full outpoint an element names in its title, after checking it shows the short form. */
 export function namedOutpoint(el: Element | null): string {
@@ -248,6 +281,16 @@ export class FakeNetwork {
    * `sendrawtransaction RPC error: {"code":-26,"message":"..."}`).
    */
   broadcastReject: string | null = null;
+  /** The status of that refusal. A 5xx leaves open whether the node took the transaction. */
+  broadcastRejectStatus = 400;
+  /**
+   * Whether electrs takes a commit and reveal: `POST /api/txs/test` allows both
+   * and `POST /api/txs/package` reports success, in the shape the SDK's
+   * `recordingInscribeTransport` documents. Both answer 404 while this is off.
+   */
+  takesPackages = false;
+  /** The pairs posted to `POST /api/txs/package`, in order. */
+  readonly packages: string[][] = [];
   /** When set, electrs answers the UTXO read of every address with this status (a failed coin read). */
   utxoReadStatus: number | null = null;
 
@@ -285,9 +328,17 @@ export class FakeNetwork {
 
     if (url === 'http://electrs.test/api/tx' && init?.method === 'POST' && typeof init.body === 'string') {
       this.broadcasts.push(init.body);
-      if (this.broadcastReject !== null) { return fail(400, this.broadcastReject); }
+      if (this.broadcastReject !== null) { return fail(this.broadcastRejectStatus, this.broadcastReject); }
       const txid = btc.Transaction.fromRaw(hex.decode(init.body)).id;
       return { ok: true, status: 200, text: async () => txid } as unknown as Response;
+    }
+    const packageMatch = url.match(/^http:\/\/electrs\.test\/api\/txs\/(test|package)$/);
+    if (packageMatch && this.takesPackages && init?.method === 'POST' && typeof init.body === 'string') {
+      const pair = JSON.parse(init.body) as string[];
+      const ids = pair.map((raw) => btc.Transaction.fromRaw(hex.decode(raw), { allowUnknownInputs: true, allowUnknownOutputs: true, disableScriptCheck: true }).id);
+      if (packageMatch[1] === 'test') { return json(ids.map((txid) => ({ txid, wtxid: txid, allowed: true, 'reject-reason': null }))); }
+      this.packages.push(pair);
+      return json({ package_msg: 'success', 'tx-results': Object.fromEntries(ids.map((txid) => [txid, { txid, error: null }])) });
     }
     const utxoMatch = url.match(/^http:\/\/electrs\.test\/api\/address\/([^/]+)\/utxo$/);
     if (utxoMatch) {

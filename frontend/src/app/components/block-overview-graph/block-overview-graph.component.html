@@ -17,18 +17,18 @@
     <canvas *browserOnly class="block-overview-canvas" [class.clickable]="!!hoverTx" [class.ordpool-under-cubes]="cubesShown" #blockCanvas></canvas>
     <!-- HACK -- Ordpool 3D view: the cube field in place of the drawing, which does not render meanwhile -->
     @if (cubesShown && cubeTransactions) {
-      <app-mempool-3d class="ordpool-cube-field"
+      <app-cube-stage class="ordpool-cube-field"
         [transactions]="cubeTransactions"
         [blockHeight]="blockHeight"
         [blockVSize]="stateService.blockVSize"
         [filter]="cubeFilter"
         [layout]="blockLayoutService.layout$ | async"
-        (txHover)="cubeHover = $event"
+        [auditEnabled]="auditHighlighting"
+        [blockConversion]="blockConversion"
+        [relativeTime]="relativeTime"
         (txClick)="onCubeClick($event)"
-        (unsupported)="fallBackToClassic()"
-        (loadFailed)="fallBackToClassic()"
-        (contextLost)="fallBackToClassic()"
-        data-testid="block-cube-field"></app-mempool-3d>
+        (failed)="fallBackToClassic()"
+        data-testid="block-cube-field"></app-cube-stage>
     }
     @if (!disableSpinner) {
       <div class="loader-wrapper" [class.hidden]="!isLoading && !unavailable">
@@ -36,11 +36,11 @@
         <div *ngIf="!isLoading && unavailable" class="ms-3" i18n="block.not-available">not available</div>
       </div>
     }
-    <!-- HACK -- Ordpool 3D view: the tooltip follows the cubes while they show -->
+    <!-- HACK -- Ordpool 3D view: the cubes bring their own tooltip -->
     <app-block-overview-tooltip
-      [tx]="cubesShown ? cubeHover?.tx : (selectedTx || hoverTx)"
-      [cursorPosition]="cubesShown ? cubeHover?.position : tooltipPosition"
-      [clickable]="cubesShown ? !!cubeHover?.pinned : !!selectedTx"
+      [tx]="cubesShown ? null : (selectedTx || hoverTx)"
+      [cursorPosition]="tooltipPosition"
+      [clickable]="!!selectedTx"
       [auditEnabled]="auditHighlighting"
       [blockConversion]="blockConversion"
       [filterFlags]="activeFilterFlags"

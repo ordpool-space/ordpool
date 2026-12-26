@@ -12,7 +12,8 @@ import AccelerationRepository from '../../repositories/AccelerationRepository';
 import accelerationApi from '../services/acceleration';
 import { handleError } from '../../utils/api';
 import { SingleFlightCache } from '../_ordpool/single-flight-cache';
-import { cachedMiningAggregate, MAX_REWARD_STATS_BLOCKS, miningIntervalGuard, parseFeesTimespan, parseRewardStatsBlockCount } from '../_ordpool/mining-aggregates';
+import { clientKey } from '../_ordpool/esplora-proxy-limits';
+import { cachedFeesSpan, cachedMiningAggregate, FEES_SPAN_RETRY_AFTER_S, MAX_REWARD_STATS_BLOCKS, MiningAggregateBusyError, miningIntervalGuard, parseFeesTimespan, parseRewardStatsBlockCount } from '../_ordpool/mining-aggregates';
 
 // HACK -- Ordpool: cache the all-time block count used for the /mining/pools
 // X-total-count header. It is interval-independent and changes only ~once per
@@ -40,6 +41,10 @@ export function getCachedTotalBlockCount(): Promise<number> {
   return totalBlockCountCache.get('all', () => BlocksRepository.$blockCount(null, null));
 }
 
+const HEIGHT_REGEX = /^\d{1,10}$/;
+const TXID_REGEX = /^[a-f0-9]{64}$/i;
+const POOL_SLUG_REGEX = /^[a-z0-9-]+$/;
+
 class MiningRoutes {
   public initRoutes(app: Application) {
     // HACK -- Ordpool: an interval outside the ones the charts send is 400
@@ -49,6 +54,7 @@ class MiningRoutes {
     app.get([
       'mining/pools/:interval', 'mining/hashrate/pools/:interval', 'mining/hashrate/:interval',
       'mining/blocks/fees/:interval', 'mining/blocks/rewards/:interval', 'mining/blocks/fee-rates/:interval',
+      'mining/blocks/fee-rates/:interval/precise',
       'mining/blocks/sizes-weights/:interval', 'mining/blocks/predictions/:interval', 'mining/difficulty-adjustments/:interval',
     ].map((p) => config.MEMPOOL.API_URL_PREFIX + p), miningIntervalGuard);
     app
@@ -76,6 +82,7 @@ class MiningRoutes {
       .get(config.MEMPOOL.API_URL_PREFIX + 'mining/blocks/fees', this.$getBlockFeesTimespan)
       .get(config.MEMPOOL.API_URL_PREFIX + 'mining/blocks/rewards/:interval', this.$getHistoricalBlockRewards)
       .get(config.MEMPOOL.API_URL_PREFIX + 'mining/blocks/fee-rates/:interval', this.$getHistoricalBlockFeeRates)
+      .get(config.MEMPOOL.API_URL_PREFIX + 'mining/blocks/fee-rates/:interval/precise', this.$getHistoricalBlockFeeRatesPrecise)
       .get(config.MEMPOOL.API_URL_PREFIX + 'mining/blocks/sizes-weights/:interval', this.$getHistoricalBlockSizeAndWeight)
       .get(config.MEMPOOL.API_URL_PREFIX + 'mining/difficulty-adjustments/:interval', this.$getDifficultyAdjustments)
       .get(config.MEMPOOL.API_URL_PREFIX + 'mining/blocks/predictions/:interval', this.$getHistoricalBlocksHealth)
@@ -148,6 +155,10 @@ class MiningRoutes {
   }
 
   private async $getPoolBlocks(req: Request, res: Response) {
+    if (req.params.height !== undefined && !HEIGHT_REGEX.test(req.params.height)) {
+      handleError(req, res, 400, 'Invalid block height');
+      return;
+    }
     try {
       const poolBlocks = await BlocksRepository.$getBlocksByPool(
         req.params.slug,
@@ -205,9 +216,7 @@ class MiningRoutes {
 
   private async $getPoolsHistoricalHashrate(req: Request, res: Response) {
     try {
-      // HACK -- Ordpool: shared aggregation cache (api/_ordpool/mining-aggregates.ts); upstream line kept below.
-      const hashrates = await cachedMiningAggregate(`pools-hashrate|${req.params.interval}`, () => HashratesRepository.$getPoolsWeeklyHashrate(req.params.interval));
-      // const hashrates = await HashratesRepository.$getPoolsWeeklyHashrate(req.params.interval);
+      const hashrates = await mining.$getPoolsHistoricalHashrate(req.params.interval);
       const blockCount = await getCachedTotalBlockCount();
       res.header('Pragma', 'public');
       res.header('Cache-control', 'public');
@@ -286,30 +295,40 @@ class MiningRoutes {
   }
 
   private async $getBlockFeesTimespan(req: Request, res: Response) {
-    // HACK -- Ordpool: the window is checked, widened to whole hours and served
-    // through the shared aggregation cache (api/_ordpool/mining-aggregates.ts);
+    // HACK -- Ordpool: the window is checked, widened to whole steps and served
+    // through a bounded cache of its own (api/_ordpool/mining-aggregates.ts);
     // a malformed window is 400. Upstream lines kept below.
     const span = parseFeesTimespan(req.query.from, req.query.to, Math.floor(Date.now() / 1000));
     if (!span) {
-      res.status(400).type('text/plain').send('from and to must be unix seconds with from <= to.');
+      res.status(400).type('text/plain').send('from and to must be unix seconds with from <= to, between the first block and now.');
       return;
     }
     try {
       /*
-      if (!parseInt(req.query.from as string, 10) || !parseInt(req.query.to as string, 10)) {
-        throw new Error('Invalid timestamp range');
+      const from = parseInt(req.query.from as string, 10);
+      const to = parseInt(req.query.to as string, 10);
+      if (isNaN(from) || isNaN(to)) {
+        handleError(req, res, 400, `Parameters 'from' and 'to' must be integers`);
+        return;
       }
-      if (parseInt(req.query.from as string, 10) > parseInt(req.query.to as string, 10)) {
-        throw new Error('from must be less than to');
+      if (from > to) {
+        handleError(req, res, 400, `Parameter 'from' must be lesser than parameter 'to'`);
+        return;
       }
       const blockFees = await mining.$getBlockFeesTimespan(parseInt(req.query.from as string, 10), parseInt(req.query.to as string, 10));
       */
-      const blockFees = await cachedMiningAggregate(`fees-span|${span.from}|${span.to}`, () => mining.$getBlockFeesTimespan(span.from, span.to));
+      const blockFees = await cachedFeesSpan(span, clientKey(req.headers['cf-connecting-ip'], req.socket.remoteAddress), () => mining.$getBlockFeesTimespan(span.from, span.to));
       res.header('Pragma', 'public');
       res.header('Cache-control', 'public');
       res.setHeader('Expires', new Date(Date.now() + 1000 * 60).toUTCString());
       res.json(blockFees);
     } catch (e) {
+      if (e instanceof MiningAggregateBusyError) {
+        res.header('Cache-control', 'no-store');
+        res.setHeader('Retry-After', String(FEES_SPAN_RETRY_AFTER_S));
+        res.status(503).type('text/plain').send('busy, retry shortly');
+        return;
+      }
       handleError(req, res, 500, 'Failed to get historical block fees');
     }
   }
@@ -346,23 +365,33 @@ class MiningRoutes {
     }
   }
 
-  private async $getHistoricalBlockSizeAndWeight(req: Request, res: Response) {
+  private async $getHistoricalBlockFeeRatesPrecise(req: Request, res: Response) {
     try {
       // HACK -- Ordpool: shared aggregation cache (api/_ordpool/mining-aggregates.ts); upstream line kept below.
-      const blockSizes = await cachedMiningAggregate(`sizes|${req.params.interval}`, () => mining.$getHistoricalBlockSizes(req.params.interval));
-      // const blockSizes = await mining.$getHistoricalBlockSizes(req.params.interval);
-      // HACK -- Ordpool: shared aggregation cache (api/_ordpool/mining-aggregates.ts); upstream line kept below.
-      const blockWeights = await cachedMiningAggregate(`weights|${req.params.interval}`, () => mining.$getHistoricalBlockWeights(req.params.interval));
-      // const blockWeights = await mining.$getHistoricalBlockWeights(req.params.interval);
+      const blockFeeRates = await cachedMiningAggregate(`fee-rates-precise|${req.params.interval}`, () => mining.$getHistoricalBlockFeeRates(req.params.interval, true));
+      // const blockFeeRates = await mining.$getHistoricalBlockFeeRates(req.params.interval, true);
       const blockCount = await getCachedTotalBlockCount();
       res.header('Pragma', 'public');
       res.header('Cache-control', 'public');
       res.header('X-total-count', blockCount.toString());
       res.setHeader('Expires', new Date(Date.now() + 1000 * 60).toUTCString());
-      res.json({
-        sizes: blockSizes,
-        weights: blockWeights
-      });
+      res.json(blockFeeRates);
+    } catch (e) {
+      handleError(req, res, 500, 'Failed to get precise historical block fee rates');
+    }
+  }
+
+  private async $getHistoricalBlockSizeAndWeight(req: Request, res: Response) {
+    try {
+      // HACK -- Ordpool: shared aggregation cache (api/_ordpool/mining-aggregates.ts); upstream line kept below.
+      const blockSizesAndWeights = await cachedMiningAggregate(`sizes-weights|${req.params.interval}`, () => mining.$getHistoricalBlockSizesAndWeights(req.params.interval));
+      // const blockSizesAndWeights = await mining.$getHistoricalBlockSizesAndWeights(req.params.interval);
+      const blockCount = await getCachedTotalBlockCount();
+      res.header('Pragma', 'public');
+      res.header('Cache-control', 'public');
+      res.header('X-total-count', blockCount.toString());
+      res.setHeader('Expires', new Date(Date.now() + 1000 * 60).toUTCString());
+      res.json(blockSizesAndWeights);
     } catch (e) {
       handleError(req, res, 500, 'Failed to get historical block size and weight');
     }
@@ -391,7 +420,19 @@ class MiningRoutes {
       return;
     }
     try {
-      // const response = await mining.$getRewardStats(parseInt(req.params.blockCount, 10));
+      /* HACK -- Ordpool: the count is checked above
+      const REWARD_STATS_CAP = 52_560;
+      if (!/^[1-9]\d*$/.test(req.params.blockCount)) {
+        handleError(req, res, 400, `Parameter 'blockCount' must be a valid non-zero integer`);
+        return;
+      }
+      const blockCount = parseInt(req.params.blockCount, 10);
+      if (blockCount > REWARD_STATS_CAP) {
+        handleError(req, res, 400, `Parameter 'blockCount' can be at most ${REWARD_STATS_CAP} / ~1 year`);
+        return;
+      }
+      const response = await mining.$getRewardStats(blockCount);
+      */
       const response = await cachedMiningAggregate(`reward-stats|${blockCount}`, () => mining.$getRewardStats(blockCount));
       res.setHeader('Expires', new Date(Date.now() + 1000 * 60).toUTCString());
       res.json(response);
@@ -445,7 +486,8 @@ class MiningRoutes {
       const nowPlus1day = Math.floor(Date.now() / 1000) + 60 * 60 * 24;
       // Prevent non-integers that are not seconds
       if (!/^[1-9][0-9]*$/.test(req.params.timestamp) || timestamp > nowPlus1day) {
-        throw new Error(`Invalid timestamp, value must be Unix seconds`);
+        handleError(req, res, 400, `Invalid timestamp, value must be Unix seconds`);
+        return;
       }
       const result = await BlocksRepository.$getBlockHeightFromTimestamp(
         timestamp,
@@ -460,6 +502,10 @@ class MiningRoutes {
   }
 
   private async $getBlockAuditScores(req: Request, res: Response) {
+    if (req.params.height !== undefined && !HEIGHT_REGEX.test(req.params.height)) {
+      handleError(req, res, 400, 'Invalid block height');
+      return;
+    }
     try {
       let height = req.params.height === undefined ? undefined : parseInt(req.params.height, 10);
       if (height == null) {
@@ -476,10 +522,15 @@ class MiningRoutes {
     try {
       const audit = await BlocksAuditsRepository.$getBlockAuditScore(req.params.hash);
 
+      if (!audit) {
+        handleError(req, res, 204, `This block has not been audited.`);
+        return;
+      }
+
       res.header('Pragma', 'public');
       res.header('Cache-control', 'public');
       res.setHeader('Expires', new Date(Date.now() + 1000 * 3600 * 24).toUTCString());
-      res.json(audit || 'null');
+      res.json(audit);
     } catch (e) {
       handleError(req, res, 500, 'Failed to get block audit score');
     }
@@ -501,6 +552,10 @@ class MiningRoutes {
   }
 
   private async $getAccelerationsByHeight(req: Request, res: Response): Promise<void> {
+    if (!HEIGHT_REGEX.test(req.params.height)) {
+      handleError(req, res, 400, 'Invalid block height');
+      return;
+    }
     try {
       res.header('Pragma', 'public');
       res.header('Cache-control', 'public');
@@ -532,6 +587,11 @@ class MiningRoutes {
   }
 
   private async $getAccelerationTotals(req: Request, res: Response): Promise<void> {
+    const { pool, interval } = req.query;
+    if ((pool !== undefined && (typeof pool !== 'string' || !POOL_SLUG_REGEX.test(pool))) || (interval !== undefined && typeof interval !== 'string')) {
+      handleError(req, res, 400, 'Invalid pool or interval');
+      return;
+    }
     try {
       res.header('Pragma', 'public');
       res.header('Cache-control', 'public');
@@ -540,7 +600,7 @@ class MiningRoutes {
         handleError(req, res, 400, 'Acceleration data is not available.');
         return;
       }
-      res.status(200).send(await AccelerationRepository.$getAccelerationTotals(<string>req.query.pool, <string>req.query.interval));
+      res.status(200).send(await AccelerationRepository.$getAccelerationTotals(pool, interval));
     } catch (e) {
       handleError(req, res, 500, 'Failed to get acceleration totals');
     }
@@ -565,6 +625,10 @@ class MiningRoutes {
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('Cache-control', 'private, no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
     res.setHeader('expires', -1);
+    if (!TXID_REGEX.test(req.params.txid)) {
+      handleError(req, res, 400, 'Invalid transaction ID');
+      return;
+    }
     try {
       accelerationApi.accelerationRequested(req.params.txid);
       res.status(200).send();

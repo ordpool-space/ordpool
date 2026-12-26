@@ -1,8 +1,9 @@
-import { Component, OnInit, Input, ChangeDetectionStrategy, OnChanges, Output, EventEmitter, ChangeDetectorRef, OnDestroy } from '@angular/core';
+import { Component, OnInit, Input, ChangeDetectionStrategy, OnChanges, Output, EventEmitter, ChangeDetectorRef, OnDestroy, TemplateRef } from '@angular/core';
 import { StateService, SignaturesMode } from '@app/services/state.service';
 import { CacheService } from '@app/services/cache.service';
 import { Observable, ReplaySubject, BehaviorSubject, merge, Subscription, of, forkJoin } from 'rxjs';
 import { Outspend, Transaction, Vin, Vout } from '@interfaces/electrs.interface';
+import { getAddressActivity } from '@app/shared/address-activity.utils';
 import { ElectrsApiService } from '@app/services/electrs-api.service';
 import { environment } from '@environments/environment';
 import { AssetsService } from '@app/services/assets.service';
@@ -16,9 +17,10 @@ import { ParsedInscription, RunestoneSpec } from 'ordpool-parser';
 import { RuneEtchingSpec } from '@app/services/ord-api.service';
 
 import { ADDRESS_SIMILARITY_THRESHOLD, AddressMatch, AddressSimilarity, AddressType, AddressTypeInfo, checkedCompareAddressStrings, detectAddressType } from '@app/shared/address-utils';
-import { processInputSignatures, Sighash, SigInfo, SighashLabels, parseTaproot } from '@app/shared/transaction.utils';
+import { getSigLabel, processInputSignatures, Sighash, SigInfo, SighashLabels, parseTaproot } from '@app/shared/transaction.utils';
 import { ActivatedRoute } from '@angular/router';
 import { SighashFlag } from '@app/shared/transaction.utils';
+import { extractInputWitnessScriptHex, extractLastPushHex, postQuantumLockMarkers, postQuantumScheme, postQuantumUnlockMarkers, pqsbParameters, pqsbWitnessUnlockMarkers, scriptHash } from '@app/shared/script.utils';
 
 @Component({
   selector: 'app-transactions-list',
@@ -42,6 +44,8 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
   @Input() inputIndex: number;
   @Input() outputIndex: number;
   @Input() addresses: string[] = [];
+  // Optional content rendered before each transaction, with the transaction and its index as context.
+  @Input() txHeaderTemplate: TemplateRef<{ $implicit: Transaction, index: number }> | null = null;
   @Input() acceleratedTxids: Set<string> | null = null;
   @Input() rowLimit = 12;
   @Input() blockTime: number = 0; // Used for price calculation if all the transactions are in the same block
@@ -60,7 +64,7 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
   refreshOutspends$: ReplaySubject<string[]> = new ReplaySubject();
   refreshChannels$: ReplaySubject<string[]> = new ReplaySubject();
   showDetails$ = new BehaviorSubject<boolean>(false);
-  assetsMinimal: any;
+  assetsMinimal: any = {};
   transactionsLength: number = 0;
   inputRowLimit: number = 12;
   outputRowLimit: number = 12;
@@ -68,8 +72,8 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
   showFullWitness: { [vinIndex: number]: { [witnessIndex: number]: boolean } } = {};
   showFullScriptPubkeyAsm: { [voutIndex: number]: boolean } = {};
   showFullScriptPubkeyHex: { [voutIndex: number]: boolean } = {};
-  showFullOpReturnData: { [voutIndex: number]: boolean } = {};
-  showFullOpReturnPreview: { [voutIndex: number]: boolean } = {};
+  showFullOpReturnData: { [key: string]: boolean } = {};
+  showFullOpReturnPreview: { [key: string]: boolean } = {};
   showTaprootControlBlock: { [vinIndex: number]: boolean } = {};
   showOrdData: { [key: string]: { show: boolean; inscriptions?: ParsedInscription[]; runestone?: RunestoneSpec, runeInfo?: { [id: string]: { etching: RuneEtchingSpec; txid: string; } }; } } = {};
   similarityMatches: Map<string, Map<string, { score: number, match: AddressMatch, group: number }>> = new Map();
@@ -77,6 +81,7 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
   selectedSig: { txIndex: number, vindex: number, sig: SigInfo } | null = null;
   sigHighlights: { vin: boolean[], vout: boolean[] } = { vin: [], vout: [] };
   sighashLabels = SighashLabels;
+  getSigLabel = getSigLabel;
 
   signaturesPreference: SignaturesMode = null;
   signaturesOverride: SignaturesMode = null;
@@ -119,12 +124,6 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
       }
     });
 
-    if (this.network === 'liquid' || this.network === 'liquidtestnet') {
-      this.assetsService.getAssetsMinimalJson$.subscribe((assets) => {
-        this.assetsMinimal = assets;
-      });
-    }
-
     this.outspendsSubscription = merge(
       this.refreshOutspends$
         .pipe(
@@ -135,20 +134,25 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
               for (let i = 0; i < txIds.length; i += 50) {
                 batches.push(txIds.slice(i, i + 50));
               }
-              return forkJoin(batches.map(batch => { return this.electrsApiService.cachedRequest(this.electrsApiService.getOutspendsBatched$, 250, batch); }));
+              return forkJoin(batches.map(batch => { return this.electrsApiService.cachedRequest(this.electrsApiService.getOutspendsBatched$, 250, batch); })).pipe(
+                map(batchedOutspends => ({ txIds, outspends: batchedOutspends.flat(1) })),
+                catchError(() => of({ txIds, outspends: [] })),
+              );
             } else {
-              return of([]);
+              return of({ txIds, outspends: [] });
             }
           }),
-          tap((batchedOutspends: Outspend[][][]) => {
-            // flatten batched results back into a single array
-            const outspends = batchedOutspends.flat(1);
+          tap(({ txIds, outspends }: { txIds: string[]; outspends: Outspend[][] }) => {
             if (!this.transactions) {
               return;
             }
-            const transactions = this.transactions.filter((tx) => !tx._outspends);
+            // The list may have been reordered or a transaction removed while loading.
+            const txByTxid = new Map(this.transactions.map(tx => [tx.txid, tx]));
             outspends.forEach((outspend, i) => {
-              transactions[i]._outspends = outspend;
+              const tx = txByTxid.get(txIds[i]);
+              if (tx) {
+                tx._outspends = outspend;
+              }
             });
             this.ref.markForCheck();
           }),
@@ -168,18 +172,20 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
         this.refreshChannels$
           .pipe(
             filter(() => this.stateService.networkSupportsLightning() && !this.txPreview),
-            switchMap((txIds) => this.apiService.getChannelByTxIds$(txIds)),
-            catchError((error) => {
-              // handle 404
-              return of([]);
-            }),
+            switchMap((txIds) => this.apiService.getChannelByTxIds$(txIds).pipe(
+              map(channels => channels.map((channel, i) => ({ txid: txIds[i], channel }))),
+              catchError(() => of([])),
+            )),
             tap((channels) => {
               if (!this.transactions) {
                 return;
               }
-              const transactions = this.transactions.filter((tx) => !tx._channels);
-              channels.forEach((channel, i) => {
-                transactions[i]._channels = channel;
+              const txByTxid = new Map(this.transactions.map(tx => [tx.txid, tx]));
+              channels.forEach(({ txid, channel }) => {
+                const tx = txByTxid.get(txid);
+                if (tx) {
+                  tx._channels = channel;
+                }
               });
             }),
           )
@@ -239,6 +245,7 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
       }
 
       this.transactionsLength = this.transactions.length;
+      this.loadLiquidAssetData();
 
       if (!this.txPreview) {
         this.cacheService.setTxCache(this.transactions);
@@ -253,51 +260,37 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
         tx['_interestingSignatures'] = false;
 
         if (this.addresses?.length) {
-          const addressIn = tx.vout.map(v => {
-            for (const address of this.addresses) {
-              switch (address.length) {
-                case 130: {
-                  if (v.scriptpubkey === '41' + address + 'ac') {
-                    return v.value;
-                  }
-                } break;
-                case 66: {
-                  if (v.scriptpubkey === '21' + address + 'ac') {
-                    return v.value;
-                  }
-                } break;
-                default:{
-                  if (v.scriptpubkey_address === address) {
-                    return v.value;
-                  }
-                } break;
-              }
+          tx['addressValue'] = getAddressActivity(tx, this.addresses).value;
+        }
+
+        for (const vout of [...tx.vout, ...tx.vin.map(vin => vin.prevout).filter(prevout => prevout)]) {
+          if (vout.scriptpubkey_type !== 'op_return') {
+            vout.postQuantumScheme ??= postQuantumScheme(vout.scriptpubkey);
+            vout.postQuantumScriptHash ??= vout.postQuantumScheme && scriptHash(vout.scriptpubkey);
+            if (vout.postQuantumScheme && vout.postQuantumMarkers === undefined) {
+              vout.postQuantumMarkers = postQuantumLockMarkers(vout.scriptpubkey);
             }
-            return 0;
-          }).reduce((acc, v) => acc + v, 0);
-          const addressOut = tx.vin.map(v => {
-            for (const address of this.addresses) {
-              switch (address.length) {
-                case 130: {
-                  if (v.prevout?.scriptpubkey === '41' + address + 'ac') {
-                    return v.prevout?.value;
-                  }
-                } break;
-                case 66: {
-                  if (v.prevout?.scriptpubkey === '21' + address + 'ac') {
-                    return v.prevout?.value;
-                  }
-                } break;
-                default:{
-                  if (v.prevout?.scriptpubkey_address === address) {
-                    return v.prevout?.value;
-                  }
-                } break;
-              }
+          }
+        }
+        for (const vin of tx.vin) {
+          if (vin.prevout?.postQuantumScheme && vin.postQuantumUnlockMarkers === undefined) {
+            vin.postQuantumUnlockMarkers = postQuantumUnlockMarkers(vin.prevout.postQuantumScheme, vin.scriptsig_asm);
+          }
+          if (vin.inner_witnessscript_asm && vin.postQuantumWitnessMarkers === undefined) {
+            const witnessScriptHex = extractInputWitnessScriptHex(vin);
+            vin.postQuantumWitnessMarkers = postQuantumLockMarkers(witnessScriptHex);
+            if (vin.postQuantumWitnessUnlockMarkers === undefined) {
+              vin.postQuantumWitnessUnlockMarkers = vin.postQuantumWitnessMarkers && postQuantumScheme(witnessScriptHex) === 'pqsb'
+                ? pqsbWitnessUnlockMarkers(vin.witness)
+                : null;
             }
-            return 0;
-          }).reduce((acc, v) => acc + v, 0);
-          tx['addressValue'] = addressIn - addressOut;
+          }
+          if (vin.inner_redeemscript_asm && vin.postQuantumRedeemMarkers === undefined) {
+            vin.postQuantumRedeemMarkers = postQuantumLockMarkers(extractLastPushHex(vin.scriptsig));
+          }
+          if (vin.prevout && vin.pqsbParameters === undefined) {
+            vin.pqsbParameters = pqsbParameters(vin);
+          }
         }
 
         if (!this.blockTime && tx.status.block_time && this.currency) {
@@ -317,8 +310,13 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
 
           // process signature data
           if (tx.vin.length && !tx.vin[0].is_coinbase) {
-            tx['_sigs'] = tx.vin.map(vin => processInputSignatures(vin));
-            tx['_sigmap'] = tx['_sigs'].reduce((map, sigs, vindex) => {
+            const allSigs = tx.vin.map(vin => processInputSignatures(vin));
+            // show only the owner's signatures; an input signed only by puzzle signatures shows one of them
+            tx['_sigs'] = allSigs.map(sigs => {
+              const ownerSigs = sigs.filter(sig => !sig.pqPuzzle);
+              return ownerSigs.length ? ownerSigs : sigs.slice(0, 1);
+            });
+            tx['_sigmap'] = allSigs.reduce((map, sigs, vindex) => {
               sigs.forEach(sig => {
                 map[sig.signature] = { sig, vindex };
               });
@@ -369,6 +367,19 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
         }
       }
     }
+  }
+
+  private loadLiquidAssetData(): void {
+    if (!this.isLiquid) {
+      return;
+    }
+
+    this.assetsService.getLiquidAssetsMinimalData(this.transactions).then((assets) => {
+      this.assetsMinimal = assets;
+      this.ref.markForCheck();
+    }).catch(() => {
+      this.ref.markForCheck();
+    });
   }
 
   updateAddressSimilarities(): void {
@@ -521,14 +532,6 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
       this.showFullScript = {};
       this.showFullWitness = {};
     } else {
-      this.showFullScript = this.transactions[0] ? this.transactions[0].vin.reduce((acc, _, i) => ({...acc, [i]: false}), {}) : {};
-      this.showFullWitness = this.transactions[0] ? this.transactions[0].vin.reduce((acc, vin, vinIndex) => {
-        acc[vinIndex] = vin.witness ? vin.witness.reduce((witnessAcc, _, witnessIndex) => {
-          witnessAcc[witnessIndex] = false;
-          return witnessAcc;
-        }, {}) : {};
-        return acc;
-      }, {}) : {};
       this.showDetails$.next(true);
     }
   }
@@ -550,6 +553,7 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
           for (const [index, vin] of temp.entries()) {
             newTx.vin[index].isInscription = vin.isInscription;
           }
+          this.loadLiquidAssetData();
           this.ref.markForCheck();
         });
     }
@@ -595,7 +599,8 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   toggleShowFullWitness(vinIndex: number, witnessIndex: number): void {
-    this.showFullWitness[vinIndex][witnessIndex] = !this.showFullWitness[vinIndex][witnessIndex];
+    const witnessFlags = this.showFullWitness[vinIndex] ??= {};
+    witnessFlags[witnessIndex] = !witnessFlags[witnessIndex];
   }
 
   toggleShowFullScriptPubkeyAsm(voutIndex: number): void {
@@ -606,12 +611,14 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
     this.showFullScriptPubkeyHex[voutIndex] = !this.showFullScriptPubkeyHex[voutIndex];
   }
 
-  toggleShowFullOpReturnData(voutIndex: number): void {
-    this.showFullOpReturnData[voutIndex] = !this.showFullOpReturnData[voutIndex];
+  toggleShowFullOpReturnData(txid: string, voutIndex: number): void {
+    const key = txid + '-vout-' + voutIndex;
+    this.showFullOpReturnData[key] = !this.showFullOpReturnData[key];
   }
 
-  toggleShowFullOpReturnPreview(voutIndex: number): void {
-    this.showFullOpReturnPreview[voutIndex] = !this.showFullOpReturnPreview[voutIndex];
+  toggleShowFullOpReturnPreview(txid: string, voutIndex: number): void {
+    const key = txid + '-vout-' + voutIndex;
+    this.showFullOpReturnPreview[key] = !this.showFullOpReturnPreview[key];
   }
 
   toggleTaprootControlBlock(vinIndex: number): void {
@@ -690,7 +697,8 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   sigIsInteresting(sig: SigInfo): boolean {
-    return sig.sighash !== SighashFlag.DEFAULT && sig.sighash !== SighashFlag.ALL;
+    // a puzzle signature is only displayed for an input with no owner signature, so the column must show it
+    return !!sig.pqPuzzle || (sig.sighash !== SighashFlag.DEFAULT && sig.sighash !== SighashFlag.ALL);
   }
 
   shouldShowSignatures(tx): boolean {
@@ -709,5 +717,6 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
     this.currencyChangeSubscription?.unsubscribe();
     this.networkSubscription.unsubscribe();
     this.signaturesSubscription.unsubscribe();
+    this.queryParamsSubscription?.unsubscribe();
   }
 }

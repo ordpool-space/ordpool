@@ -246,4 +246,97 @@ describe('OtsStoreService - persistence', () => {
     const fresh = TestBed.inject(OtsStoreService);
     expect(fresh.snapshot()).toEqual([]);
   });
+
+  describe('two tabs', () => {
+    const KEY = 'ordpool:ots:pending';
+    /** A second tab: the same storage, its own copy in memory. Browsers tell only the other tab about a write. */
+    const openTab = (): OtsStoreService => {
+      const tab = new OtsStoreService();
+      tabs.push(tab);
+      return tab;
+    };
+    const tellAbout = (key: string | null): void => { window.dispatchEvent(new StorageEvent('storage', { key })); };
+    const stored = (): OtsLocalStamp[] => JSON.parse(localStorage.getItem(KEY)!).stamps;
+    let tabs: OtsStoreService[];
+
+    beforeEach(() => { tabs = []; });
+    afterEach(() => {
+      jest.restoreAllMocks();
+      tabs.forEach((t) => t.ngOnDestroy());
+    });
+
+    it('a change to one row keeps what the other tab stored in the meantime, in that row and in others', () => {
+      svc.add(makeStamp({ id: 'a' }));
+      const other = openTab();
+      other.update('a', (s) => ({ ...s, status: 'ready', readyAt: 5 }));
+      other.add(makeStamp({ id: 'b' }));
+      svc.update('a', (s) => ({ ...s, downloadCount: 1 }));
+      expect(stored()).toEqual([makeStamp({ id: 'b' }), makeStamp({ id: 'a', status: 'ready', readyAt: 5, downloadCount: 1 })]);
+      expect(svc.snapshot()).toEqual(stored());
+    });
+
+    it('a new row and a removed row keep the rows of the other tab', () => {
+      svc.add(makeStamp({ id: 'a' }));
+      const other = openTab();
+      other.add(makeStamp({ id: 'b' }));
+      svc.add(makeStamp({ id: 'c' }));
+      expect(stored().map((s) => s.id)).toEqual(['c', 'b', 'a']);
+      other.remove('a');
+      expect(stored().map((s) => s.id)).toEqual(['c', 'b']);
+    });
+
+    it('a late change to a row the other tab cleared does not bring it back', () => {
+      svc.add(makeStamp({ id: 'a' }));
+      openTab().remove('a');
+      svc.update('a', (s) => ({ ...s, status: 'ready' }));
+      expect(stored()).toEqual([]);
+    });
+
+    it('the other tab shows a change without a reload; other keys change nothing', () => {
+      const other = openTab();
+      svc.add(makeStamp({ id: 'a' }));
+      tellAbout('something-else');
+      expect(other.snapshot()).toEqual([]);
+      tellAbout(KEY);
+      expect(other.snapshot().map((s) => s.id)).toEqual(['a']);
+    });
+
+    it('a full storage: this tab keeps its own changes and still sees new rows of the other', () => {
+      svc.add(makeStamp({ id: 'a' }));
+      const other = openTab();
+      const setItem = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+      svc.update('a', (s) => ({ ...s, downloadCount: 1 }));
+      svc.update('a', (s) => ({ ...s, downloadCount: s.downloadCount + 1 }));
+      expect(svc.snapshot()[0].downloadCount).toBe(2);
+      setItem.mockRestore();
+      other.add(makeStamp({ id: 'b' }));
+      svc.update('a', (s) => ({ ...s, status: 'ready' }));
+      expect(stored()).toEqual([makeStamp({ id: 'a', status: 'ready', downloadCount: 2 }), makeStamp({ id: 'b' })]);
+
+      other.remove('b');
+      svc.update('a', (s) => ({ ...s, downloadCount: 3 }));
+      expect(stored().map((s) => s.id)).toEqual(['a']);
+    });
+
+    it('update() tells whether the row reached the storage, and read() shows what is there', () => {
+      svc.add(makeStamp({ id: 'a' }));
+      const other = openTab();
+      expect(svc.update('gone', (s) => s)).toBe(false);
+      expect(svc.update('a', (s) => ({ ...s, downloadCount: 1 }))).toBe(true);
+      expect(other.read('a')?.downloadCount).toBe(1);
+      expect(other.read('gone')).toBeUndefined();
+      jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+      expect(svc.update('a', (s) => ({ ...s, downloadCount: 2 }))).toBe(false);
+    });
+
+    it('a storage that was emptied or cannot be read: the rows in memory are written again', () => {
+      svc.add(makeStamp({ id: 'a' }));
+      for (const raw of [null, '{ broken json', JSON.stringify({ stamps: [] })]) {
+        if (raw === null) localStorage.removeItem(KEY); else localStorage.setItem(KEY, raw);
+        svc.update('a', (s) => ({ ...s, downloadCount: s.downloadCount + 1 }));
+        expect(stored().map((s) => s.id)).toEqual(['a']);
+      }
+      expect(stored()[0].downloadCount).toBe(3);
+    });
+  });
 });

@@ -1,27 +1,47 @@
 import { Injectable, OnDestroy } from '@angular/core';
 import { fromEvent, Subscription, timer } from 'rxjs';
 import { filter } from 'rxjs/operators';
+import { hexToBytes, OtsBitcoinAttestation } from 'ordpool-parser';
 import { environment } from '@environments/environment';
 
+import { checkBitcoinAttestation, readCalendarBranch } from './ots-proof-check';
 import {
+  OtsLocalCalendar,
   OtsLocalStamp,
   OtsStoreService,
   bytesToBase64,
+  isPublished,
 } from './ots-store.service';
 
 /*
 Test cases:
-- Tab visible with 1 queued stamp: GET /timestamp/<hash> for each calendar
-  every 60s, until any one returns 200; mark stamp as 'ready'.
+- Tab visible with 1 queued stamp: GET /timestamp/<commitment> for each
+  calendar every 60s; the stamp is 'ready' once one answer leads to the Merkle
+  root of its block. Any other answer leaves it queued.
 - Tab hidden: polling pauses; resumes immediately on visibilitychange.
+- Several stamps: they take turns, the calendars of one stamp are asked together.
+- Stamp older than 48h whose stored answer proves nothing: the calendar is
+  asked once more, once per stamp and calendar, across reloads and tabs.
 - Stamp older than 48h, still no calendar published: marked as 'failed',
   polling stops for that stamp.
 - 3 calendars, alice publishes first: stamp flips to 'ready' immediately,
-  poller keeps probing bob/finney for ~60s for multi-anchor redundancy.
+  poller keeps asking bob/finney every 60s for 90 s and then every 10 minutes
+  until the stamp is 48h old, because the row promises to add their anchors to
+  the next download.
 */
 
 const POLL_INTERVAL_MS = 60_000;
-const MULTI_ANCHOR_GRACE_MS = 90_000;     // after first publish, keep polling siblings this long
+const MULTI_ANCHOR_GRACE_MS = 90_000;
+/** How long a ready stamp leaves a calendar alone between two questions, once the grace is over. */
+const FOLLOW_UP_INTERVAL_MS = 10 * 60_000;
+/** After this long the next stamp gets its turn, so one silent request cannot hold up the others. */
+const TURN_LIMIT_MS = 30_000;
+/**
+ * How long a tab waits before it reads back its own mark. A write reaches the
+ * other tabs with a delay, so two tabs can both believe they were first; after
+ * the wait all of them see the same, last mark.
+ */
+const MARK_SETTLE_MS = 2_000;
 const STUCK_TIMEOUT_MS = 48 * 60 * 60 * 1000;
 
 /**
@@ -39,11 +59,18 @@ export function calendarResultFromProxy(status: unknown, submittedAt: number, no
   return 'pending';
 }
 
+/** What one check of a calendar found. Only a proof carries bytes to store. */
+type CalendarAnswer =
+  | { result: 'published'; errorMessage: null; upgradedBase64: string; provenHeight: number }
+  | { result: 'pending' | 'not-found' | 'error'; errorMessage: string | null };
+
 @Injectable({ providedIn: 'root' })
 export class OtsPollerService implements OnDestroy {
 
   private tickSub: Subscription | null = null;
   private visibilitySub: Subscription | null = null;
+  private apiBase = environment.apiBaseUrl || '';
+  private ticking = false;
   private inflight = new Set<string>();    // stamp.id|calendar.uri keys we're currently fetching
 
   constructor(private store: OtsStoreService) {
@@ -65,111 +92,170 @@ export class OtsPollerService implements OnDestroy {
     this.tickSub = timer(0, POLL_INTERVAL_MS).subscribe(() => this.tick());
   }
 
-  private tick(): void {
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    const now = Date.now();
-    for (const stamp of this.store.snapshot()) {
-      this.advanceStamp(stamp, now);
+  /** One round over all stamps, one stamp after the other. A round that still runs is not doubled. */
+  private async tick(): Promise<void> {
+    if (this.ticking) return;
+    this.ticking = true;
+    try {
+      for (const { id } of this.store.snapshot()) {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        // Read at its turn: the turns before it take time, and the row may have changed since.
+        const stamp = this.store.snapshot().find(s => s.id === id);
+        if (stamp) await this.advanceStamp(stamp, Date.now());
+      }
+    } finally {
+      this.ticking = false;
     }
   }
 
-  private advanceStamp(stamp: OtsLocalStamp, now: number): void {
+  private async advanceStamp(stamp: OtsLocalStamp, now: number): Promise<void> {
     if (stamp.status === 'failed') return;
 
-    // 48h stuck check: not ready AND no successful calendar AND past timeout.
     if (stamp.status === 'queued' && now - stamp.submittedAt > STUCK_TIMEOUT_MS) {
-      this.store.update(stamp.id, s => ({ ...s, status: 'failed' }));
+      this.store.update(stamp.id, s => s.status === 'queued' ? { ...s, status: 'failed' } : s);
       return;
     }
 
-    // Multi-anchor grace: stop polling siblings ~90s after first publish.
-    const inGrace =
-      stamp.status === 'ready' &&
-      stamp.readyAt !== null &&
-      now - stamp.readyAt < MULTI_ANCHOR_GRACE_MS;
-
-    if (stamp.status === 'ready' && !inGrace) return;
-
+    const turn: Promise<void>[] = [];
     for (const cal of stamp.calendars) {
-      if (cal.upgradedBase64) continue;
+      if (!this.isDue(stamp, cal, now)) continue;
       const key = stamp.id + '|' + cal.uri;
       if (this.inflight.has(key)) continue;
       this.inflight.add(key);
-      this.upgradeOne(stamp, cal.uri).finally(() => this.inflight.delete(key));
+      turn.push(this.upgradeOne(stamp, cal.uri).finally(() => this.inflight.delete(key)));
+    }
+    if (turn.length === 0) return;
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      Promise.all(turn),
+      new Promise<void>(resolve => { limit = setTimeout(resolve, TURN_LIMIT_MS); }),
+    ]);
+    clearTimeout(limit);
+  }
+
+  /**
+   * `lastCheckedAt` is stored with the row, so the pause between two questions
+   * also holds after a reload and across tabs.
+   */
+  private isDue(stamp: OtsLocalStamp, cal: OtsLocalCalendar, now: number): boolean {
+    if (cal.provenHeight !== undefined) return false;
+    // A stored answer still has to be compared with its block, however old it is.
+    if (isPublished(cal)) return true;
+    if (stamp.status === 'queued') return true;
+    if (now - stamp.submittedAt > STUCK_TIMEOUT_MS) return false;
+    return now - (stamp.readyAt ?? 0) < MULTI_ANCHOR_GRACE_MS || now - cal.lastCheckedAt >= FOLLOW_UP_INTERVAL_MS;
+  }
+
+  /**
+   * Gets one calendar's proof for a stamp and records what it is worth. A
+   * stored answer that was never compared with its block is checked first; the
+   * calendar is asked again only when that answer proves nothing.
+   */
+  private async upgradeOne(stamp: OtsLocalStamp, calendarUri: string): Promise<void> {
+    const cal = stamp.calendars.find(c => c.uri === calendarUri);
+    if (!cal || !cal.commitmentHex) return;
+    if (cal.upgradedBase64) {
+      const stored = await this.checkAnswer(stamp, cal, cal.upgradedBase64);
+      if (stored.result === 'pending') return;   // block not available now, the next tick checks again
+      if (stored.result === 'published') {
+        this.record(stamp, calendarUri, stored);
+        return;
+      }
+      if (Date.now() - stamp.submittedAt > STUCK_TIMEOUT_MS && !(await this.mayAskLate(stamp, calendarUri))) {
+        this.record(stamp, calendarUri, stored);
+        return;
+      }
+    }
+    this.record(stamp, calendarUri, await this.askCalendar(stamp, cal));
+  }
+
+  /**
+   * After the 48 hours a calendar gets one last question for a stored answer
+   * that proves nothing. The mark is stored first, and without it in the
+   * storage nothing is asked: a reload could otherwise ask again.
+   */
+  private async mayAskLate(stamp: OtsLocalStamp, calendarUri: string): Promise<boolean> {
+    const mark = crypto.randomUUID();
+    const markOf = (s: OtsLocalStamp | undefined): string | undefined => s?.calendars.find(c => c.uri === calendarUri)?.lateQuestionBy;
+    if (markOf(this.store.read(stamp.id))) return false;
+    const saved = this.store.update(stamp.id, s => ({
+      ...s, calendars: s.calendars.map(c => c.uri === calendarUri ? { ...c, lateQuestionBy: mark } : c),
+    }));
+    if (!saved) return false;
+    await new Promise(resolve => setTimeout(resolve, MARK_SETTLE_MS));
+    return markOf(this.store.read(stamp.id)) === mark;
+  }
+
+  /**
+   * Our backend proxy stands between browser and calendar, because public OTS
+   * calendars send no Access-Control-Allow-Origin on /timestamp/<commitment>.
+   *
+   * The lookup key is the commitment (msg at the PendingAttestation node), NOT
+   * the file hash. Calendars index their batches by commitment; querying by
+   * file hash 404s forever.
+   */
+  private async askCalendar(stamp: OtsLocalStamp, cal: OtsLocalCalendar): Promise<CalendarAnswer> {
+    const calendarHost = (() => {
+      try { return new URL(cal.uri).hostname; } catch { return ''; }
+    })();
+    try {
+      const resp = await fetch(`${this.apiBase}/api/v1/ordpool/ots/upgrade/${calendarHost}/${cal.commitmentHex}`, { method: 'GET' });
+      if (resp.status !== 200) return { result: 'error', errorMessage: 'HTTP ' + resp.status };
+      // The proxy answers 200 for a pending stamp too; we distinguish by
+      // Content-Type so Chrome's devtools doesn't log "Failed to load
+      // resource: 404" every minute. JSON body = pending, binary = an answer.
+      if ((resp.headers.get('content-type') || '').includes('json')) {
+        const body = await resp.json().catch(() => null) as { status?: unknown } | null;
+        return { result: calendarResultFromProxy(body?.status, stamp.submittedAt, Date.now()), errorMessage: null };
+      }
+      return await this.checkAnswer(stamp, cal, bytesToBase64(new Uint8Array(await resp.arrayBuffer())));
+    } catch (e) {
+      return { result: 'error', errorMessage: e instanceof Error ? e.message : 'fetch failed' };
     }
   }
 
   /**
-   * GET /timestamp/<hex_hash> on the given calendar. 200 => calendar has
-   * published its batch and the response body is the upgraded subtree;
-   * splice it into the stamp and possibly mark the stamp as ready.
-   * 404 / 5xx => still pending or transient error; just record the result.
+   * An answer is a proof only when it leads from this file's hash to the
+   * Merkle root of a block. A block that cannot be looked up decides nothing,
+   * so the calendar stays pending and is asked again.
    */
-  private async upgradeOne(stamp: OtsLocalStamp, calendarUri: string): Promise<void> {
-    // Hit our backend proxy instead of the calendar directly: public OTS
-    // calendars don't send Access-Control-Allow-Origin on /timestamp/<hash>,
-    // so a browser GET would be blocked. The backend just forwards the bytes
-    // and the upstream status code.
-    //
-    // CRUCIAL: the lookup key is the commitment (msg at the PendingAttestation
-    // node), NOT the file hash. Calendars index their batches by commitment;
-    // querying by file hash 404s forever.
-    const cal = stamp.calendars.find(c => c.uri === calendarUri);
-    if (!cal || !cal.commitmentHex) return;
-    const apiBase = environment.apiBaseUrl || '';
-    const calendarHost = (() => {
-      try { return new URL(calendarUri).hostname; } catch { return ''; }
-    })();
-    const url = `${apiBase}/api/v1/ordpool/ots/upgrade/${calendarHost}/${cal.commitmentHex}`;
-    let bodyB64: string | null = null;
-    let result: 'pending' | 'published' | 'not-found' | 'error' = 'error';
-    let errorMessage: string | null = null;
+  private async checkAnswer(stamp: OtsLocalStamp, cal: OtsLocalCalendar, upgradedBase64: string): Promise<CalendarAnswer> {
+    let bitcoin: OtsBitcoinAttestation[];
     try {
-      const resp = await fetch(url, { method: 'GET' });
-      // Backend proxy always returns 200; we distinguish by Content-Type so
-      // Chrome's devtools doesn't log "Failed to load resource: 404" every
-      // minute while a stamp is still pending. JSON body = pending, binary
-      // = upgraded.
-      const ct = resp.headers.get('content-type') || '';
-      if (resp.status === 200 && ct.includes('json')) {
-        const body = await resp.json().catch(() => null) as { status?: unknown } | null;
-        result = calendarResultFromProxy(body?.status, stamp.submittedAt, Date.now());
-      } else if (resp.status === 200) {
-        const buf = new Uint8Array(await resp.arrayBuffer());
-        bodyB64 = bytesToBase64(buf);
-        result = 'published';
-      } else {
-        errorMessage = 'HTTP ' + resp.status;
-      }
-    } catch (e) {
-      errorMessage = e instanceof Error ? e.message : 'fetch failed';
+      ({ bitcoin } = await readCalendarBranch(hexToBytes(stamp.fileHashHex), { ...cal, upgradedBase64 }));
+    } catch {
+      return { result: 'error', errorMessage: 'the answer could not be read' };
     }
+    if (bitcoin.length === 0) return { result: 'error', errorMessage: 'the answer names no Bitcoin block' };
+    let undecided = false;
+    for (const attestation of bitcoin) {
+      const { match, blockheight } = await checkBitcoinAttestation(this.apiBase, attestation);
+      if (match) return { result: 'published', errorMessage: null, upgradedBase64, provenHeight: blockheight };
+      undecided ||= match === null;
+    }
+    return undecided
+      ? { result: 'pending', errorMessage: null }
+      : { result: 'error', errorMessage: 'the answer does not match its Bitcoin block' };
+  }
 
+  /** A proof that is already stored stays, whatever a later answer or another tab says. */
+  private record(stamp: OtsLocalStamp, calendarUri: string, answer: CalendarAnswer): void {
     const now = Date.now();
-    let firedReadyNotification = false;
+    let becameReady = false;
     this.store.update(stamp.id, s => {
+      const { result, ...facts } = answer;
       const calendars = s.calendars.map(c =>
-        c.uri === calendarUri
-          ? {
-              ...c,
-              upgradedBase64: bodyB64 ?? c.upgradedBase64,
-              lastCheckedAt: now,
-              lastResult: result,
-              errorMessage,
-            }
-          : c
-      );
-      const anyPublished = calendars.some(c => !!c.upgradedBase64);
-      const justBecameReady = anyPublished && s.status === 'queued';
-      if (justBecameReady) firedReadyNotification = true;
+        c.uri === calendarUri && c.provenHeight === undefined ? { ...c, ...facts, lastCheckedAt: now, lastResult: result } : c);
+      const ready = calendars.some(isPublished);
+      becameReady = ready && s.status !== 'ready';
       return {
         ...s,
         calendars,
-        status: anyPublished ? 'ready' : s.status,
-        readyAt: justBecameReady ? now : s.readyAt,
+        status: ready ? 'ready' : s.status === 'ready' ? 'queued' : s.status,
+        readyAt: becameReady ? now : ready ? s.readyAt : null,
       };
     });
-    if (firedReadyNotification) this.notifyReady(stamp.filename);
+    if (becameReady) this.notifyReady(stamp.filename);
   }
 
   /**

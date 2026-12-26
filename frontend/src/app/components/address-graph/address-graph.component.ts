@@ -10,6 +10,7 @@ import { RelativeUrlPipe } from '@app/shared/pipes/relative-url/relative-url.pip
 import { StateService } from '@app/services/state.service';
 import { PriceService } from '@app/services/price.service';
 import { FiatCurrencyPipe } from '@app/shared/pipes/fiat-currency.pipe';
+import { isMobile } from '@app/shared/common.utils';
 
 const periodSeconds = {
   '1d': (60 * 60 * 24),
@@ -38,6 +39,7 @@ const periodSeconds = {
 export class AddressGraphComponent implements OnChanges, OnDestroy {
   @Input() address: string;
   @Input() isPubkey: boolean = false;
+  @Input() isScriptHash: boolean = false;
   @Input() stats: ChainStats;
   @Input() addressSummary$: Observable<AddressTxSummary[]> | null;
   @Input() period: '1d' | '3d' | '1w' | '1m' | '6m' | '1y' | 'all' = 'all';
@@ -58,6 +60,7 @@ export class AddressGraphComponent implements OnChanges, OnDestroy {
   hoverData: any[] = [];
   conversions: any;
   allowZoom: boolean = false;
+  yAxisRanges: { min: number, max: number, interval: number }[] = [];
 
   selected = { [$localize`:@@7e69426bd97a606d8ae6026762858e6e7c86a1fd:Balance`]: true, 'Fiat': false };
 
@@ -94,13 +97,15 @@ export class AddressGraphComponent implements OnChanges, OnDestroy {
     if (changes.defaultFiat) {
       this.selected['Fiat'] = !!this.defaultFiat;
     }
-    if (changes.address || changes.isPubkey || changes.addressSummary$ || changes.stats) {
+    if (changes.address || changes.isPubkey || changes.isScriptHash || changes.addressSummary$ || changes.stats) {
       if (this.subscription) {
         this.subscription.unsubscribe();
       }
       this.subscription = combineLatest([
         this.redraw$,
-        (this.addressSummary$ || (this.isPubkey
+        (this.addressSummary$ || (this.isScriptHash
+          ? this.electrsApiService.getScriptHashSummaryByHash$(this.address)
+          : this.isPubkey
           ? this.electrsApiService.getScriptHashSummary$((this.address.length === 66 ? '21' : '41') + this.address + 'ac')
           : this.electrsApiService.getAddressSummary$(this.address)).pipe(
           catchError(e => {
@@ -186,6 +191,7 @@ export class AddressGraphComponent implements OnChanges, OnDestroy {
 
     const maxValue = this.data.reduce((acc, d) => Math.max(acc, Math.abs(d[1] ?? d.value[1])), 0);
     const minValue = this.data.reduce((acc, d) => Math.min(acc, Math.abs(d[1] ?? d.value[1])), maxValue);
+    this.yAxisRanges = this.computeYAxisRanges(-Infinity, Infinity);
 
     this.adjustedRight = this.selected['Fiat'] ? +this.right + 40 : +this.right;
     this.adjustedLeft = this.selected[$localize`:@@7e69426bd97a606d8ae6026762858e6e7c86a1fd:Balance`] ? +this.left : +this.left - 40;
@@ -211,6 +217,7 @@ export class AddressGraphComponent implements OnChanges, OnDestroy {
       },
       graphic: graphicElements.length > 0 ? graphicElements : undefined,
       legend: (this.showLegend && !this.stateService.isAnyTestnet()) ? {
+        top: 'top',
         data: [
           {
             name: $localize`:@@7e69426bd97a606d8ae6026762858e6e7c86a1fd:Balance`,
@@ -235,7 +242,7 @@ export class AddressGraphComponent implements OnChanges, OnDestroy {
         }
       } : undefined,
       tooltip: {
-        show: !this.isMobile(),
+        show: !isMobile(),
         trigger: 'axis',
         axisPointer: {
           type: 'line'
@@ -311,7 +318,7 @@ export class AddressGraphComponent implements OnChanges, OnDestroy {
       },
       xAxis: {
         type: 'time',
-        splitNumber: this.isMobile() ? 5 : 10,
+        splitNumber: isMobile() ? 5 : 10,
         axisLabel: {
           hideOverlap: true,
         }
@@ -347,7 +354,7 @@ export class AddressGraphComponent implements OnChanges, OnDestroy {
           splitLine: {
             show: false,
           },
-          min: this.period === 'all' ? 0 : 'dataMin'
+          ...this.yAxisRanges[0],
         },
         {
           type: 'value',
@@ -361,7 +368,7 @@ export class AddressGraphComponent implements OnChanges, OnDestroy {
           splitLine: {
             show: false,
           },
-          min: this.period === 'all' ? 0 : 'dataMin'
+          ...this.yAxisRanges[1],
         },
       ],
       series: [
@@ -398,6 +405,7 @@ export class AddressGraphComponent implements OnChanges, OnDestroy {
       ],
       dataZoom: this.allowZoom ? [{
         type: 'inside',
+        filterMode: 'none',
         realtime: true,
         zoomLock: true,
         maxSpan: 100,
@@ -407,6 +415,7 @@ export class AddressGraphComponent implements OnChanges, OnDestroy {
         showDetail: false,
         show: true,
         type: 'slider',
+        filterMode: 'none',
         brushSelect: false,
         realtime: true,
         left: this.adjustedLeft,
@@ -451,6 +460,7 @@ export class AddressGraphComponent implements OnChanges, OnDestroy {
       },
       graphic: graphicElements.length > 0 ? graphicElements : undefined,
       legend: {
+        top: 'top',
         selected: this.selected,
       },
       dataZoom: this.allowZoom ? [{
@@ -472,6 +482,58 @@ export class AddressGraphComponent implements OnChanges, OnDestroy {
     this.chartInstance.on('showTip', this.onTooltip.bind(this));
     this.chartInstance.on('click', 'series', this.onChartClick.bind(this));
     this.chartInstance.on('legendselectchanged', this.onLegendSelectChanged.bind(this));
+    this.chartInstance.on('datazoom', this.onDataZoom.bind(this));
+  }
+
+  onDataZoom() {
+    const [start, end] = this.chartInstance.getModel().getComponent('dataZoom', 0)?.getValueRange() || [];
+    if (start == null || end == null) {
+      return;
+    }
+    this.yAxisRanges = this.computeYAxisRanges(start, end);
+    this.chartInstance.setOption({ yAxis: this.yAxisRanges });
+  }
+
+  computeYAxisRanges(start: number, end: number): { min: number, max: number, interval: number }[] {
+    return [
+      this.fitAxis(this.data.map(d => Array.isArray(d) ? d : d.value), start, end, 1),
+      this.fitAxis(this.fiatData, start, end, 0),
+    ];
+  }
+
+  fitAxis(points: any[][], start: number, end: number, minInterval: number): { min: number, max: number, interval: number } {
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = 0; i < points.length; i++) {
+      const [time, value] = points[i];
+      if (time > end || (time < start && points[i + 1]?.[0] <= start)) {
+        continue;
+      }
+      lo = Math.min(lo, value);
+      hi = Math.max(hi, value);
+    }
+    if (hi === -Infinity) {
+      return { min: null, max: null, interval: null };
+    }
+    if (this.period === 'all' || lo === hi) {
+      lo = Math.min(0, lo);
+    }
+    if (hi === lo) {
+      return { min: null, max: null, interval: null };
+    }
+    const interval = this.niceInterval((hi - lo) / 5, minInterval);
+    return {
+      min: Math.floor(lo / interval) * interval,
+      max: Math.ceil(hi / interval) * interval,
+      interval,
+    };
+  }
+
+  niceInterval(rough: number, minInterval: number): number {
+    const exponent = Math.pow(10, Math.floor(Math.log10(rough)));
+    const fraction = rough / exponent;
+    const nice = fraction < 1.5 ? 1 : fraction < 2.5 ? 2 : fraction < 4 ? 3 : fraction < 7 ? 5 : 10;
+    return Math.max(minInterval, nice * exponent);
   }
 
   ngOnDestroy(): void {
@@ -480,25 +542,21 @@ export class AddressGraphComponent implements OnChanges, OnDestroy {
     }
   }
 
-  isMobile() {
-    return (window.innerWidth <= 767.98);
-  }
-
   extendSummary(summary) {
     const extendedSummary = summary.slice();
 
     // Add a point at today's date to make the graph end at the current time
     extendedSummary.unshift({ time: Date.now() / 1000, value: 0 });
 
-    let maxTime = Date.now() / 1000;
-
+    const timeStep = 0.001;
     const oneHour = 60 * 60;
     // Fill gaps longer than interval
     for (let i = 0; i < extendedSummary.length - 1; i++) {
-      if (extendedSummary[i].time > maxTime) {
-        extendedSummary[i].time = maxTime - 30;
+      if (extendedSummary[i].height !== undefined && extendedSummary[i + 1].height === extendedSummary[i].height) {
+        extendedSummary[i + 1].time = extendedSummary[i].time;
+      } else if (extendedSummary[i + 1].time >= extendedSummary[i].time) {
+        extendedSummary[i + 1].time = extendedSummary[i].time - timeStep;
       }
-      maxTime = extendedSummary[i].time;
       const hours = Math.floor((extendedSummary[i].time - extendedSummary[i + 1].time) / oneHour);
       if (hours > 1) {
         for (let j = 1; j < hours; j++) {
@@ -514,8 +572,8 @@ export class AddressGraphComponent implements OnChanges, OnDestroy {
 
   graphicElements() {
     const children = [];
-    const imgWidth = this.isMobile() ? 60 : 120;
-    const imgHeight = this.isMobile() ? 40 : 80;
+    const imgWidth = isMobile() ? 60 : 120;
+    const imgHeight = isMobile() ? 40 : 80;
 
     if (this.image) {
       children.push({
@@ -540,7 +598,7 @@ export class AddressGraphComponent implements OnChanges, OnDestroy {
         style: {
           fill: 'var(--fg)',
           text: this.label,
-          font: this.isMobile() ? '18px sans-serif' : '24px sans-serif',
+          font: isMobile() ? '18px sans-serif' : '24px sans-serif',
           textAlign: 'center'
         }
       });
@@ -549,7 +607,7 @@ export class AddressGraphComponent implements OnChanges, OnDestroy {
     if (children.length) {
       return [{
         type: 'group',
-        right: this.adjustedRight + (this.isMobile() ? 10 : 22),
+        right: this.adjustedRight + (isMobile() ? 10 : 22),
         bottom: '36px',
         z: 100,
         silent: true,

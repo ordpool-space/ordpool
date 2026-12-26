@@ -6,7 +6,6 @@ import { StateService } from '@app/services/state.service';
 import { WebsocketService } from '@app/services/websocket.service';
 import { RelativeUrlPipe } from '@app/shared/pipes/relative-url/relative-url.pipe';
 import { ActiveFilter, toFlags } from '@app/shared/filters.utils';
-import { CubeHover } from './mempool-3d.component';
 import { CubeFilter, NO_FILTER } from './mempool-cube-layout';
 import { StorageService } from '@app/services/storage.service';
 import { BlockLayoutService } from '@components/_ordpool/block-layout/block-layout.service';
@@ -42,24 +41,13 @@ import { detectWebGL2, initialMempoolView, MEMPOOL_VIEW_PREFERENCE, MempoolView 
         data-testid="mempool-filters"></app-block-filters>
     }
     @if (view === '3d') {
-      <app-mempool-3d
+      <app-cube-stage
         [transactions]="transactions"
         [blockVSize]="stateService.blockVSize"
         [filter]="activeFilter"
         [layout]="blockLayout.layout$ | async"
-        (txHover)="hover = $event"
         (txClick)="openTx($event)"
-        (unsupported)="fallBack()"
-        (loadFailed)="fallBack()"
-        (contextLost)="fallBack()"
-        data-testid="mempool-3d"></app-mempool-3d>
-      <app-block-overview-tooltip
-        [tx]="hover?.tx"
-        [cursorPosition]="hover?.position"
-        [clickable]="!!hover?.pinned"
-        [filterFlags]="activeFilter.flags"
-        [filterMode]="activeFilter.mode"
-      ></app-block-overview-tooltip>
+        (failed)="fallBack()"></app-cube-stage>
     } @else {
       <app-mempool-block-overview [index]="index" (txPreviewEvent)="txPreviewEvent.emit($event)" [showFilters]="false"
         [filterFlags]="activeFilter.flags" [filterMode]="activeFilter.mode"></app-mempool-block-overview>
@@ -102,7 +90,6 @@ export class MempoolBlockViewSwitchComponent implements OnInit, OnChanges, OnDes
   filtersAvailable = false;
   /** The chips' choice; only applied while there is something to filter. */
   private chips: CubeFilter = NO_FILTER;
-  hover: CubeHover | null = null;
   /** The chips lay themselves out by the width they have. */
   cssWidth = 800;
 
@@ -142,7 +129,6 @@ export class MempoolBlockViewSwitchComponent implements OnInit, OnChanges, OnDes
       });
       this.transactions = null;
       this.filtersAvailable = false;
-      this.hover = null;
       this.track();
     }
   }
@@ -158,7 +144,6 @@ export class MempoolBlockViewSwitchComponent implements OnInit, OnChanges, OnDes
     if (view === this.view) return;
     MEMPOOL_VIEW_PREFERENCE.write(this.storageService, view);
     this.view = view;
-    this.hover = null;
     // After the classic view is gone: its teardown schedules the end of the
     // tracking, and asking again afterwards is what keeps it running.
     if (view === '3d') setTimeout(() => this.track());
@@ -167,7 +152,6 @@ export class MempoolBlockViewSwitchComponent implements OnInit, OnChanges, OnDes
   /** 3D could not run here; the classic drawing takes over for this visit. */
   fallBack(): void {
     this.view = 'classic';
-    this.hover = null;
     this.cd.markForCheck();
   }
 

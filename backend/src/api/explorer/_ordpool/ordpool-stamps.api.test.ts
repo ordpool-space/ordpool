@@ -47,7 +47,8 @@ describe('OrdpoolStampsApi.$getStamp', () => {
 
     const result = await ordpoolStampsApi.$getStamp(TXID);
 
-    expect(result).toBe(stamp);
+    expect(result?.contentType).toBe('image/png');
+    expect(result?.getDataRaw()).toEqual(stamp.getDataRaw());
   });
 
   it('returns undefined for SRC-20 artifacts (StampParserService also yields these but they have no raw renderable bytes)', async () => {
@@ -95,7 +96,7 @@ describe('OrdpoolStampsApi.$getStamp', () => {
   it('uses the mempool entry when present and skips the bitcoin API', async () => {
     const tx = { txid: TXID, vin: [{ witness: [], scriptsig: '' }], vout: [] };
     (memPool.getMempool as jest.Mock).mockReturnValue({ [TXID]: tx });
-    parseSpy.mockReturnValue({ type: DigitalArtifactType.Stamp, contentType: 'image/png' } as any);
+    parseSpy.mockReturnValue({ type: DigitalArtifactType.Stamp, contentType: 'image/png', getDataRaw: () => new Uint8Array([1]) } as any);
 
     await ordpoolStampsApi.$getStamp(TXID);
 

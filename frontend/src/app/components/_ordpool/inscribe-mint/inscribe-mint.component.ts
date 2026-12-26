@@ -1,24 +1,23 @@
 import { IconName } from '@fortawesome/fontawesome-common-types';
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { backoffTicks } from '@app/shared/ordpool-backoff';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { AbstractControl, FormControl, FormGroup, Validators } from '@angular/forms';
 import { BehaviorSubject, combineLatest, debounceTime, filter, firstValueFrom, map, shareReplay, Subject, take, tap } from 'rxjs';
 
 import { detectMimeType } from 'ordpool-parser';
-import { AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, Cat21Service, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, AssetConsent, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, findRareSatsInOutputs, getMinimumUtxoSize, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, SatPickerRow, singleAddressCaveat, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, FundingNoticePick, FundingNoticeView, expertRequiredListDetails, droppedPickLine, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE, isConsentRefusalCode, LandingRefusal, ToldSentence } from 'ordpool-sdk';
+import { isSatAmount, AUTO_SCAN_MAX_VALUE_SAT, BITCOIN_MIN_RELAY_FEE_SAT_PER_VBYTE, DEFAULT_MAX_BATCH_CONTENT_BYTES, InscribePreview, RevealBreakdown, RevealCostPart, RevealPartName, RevealWeightVerdict, Cat21Service, CoinSentenceParts, CompressionAssessment, ExpertRequiredCause, INSCRIBE_POSTAGE_SATS, InscribeMintOrchestrator, InscribeOperationGateResult, InscribeSnapshot, InscribeUtxoSimulation, AssetConsent, InscriptionContentEncoding, InscriptionExistence, KnownOrdinalWallets, SimulateInscribeFeesResult, TxnOutput, UtxoAssetDetail, UtxoContentScanner, UtxoScanBucket, UtxoScanState, WalletInfo, WalletService, assessCompression, bucketOf, checkInscriptionsExist, encodeCborDeterministic, findRareSatsInOutputs, getMinimumUtxoSize, expertRequiredCause, InscribeBatchContent, InscribeSatTarget, inscribeSatSourceFromRow, inscribeUserMessage, InscribeInputError, InscribeRevealPendingError, isFundingSelectionChangedError, outpointKey, SatPickerRow, singleAddressCaveat, usesSingleAddress, validateInscribeOperation, COIN_LIST_ARIA_LABEL, CoinCardView, formatSatAmount, formatSats, shortenIdentifier, shortenOutpoint, FundingNoticePick, FundingNoticeView, expertRequiredListDetails, LEDGER_LABELS, COST_LINE_LABELS, parseFeeRateInput, feeRateInputError, FEE_RATE_INPUT_MAX_SAT_PER_VBYTE, isConsentRefusalCode, sentenceWithFiat, parseSatAmountInput, SAT_AMOUNT_INPUT_ERROR, LandingRefusal, ToldSentence } from 'ordpool-sdk';
 import { shownFeeRate } from '../shown-fee-rate';
 import { FeeSeed } from '../fee-seed';
-import { CoinListState, coinCardOf, coinLineTestId, fiatOf, landingMarkOf, noticeFor, splitCaveat, trackAssetLine, trackCoin } from '../calm-form';
+import { CoinListState, coinCardOf, coinLineTestId, amountPieces, droppedLineOf, fiatOf, moneyOf, landingMarkOf, noticeFor, splitCaveat, trackAssetLine, trackCoin } from '../calm-form';
 import { FiatRate, fiatRate$ } from '../fiat-available';
-import { fundingReconfirmNotice, FundingReconfirmNotice } from '../funding-reconfirm';
 import { bitcoinNetwork, cat21Config, fundingContentScan } from '@app/services/ordinals/sdk-tokens';
 
 import { environment } from '../../../../environments/environment';
 
 import { StateService } from '../../../services/state.service';
 import { SeoService } from '../../../services/seo.service';
-import { PAIR_NOT_SAVED, RevealToSend, SignedRevealsService } from './signed-reveals.service';
+import { RevealToSend, WalletHistoryService } from '../wallet-history/wallet-history.service';
 import { PsbtExportPromptService } from '../psbt-export-prompt/psbt-export-prompt.service';
 import { RuneEtchingResolverService } from '../rune-etching-resolver.service';
 
@@ -147,8 +146,8 @@ export class InscribeMintComponent implements OnInit {
    * sent. The orchestrator sends commit and reveal through it as one package,
    * and {@link resendReveal} sends a kept reveal through the same transport.
    */
-  readonly signedReveals = inject(SignedRevealsService);
-  private transport = this.signedReveals.transport;
+  readonly history = inject(WalletHistoryService);
+  private transport = this.history.transport;
 
   /**
    * The framework-agnostic inscribe orchestrator (a plain SDK class, constructed
@@ -288,6 +287,13 @@ export class InscribeMintComponent implements OnInit {
   recommendedFees$ = inject(StateService).recommendedFees$;
   /** The live fiat rate, or null; without one the form shows sats alone. */
   readonly fiatRate$ = fiatRate$(inject(StateService));
+  private readonly liveRate = toSignal(this.fiatRate$, { initialValue: null });
+
+  /** The snapshot's sentence for the person, each amount in it with its value at the live rate; null when there is nothing to say. */
+  private readonly userMessage = computed(() => {
+    const { userMessage, userMessageParts } = this.snap();
+    return userMessageParts.length ? sentenceWithFiat(userMessageParts, this.liveRate()) : userMessage;
+  });
 
   private readonly coinList = new CoinListState(() => this.fundingCta().kind === 'warning');
   readonly coinListOpen = this.coinList.open;
@@ -446,9 +452,13 @@ export class InscribeMintComponent implements OnInit {
     | { kind: 'notice'; assets: UtxoAssetDetail | undefined }
     | { kind: 'warning'; cause: ExpertRequiredCause | null; assets: UtxoAssetDetail | undefined }
     | { kind: 'insufficient' }
+    | { kind: 'waiting' }
     | { kind: 'scanning' }
     | { kind: 'blocked'; message: ToldSentence | null }
   >(() => {
+    // The change of a transaction sent from this page pays for this one, once a
+    // block holds it: the SDK's sentence stands for whatever the status is.
+    if (this.snap().insufficientFunds?.kind === 'waiting-for-block') { return { kind: 'waiting' }; }
     const status = this.snap().resolvedFundingStatus;
     switch (status) {
       case 'ready': return { kind: 'ready' };
@@ -466,8 +476,9 @@ export class InscribeMintComponent implements OnInit {
       // refused (a sat source or parent coin that carries more), or the last
       // recompute failed. The SDK's sentence says which; the button stays off.
       case null: {
-        const { userMessage, userMessageCounts } = this.snap().actionInputRefusal ?? this.snap();
-        return { kind: 'blocked', message: userMessage === null ? null : { text: userMessage, counts: userMessageCounts } };
+        const refusal = this.snap().actionInputRefusal;
+        const text = refusal ? refusal.userMessage : this.userMessage();
+        return { kind: 'blocked', message: text === null ? null : { text, counts: (refusal ?? this.snap()).userMessageCounts } };
       }
     }
     const _exhaustive: never = status;
@@ -521,7 +532,7 @@ export class InscribeMintComponent implements OnInit {
   // when there is no friendlier wording), so no fallback is needed.
   readonly utxoError = computed(() =>
     this.state() === 'error' && !this.snap().successResult && !this.mintAttempted
-      ? this.snap().userMessage ?? ''
+      ? this.userMessage() ?? ''
       : '',
   );
   readonly mintLoading = computed(() => this.state() === 'minting');
@@ -530,7 +541,7 @@ export class InscribeMintComponent implements OnInit {
   );
   readonly mintError = computed(() =>
     this.state() === 'error' && this.mintAttempted
-      ? this.signedReveals.storingFailed() ? PAIR_NOT_SAVED : this.snap().userMessage ?? ''
+      ? this.userMessage() ?? ''
       : '',
   );
 
@@ -548,11 +559,13 @@ export class InscribeMintComponent implements OnInit {
   /** A reveal kept from an earlier visit that this page is sending or has sent. */
   private readonly takenUp = signal<RevealToSend | null>(null);
   /** A reveal kept from an earlier visit; one that failed on this page has its box at the button. */
-  readonly keptReveal = computed(() => this.revealPending() ? null : this.takenUp() ?? this.signedReveals.stranded()[0] ?? null);
-  /** Whether this browser holds the shown reveal. Computed once per reveal: the lookup reads and checks every stored transaction. */
+  readonly keptReveal = computed(() => this.revealPending() ? null : this.takenUp() ?? this.history.stranded()[0] ?? null);
+  /** The reveal in the box, wherever on the page that stands. */
+  readonly boxedReveal = computed((): RevealToSend | null => this.revealPending() ?? this.keptReveal());
+  /** Whether this browser holds the shown reveal. */
   readonly revealIsHeld = computed(() => {
-    const shown = this.revealPending() ?? this.keptReveal();
-    return shown !== null && this.signedReveals.holds(shown.revealTxId);
+    const shown = this.boxedReveal();
+    return shown !== null && this.history.held().has(shown.revealTxId);
   });
   readonly revealResendState = signal<'idle' | 'sending' | 'sent' | 'failed'>('idle');
   readonly revealResendError = signal<string | null>(null);
@@ -564,7 +577,7 @@ export class InscribeMintComponent implements OnInit {
    * is cleared by the UTXO re-read the refusal starts, while the reader still
    * needs to see why the panel changed.
    */
-  readonly fundingReconfirm = signal<FundingReconfirmNotice | null>(null);
+  readonly fundingReconfirm = signal<CoinSentenceParts | null>(null);
 
   form = new FormGroup({
     // Nullable on purpose: the fee input is a text field (see feeRateDisplay /
@@ -591,9 +604,9 @@ export class InscribeMintComponent implements OnInit {
     // The inscription output's value in sats (ord's --postage). Default 546
     // (INSCRIBE_POSTAGE_SATS). Min 546 keeps the output above the p2tr dust
     // floor; useful direction is up (a chunkier inscription UTXO).
-    postage: new FormControl<number>(INSCRIBE_POSTAGE_SATS, {
-      nonNullable: true,
-      validators: [Validators.min(INSCRIBE_POSTAGE_SATS), Validators.max(1_000_000)],
+    // Null while the field holds anything but a whole number (onPostageInput).
+    postage: new FormControl<number | null>(INSCRIBE_POSTAGE_SATS, {
+      validators: [Validators.required, Validators.min(INSCRIBE_POSTAGE_SATS), Validators.max(1_000_000)],
     }),
     // The commit tx's own fee rate (ord's --commit-fee-rate). Null → the commit
     // pays the same rate as the reveal (the fee-rate field). Same relay floor.
@@ -606,6 +619,8 @@ export class InscribeMintComponent implements OnInit {
   titleControl = this.form.controls.title;
   metaprotocolControl = this.form.controls.metaprotocol;
   postageControl = this.form.controls.postage;
+  /** The postage field's text, exactly as typed. */
+  postageDisplay = String(INSCRIBE_POSTAGE_SATS);
   commitFeeRateControl = this.form.controls.commitFeeRate;
 
   /**
@@ -774,9 +789,7 @@ export class InscribeMintComponent implements OnInit {
         this.scanner.reset();
         // A rare-sat pick belongs to the wallet that owns the sat; drop it when
         // the wallet changes so a stale sat never rides onto a new wallet's tx.
-        this.rareSatRows = null;
-        this.selectedRareSat = null;
-        this.rareSatError = '';
+        this.dropRareSats();
         this.syncContent();
       }
       lastWalletAddress = addr;
@@ -814,10 +827,8 @@ export class InscribeMintComponent implements OnInit {
   }
 
   clearFile(): void {
-    this.pickedFile = null;
+    this.dropFile();
     this.fileError = '';
-    this.compression = null;
-    this.compressEnabled = false;
     this.resetMetadata();
     // The Advanced options are hidden while no file is picked, so without this
     // they would reappear on the NEXT file still carrying this file's traits,
@@ -834,6 +845,9 @@ export class InscribeMintComponent implements OnInit {
     this.batchMode = on;
     this.batchError = '';
     this.mintGateError = '';
+    // A file or batch file still being read belongs to the side being left.
+    this.endFileRead();
+    this.endBatchReads();
     if (on) {
       // Entering batch: drop any pending single content so only the batch mints.
       this.orchestrator.setContent(null);
@@ -860,27 +874,49 @@ export class InscribeMintComponent implements OnInit {
     void this.addBatchFiles(files);
   }
 
-  /** Read + validate dropped/picked files and append the good ones to the batch. */
+  /** Counts the times the batch was emptied: files still being read then are not added. */
+  private batchChoice = 0;
+  /** How many choices of batch files are being read, for the note in the dropzone. */
+  readingBatches = 0;
+
+  private endBatchReads(): void {
+    this.batchChoice++;
+    this.readingBatches = 0;
+  }
+
+  /**
+   * Read + validate dropped/picked files and append the good ones to the batch.
+   * All are read first and appended in one step, so the list shown is always
+   * the batch that would be inscribed.
+   */
   private async addBatchFiles(files: File[]): Promise<void> {
     this.batchError = '';
-    for (const file of files) {
-      try {
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        const contentType = detectMimeType(bytes) ?? (file.type || 'application/octet-stream');
-        if (BLOCKED_CONTENT_TYPES.includes(contentType.toLowerCase().split(';')[0].trim())) {
-          this.batchError = `Skipped ${file.name}: JavaScript files can’t be inscribed here.`;
-          continue;
-        }
-        // The SDK's cap for all files together (a batch is one reveal); the
-        // batch gate checks the same cap again before anything is built.
-        if (this.batchTotalBytes + bytes.length > DEFAULT_MAX_BATCH_CONTENT_BYTES) {
-          this.batchError = `Skipped ${file.name}: all files together may be at most ${DEFAULT_MAX_BATCH_CONTENT_BYTES / 1000} KB.`;
-          continue;
-        }
-        this.batchFiles = [...this.batchFiles, { name: file.name, bytes, contentType, sizeBytes: bytes.length, title: '', destination: '' }];
-      } catch {
+    const choice = this.batchChoice;
+    this.readingBatches++;
+    this.cd.markForCheck();
+    const read = await Promise.all(files.map(async (file) => ({
+      file,
+      bytes: await file.arrayBuffer().then((b) => new Uint8Array(b), () => null),
+    })));
+    if (choice !== this.batchChoice) { return; }
+    this.readingBatches--;
+    for (const { file, bytes } of read) {
+      if (!bytes) {
         this.batchError = `Skipped ${file.name}: could not read it.`;
+        continue;
       }
+      const contentType = detectMimeType(bytes) ?? (file.type || 'application/octet-stream');
+      if (BLOCKED_CONTENT_TYPES.includes(contentType.toLowerCase().split(';')[0].trim())) {
+        this.batchError = `Skipped ${file.name}: JavaScript files can’t be inscribed here.`;
+        continue;
+      }
+      // The SDK's cap for all files together (a batch is one reveal); the
+      // batch gate checks the same cap again before anything is built.
+      if (this.batchTotalBytes + bytes.length > DEFAULT_MAX_BATCH_CONTENT_BYTES) {
+        this.batchError = `Skipped ${file.name}: all files together may be at most ${DEFAULT_MAX_BATCH_CONTENT_BYTES / 1000} KB.`;
+        continue;
+      }
+      this.batchFiles = [...this.batchFiles, { name: file.name, bytes, contentType, sizeBytes: bytes.length, title: '', destination: '' }];
     }
     this.syncContent();
     this.cd.markForCheck();
@@ -926,6 +962,7 @@ export class InscribeMintComponent implements OnInit {
   }
 
   clearBatch(): void {
+    this.endBatchReads();
     this.batchFiles = [];
     this.batchParentRows = [];
     this.batchError = '';
@@ -1017,48 +1054,77 @@ export class InscribeMintComponent implements OnInit {
     return `Signature ${s.step} of ${s.of}: approve ${what[s.what] ?? 'the transaction'} in your wallet`;
   });
 
+  /**
+   * Counts the file choices. Reading and compressing take time, so a run
+   * compares its own number after every wait and stops once a later choice,
+   * a removal or a switch of the form has taken over.
+   */
+  private fileChoice = 0;
+  /** A chosen file is being read or compressed, for the note in the dropzone. */
+  readingFile = false;
+
+  private endFileRead(): void {
+    this.fileChoice++;
+    this.readingFile = false;
+  }
+
+  /** Ends any file still being read and leaves nothing to inscribe. */
+  private dropFile(): void {
+    this.endFileRead();
+    this.pickedFile = null;
+    this.compression = null;
+    this.compressEnabled = false;
+  }
+
   private async handleFile(file: File): Promise<void> {
+    this.dropFile();
+    const choice = this.fileChoice;
+    this.readingFile = true;
+    this.orchestrator.setContent(null);
     this.fileError = '';
     this.mintGateError = '';
+    this.cd.markForCheck();
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
+      if (choice !== this.fileChoice) { return; }
       const contentType = detectMimeType(bytes) ?? (file.type || 'application/octet-stream');
 
       if (BLOCKED_CONTENT_TYPES.includes(contentType.toLowerCase().split(';')[0].trim())) {
-        this.pickedFile = null;
-        this.orchestrator.setContent(null);
         this.fileError = `JavaScript files (${contentType}) can't be inscribed here.`;
-        this.cd.markForCheck();
         return;
       }
 
       if (bytes.length > MAX_CONTENT_BYTES) {
-        this.pickedFile = null;
-        this.orchestrator.setContent(null);
         this.fileError = `This file is ${Math.ceil(bytes.length / 1000)} KB. On-chain inscriptions are capped at ${MAX_CONTENT_BYTES / 1000} KB. Compress it or pick a smaller file.`;
-        this.cd.markForCheck();
         return;
       }
 
-      this.pickedFile = { name: file.name, bytes, contentType, sizeBytes: bytes.length };
       // Pre-check compression; default the toggle on only when it's worth it.
       // Pass the same-origin wasm URL so Chrome/Edge (no native brotli encoder)
       // can still try brotli; Safari/Firefox/Node use their native one and
       // never fetch it. Built from document.baseURI to survive a <base href>.
+      let compression: CompressionAssessment | null;
       try {
-        this.compression = await assessCompression(bytes, contentType, {
+        compression = await assessCompression(bytes, contentType, {
           brotliWasmUrl: new URL('assets/brotli_wasm_bg.wasm', document.baseURI).href,
         });
       } catch {
-        this.compression = null;
+        compression = null;
       }
-      this.compressEnabled = this.compression?.worthIt ?? false;
+      if (choice !== this.fileChoice) { return; }
+      // File, compression and content change in one step, so what the form
+      // names is always what would be inscribed.
+      this.pickedFile = { name: file.name, bytes, contentType, sizeBytes: bytes.length };
+      this.compression = compression;
+      this.compressEnabled = compression?.worthIt ?? false;
       this.syncContent();
-      this.cd.markForCheck();
     } catch {
-      this.pickedFile = null;
+      if (choice !== this.fileChoice) { return; }
+      this.dropFile();
       this.orchestrator.setContent(null);
       this.fileError = 'Could not read that file. Please try another.';
+    } finally {
+      if (choice === this.fileChoice) { this.readingFile = false; }
       this.cd.markForCheck();
     }
   }
@@ -1313,12 +1379,10 @@ export class InscribeMintComponent implements OnInit {
     this.inscribeMode = mode;
     this.fileError = '';
     this.mintGateError = '';
-    if (mode === 'delegate') {
-      // The dropzone + compression don't apply to an empty-body delegate.
-      this.pickedFile = null;
-      this.compression = null;
-      this.compressEnabled = false;
-    } else {
+    // The dropzone + compression don't apply to an empty-body delegate, and
+    // the way back to the file starts with an empty dropzone.
+    this.dropFile();
+    if (mode === 'file') {
       this.delegateId = '';
       this.delegateIdError = '';
     }
@@ -1515,6 +1579,7 @@ export class InscribeMintComponent implements OnInit {
    * "this coin holds nothing".
    */
   async scanForRareSats(ordinalsAddress: string): Promise<void> {
+    const scan = ++this.rareSatScan;
     this.rareSatLoading = true;
     this.rareSatError = '';
     this.cd.markForCheck();
@@ -1524,14 +1589,32 @@ export class InscribeMintComponent implements OnInit {
       const utxos = await firstValueFrom(this.cat21.getUtxos(ordinalsAddress));
       // `scan` reads the whole coin, so each row names what else it carries
       // and carries the SDK's refusal when that rules the sat out.
-      this.rareSatRows = await findRareSatsInOutputs(utxos, { ordBaseUrl: environment.ordBaseUrls[0], scan: this.fundingScan });
+      const rows = await findRareSatsInOutputs(utxos, { ordBaseUrl: environment.ordBaseUrls[0], scan: this.fundingScan });
+      if (scan !== this.rareSatScan) { return; }
+      this.rareSatRows = rows;
     } catch {
+      if (scan !== this.rareSatScan) { return; }
       this.rareSatError = 'Could not scan for rare sats. Please try again.';
       this.rareSatRows = null;
     } finally {
-      this.rareSatLoading = false;
-      this.cd.markForCheck();
+      if (scan === this.rareSatScan) {
+        this.rareSatLoading = false;
+        this.cd.markForCheck();
+      }
     }
+  }
+
+  /** Counts the rare-sat scans: an answer for an earlier account or scan is dropped. */
+  private rareSatScan = 0;
+
+  /** Forgets the scan, the picked sat and the target built from it, and ends a running scan. */
+  private dropRareSats(): void {
+    this.rareSatScan++;
+    this.rareSatLoading = false;
+    this.rareSatRows = null;
+    this.rareSatError = '';
+    this.selectedRareSat = null;
+    this.updateSatTarget();
   }
 
   /** Coins the scan found a rare sat on (the only ones the picker offers). */
@@ -1559,7 +1642,6 @@ export class InscribeMintComponent implements OnInit {
 
   /** Clear the rare-sat target (inscribe onto a fresh common sat again). */
   clearRareSat(): void {
-    if (!this.selectedRareSat) { return; }
     this.selectedRareSat = null;
     this.updateSatTarget();
     this.syncContent();
@@ -1722,7 +1804,7 @@ export class InscribeMintComponent implements OnInit {
   }
 
   /** The SDK's sentence when the reveal is too heavy to relay, shown before the click. */
-  readonly weightMessage = computed(() => (this.snap().revealWeight?.tooHeavy ? this.snap().userMessage : null));
+  readonly weightMessage = computed(() => (this.snap().revealWeight?.tooHeavy ? this.userMessage() : null));
 
   /**
    * The custody caveat split for the form: its first sentence is the one muted
@@ -1755,6 +1837,16 @@ export class InscribeMintComponent implements OnInit {
   /** The message under the fee field, the SDK's words for every family page; null while the rate is usable. */
   feeRateError(): string | null {
     return feeRateInputError(this.cfeeRate.value);
+  }
+
+  /** The message under the postage field while its text is no whole number, the SDK's words for every family page. */
+  readonly satAmountInputError = SAT_AMOUNT_INPUT_ERROR;
+
+  /** The postage as typed, read by the SDK's `parseSatAmountInput`: digits with spaces, never a comma, a point or an exponent. */
+  onPostageInput(raw: string): void {
+    this.postageDisplay = raw;
+    const read = parseSatAmountInput(raw);
+    this.postageControl.setValue(read.kind === 'amount' ? read.sats : null);
   }
 
   /**
@@ -1841,13 +1933,27 @@ export class InscribeMintComponent implements OnInit {
   }
 
   /** The line for a replaced pick whose reason has no sentence of the page's own, from the SDK. */
-  readonly droppedLine = droppedPickLine;
+  readonly droppedLine = droppedLineOf;
+
+  readonly amountPieces = amountPieces;
+
+  /** A sentence of the SDK with the value of each amount in the visitor's currency, from the SDK. */
+  readonly sentence = sentenceWithFiat;
 
   /** A sat amount in the visitor's currency at the live rate, from the SDK; null without a rate. */
   readonly fiat = fiatOf;
 
-  /** A sat amount as every family surface writes it ("21 000 sat"), from the SDK. */
+  /** Sats with the fiat half in parentheses, for an amount inside a sentence. */
+  readonly money = moneyOf;
+
+  /** A whole, non-negative number of sats: what the formatters take. */
+  readonly isSatAmount = isSatAmount;
+
+  /** A sat amount as every family surface writes it ("21 000 sats"), from the SDK. */
   readonly sat = formatSatAmount;
+
+  /** `<txid>:<vout>` with only its txid shortened, from the SDK. */
+  readonly shortOutpoint = shortenOutpoint;
   /** A whole number grouped the same way, for sizes in vB beside the amounts. */
   readonly grouped = formatSats;
   /** A txid shortened the SDK's way ("c1eac1ea…c1eac1ea"), as the coin cards show it. */
@@ -1929,7 +2035,6 @@ export class InscribeMintComponent implements OnInit {
     }
     this.mintGateError = '';
     this.mintAttempted = true;
-    this.signedReveals.storingFailed.set(false);
     // A new click confirms the coin the panel shows now.
     this.fundingReconfirm.set(null);
 
@@ -1972,10 +2077,9 @@ export class InscribeMintComponent implements OnInit {
       // Watch-only (xpub) wallets sign via the export/paste bridge; injected
       // wallets ignore the callback, so it is passed unconditionally.
       const prompt = (unsigned: { base64: string; hex: string }) =>
-        firstValueFrom(this.psbtExportPrompt.promptForSignedPsbt(unsigned, 'inscription'));
-      this.orchestrator.mint(prompt)
-        .then(() => this.cd.markForCheck())
-        .catch((err: unknown) => this.onMintFailed(err));
+        firstValueFrom(this.psbtExportPrompt.promptForSignedPsbt(unsigned, this.snap().signing?.what === 'commit' ? 'inscription' : 'inscription-reveal'));
+      this.history.nameNext(this.inscribeMode === 'delegate' || !this.pickedFile ? null : [this.pickedFile.name]);
+      this.listWhenOver(this.orchestrator.mint(prompt));
       return;
     }
 
@@ -1997,7 +2101,6 @@ export class InscribeMintComponent implements OnInit {
   private inscribeBatch(wallet: WalletInfo): void {
     this.mintGateError = '';
     this.mintAttempted = true;
-    this.signedReveals.storingFailed.set(false);
     this.fundingReconfirm.set(null);
     if (!this.batchFiles.length) { return; }
     // The SDK's batch gate: every body, the sum of all bodies against the batch
@@ -2030,18 +2133,27 @@ export class InscribeMintComponent implements OnInit {
       return;
     }
     const prompt = (unsigned: { base64: string; hex: string }) =>
-      firstValueFrom(this.psbtExportPrompt.promptForSignedPsbt(unsigned, 'inscription'));
-    this.orchestrator.mint(prompt)
-      .then(() => this.cd.markForCheck())
-      .catch((err: unknown) => this.onMintFailed(err));
+      firstValueFrom(this.psbtExportPrompt.promptForSignedPsbt(unsigned, this.snap().signing?.what === 'commit' ? 'inscription' : 'inscription-reveal'));
+    this.history.nameNext(this.batchFiles.map((f) => f.name));
+    this.listWhenOver(this.orchestrator.mint(prompt));
+  }
+
+  /** Whatever the attempt left in the history is in the list below the form once it is over. */
+  private listWhenOver(attempt: Promise<{ commitTxId: string }>): void {
+    attempt.finally(() => this.history.nameNext(null)).then(
+      ({ commitTxId }) => { this.cd.markForCheck(); return this.history.attemptSucceeded(commitTxId); },
+      (err: unknown) => { this.onMintFailed(err); return this.history.attemptFailed(); },
+    ).catch((err: unknown) => console.error('[inscribe] the past inscriptions cannot be read:', err));
   }
 
   /**
    * A refused or failed inscribe. The snapshot already carries the person-facing
-   * message; two failures also need something the snapshot cannot hold.
+   * message; three failures also need something the snapshot cannot hold.
    *
    * - `InscribeRevealPendingError`: the commit may be out while its reveal is
    *   not. The signed reveal is kept for {@link resendReveal}.
+   * - `commit-outcome-unknown` with a pair the browser did not keep: the person
+   *   may have sent the commit, and only this page has the reveal, to be copied.
    * - `FundingSelectionChangedError`: the picked coin is gone or no longer
    *   covers, and nothing was signed. The stale pin is released, because the
    *   SDK re-checks it on every attempt and would refuse every one, and the
@@ -2052,12 +2164,15 @@ export class InscribeMintComponent implements OnInit {
     if (err instanceof InscribeRevealPendingError) {
       this.revealPending.set(err);
       // Outlives this page: the person may have left before the SDK gave up.
-      this.signedReveals.strand(err);
+      this.history.strand(err);
       this.revealResendState.set('idle');
       this.revealResendError.set(null);
     }
+    if (err instanceof InscribeInputError && err.code === 'commit-outcome-unknown' && err.details['kept'] === false && err.signedPair) {
+      this.history.offerToCopy(err.signedPair.reveal);
+    }
     if (isFundingSelectionChangedError(err)) {
-      this.fundingReconfirm.set(fundingReconfirmNotice(err.message, err.droppedSelection));
+      this.fundingReconfirm.set(err.messageParts);
       this.orchestrator.setSelectedUtxo(null);
       void this.orchestrator.refreshUtxos();
     }
@@ -2078,7 +2193,7 @@ export class InscribeMintComponent implements OnInit {
    * is caught.
    */
   resendReveal(): Promise<void> {
-    const pending = this.revealPending() ?? this.keptReveal();
+    const pending = this.boxedReveal();
     if (!pending || this.revealResendState() === 'sending' || this.revealResendState() === 'sent') { return Promise.resolve(); }
     if (!this.revealPending()) { this.takenUp.set(pending); }
     this.revealResendState.set('sending');
@@ -2086,14 +2201,14 @@ export class InscribeMintComponent implements OnInit {
     this.cd.markForCheck();
     return this.transport.sendTransaction(pending.revealHex).then(
       () => {
-        this.signedReveals.sent(pending);
+        this.history.sent(pending);
         this.revealResendState.set('sent');
         this.cd.markForCheck();
       },
       (err: unknown) => {
         const reason = err instanceof Error ? err.message : String(err);
         if (reason.includes('txn-already-in-mempool')) {
-          this.signedReveals.sent(pending);
+          this.history.sent(pending);
           this.revealResendState.set('sent');
         } else {
           this.revealResendState.set('failed');
@@ -2104,8 +2219,22 @@ export class InscribeMintComponent implements OnInit {
     );
   }
 
+  /** The txid of the reveal whose copying failed; its text can be selected instead. */
+  readonly copyFailed = signal<string | null>(null);
+
+  copyReveal(reveal: { txid: string; hex: string }): void {
+    const failed = (): void => this.copyFailed.set(reveal.txid);
+    try {
+      navigator.clipboard.writeText(reveal.hex).then(() => { this.history.noteCopied(reveal.txid); this.copyFailed.set(null); }, failed);
+    } catch {
+      // A browser without a clipboard (a page that is not secure) throws before there is a promise.
+      failed();
+    }
+  }
+
   inscribeAnother(): void {
     this.fundingReconfirm.set(null);
+    this.coinList.open.set(false);
     // A reveal that is not in a mempool yet stays: its commit is paid for and
     // only this reveal can spend it.
     if (this.revealResendState() === 'sent') {
@@ -2115,12 +2244,12 @@ export class InscribeMintComponent implements OnInit {
       this.revealResendError.set(null);
     }
     this.orchestrator.reset();
-    this.pickedFile = null;
+    // The fee rate in the field stands, so the orchestrator gets it again.
+    if (this.cfeeRate.value && this.cfeeRate.valid) { this.orchestrator.setFeeRate(this.cfeeRate.value); }
+    this.dropFile();
     this.fileError = '';
     this.mintGateError = '';
     this.mintAttempted = false;
-    this.compression = null;
-    this.compressEnabled = false;
     this.resetMetadata();
     this.inscribeMode = 'file';
     this.delegateId = '';
@@ -2128,6 +2257,7 @@ export class InscribeMintComponent implements OnInit {
     this.noteControl.setValue('ordpool.space');
     this.resetAdvancedOptions();
     this.batchMode = false;
+    this.endBatchReads();
     this.batchFiles = [];
     this.batchParentRows = [];
     this.batchError = '';
@@ -2148,12 +2278,9 @@ export class InscribeMintComponent implements OnInit {
     this.galleryExistence.clear();
     this.metaprotocolControl.setValue('');
     this.postageControl.setValue(INSCRIBE_POSTAGE_SATS);
+    this.postageDisplay = String(INSCRIBE_POSTAGE_SATS);
     this.commitFeeRateControl.setValue(null);
-    this.rareSatRows = null;
-    this.selectedRareSat = null;
-    this.rareSatError = '';
-    this.rareSatTargetError = '';
-    this.satTarget = undefined;
+    this.dropRareSats();
   }
 }
 /* jscpd:ignore-end */

@@ -18,6 +18,10 @@ export class ThemeService {
     private storageService: StorageService,
     private stateService: StateService,
   ) {
+    // HACK -- Ordpool: ordpool.space has one colour scheme. No setting, stored
+    // value or date chooses another.
+    const theme = 'default';
+    /*
     let theme = this.stateService.env.customize?.theme || this.storageService.getValue('theme-preference') || 'default';
     // theme preference must be a valid known public theme
     if (!this.stateService.env.customize?.theme && !['default', 'contrast', 'softsimon', 'nymkappa'].includes(theme)) {
@@ -42,11 +46,13 @@ export class ThemeService {
         this.clearAprilTheme();
       }
     }
+    */
     this.themeState$ = new BehaviorSubject({ theme, loading: false });
     this.apply(theme);
   }
 
   setTheme(theme: string): void {
+    /* HACK -- Ordpool: one colour scheme, so there is nothing to switch to
     if (!this.stateService.env.customize?.theme && this.isAprilFirst()) {
       this.storageService.setValue('april-theme', 'dismissed');
       this.storageService.removeItem('april-theme-backup');
@@ -54,6 +60,7 @@ export class ThemeService {
       this.clearAprilTheme();
     }
     this.apply(theme);
+    */
   }
 
   clearAprilTheme(): void {

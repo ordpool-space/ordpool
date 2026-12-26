@@ -21,6 +21,11 @@
  *      generation (DDL changes also bump it), but every generation bump
  *      must be paired with a migration block.
  *
+ * Raising it makes the backend compute every stored block below the new number
+ * again by itself, right after its next start (`$classifyBlocks`).
+ * `tasks/_ordpool/recalculate-blocks.ts` does the same for chosen blocks and
+ * needs no higher number here.
+ *
  * Generation history (paired migration version in parens):
  *   1 -- initial flag set                                       (migration v1)
  *   2 -- stamps-family (counterparty / src721 / src101 / ...)   (migration v5)
@@ -35,3 +40,15 @@
  *        ciborium, tag keys are compared as bytes
  */
 export const ORDPOOL_PARSER_FLAG_GENERATION = 5;
+
+/**
+ * The generation `tasks/_ordpool/recalculate-blocks.ts` stores with the blocks
+ * it computes again. A block whose stored generation is at least this one is
+ * done. It is above ORDPOOL_PARSER_FLAG_GENERATION, so the backend leaves both
+ * kinds of rows alone: the ones on its own generation, which nobody asked to
+ * recompute, and the recalculated ones, which it must not write back.
+ *
+ * When a rule for the flags changes after blocks were stored with this
+ * number, it goes up by one, otherwise those blocks count as done.
+ */
+export const RECALCULATED_FLAG_GENERATION = 6;

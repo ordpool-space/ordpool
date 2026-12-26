@@ -261,6 +261,14 @@ main:has(.mint-page) {
   color: #ffd34d;
 }
 
+/* A value to select and copy by hand: whole, on lines of its own. */
+.mint-by-hand {
+  display: block;
+  color: #fff;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
 .mint-danger {
   color: var(--red);
 }
@@ -500,7 +508,7 @@ main:has(.mint-page) {
 
 .mint-coin {
   display: grid;
-  grid-template-columns: 20px 1fr auto;
+  grid-template-columns: 20px minmax(0, 1fr);
   gap: 2px var(--mint-gap-inner);
   padding: 0.75rem;
   background: var(--box-bg);
@@ -512,18 +520,27 @@ main:has(.mint-page) {
     margin-top: 4px;
   }
 
+  // The amount with the badge at the right edge. Where both do not fit on one
+  // line the badge goes under the amount, and an amount longer than the card
+  // breaks before its value.
+  .mint-coin-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    column-gap: var(--mint-gap-inner);
+  }
+
   .mint-coin-amount {
     font-variant-numeric: tabular-nums;
   }
 
   .mint-coin-tag {
-    text-align: right;
     font-size: var(--mint-size-small);
-
   }
 
   .mint-coin-line {
-    grid-column: 2 / 4;
+    grid-column: 2;
     font-size: var(--mint-size-small);
     overflow-wrap: anywhere;
   }

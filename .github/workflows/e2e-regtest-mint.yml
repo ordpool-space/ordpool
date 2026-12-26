@@ -78,6 +78,10 @@ on:
       - 'frontend/e2e/regtest/inscribe-mint-alby.e2e.spec.ts'
       - 'frontend/e2e/regtest/inscribe-mint-xpub.e2e.spec.ts'
       - 'frontend/e2e/regtest/funding-guard-unknown-content-xpub.e2e.spec.ts'
+      - 'frontend/e2e/regtest/wallet-history.e2e.spec.ts'
+      - 'frontend/e2e/regtest/watch-only-page.ts'
+      - 'frontend/e2e/regtest/refused-mint.ts'
+      - 'frontend/src/app/components/_ordpool/wallet-history/**'
       # The funding scan-port token the mint and inscribe components inject.
       - 'frontend/src/app/services/ordinals/sdk-tokens.ts'
       - 'frontend/e2e/regtest/fixtures/**'
@@ -305,18 +309,19 @@ jobs:
         working-directory: sdk
         run: npx playwright install --with-deps chromium
 
-      # Cache the unpacked Xverse extension keyed by the version pinned
-      # in the SDK's playwright-bootstrap.sh. First run downloads .crx
-      # from the SDK repo's release mirror; subsequent runs are a hit.
-      - name: Cache unpacked Xverse extension
+      # Cache the signed .crx keyed by the version pinned in the SDK's
+      # playwright-bootstrap.sh. The bootstrap step runs every time: it
+      # verifies the sha256 and the Chrome Web Store signing key, then
+      # unpacks into e2e/extensions/<wallet>. A cache hit only spares the
+      # download from the SDK repo's release mirror, never the verify+unpack.
+      - name: Cache Xverse .crx
         id: xverse-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: sdk/e2e/extensions/xverse
-          key: xverse-extension-v2.3.2
+          path: sdk/e2e/extensions/.crx/xverse
+          key: xverse-crx-v2.3.2
 
       - name: Download + unpack Xverse from SDK release mirror
-        if: steps.xverse-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         working-directory: sdk
@@ -325,14 +330,13 @@ jobs:
       # Unisat — a non-native regtest wallet. Onboards inline (no seed
       # vault), so we only need the unpacked .crx. Proves the SDK
       # connector's mainnet→bcrt address shim works page-driven.
-      - name: Cache unpacked Unisat extension
+      - name: Cache Unisat .crx
         id: unisat-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: sdk/e2e/extensions/unisat
-          key: unisat-extension-v1.7.15
+          path: sdk/e2e/extensions/.crx/unisat
+          key: unisat-crx-v1.7.15
       - name: Download + unpack Unisat from SDK release mirror
-        if: steps.unisat-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         working-directory: sdk
@@ -340,14 +344,13 @@ jobs:
 
       # Wizz — a non-native regtest wallet (Unisat-family). Onboards
       # inline; the connector shim rewrites its mainnet address to bcrt1.
-      - name: Cache unpacked Wizz extension
+      - name: Cache Wizz .crx
         id: wizz-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: sdk/e2e/extensions/wizz
-          key: wizz-extension-v2.13.4
+          path: sdk/e2e/extensions/.crx/wizz
+          key: wizz-crx-v2.13.4
       - name: Download + unpack Wizz from SDK release mirror
-        if: steps.wizz-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         working-directory: sdk
@@ -355,14 +358,13 @@ jobs:
 
       # Leather — a non-native regtest wallet. Onboards inline; the
       # connector shim rewrites its mainnet address to bcrt1.
-      - name: Cache unpacked Leather extension
+      - name: Cache Leather .crx
         id: leather-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: sdk/e2e/extensions/leather
-          key: leather-extension-v6.102.0
+          path: sdk/e2e/extensions/.crx/leather
+          key: leather-crx-v6.102.0
       - name: Download + unpack Leather from SDK release mirror
-        if: steps.leather-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         working-directory: sdk
@@ -371,14 +373,13 @@ jobs:
       # OKX — a non-native regtest wallet. Onboards inline (multi-iframe,
       # anti-bot CDP flow); the connector shim rewrites its mainnet
       # address to bcrt1.
-      - name: Cache unpacked OKX extension
+      - name: Cache OKX .crx
         id: okx-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: sdk/e2e/extensions/okx
-          key: okx-extension-v4.1.0
+          path: sdk/e2e/extensions/.crx/okx
+          key: okx-crx-v4.1.0
       - name: Download + unpack OKX from SDK release mirror
-        if: steps.okx-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         working-directory: sdk
@@ -387,14 +388,13 @@ jobs:
       # Alby — a NATIVE-regtest wallet (returns bcrt1 directly, no
       # address shim). Signing is seeded + fired through Alby's SW
       # directly by the spec (its popup confirm never resolves headless).
-      - name: Cache unpacked Alby extension
+      - name: Cache Alby .crx
         id: alby-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: sdk/e2e/extensions/alby
-          key: alby-extension-v3.14.2
+          path: sdk/e2e/extensions/.crx/alby
+          key: alby-crx-v3.14.2
       - name: Download + unpack Alby from SDK release mirror
-        if: steps.alby-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         working-directory: sdk
@@ -464,6 +464,7 @@ jobs:
             -e "s|cat21BaseUrl: 'http://localhost:3333'|cat21BaseUrl: 'http://localhost:${E2E_FEES_STUB_PORT}'|" \
             -e "s|'https://ord.ordpool.space'|'http://localhost:${E2E_ORD_STOCK_HOST_PORT}'|" \
             -e "s|'https://ordinals.unisat.io'|'http://localhost:${E2E_ORD_STOCK_HOST_PORT}'|" \
+            -e "s|ordBaseUrlsTestnet: \[\]|ordBaseUrlsTestnet: ['http://localhost:${E2E_ORD_STOCK_HOST_PORT}']|" \
             -e "s|cat21OrdBaseUrl: 'https://ord.cat21.space'|cat21OrdBaseUrl: 'http://localhost:${E2E_ORD_HOST_PORT}'|" \
             src/environments/environment.ts
           # ordBaseUrls -> the STOCK ord (real inscriptions/runes/sat_ranges)
@@ -543,7 +544,8 @@ jobs:
             let f = path.join(root, p);
             if (!f.startsWith(root) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) f = path.join(root, 'index.html');
             const ext = f.split('.').pop() ?? '';
-            res.writeHead(200, { 'content-type': types[ext] ?? 'application/octet-stream' });
+            // As ordpool.space answers: a sandboxed preview has the origin null, so its scripts are cross-origin.
+            res.writeHead(200, { 'content-type': types[ext] ?? 'application/octet-stream', 'access-control-allow-origin': '*' });
             fs.createReadStream(f).pipe(res);
           }).listen(port, () => console.log(`spa-server on :${port} root=${root}`));
           EOF
@@ -847,6 +849,17 @@ jobs:
             npx playwright test e2e/regtest/cat21-mint-xpub.e2e.spec.ts \
             --config=playwright.regtest.config.ts \
             --output=test-results/cat21-mint-xpub
+
+      # "Your past mints" and "Your past inscriptions" on a watch-only wallet:
+      # send again, an export that outlives the page, and confirmed entries.
+      - name: Run the wallet-history regtest spec (watch-only xpub)
+        if: always()
+        working-directory: frontend
+        run: |
+          xvfb-run --auto-servernum --server-args='-screen 0 1280x900x24' \
+            npx playwright test e2e/regtest/wallet-history.e2e.spec.ts \
+            --config=playwright.regtest.config.ts \
+            --output=test-results/wallet-history
 
       # The unknown-content funding guard: an unconfirmed coin no ord has
       # indexed blocks the mint with its own warning, and the warning's Retry

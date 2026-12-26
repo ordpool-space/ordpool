@@ -214,7 +214,6 @@ case $OS in
         NGINX_GROUP=www
         NGINX_ETC_FOLDER=/usr/local/etc/nginx
         NGINX_CONFIGURATION=/usr/local/etc/nginx/nginx.conf
-        CERTBOT_PKG=py39-certbot
         CLN_PKG=c-lightning
     ;;
 
@@ -227,7 +226,6 @@ case $OS in
         TOR_PKG=tor
         TOR_USER=debian-tor
         TOR_GROUP=debian-tor
-        CERTBOT_PKG=python3-certbot-nginx
         NGINX_USER=www-data
         NGINX_GROUP=www-data
         NGINX_ETC_FOLDER=/etc/nginx
@@ -242,10 +240,8 @@ DEBIAN_ENV_HOME=/etc/default
 # where rc.d scripts live
 FREEBSD_SERVICE_HOME=/usr/local/etc/rc.d
 
-# mysql data folder and user/group
+# mysql data folder, chowned to mysql by the rc.d script on first start
 MYSQL_HOME=/mysql
-MYSQL_USER=mysql
-MYSQL_GROUP=mysql
 
 # mempool mysql user/password
 MEMPOOL_MAINNET_USER='mempool'
@@ -353,7 +349,7 @@ BITCOIN_REPO_URL=https://github.com/bitcoin/bitcoin
 BITCOIN_REPO_NAME=bitcoin
 BITCOIN_REPO_BRANCH=master
 #BITCOIN_LATEST_RELEASE=$(curl -s https://api.github.com/repos/bitcoin/bitcoin/releases/latest|grep tag_name|head -1|cut -d '"' -f4)
-BITCOIN_LATEST_RELEASE=v30.0
+BITCOIN_LATEST_RELEASE=v32.0
 echo -n '.'
 
 CKPOOL_REPO_URL=https://github.com/mempool/ckpool
@@ -366,7 +362,7 @@ ELEMENTS_REPO_URL=https://github.com/ElementsProject/elements
 ELEMENTS_REPO_NAME=elements
 ELEMENTS_REPO_BRANCH=master
 #ELEMENTS_LATEST_RELEASE=$(curl -s https://api.github.com/repos/ElementsProject/elements/releases/latest|grep tag_name|head -1|cut -d '"' -f4)
-ELEMENTS_LATEST_RELEASE=elements-23.3.0
+ELEMENTS_LATEST_RELEASE=elements-23.3.4
 echo -n '.'
 
 BITCOIN_ELECTRS_REPO_URL=https://github.com/mempool/electrs
@@ -401,9 +397,9 @@ DEBIAN_PKG+=(geoipupdate)
 # packages needed for mempool ecosystem
 FREEBSD_PKG=()
 FREEBSD_PKG+=(zsh sudo git screen curl wget calc neovim)
-FREEBSD_PKG+=(openssh-portable py311-pip rust llvm17 jq base64 libzmq4 rocksdb)
+FREEBSD_PKG+=(openssh-portable py312-pip rust llvm17 jq base64 libzmq4 rocksdb)
 FREEBSD_PKG+=(boost-libs autoconf automake gmake gcc gcc13 libevent libtool pkgconf cmake)
-FREEBSD_PKG+=(nginx rsync py311-certbot-nginx mariadb1011-server)
+FREEBSD_PKG+=(nginx rsync mariadb1011-server)
 FREEBSD_PKG+=(redis sqlite3 pango cairo)
 FREEBSD_PKG+=(libepoll-shim)
 
@@ -549,6 +545,9 @@ zfsCreateFilesystems()
 
     zfs create -o "mountpoint=${ELEMENTS_HOME}/liquidv1" "${ZPOOL}/elements/liquidv1"
     zfs create -o "mountpoint=${ELEMENTS_ELECTRS_HOME}" "${ZPOOL}/elements/electrs"
+
+    # create /mempool/socket with custom ACL for electrs unix sockets
+    zfs create -o "mountpoint=${MEMPOOL_HOME}/socket" "${ZPOOL}/mempool/socket"
 
     # create /bitcoin/socket with custom ACL for electrs unix sockets
     zfs create -o "mountpoint=${BITCOIN_HOME}/socket" "${ZPOOL}/bitcoin/socket"
@@ -1053,7 +1052,7 @@ case $OS in
     FreeBSD)
         echo "[*] Installing syslog configuration"
         osSudo "${ROOT_USER}" mkdir -p /usr/local/etc/syslog.d
-        osSudo "${ROOT_USER}" install -c -m 755 "${MEMPOOL_HOME}/${MEMPOOL_REPO_NAME}/production/mempool-logger" /usr/local/bin/mempool-logger
+        #osSudo "${ROOT_USER}" install -c -m 755 "${MEMPOOL_HOME}/${MEMPOOL_REPO_NAME}/production/mempool-logger" /usr/local/bin/mempool-logger
         osSudo "${ROOT_USER}" install -c -m 644 "${MEMPOOL_HOME}/${MEMPOOL_REPO_NAME}/production/syslog.conf" /usr/local/etc/syslog.d/mempool.conf
 
         echo "[*] Installing redis configuration"
@@ -1078,11 +1077,10 @@ echo "[*] Installing Mempool crontab"
 osSudo "${ROOT_USER}" crontab -u "${MEMPOOL_USER}" "${MEMPOOL_HOME}/${MEMPOOL_REPO_NAME}/production/mempool.crontab"
 
 echo "[*] Installing nvm.sh from GitHub"
-osSudo "${MEMPOOL_USER}" sh -c 'curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.2/install.sh | bash'
+osSudo "${MEMPOOL_USER}" sh -c 'curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.7/install.sh | bash'
 
 echo "[*] Building NodeJS via nvm.sh"
-osSudo "${MEMPOOL_USER}" zsh -c 'source ~/.zshrc ; nvm install v24.13.0 --shared-zlib'
-osSudo "${MEMPOOL_USER}" zsh -c 'source ~/.zshrc ; nvm alias default 24.13.0'
+osSudo "${MEMPOOL_USER}" zsh -c 'source ~/.zshrc ; nvm install --default --latest-npm v26.15.1 --shared-zlib'
 
 ####################
 # Tor installation #
@@ -1101,7 +1099,8 @@ if [ "${TOR_INSTALL}" = ON ];then
     if [ "${ELEMENTS_LIQUID_ENABLE}" = "ON" ];then
         if ! grep "${LIQUID_TOR_HS}" "${TOR_CONFIGURATION}" >/dev/null 2>&1;then
             osSudo "${ROOT_USER}" /bin/sh -c "echo HiddenServiceDir ${TOR_RESOURCES}/${LIQUID_TOR_HS}/ >> ${TOR_CONFIGURATION}"
-            osSudo "${ROOT_USER}" /bin/sh -c "echo HiddenServicePort 80 127.0.0.1:83 >> ${TOR_CONFIGURATION}"
+            osSudo "${ROOT_USER}" /bin/sh -c "echo HiddenServicePort 80 unix:/mempool/socket/nginx-tor-liquid >> ${TOR_CONFIGURATION}"
+            osSudo "${ROOT_USER}" /bin/sh -c "echo HiddenServiceExportCircuitID haproxy >> ${TOR_CONFIGURATION}"
             osSudo "${ROOT_USER}" /bin/sh -c "echo HiddenServiceVersion 3 >> ${TOR_CONFIGURATION}"
         fi
     fi
@@ -1110,6 +1109,8 @@ if [ "${TOR_INSTALL}" = ON ];then
         FreeBSD)
             echo net.inet.ip.random_id=1 >> /etc/sysctl.conf
             sysctl net.inet.ip.random_id=1
+            osSudo "${ROOT_USER}" install -c -o "${ROOT_USER}" -g "${ROOT_GROUP}" -m 755 "${MEMPOOL_HOME}/${MEMPOOL_REPO_NAME}/production/freebsd/rc.d/nginx_tor_sockets" "${FREEBSD_SERVICE_HOME}"
+            osSudo "${ROOT_USER}" sysrc tor_enable=YES
         ;;
     esac
 
@@ -1162,7 +1163,7 @@ if [ "${BITCOIN_INSTALL}" = ON ];then
 
     # use cmake if > v28
     if [ "${BITCOIN_LATEST_RELEASE:1:2}" -gt "28" ];then
-        osSudo "${BITCOIN_USER}" sh -c "cd ${BITCOIN_REPO_NAME} && cmake -B build -DWITH_GUI=OFF -DENABLE_IPC=OFF -DENABLE_WALLET=OFF -DBUILD_BITCOIN_TESTS=OFF"
+        osSudo "${BITCOIN_USER}" sh -c "cd ${BITCOIN_REPO_NAME} && cmake -B build -DWITH_GUI=OFF -DWITH_ZMQ=ON -DENABLE_IPC=OFF -DENABLE_WALLET=OFF -DBUILD_BITCOIN_TESTS=OFF"
         osSudo "${BITCOIN_USER}" sh -c "cd ${BITCOIN_REPO_NAME} && cmake --build build -j${NPROC}"
 
         echo "[*] Installing Bitcoin binaries into OS"
@@ -1748,6 +1749,8 @@ echo "[*] Adding MySQL configuration"
 case $OS in
 
     FreeBSD)
+        # set before the first start, or the DBs get created in the default /var/db/mysql
+        osSudo "${ROOT_USER}" sysrc mysql_dbdir="${MYSQL_HOME}"
         osSudo "${ROOT_USER}" service mysql-server onestart
     ;;
     Debian)
@@ -1810,6 +1813,7 @@ declare -x MEMPOOL_LIQUIDTESTNET_USER="${MEMPOOL_LIQUIDTESTNET_USER}"
 declare -x MEMPOOL_LIQUIDTESTNET_PASS="${MEMPOOL_LIQUIDTESTNET_PASS}"
 _EOF_
 chown "${MEMPOOL_USER}:${MEMPOOL_GROUP}" "${MEMPOOL_MYSQL_CREDENTIALS}"
+chmod 600 "${MEMPOOL_MYSQL_CREDENTIALS}"
 
 ##### nginx
 
@@ -1819,18 +1823,25 @@ ln -s "${MEMPOOL_HOME}/mempool" "${NGINX_ETC_FOLDER}/mempool"
 osSudo "${ROOT_USER}" sed -i.orig "s!__NGINX_USER__!${NGINX_USER}!" "${NGINX_CONFIGURATION}"
 osSudo "${ROOT_USER}" sed -i.orig "s!__NGINX_ETC_FOLDER__!${NGINX_ETC_FOLDER}!" "${NGINX_CONFIGURATION}"
 
-#if [ "${TOR_INSTALL}" = ON ];then
-#    echo "[*] Read tor v3 onion hostnames"
-#
-#    NGINX_MEMPOOL_ONION=$(cat "${TOR_RESOURCES}/mempool/hostname")
-#    osSudo "${ROOT_USER}" sed -i.orig "s!__NGINX_MEMPOOL_ONION__!${NGINX_MEMPOOL_ONION%.onion}!" "${NGINX_CONFIGURATION}"
-#
-#    if [ "${ELEMENTS_LIQUID_ENABLE}" = "ON" ];then
-#        NGINX_LIQUID_ONION=$(cat "${TOR_RESOURCES}/liquid/hostname")
-#        osSudo "${ROOT_USER}" sed -i.orig "s!__NGINX_LIQUID_ONION__!${NGINX_LIQUID_ONIONi%.onion}!" "${NGINX_CONFIGURATION}"
-#    fi
-#
-#fi
+if [ "${TOR_INSTALL}" = ON ];then
+    echo "[*] Read tor v3 onion hostnames"
+
+    if [ -f "${TOR_RESOURCES}/${MEMPOOL_TOR_HS}/hostname" ];then
+        NGINX_MEMPOOL_ONION=$(cat "${TOR_RESOURCES}/${MEMPOOL_TOR_HS}/hostname")
+        osSudo "${ROOT_USER}" sed -i.orig "s!__NGINX_MEMPOOL_ONION__!${NGINX_MEMPOOL_ONION%.onion}!" "${NGINX_CONFIGURATION}"
+    else
+        echo "[*] WARNING: Tor didn't create the Mempool onion hostname, Onion-Location will be wrong"
+    fi
+
+    if [ "${ELEMENTS_LIQUID_ENABLE}" = "ON" ];then
+        if [ -f "${TOR_RESOURCES}/${LIQUID_TOR_HS}/hostname" ];then
+            NGINX_LIQUID_ONION=$(cat "${TOR_RESOURCES}/${LIQUID_TOR_HS}/hostname")
+            osSudo "${ROOT_USER}" sed -i.orig "s!__NGINX_LIQUID_ONION__!${NGINX_LIQUID_ONION%.onion}!" "${NGINX_CONFIGURATION}"
+        else
+            echo "[*] WARNING: Tor didn't create the Liquid onion hostname, Onion-Location will be wrong"
+        fi
+    fi
+fi
 
 ##### OS systemd
 
@@ -1838,6 +1849,8 @@ echo "[*] Setting permissions for electrs sockets"
 case $OS in
 
     FreeBSD)
+        setfacl -m "user:bitcoin:full_set:f:allow,user:mempool:full_set:f:allow,user:www:full_set:f:allow,user:_tor:full_set:f:allow,everyone@::f:allow" "${MEMPOOL_HOME}/socket"
+        chown "${MEMPOOL_USER}:${MEMPOOL_GROUP}" "${MEMPOOL_HOME}/socket"
         setfacl -m "user:bitcoin:full_set:f:allow,user:mempool:full_set:f:allow,user:www:full_set:f:allow,everyone@::f:allow" "${BITCOIN_HOME}/socket"
         chown "${BITCOIN_USER}:${BITCOIN_GROUP}" "${BITCOIN_HOME}/socket"
         setfacl -m "user:elements:full_set:f:allow,user:mempool:full_set:f:allow,user:www:full_set:f:allow,everyone@::f:allow" "${ELEMENTS_HOME}/socket"
@@ -1858,19 +1871,18 @@ case $OS in
 moused_nondefault_enable="NO"
 
 nginx_enable="YES"
+nginx_tor_sockets_enable="YES"
 #nginx_profiles="mempool"
 #nginx_mempool_flags="-p /mempool"
 #nginx_mempool_configfile="/mempool/mempool.space/nginx/nginx.conf"
 
 mysql_enable="YES"
-mysql_dbdir="/mysql"
 mysql_args="--innodb-buffer-pool-size=8G --bind-address 127.0.0.1"
 
 kld_list="nvidia"
 nvidia_xorg_enable="YES"
 
 dbus_enable="YES"
-tor_enable="YES"
 bitcoin_enable="YES"
 postfix_enable="YES"
 EOF
@@ -1878,7 +1890,7 @@ EOF
 
     Debian)
         osSudo "${ROOT_USER}" systemctl daemon-reload
-        if [ "${TOR_ENABLE}" = ON ];then
+        if [ "${TOR_INSTALL}" = ON ];then
             osSudo "${ROOT_USER}" systemctl enable tor.service
         fi
         if [ "${BITCOIN_MAINNET_ENABLE}" = ON ];then

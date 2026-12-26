@@ -48,7 +48,7 @@
           </div>
         </div>
 
-        <p class="doc-welcome-note">Below is a reference for the {{ network.val === '' ? 'Bitcoin' : network.val.charAt(0).toUpperCase() + network.val.slice(1) }} <ng-container i18n="api-docs.title">REST API service</ng-container>.</p>
+        <p class="doc-welcome-note" i18n="api-docs.full-title">Below is a reference for the {{ network.val === '' ? 'Bitcoin' : network.val.charAt(0).toUpperCase() + network.val.slice(1) }} REST API service.</p>
         <p class="doc-welcome-note api-note" *ngIf="officialMempoolInstance">Note that we enforce rate limits. If you exceed these limits, you will get an HTTP 429 error. If you repeatedly exceed the limits, you may be banned from accessing the service altogether. Consider an <a href="https://mempool.space/enterprise">enterprise sponsorship</a> if you need higher API limits.</p>
 
         <div class="doc-item-container" *ngFor="let item of restDocs">
@@ -333,7 +333,7 @@
 </ng-template>
 
 <ng-template type="why-block-timestamps-dont-always-increase">
-  <p>Block validation rules do not strictly require that a block's timestamp be more recent than the timestamp of the block preceding it. Without a central authority, it's impossible to know what the exact correct time is. Instead, the Bitcoin protocol requires that a block's timestamp meet certain requirements. One of those requirements is that a block's timestamp cannot be older than the median timestamp of the 12 blocks that came before it. See more details <a href="https://en.bitcoin.it/wiki/Block_timestamp" target="_blank">here</a>.</p><p>As a result, timestamps are only accurate to within an hour or so, which sometimes results in blocks with timestamps that appear out of order.</p>
+  <p>Block validation rules do not strictly require that a block's timestamp be more recent than the timestamp of the block preceding it. Without a central authority, it's impossible to know what the exact correct time is. Instead, the Bitcoin protocol requires that a block's timestamp meet certain requirements. One of those requirements is that <a href="https://en.bitcoin.it/wiki/Block_timestamp" target="_blank">a block's timestamp cannot be older than the median timestamp of the 12 blocks that came before it</a>.</p><p>As a result, timestamps are only accurate to within an hour or so, which sometimes results in blocks with timestamps that appear out of order.</p>
 </ng-template>
 
 <ng-template type="why-dont-fee-ranges-match">
@@ -467,6 +467,57 @@
       </dl>
     </dd>
   </dl>
+</ng-template>
+
+<ng-template type="how-does-the-taproot-tree-work">
+  <p>Taproot outputs can commit to many spending scripts. Each script is a leaf in a Merkle tree, called the Taproot Tree, and the Taproot output key commits to the root of that tree.</p>
+  <p>This makes Taproot addresses more private: an external observer does not know all script paths, because scripts are only revealed if coins are spent using them.</p>
+  <p>The Taproot Tree widget shows the script paths already known from on-chain spends, and highlights branches where additional spending scripts may exist but have not been published.</p>
+  <div class="taproot-faq-widget" *ngIf="faqTaprootInfo?.published as taprootInfo">
+    <app-taproot-address-scripts [address]="faqTaprootAddress" network="mainnet" [scripts]="taprootInfo.scripts"></app-taproot-address-scripts>
+  </div>
+  <p><a [href]="('/address/' | relativeUrl:'mainnet') + faqTaprootAddress">View an example on the address page</a>.</p>
+</ng-template>
+
+<ng-template type="how-can-i-share-or-verify-taproot-scripts">
+  <p>A third party may need to verify unpublished script paths for a Taproot address. One option is to reveal each script by spending coins through every path on-chain, but this hurts privacy and may not be possible if a script is timelocked, for example.</p>
+  <p>Alternatively, you can share the Taproot data privately with the third party, using the Taproot Tree widget to fill in scripts that are not already known from on-chain spends. On the <a [href]="('/address/' | relativeUrl:'mainnet') + faqTaprootAddress">address page</a>, use the <fa-icon [icon]="['fas', 'code-fork']" [fixedWidth]="true"></fa-icon> icon to open a form where unpublished Taproot leaves can be passed.</p>
+  <p>The following formats are supported:</p>
+  <ul>
+    <li><code>PSBT</code>: hex or base64-encoded PSBT involving this address. It should include input <code>PSBT_IN_TAP_LEAF_SCRIPT</code> records, output <code>PSBT_OUT_TAP_TREE</code> and <code>PSBT_OUT_TAP_INTERNAL_KEY</code> records, or both.</li>
+    <li><code>Taptree</code>: hex or base64-encoded <code>PSBT_OUT_TAP_TREE</code> value. If the internal key of the address is not known from an on-chain spend, provide it in the <code>Internal Key</code> field.</li>
+    <li><code>Tapleaves</code>: comma-separated <code>PSBT_IN_TAP_LEAF_SCRIPT</code> records, in the format <code>&lt;control-block&gt;:&lt;script&gt;&lt;leaf-version&gt;</code>.</li>
+  </ul>
+  <p>You can also embed the data directly in the URL fragment. Click the links below for examples:</p>
+  <ul>
+    <li><a [href]="('/address/' | relativeUrl:'mainnet') + faqTaprootAddress + '#psbt=cHNidP8BAF4CAAAAAaw0pDKziErd65x14VlMyr0dk40sbfnsamlaosoIMs/uAAAAAAD9////ARwUAAAAAAAAIlEgnvbZpjy+K9OYazdE0ZpDDp7aT7dUorK7Vj6Y0E7uqqkAAAAAAAEAXgIAAAABgLeH7oKnqJhBXimT6kZD0aqj5ruNbph8lB9VAPQr3sIAAAAAAP3///8BvBQAAAAAAAAiUSBJJVwiFU5hOZBwUBPCN2A/wOQ9ck4K4MpzwtCbYVTCpQAAAAABASu8FAAAAAAAACJRIEklXCIVTmE5kHBQE8I3YD/A5D1yTgrgynPC0JthVMKlQhXAitqBVHimnBwQrybUyzcOpT3P3sL9AwCmrjUQQVEzwSbXHdkZm5ahJwmj+qvwMlpwzuB/N8Mh7VP8L72/Mr/zS0cgYOUxvHsj4UVhjenSGpJA6c8ZCaMud7aI827GeQFQDVisIC7fwMbkFmsdVJfZx6cuftTIP+A1lv5c5e33MR3e3fOxulKcwEIVwIragVR4ppwcEK8m1Ms3DqU9z97C/QMApq41EEFRM8EmHxKGqo8QrcKRJ/V/AofE38r3/E00jTURzyXSM2o8QowjIKtG8b1oXpx2jMog5bmllytOHrq5r9qCAS/9CgnTQOs5rMABFyCK2oFUeKacHBCvJtTLNw6lPc/ewv0DAKauNRBBUTPBJgAA'"><code>/address/&lt;address&gt;#psbt=&lt;PSBT&gt;</code></a></li>
+    <li><a [href]="('/address/' | relativeUrl:'mainnet') + faqTaprootAddress + '#taptree=01c0462060e531bc7b23e145618de9d21a9240e9cf1909a32e77b688f36ec67901500d58ac202edfc0c6e4166b1d5497d9c7a72e7ed4c83fe03596fe5ce5edf7311ddeddf3b1ba529c01c02220ab46f1bd685e9c768cca20e5b9a5972b4e1ebab9afda82012ffd0a09d340eb39ac'"><code>/address/&lt;address&gt;#taptree=&lt;taptree&gt;</code></a></li>
+    <li><a [href]="('/address/' | relativeUrl:'mainnet') + faqTaprootAddress + '#tapleaf=c08ada815478a69c1c10af26d4cb370ea53dcfdec2fd0300a6ae3510415133c126d71dd9199b96a12709a3faabf0325a70cee07f37c321ed53fc2fbdbf32bff34b:2060e531bc7b23e145618de9d21a9240e9cf1909a32e77b688f36ec67901500d58ac202edfc0c6e4166b1d5497d9c7a72e7ed4c83fe03596fe5ce5edf7311ddeddf3b1ba529cc0'"><code>/address/&lt;address&gt;#tapleaf=&lt;control-block&gt;:&lt;script&gt;&lt;leaf-version&gt;</code></a></li>
+  </ul>
+  <div class="taproot-faq-widget" *ngIf="faqTaprootInfo?.full as taprootInfo">
+    <app-taproot-address-scripts [address]="faqTaprootAddress" network="mainnet" [scripts]="taprootInfo.scripts"></app-taproot-address-scripts>
+  </div>
+  <p>The provided tapleaves are cryptographically verified against the address before being added to the Taproot Tree widget. Verification happens entirely in the browser, using the following process for each leaf derived from passed data:</p>
+  <ul>
+    <li>Script, leaf version, Merkle branch and internal key are extracted.</li>
+    <li>Script and leaf version are used to compute the TapLeaf hash.</li>
+    <li>Tapleaf hash and Merkle branch are used to compute the Taproot Merkle root.</li>
+    <li>Taproot Merkle root and internal key are used to compute the Taproot output key.</li>
+    <li>Taproot output key is used to derive the Taproot address.</li>
+    <li>The leaf is added to the Taproot Tree if the derived address matches.</li>
+  </ul>
+</ng-template>
+
+<ng-template type="what-is-a-post-quantum-output">
+  <p>The post-quantum locks mempool recognises today use only the consensus rules Bitcoin enforces today, combining one-time hash secrets and signature-grinding puzzles to tie spending proofs to a specific transaction. Bare locks break relay policy rules (mempool tags them Non-Standard), so most nodes don't relay them and they go to a miner directly; wrapped locks such as P2WSH outputs relay normally and become visible when spent. mempool tags these transactions Post-Quantum in Mempool Goggles and labels the scheme on their inputs and outputs.</p>
+  <p><b>Binohash family (PQB, QSB, Binohash):</b> All three build on Robin Linus's Binohash construction, which uses <code>FindAndDelete</code> in <code>OP_CHECKMULTISIG</code> over a pool of hard-coded dummy signatures to commit to transaction digests without a soft fork.</p>
+  <ul>
+    <li><b>PQB v1</b> (Post-Quantum Bitcoin) is an open-source format published by Fireblocks Labs in December 2026. The output is a 4,696-byte bare script holding hashes of one-time secrets and the hash of the owner's ECDSA key. To spend it, the owner reveals 20 secrets, solves three hash puzzles tied to that transaction, and signs with the ECDSA key. Stealing it, even after the spending transaction is public, takes about 2<sup>128</sup> work classically or about 2<sup>64</sup> with a quantum computer (NIST security level 1). Because the ECDSA signature is also required, a flaw in the hash-based half leaves the coins as safe as an ordinary output against a classical attacker. A lock is meant to be spent once: spending it a second time lowers its quantum security from about 2<sup>64</sup> to about 2<sup>45</sup>, and its script hash page warns when paid more than once. Earlier pre-v1 builds are labelled <b>PQB</b>. The whitepaper and code are at <a href="https://github.com/fireblocks-labs/pqb" target="_blank">github.com/fireblocks-labs/pqb</a>.</li>
+    <li><b>QSB</b> (Quantum-Safe Bitcoin) was published by StarkWare (Avihu Levy) in April 2026. It is purely hash-based: a spend reveals one-time secrets with no owner signature, relying on <code>FindAndDelete</code> in <code>OP_CHECKMULTISIG</code> and the <code>SIGHASH_SINGLE</code> bug. Most QSB locks on mainnet are 9,923 bytes. The paper and code are at <a href="https://github.com/avihu28/Quantum-Safe-Bitcoin-Transactions" target="_blank">github.com/avihu28/Quantum-Safe-Bitcoin-Transactions</a>.</li>
+    <li><b>Binohash</b> covers Robin Linus's proof-of-concept locks and other experimental or unrecognised Binohash-family variants.</li>
+  </ul>
+  <p><b>PQSB</b> (Practical Quantum Safe Bitcoin) locks coins with hash commitments and signature-grinding rounds using <code>OP_CODESEPARATOR</code> and <code>OP_SIZE</code> checks (typically 54–60 bytes, shorter than ordinary 71–72 byte DER signatures). It appears in two flavours: a standard P2WSH output whose witness script is revealed when spent, and a legacy non-standard bare script near the 10,000-byte limit.</p>
+  <p>Turn on Details on a post-quantum transaction to see the labelled sections of its script (and, for PQB v1 and QSB spends, each revealed item in the ScriptSig). These schemes are experimental research constructions and are not recommended for custodying significant mainnet funds.</p>
 </ng-template>
 
 <ng-template type="what-are-sigops">

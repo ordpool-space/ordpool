@@ -7,9 +7,9 @@ import { faFilter, faAngleDown, faAngleUp, faAngleRight, faAngleLeft, faBolt, fa
   faFileAlt, faRedoAlt, faArrowAltCircleRight, faExternalLinkAlt, faListUl, faDownload, faQrcode, faArrowRightArrowLeft, faArrowsRotate, faCircleLeft,
   faFastForward, faWallet, faUserClock, faWrench, faUserFriends, faQuestionCircle, faHistory, faSignOutAlt, faKey, faSuitcase, faIdCardAlt, faNetworkWired, faUserCheck,
   faCircleCheck, faUserCircle, faCheck, faRocket, faScaleBalanced, faHourglassStart, faHourglassHalf, faHourglassEnd, faWandMagicSparkles, faTimeline,
-  faCircleXmark, faCalendarCheck, faMoneyBillTrendUp, faRobot, faShareNodes, faCreditCard, faMicroscope, faExclamationTriangle, faLockOpen, faPaperclip, faAddressCard,
+  faCircleXmark, faCalendarCheck, faMoneyBillTrendUp, faRobot, faShareNodes, faCreditCard, faMicroscope, faExclamationTriangle, faLockOpen, faAtom, faPaperclip, faAddressCard,
   faMedal, faBug, faFilePdf, faPiggyBank, faLayerGroup, faHeart, faCashRegister, faCodeFork, faCode,
-  faCalendar, faPause, faPlay,
+  faCalendar, faPause, faPlay, faExpand, faCompress,
   // HACK -- Ordpool: icons used in upstream master-page.component.html (nav links) +
   // pool.component.html that arrived via the April 2026 upstream-mempool merge but
   // were never added to the registry. Without these, the SPA crashes at runtime with
@@ -25,7 +25,7 @@ import { faFilter, faAngleDown, faAngleUp, faAngleRight, faAngleLeft, faBolt, fa
   // HACK -- Ordpool: upload icon on the /inscribe dropzones.
   faUpload,
 } from '@fortawesome/free-solid-svg-icons';
-import { InfiniteScrollModule } from 'ngx-infinite-scroll';
+import { InfiniteScrollDirective } from '@app/shared/directives/infinite-scroll.directive';
 import { MenuComponent } from '@components/menu/menu.component';
 import { PreviewTitleComponent } from '@components/master-page-preview/preview-title.component';
 import { VbytesPipe } from '@app/shared/pipes/bytes-pipe/vbytes.pipe';
@@ -68,6 +68,8 @@ import { RouterModule } from '@angular/router';
 import { CapAddressPipe } from '@app/shared/pipes/cap-address-pipe/cap-address-pipe';
 import { StartComponent } from '@components/start/start.component';
 import { TransactionsListComponent } from '@components/transactions-list/transactions-list.component';
+import { AddressBlocksComponent } from '@components/address-blocks/address-blocks.component';
+import { AddressBlockGroupHeaderComponent } from '@components/address-block-group-header/address-block-group-header.component';
 import { BlockOverviewGraphComponent } from '@components/block-overview-graph/block-overview-graph.component';
 import { BlockOverviewTooltipComponent } from '@components/block-overview-tooltip/block-overview-tooltip.component';
 import { BlockFiltersComponent } from '@components/block-filters/block-filters.component';
@@ -136,6 +138,7 @@ import { MempoolBlockViewComponent } from '@components/mempool-block-view/mempoo
 import { MempoolBlockOverviewComponent } from '@components/mempool-block-overview/mempool-block-overview.component';
 import { Mempool3dComponent } from '@components/_ordpool/mempool-3d/mempool-3d.component'; // HACK -- Ordpool
 import { WalkOverlayComponent } from '@components/_ordpool/cube-world/walk-overlay.component'; // HACK -- Ordpool
+import { CubeStageComponent } from '@components/_ordpool/mempool-3d/cube-stage.component'; // HACK -- Ordpool
 import { MempoolBlockViewSwitchComponent } from '@components/_ordpool/mempool-3d/mempool-block-view-switch.component'; // HACK -- Ordpool
 import { BlockLayoutSwitchComponent } from '@components/_ordpool/block-layout/block-layout-switch.component'; // HACK -- Ordpool
 import { SegmentedSwitchComponent } from '@components/_ordpool/segmented-switch/segmented-switch.component'; // HACK -- Ordpool
@@ -171,6 +174,7 @@ import { OtsPendingQueueComponent } from '@components/_ordpool/ots-stamp-verify/
 import { RunestoneViewerComponent } from '@components/_ordpool/digital-artifact-viewer/runestone-viewer/runestone-viewer.component';
 import { AlkanesViewerComponent } from '@components/_ordpool/digital-artifact-viewer/alkanes-viewer/alkanes-viewer.component';
 import { BitmapViewerComponent } from '@components/_ordpool/digital-artifact-viewer/bitmap-viewer/bitmap-viewer.component';
+import { FullscreenIconComponent } from '@components/_ordpool/cube-world/fullscreen-icon.component'; // HACK -- Ordpool
 import { Bitmap3dRendererComponent } from '@components/_ordpool/digital-artifact-viewer/bitmap-viewer/bitmap-3d-renderer.component';
 import { RunestoneIdToLinkComponent } from '@components/_ordpool/digital-artifact-viewer/runestone-viewer/runestone-id-to-link.component';
 import { RunestoneIdToTextComponent } from '@components/_ordpool/digital-artifact-viewer/runestone-viewer/runestone-id-to-text.component';
@@ -181,10 +185,12 @@ import { CapitalizeFirstPipe } from '@components/_ordpool/digital-artifact-viewe
 import { JsonViewerComponent } from '@components/_ordpool/digital-artifact-viewer/json-viewer/json-viewer.component';
 import { CodeViewerComponent } from '@components/_ordpool/digital-artifact-viewer/code-viewer/code-viewer.component';
 import { MetadataViewerComponent } from '@components/_ordpool/digital-artifact-viewer/metadata-viewer/metadata-viewer.component';
+import { ListPagerComponent } from '@components/_ordpool/digital-artifact-viewer/list-pager/list-pager.component';
 import { WalletConnectComponent } from '@components/_ordpool/wallet-connect/wallet-connect.component';
 import { Cat21MintComponent } from '@components/_ordpool/cat21-mint/cat21-mint.component';
 import { PsbtExportPromptComponent } from '@components/_ordpool/psbt-export-prompt/psbt-export-prompt.component';
 import { InscribeMintComponent } from '@components/_ordpool/inscribe-mint/inscribe-mint.component';
+import { WalletHistoryListComponent } from '@components/_ordpool/wallet-history/wallet-history-list.component';
 import { SignedRevealNoticeComponent } from '@components/_ordpool/inscribe-mint/signed-reveal-notice.component';
 import { AssetConsentComponent } from '@components/_ordpool/asset-consent/asset-consent.component';
 import { AssetCountsComponent, AssetListComponent } from '@components/_ordpool/asset-list/asset-list.component';
@@ -198,9 +204,11 @@ import { Src721ViewerComponent } from '@components/_ordpool/digital-artifact-vie
 import { Src101ViewerComponent } from '@components/_ordpool/digital-artifact-viewer/src101-viewer/src101-viewer.component';
 import { LabitbuViewerComponent } from '@components/_ordpool/digital-artifact-viewer/labitbu-viewer/labitbu-viewer.component';
 import { MiniInscriptionViewerComponent } from '@components/_ordpool/digital-artifact-viewer/inscription-viewer/mini-inscription-viewer.component';
+import { OrdpoolCountPipe, OrdpoolFeeRatePipe, OrdpoolShortIdPipe } from '@components/_ordpool/formats.pipe';
+import { OrdpoolMomentComponent } from '@components/_ordpool/moment.component';
 import { IsoCubeComponent } from '@components/_ordpool/iso-cube/iso-cube.component';
 import { OrdpoolFeesBoxClickableComponent } from '@components/_ordpool/ordpool-fees-box-clickable/ordpool-fees-box-clickable.component';
-import { HighlightModule } from 'ngx-highlightjs';
+import { ColouredCodeComponent } from '@components/_ordpool/digital-artifact-viewer/code-viewer/coloured-code.component';
 
 @NgModule({
   declarations: [
@@ -236,6 +244,7 @@ import { HighlightModule } from 'ngx-highlightjs';
     ColoredPriceDirective,
     BrowserOnlyDirective,
     ServerOnlyDirective,
+    InfiniteScrollDirective,
     BlockchainComponent,
     BlockViewComponent,
     EightBlocksComponent,
@@ -250,6 +259,8 @@ import { HighlightModule } from 'ngx-highlightjs';
     BlockOverviewTooltipComponent,
     BlockFiltersComponent,
     TransactionsListComponent,
+    AddressBlocksComponent,
+    AddressBlockGroupHeaderComponent,
     AddressGroupComponent,
     SearchFormComponent,
     AddressLabelsComponent,
@@ -309,6 +320,7 @@ import { HighlightModule } from 'ngx-highlightjs';
     MempoolBlockViewComponent,
     MempoolBlockOverviewComponent,
     MempoolBlockViewSwitchComponent, // HACK -- Ordpool
+    CubeStageComponent, // HACK -- Ordpool
     ClockchainComponent,
     ClockComponent,
     ClockFaceComponent,
@@ -358,6 +370,7 @@ import { HighlightModule } from 'ngx-highlightjs';
     Cat21MintComponent,
     PsbtExportPromptComponent,
     InscribeMintComponent,
+    WalletHistoryListComponent,
     SignedRevealNoticeComponent,
     AssetConsentComponent,
     AssetCountsComponent,
@@ -370,23 +383,27 @@ import { HighlightModule } from 'ngx-highlightjs';
     LabitbuViewerComponent,
   ],
   imports: [
+    OrdpoolCountPipe,
+    OrdpoolFeeRatePipe,
+    OrdpoolShortIdPipe,
+    OrdpoolMomentComponent,
     CommonModule,
     RouterModule,
     FormsModule,
     ReactiveFormsModule,
     NgbNavModule,
     NgbTooltipModule,
+    ListPagerComponent,
     NgbPaginationModule,
     NgbTypeaheadModule,
     NgbDropdownModule,
     NgbCollapseModule,
     NgbDatepickerModule,
-    InfiniteScrollModule,
     FontAwesomeModule,
     // HACK -- ordpool standalone components/pipes/modules
     NgbModalModule,
     NgbPopoverModule,
-    HighlightModule,
+    ColouredCodeComponent,
     PreviewViewerComponent,
     AtomicalViewerComponent,
     ArtifactOutcomeNoteComponent,
@@ -394,6 +411,7 @@ import { HighlightModule } from 'ngx-highlightjs';
     IsoCubeComponent,
     Mempool3dComponent,
     WalkOverlayComponent,
+    FullscreenIconComponent,
     BlockLayoutSwitchComponent,
     SegmentedSwitchComponent,
     CapitalizeFirstPipe,
@@ -411,6 +429,10 @@ import { HighlightModule } from 'ngx-highlightjs';
     FeeRoundingPipe,
   ],
   exports: [
+    OrdpoolCountPipe,
+    OrdpoolFeeRatePipe,
+    OrdpoolShortIdPipe,
+    OrdpoolMomentComponent,
     SignedRevealNoticeComponent,
     MenuComponent,
     IsoCubeComponent,
@@ -422,7 +444,6 @@ import { HighlightModule } from 'ngx-highlightjs';
     NgbTypeaheadModule,
     NgbDropdownModule,
     NgbCollapseModule,
-    InfiniteScrollModule,
     FontAwesomeModule,
     TimeComponent,
     ClipboardComponent,
@@ -454,6 +475,7 @@ import { HighlightModule } from 'ngx-highlightjs';
     ColoredPriceDirective,
     BrowserOnlyDirective,
     ServerOnlyDirective,
+    InfiniteScrollDirective,
     NoSanitizePipe,
     BlockchainComponent,
     MempoolBlocksComponent,
@@ -464,6 +486,8 @@ import { HighlightModule } from 'ngx-highlightjs';
     BlockOverviewTooltipComponent,
     BlockFiltersComponent,
     TransactionsListComponent,
+    AddressBlocksComponent,
+    AddressBlockGroupHeaderComponent,
     AddressGroupComponent,
     SearchFormComponent,
     AddressLabelsComponent,
@@ -535,6 +559,7 @@ import { HighlightModule } from 'ngx-highlightjs';
 
     MempoolBlockOverviewComponent,
     MempoolBlockViewSwitchComponent, // HACK -- Ordpool
+    CubeStageComponent, // HACK -- Ordpool
     ClockchainComponent,
     ClockComponent,
     ClockFaceComponent,
@@ -629,6 +654,7 @@ export class SharedModule {
     library.addIcons(faMicroscope);
     library.addIcons(faExclamationTriangle);
     library.addIcons(faLockOpen);
+    library.addIcons(faAtom);
     library.addIcons(faPaperclip);
     library.addIcons(faMedal);
     library.addIcons(faAddressCard);
@@ -654,5 +680,7 @@ export class SharedModule {
     library.addIcons(faHammer);
     library.addIcons(faCheckCircle);
     library.addIcons(faTimesCircle);
+    library.addIcons(faExpand);
+    library.addIcons(faCompress);
   }
 }

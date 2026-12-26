@@ -89,7 +89,36 @@ jobs:
         grep -q '^/r/\* https://ord.ordpool.space/r/' dist/mempool/browser/_redirects
         if grep -n 'https://ordinals\.com' dist/mempool/browser/_redirects; then echo 'recursion must go to ord.ordpool.space'; exit 1; fi
 
+    # A page that is still open asks for the scripts of the build it came from.
+    # The artifact therefore carries the hashed files of the build before this
+    # one. Set the repository variable DROP_PREVIOUS_BUILD to true to deploy
+    # without them, and back afterwards.
+    - name: Keep the hashed files of the previous build
+      if: github.ref == 'refs/heads/stage_prod' || github.ref == 'refs/heads/stage_test'
+      env:
+        DROP_PREVIOUS_BUILD: ${{ vars.DROP_PREVIOUS_BUILD }}
+        ARTIFACT_REPO: https://github.com/ordpool-space/ordpool-frontend-build.git
+        ARTIFACT_BRANCH: ${{ github.ref_name }}
+      working-directory: frontend
+      run: |
+        previous="$RUNNER_TEMP/previous-build"
+        mkdir -p "$previous"
+        if [ "$DROP_PREVIOUS_BUILD" = "true" ]; then
+          echo "DROP_PREVIOUS_BUILD is set: nothing is carried over"
+        elif [ -n "$(git ls-remote --heads "$ARTIFACT_REPO" "$ARTIFACT_BRANCH")" ]; then
+          git clone --quiet --depth 1 --branch "$ARTIFACT_BRANCH" "$ARTIFACT_REPO" "$previous"
+        else
+          echo "no artifact on $ARTIFACT_BRANCH yet"
+        fi
+        node ordpool-artifact.js keep-previous dist/mempool/browser "$previous"
+
+    - name: Check that a missing file is answered with a 404
+      working-directory: frontend
+      run: node ordpool-artifact.js check dist/mempool/browser
+
     - name: Deploy to ordpool-space/ordpool-frontend-build
+      # A manual run on any other branch builds without deploying: the artifact branch is named after the ref.
+      if: github.ref == 'refs/heads/stage_prod' || github.ref == 'refs/heads/stage_test'
       env:
         GH_TOKEN: ${{ secrets.GH_TOKEN }}
       working-directory: frontend

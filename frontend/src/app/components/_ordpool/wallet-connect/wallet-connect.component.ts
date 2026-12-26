@@ -4,7 +4,7 @@ import { Router } from '@angular/router';
 import { NgbModal, NgbModalRef, NgbPopover } from '@ng-bootstrap/ng-bootstrap';
 import { from, map, of, Subscription, switchMap } from 'rxjs';
 
-import { Cat21Service } from 'ordpool-sdk';
+import { Cat21Service, entryBelongsTo, historyEntryTxid, PENDING_MINTS_INCOMPLETE_SENTENCE } from 'ordpool-sdk';
 import { WalletService } from 'ordpool-sdk';
 import {
   KnownOrdinalWallets,
@@ -28,6 +28,10 @@ import {
 
 import { environment } from '../../../../environments/environment';
 import { cat21Config } from '@app/services/ordinals/sdk-tokens';
+import { StateService } from '@app/services/state.service';
+import { moneyOf } from '../calm-form';
+import { fiatRate$ } from '../fiat-available';
+import { WalletHistoryService } from '../wallet-history/wallet-history.service';
 
 @Component({
   selector: 'app-wallet-connect',
@@ -58,7 +62,11 @@ export class WalletConnectComponent implements OnDestroy {
   cat21Service = inject(Cat21Service);
   /** The SDK config, for the content-scan setting the watch-only probe classifies coins with. */
   private readonly sdkConfig = inject(cat21Config);
+  private readonly history = inject(WalletHistoryService);
   private cd = inject(ChangeDetectorRef);
+  readonly fiatRate$ = fiatRate$(inject(StateService));
+  /** An address balance in sats with the fiat half in parentheses. */
+  readonly money = moneyOf;
   private router = inject(Router);
 
   // Watch-only (xpub) connect flow, shown in place of the wallet list when
@@ -128,9 +136,25 @@ export class WalletConnectComponent implements OnDestroy {
   pendingCats$ = this.connectedWallet$.pipe(
     switchMap(w => w
       ? this.cat21Service.pendingMints$([w.ordinalsAddress, w.paymentAddress])
-      : of([])
+      : of(null)
     )
   );
+
+  /** Said while a reading of the waiting mints is not complete. */
+  readonly pendingIncomplete = PENDING_MINTS_INCOMPLETE_SENTENCE;
+
+  /**
+   * This browser sent a mint for this wallet that is not in a block as far as
+   * anyone knows. The feed shows a mint only with its next answer, so an empty
+   * answer beside such a mint does not mean that nothing waits.
+   */
+  ownMintWaits(wallet: WalletInfo): boolean {
+    return this.history.entries().some((entry) => {
+      if (entry.kind !== 'cat-mint' || !entryBelongsTo(entry, wallet)) { return false; }
+      const finding = this.history.findings()[historyEntryTxid(entry)] ?? 'unavailable';
+      return finding === 'waiting' || (finding === 'unavailable' && entry.status === 'pending');
+    });
+  }
 
   knownOrdinalWallets = KnownOrdinalWallets;
 
@@ -171,7 +195,7 @@ export class WalletConnectComponent implements OnDestroy {
     return {
       win: typeof window !== 'undefined' ? window : undefined,
       capability: this.pageAction,
-      currentUrl: this.router.url,
+      currentUrl: typeof window !== 'undefined' ? window.location.href : this.router.url,
     };
   }
 

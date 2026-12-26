@@ -11,6 +11,7 @@ jest.mock('../api/_ordpool/esplora-proxy-limits', () => {
   return {
     ...actual,
     esploraVisitorSlot: (cls: string) => (_req: any, res: any) => res.status(299).send(`slot ${cls}`),
+    coreVisitorSlot: (cls: string) => (_req: any, res: any) => res.status(299).send(`core slot ${cls}`),
     esploraClientContext: (_req: any, res: any) => res.status(299).send('visitor context'),
   };
 });
@@ -27,8 +28,8 @@ bitcoinRoutes.initRoutes(app);
 ordpoolRoutes.initRoutes(app);
 const v1 = config.MEMPOOL.API_URL_PREFIX;
 
-async function answer(path: string): Promise<string> {
-  const r = await request(await loopback(app)).get(path);
+async function answer(path: string, method: 'get' | 'post' = 'get'): Promise<string> {
+  const r = await request(await loopback(app))[method](path);
   return r.status === 299 ? r.text : `handler ${r.status}`;
 }
 
@@ -48,6 +49,15 @@ describe('visitor routes that call Esplora take a slot', () => {
     [`/atomical-content/${T}`, 'visitor context'],
   ])('%s: %s', async (path, expected) => {
     expect(await answer(path)).toBe(expected);
+  });
+
+  test.each([
+    ['get', `${v1}validate-address/bc1q`, 'core slot tx'],
+    ['post', `${v1}prevouts`, 'core slot tx'],
+    ['post', `${v1}tx/push`, 'core slot broadcast'],
+    ['post', `${v1}txs/package`, 'core slot broadcast'],
+  ] as const)('%s %s asks bitcoind: %s', async (method, path, expected) => {
+    expect(await answer(path, method)).toBe(expected);
   });
 
   test.each([

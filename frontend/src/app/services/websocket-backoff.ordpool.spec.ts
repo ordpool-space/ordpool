@@ -1,4 +1,5 @@
 import { BehaviorSubject, Subject } from 'rxjs';
+import { of } from 'rxjs';
 import {
   DEPLOY_RELOAD_MIN_MS, DEPLOY_RELOAD_SPREAD_MS, RECONNECT_BASE_MS, RECONNECT_MAX_MS, deployReloadDelayMs, reconnectDelayMs,
 } from './websocket-backoff.ordpool';
@@ -33,7 +34,7 @@ describe('WebsocketService uses the backoff', () => {
       isLoadingWebSocket$: new Subject(),
     };
     const apiService: any = { getInitData$: () => new Subject() };
-    const s = new WebsocketService(stateService, apiService, {} as any, {} as any);
+    const s = new WebsocketService(stateService, apiService, {} as any, {} as any, { applyBlocksMinerDetails$: (b: unknown) => of(b), applyBlockMinerDetails$: (b: unknown) => of(b) } as any);
     jest.spyOn(s, 'reconnectWebsocket').mockImplementation(() => undefined);
     return s;
   }

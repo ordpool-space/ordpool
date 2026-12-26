@@ -22,7 +22,10 @@ jest.mock('../../mempool', () => ({
 // jest.spyOn(InscriptionParserService, 'parse') and hand-craft these.
 // `delegate` is what the parser's getDelegate() answers (ord's first delegate
 // field, undefined when it is malformed); `delegates` every decodable one.
+// Every fake has a body of its own, so an answer can be told from the others.
+let fakes = 0;
 function fakeInscription(overrides: { contentType?: string; delegates?: string[]; delegate?: string | null } = {}): any {
+  const body = new Uint8Array([++fakes]);
   return {
     contentType: overrides.contentType,
     hasBody: true,
@@ -30,8 +33,13 @@ function fakeInscription(overrides: { contentType?: string; delegates?: string[]
     getDelegate: () => (overrides.delegate === null ? undefined : overrides.delegate ?? (overrides.delegates || [])[0]),
     contentSize: 0,
     getContentEncoding: () => undefined,
-    getDataRaw: () => new Uint8Array(),
+    getDataRaw: () => body,
   };
+}
+
+/** The api answers with a copy of `inscription`: its content type and its bytes. */
+function expectServed(result: any, inscription: any): void {
+  expect({ contentType: result?.contentType, bytes: result?.getDataRaw() }).toEqual({ contentType: inscription.contentType, bytes: inscription.getDataRaw() });
 }
 
 // Real mainnet txid (image/png inscription); used here for shape only,
@@ -127,7 +135,7 @@ describe('OrdpoolInscriptionsApi.$getFirstImageInscription', () => {
 
     const result = await ordpoolInscriptionsApi.$getFirstImageInscription(VALID_TXID);
 
-    expect(result).toBe(image);
+    expectServed(result, image);
   });
 
   it('skips a JSON inscription at index 0 and returns the image at index 1', async () => {
@@ -140,7 +148,7 @@ describe('OrdpoolInscriptionsApi.$getFirstImageInscription', () => {
 
     const result = await ordpoolInscriptionsApi.$getFirstImageInscription(VALID_TXID);
 
-    expect(result).toBe(image);
+    expectServed(result, image);
   });
 
   it('skips text and JSON to return the image at index 2', async () => {
@@ -151,7 +159,7 @@ describe('OrdpoolInscriptionsApi.$getFirstImageInscription', () => {
 
     const result = await ordpoolInscriptionsApi.$getFirstImageInscription(VALID_TXID);
 
-    expect(result).toBe(image);
+    expectServed(result, image);
   });
 
   it('returns the FIRST image when multiple images are present', async () => {
@@ -161,7 +169,7 @@ describe('OrdpoolInscriptionsApi.$getFirstImageInscription', () => {
 
     const result = await ordpoolInscriptionsApi.$getFirstImageInscription(VALID_TXID);
 
-    expect(result).toBe(a);
+    expectServed(result, a);
   });
 
   it('matches every common image MIME variant we serve', async () => {
@@ -169,7 +177,7 @@ describe('OrdpoolInscriptionsApi.$getFirstImageInscription', () => {
       const ins = fakeInscription({ contentType });
       parseSpy.mockReturnValue([ins]);
       const result = await ordpoolInscriptionsApi.$getFirstImageInscription(VALID_TXID);
-      expect(result).toBe(ins);
+      expectServed(result, ins);
     }
   });
 
@@ -227,7 +235,7 @@ describe('OrdpoolInscriptionsApi.$getFirstImageInscription', () => {
 
     expect(bitcoinApi.$getRawTransaction).not.toHaveBeenCalled();
     expect(parseSpy).toHaveBeenCalledWith(mempoolTx);
-    expect(result).toBe(image);
+    expectServed(result, image);
   });
 
   it('resolves a delegate when the first image points at one', async () => {
@@ -251,7 +259,7 @@ describe('OrdpoolInscriptionsApi.$getFirstImageInscription', () => {
     expect(delegateSpy).toHaveBeenCalledWith(
       'aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111i0',
     );
-    expect(result).toBe(delegated);
+    expectServed(result, delegated);
     delegateSpy.mockRestore();
   });
 
@@ -273,17 +281,17 @@ describe('OrdpoolInscriptionsApi.$getFirstImageInscription', () => {
 
     const byIdSpy = jest
       .spyOn(ordpoolInscriptionsApi as any, '$getInscriptionById')
-      .mockImplementation(async (id: unknown) => {
-        if (id === DELEGATE_A) { return targetThatDelegatesOn; }
-        if (id === DELEGATE_B) { return endOfChain; }
-        return requested;
+      .mockImplementation(async (id: any, use: any) => {
+        if (id === DELEGATE_A) { return use(targetThatDelegatesOn); }
+        if (id === DELEGATE_B) { return use(endOfChain); }
+        return use(requested);
       });
 
     const result = await ordpoolInscriptionsApi.$getInscriptionOrDelegeate(VALID_TXID + 'i0');
 
     // one hop: A is returned as it is, B is never fetched
-    expect(result).toBe(targetThatDelegatesOn);
-    expect(result).not.toBe(endOfChain);
+    expectServed(result, targetThatDelegatesOn);
+    expect(result?.getDataRaw()).not.toEqual(endOfChain.getDataRaw());
     expect(byIdSpy).toHaveBeenCalledTimes(2);
     expect(byIdSpy).not.toHaveBeenCalledWith(DELEGATE_B);
 
@@ -297,7 +305,7 @@ describe('OrdpoolInscriptionsApi.$getFirstImageInscription', () => {
     const requested = fakeInscription({ contentType: 'image/png', delegates: [LATER_VALID], delegate: null });
     const byIdSpy = jest
       .spyOn(ordpoolInscriptionsApi as any, '$getInscriptionById')
-      .mockResolvedValue(requested);
+      .mockImplementation(async (_id: any, use: any) => use(requested));
 
     const result = await ordpoolInscriptionsApi.$getInscriptionOrDelegeate(VALID_TXID + 'i0');
 
