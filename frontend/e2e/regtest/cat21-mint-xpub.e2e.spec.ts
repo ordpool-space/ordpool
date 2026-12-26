@@ -1,7 +1,7 @@
 /**
  * @test-kind e2e
- * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, no extension: a watch-only tpub from makeWatchOnlyTestAccount (ordpool-sdk), its PSBT signed outside the browser with that account's key
- * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs)
+ * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + rbitcoin (SDK consumer-environment), cat21-ord, ord-stock, no extension: a watch-only tpub from makeWatchOnlyTestAccount (ordpool-sdk), its PSBT signed outside the browser with that account's key
+ * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-esplora-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to rbitcoin)
  * Proves: the /cat21-mint page connects a pasted tpub as Taproot, exports the mint PSBT, accepts it signed and broadcasts a CAT-21 (locktime 21, every input sequence >= 0xfffffffe, output 0 at 546 sat)
  */
 /* eslint-disable no-console */
@@ -13,7 +13,7 @@ import { Cat21ParserService, DigitalArtifactType } from 'ordpool-parser';
 import {
   makeWatchOnlyTestAccount,
   fundCommonSats,
-  waitForElectrsSync,
+  waitForEsploraSync,
   waitForTxConfirmed,
   rpc,
   mineBlocks,
@@ -30,7 +30,7 @@ import {
  * spec). No browser extension: the wallet is a pasted account extended public
  * key, signed OUTSIDE the browser and pasted back.
  *
- *   1. Derive the watch-only account; fund its receive #0, sync electrs + ords.
+ *   1. Derive the watch-only account; fund its receive #0, sync rbitcoin + ords.
  *   2. Open /cat21-mint, connect via the paste-an-xpub picker (tpub is
  *      script-type-ambiguous, so scan once, pick Taproot by label, scan again).
  *      Assert the derived ordinals address IS receive #0 - the helper is the
@@ -115,7 +115,7 @@ test('cat21-mint round-trip on regtest via the Angular /cat21-mint page + watch-
   // funding-safety scan correctly flags as asset-bearing, which disables the CTA
   // (expert-required) and makes this lane roll dice run to run. fundCommonSats
   // spends one mature input with the boundary sat absorbed into vout-0 change so
-  // the payment inherits common sats, then mines and waits for electrs + BOTH ord
+  // the payment inherits common sats, then mines and waits for rbitcoin + BOTH ord
   // instances to index the funding block.
   console.log(`[cat21-mint-xpub] funding ${paymentAddress} with ${FUND_AMOUNT_BTC} BTC on common sats`);
   await fundCommonSats(paymentAddress, FUND_AMOUNT_BTC);
@@ -199,7 +199,7 @@ test('cat21-mint round-trip on regtest via the Angular /cat21-mint page + watch-
   await shot(page, '08-success');
 
   // ─── 6. Mine, confirm, assert a well-formed CAT-21 on-chain ────
-  await waitForElectrsSync(mineBlocks(1));
+  await waitForEsploraSync(mineBlocks(1));
   const esploraTx = await waitForTxConfirmed(broadcastTxid);
   expect(esploraTx.locktime).toBe(21);
   expect(esploraTx.status.block_hash).toBeTruthy();

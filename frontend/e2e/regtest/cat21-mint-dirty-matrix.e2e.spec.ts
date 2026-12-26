@@ -1,7 +1,7 @@
 /**
  * @test-kind e2e
- * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, Xverse 2.3.2 (.crx, vault seeded by the SDK global-setup)
- * Faked:  Xverse's vendor backend -> installXverseOfflineRoutes (ordpool-sdk, captured); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs)
+ * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + rbitcoin (SDK consumer-environment), cat21-ord, ord-stock, Xverse 2.3.2 (.crx, vault seeded by the SDK global-setup)
+ * Faked:  Xverse's vendor backend -> installXverseOfflineRoutes (ordpool-sdk, captured); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-esplora-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to rbitcoin)
  * Proves: for each asset class (rare sat, rune, cat, inscription) the mint spends the clean coin and every seeded dirty coin survives on-chain
  */
 /* eslint-disable no-console */
@@ -14,7 +14,7 @@ import {
   assertDirtyCoinIsBestFit,
   fundCommonSats,
   getUtxos,
-  waitForElectrsSync,
+  waitForEsploraSync,
   waitForOrdSync,
   waitForOrdStockSync,
   rpc,
@@ -280,14 +280,14 @@ async function runDirtyCoinCell(asset: DirtyCoinAsset, label: string, cellIndex:
 
   // Clean coin first (fundCommonSats routes the coinbase's uncommon sat to change,
   // so the payment output is genuinely common), then the dirty coin. Both land on
-  // the payment address; both helpers mine and wait for electrs + both ords.
+  // the payment address; both helpers mine and wait for rbitcoin + both ords.
   await fundCommonSats(paymentAddress, CLEAN_FUND_BTC);
   const dirty = await seedDirtyCoin({ asset, address: paymentAddress, valueSats: dirtyValueSats });
   expect(dirty.value).toBe(dirtyValueSats);
   console.log(`[mint-dirty-matrix] ${label}: dirty ${dirty.outpoint} value=${dirty.value}`);
 
   const tip = mineBlocks(1);
-  await waitForElectrsSync(tip);
+  await waitForEsploraSync(tip);
   await waitForOrdStockSync(tip);
   await waitForOrdSync(tip);
 
@@ -339,7 +339,7 @@ async function runDirtyCoinCell(asset: DirtyCoinAsset, label: string, cellIndex:
   expect(broadcastTxid).toBeTruthy();
 
   const confirmedTip = mineBlocks(1);
-  await waitForElectrsSync(confirmedTip);
+  await waitForEsploraSync(confirmedTip);
   const mintTx = await waitForTxConfirmed(broadcastTxid!);
   expect(mintTx.locktime).toBe(21);
   await shot(page, `${asset}-02-minted`);

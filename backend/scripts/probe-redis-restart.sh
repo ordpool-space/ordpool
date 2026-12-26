@@ -3,7 +3,7 @@
 # REDIS.ENABLED true) across restarts. A tool run (workflow_dispatch), not a test.
 #
 # Runs the backend built in ./dist against the slot's regtest bitcoind,
-# electrs, MariaDB and Redis (ordpool-sdk consumer-environment --with-redis),
+# rbitcoin, MariaDB and Redis (ordpool-sdk consumer-environment --with-redis),
 # fills the mempool with N wallet transactions and bumps the fee of K of them
 # (so the RBF cache has trees), then for each restart:
 #   - stops the backend (SIGTERM as systemd does, or kill -9 as an OOM kill does)
@@ -37,7 +37,7 @@ write_config() {  # $1 = file, $2 = REDIS json object
     "INDEXING_BLOCKS_AMOUNT": 0, "CACHE_ENABLED": false, "AUTOMATIC_POOLS_UPDATE": false,
     "AUDIT": false, "RUST_GBT": false, "STDOUT_LOG_MIN_PRIORITY": "debug" },
   "CORE_RPC": { "HOST": "127.0.0.1", "PORT": ${E2E_BITCOIND_RPC_HOST_PORT}, "USERNAME": "ordpool", "PASSWORD": "ordpool" },
-  "ESPLORA": { "REST_API_URL": "http://127.0.0.1:${E2E_ELECTRS_HOST_PORT}" },
+  "ESPLORA": { "REST_API_URL": "http://127.0.0.1:${E2E_ESPLORA_HOST_PORT}" },
   "DATABASE": { "ENABLED": true, "HOST": "127.0.0.1", "PORT": ${E2E_MARIADB_HOST_PORT}, "DATABASE": "mempool", "USERNAME": "mempool", "PASSWORD": "mempool" },
   "REDIS": $2,
   "STATISTICS": { "ENABLED": false },

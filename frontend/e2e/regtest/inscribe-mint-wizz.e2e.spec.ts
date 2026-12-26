@@ -1,7 +1,7 @@
 /**
  * @test-kind e2e
- * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, Wizz 2.13.4 (.crx, onboarded by onboardWizz)
- * Faked:  Wizz's wallet API -> installWizzOfflineRoutes (ordpool-sdk, captured); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs); Wizz's vendor backends (ep.wizz.cash, ordx.wizz.cash, wallet-api.unisat.io, api.rgbpp.io) -> installWizzOfflineRoutes (ordpool-sdk)
+ * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + rbitcoin (SDK consumer-environment), cat21-ord, ord-stock, Wizz 2.13.4 (.crx, onboarded by onboardWizz)
+ * Faked:  Wizz's wallet API -> installWizzOfflineRoutes (ordpool-sdk, captured); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-esplora-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to rbitcoin); Wizz's vendor backends (ep.wizz.cash, ordx.wizz.cash, wallet-api.unisat.io, api.rgbpp.io) -> installWizzOfflineRoutes (ordpool-sdk)
  * Proves: the /inscribe page inscribes an SVG through Wizz: commit and reveal confirm with locktime 21 and the on-chain body is br/gzip-compressed and decodes byte-identical to the fixture
  */
 /* eslint-disable no-console */
@@ -13,7 +13,7 @@ import { InscriptionParserService } from 'ordpool-parser';
 
 import {
   fundCommonSats,
-  waitForElectrsSync,
+  waitForEsploraSync,
   waitForTxConfirmed,
   rpc,
   mineBlocks,
@@ -175,7 +175,7 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + Wizz', asy
 
   // A coin on common sats: the funding-safety scan reads /output on both real
   // ords, and a plain sendtoaddress can hand this wallet the coinbase's uncommon
-  // first sat. fundCommonSats mines it and waits for electrs and both ords.
+  // first sat. fundCommonSats mines it and waits for rbitcoin and both ords.
   await fundCommonSats(paymentAddress, FUND_AMOUNT_BTC);
   console.log(`[inscribe-wizz] funded ${paymentAddress} +${FUND_AMOUNT_BTC} BTC on common sats`);
 
@@ -211,7 +211,7 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + Wizz', asy
   expect(revealTxId).toMatch(/^[0-9a-f]{64}$/);
   expect(revealTxId).not.toBe(commitTxId);
 
-  await waitForElectrsSync(mineBlocks(1));
+  await waitForEsploraSync(mineBlocks(1));
   const commitTx = await waitForTxConfirmed(commitTxId);
   const revealTx = await waitForTxConfirmed(revealTxId);
   console.log(`[inscribe-wizz] commit locktime=${commitTx.locktime} reveal locktime=${revealTx.locktime}`);

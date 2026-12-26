@@ -1,7 +1,7 @@
 /**
  * @test-kind e2e
- * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, Unisat 1.7.15 (.crx, onboarded by onboardUnisat)
- * Faked:  Unisat's wallet API -> installUnisatOfflineRoutes (ordpool-sdk, captured); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs)
+ * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + rbitcoin (SDK consumer-environment), cat21-ord, ord-stock, Unisat 1.7.15 (.crx, onboarded by onboardUnisat)
+ * Faked:  Unisat's wallet API -> installUnisatOfflineRoutes (ordpool-sdk, captured); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-esplora-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to rbitcoin)
  * Proves: the /inscribe page inscribes an SVG through Unisat: commit and reveal confirm with locktime 21 and the on-chain body is br/gzip-compressed and decodes byte-identical to the fixture
  */
 /* eslint-disable no-console */
@@ -13,7 +13,7 @@ import { InscriptionParserService } from 'ordpool-parser';
 
 import {
   fundCommonSats,
-  waitForElectrsSync,
+  waitForEsploraSync,
   waitForTxConfirmed,
   rpc,
   mineBlocks,
@@ -181,10 +181,10 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + Unisat', a
   console.log(`[inscribe-unisat] payment=${paymentAddress}`);
   expect(paymentAddress).toMatch(/^bcrt1[qp]|^2/);
 
-  // ─── 3. Fund, mine, wait for electrs ───────────────────────────
+  // ─── 3. Fund, mine, wait for rbitcoin ───────────────────────────
   // A coin on common sats: the funding-safety scan reads /output on both real
   // ords, and a plain sendtoaddress can hand this wallet the coinbase's uncommon
-  // first sat. fundCommonSats mines it and waits for electrs and both ords.
+  // first sat. fundCommonSats mines it and waits for rbitcoin and both ords.
   await fundCommonSats(paymentAddress, FUND_AMOUNT_BTC);
   console.log(`[inscribe-unisat] funded ${paymentAddress} +${FUND_AMOUNT_BTC} BTC on common sats`);
 
@@ -234,7 +234,7 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + Unisat', a
   expect(revealTxId).not.toBe(commitTxId);
 
   // ─── 8. Confirm + verify the inscription on-chain ──────────────
-  await waitForElectrsSync(mineBlocks(1));
+  await waitForEsploraSync(mineBlocks(1));
   const commitTx = await waitForTxConfirmed(commitTxId);
   const revealTx = await waitForTxConfirmed(revealTxId);
   console.log(`[inscribe-unisat] commit locktime=${commitTx.locktime} reveal locktime=${revealTx.locktime}`);

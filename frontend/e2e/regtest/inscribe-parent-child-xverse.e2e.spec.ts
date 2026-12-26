@@ -1,7 +1,7 @@
 /**
  * @test-kind e2e
- * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, a real parent inscription on the Xverse ordinals address (seedDirtyCoin 'inscription', ord wallet inscribe), Xverse 2.3.2 (.crx, vault seeded by the SDK global-setup)
- * Faked:  on the transaction page, what the slot has no server for: the ordpool backend's pools, blocks, CPFP, RBF and timestamp answers and the preview of the content; Xverse's vendor backend -> installXverseOfflineRoutes (ordpool-sdk, captured); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs)
+ * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + rbitcoin (SDK consumer-environment), cat21-ord, ord-stock, a real parent inscription on the Xverse ordinals address (seedDirtyCoin 'inscription', ord wallet inscribe), Xverse 2.3.2 (.crx, vault seeded by the SDK global-setup)
+ * Faked:  on the transaction page, what the slot has no server for: the ordpool backend's pools, blocks, CPFP, RBF and timestamp answers and the preview of the content; Xverse's vendor backend -> installXverseOfflineRoutes (ordpool-sdk, captured); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-esplora-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to rbitcoin)
  * Proves: a batch inscribed by click on /inscribe with a parent id is the parent's child at stock ord (/r/children of the parent, the child's parents), the reveal spends the parent and returns it to the ordinals address with its value, and the wallet signs twice; the transaction page calls that parent a parent, and the same id named by an inscription that did not move it a claim
  */
 /* eslint-disable no-console */
@@ -23,7 +23,7 @@ import {
   regtestServiceUrls,
   rpc,
   seedDirtyCoin,
-  waitForElectrsSync,
+  waitForEsploraSync,
   waitForOrdStockSync,
   waitForTxConfirmed,
   waitForUtxoAt,
@@ -142,7 +142,7 @@ test('batch with a parent: the parent returns to its address with its value, sto
   // The pair the wallet signed twice for is kept in the browser until it confirms.
   const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('ordpool-wallet-history-regtest') ?? '[]') as { reveal: { txid: string }; inscriptionIds: string[] }[]);
   expect(kept.map((r) => [r.reveal.txid, r.inscriptionIds])).toContainEqual([reveal, [`${reveal}i0`]]);
-  await waitForElectrsSync(mineBlocks(1));
+  await waitForEsploraSync(mineBlocks(1));
   await waitForTxConfirmed(reveal);
   await waitForOrdStockSync(Number(rpc('getblockcount').trim()));
   await shot(page, '02-success');
@@ -186,14 +186,14 @@ async function inscribeClaiming(parentId: string): Promise<string> {
   const commit = btc.p2tr(key(), { script: leaf }, network, true);
   const address = commit.address!; // why: p2tr of a valid x-only key always has an address
   rpc('-rpcwallet=ordpool-e2e', 'sendtoaddress', address, '0.0001');
-  await waitForElectrsSync(mineBlocks(1));
+  await waitForEsploraSync(mineBlocks(1));
   const coin = await waitForUtxoAt(address, 10_000);
   const reveal = new btc.Transaction({ allowUnknownInputs: true });
   reveal.addOutputAddress(btc.p2tr(key(), undefined, network).address!, 9_000n, network); // why: as above
   const controlBlock = btc.TaprootControlBlock.encode(commit.tapLeafScript![0][0]); // why: the payment above has exactly this one leaf
   reveal.addInput({ txid: coin.txid, index: coin.vout, finalScriptWitness: [leaf, controlBlock] });
   const txid = rpc('sendrawtransaction', reveal.hex).trim();
-  await waitForElectrsSync(mineBlocks(1));
+  await waitForEsploraSync(mineBlocks(1));
   await waitForTxConfirmed(txid);
   await waitForOrdStockSync(Number(rpc('getblockcount').trim()));
   return txid;

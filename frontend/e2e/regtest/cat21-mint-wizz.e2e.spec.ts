@@ -1,7 +1,7 @@
 /**
  * @test-kind e2e
- * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, Wizz 2.13.4 (.crx, onboarded by onboardWizz)
- * Faked:  Wizz's wallet API -> installWizzOfflineRoutes (ordpool-sdk, captured); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs); Wizz's vendor backends (ep.wizz.cash, ordx.wizz.cash, wallet-api.unisat.io, api.rgbpp.io) -> installWizzOfflineRoutes (ordpool-sdk)
+ * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + rbitcoin (SDK consumer-environment), cat21-ord, ord-stock, Wizz 2.13.4 (.crx, onboarded by onboardWizz)
+ * Faked:  Wizz's wallet API -> installWizzOfflineRoutes (ordpool-sdk, captured); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-esplora-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to rbitcoin); Wizz's vendor backends (ep.wizz.cash, ordx.wizz.cash, wallet-api.unisat.io, api.rgbpp.io) -> installWizzOfflineRoutes (ordpool-sdk)
  * Proves: the /cat21-mint page mints a CAT-21 through Wizz (locktime 21, every input sequence >= 0xfffffffe, output 0 at 546 sat, parses as a cat)
  */
 /* eslint-disable no-console */
@@ -18,7 +18,7 @@ import { Cat21ParserService, DigitalArtifactType } from 'ordpool-parser';
 
 import {
   fundCommonSats,
-  waitForElectrsSync,
+  waitForEsploraSync,
   waitForTxConfirmed,
   rpc,
   mineBlocks,
@@ -173,7 +173,7 @@ test('cat21 mint round-trip on regtest via the Angular /cat21-mint page + Wizz',
 
   // A coin on common sats: the funding-safety scan reads /output on both real
   // ords, and a plain sendtoaddress can hand this wallet the coinbase's uncommon
-  // first sat. fundCommonSats mines it and waits for electrs and both ords.
+  // first sat. fundCommonSats mines it and waits for rbitcoin and both ords.
   await fundCommonSats(paymentAddress, FUND_AMOUNT_BTC);
   console.log(`[cat21-mint-wizz] funded ${paymentAddress} +${FUND_AMOUNT_BTC} BTC on common sats`);
 
@@ -209,7 +209,7 @@ test('cat21 mint round-trip on regtest via the Angular /cat21-mint page + Wizz',
   console.log(`[cat21-mint-wizz] mint txid=${broadcastTxid}`);
 
   // ─── 8. Mine, confirm, assert a well-formed CAT-21 on-chain ────
-  await waitForElectrsSync(mineBlocks(1));
+  await waitForEsploraSync(mineBlocks(1));
   const esploraTx = await waitForTxConfirmed(broadcastTxid);
   expect(esploraTx.locktime).toBe(21);
   expect(esploraTx.status.block_hash).toBeTruthy();

@@ -1,7 +1,7 @@
 /**
  * @test-kind e2e
- * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, no extension: a watch-only tpub from makeWatchOnlyTestAccount (ordpool-sdk), its PSBT signed outside the browser with that account's key
- * Faked:  in the two tests with a held-back reveal the two answers that keep the reveal off the network (the package submit and the single sends); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs)
+ * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + rbitcoin (SDK consumer-environment), cat21-ord, ord-stock, no extension: a watch-only tpub from makeWatchOnlyTestAccount (ordpool-sdk), its PSBT signed outside the browser with that account's key
+ * Faked:  in the two tests with a held-back reveal the two answers that keep the reveal off the network (the package submit and the single sends); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-esplora-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to rbitcoin)
  * Proves: the /inscribe page connects a pasted tpub as Taproot, exports the commit PSBT, accepts it signed and broadcasts commit and reveal: both confirm with locktime 21 and the on-chain body is br/gzip-compressed and decodes byte-identical to the fixture; two inscriptions right after one another on the same page, the second at a higher fee rate, spend different coins and both confirm; with only the commit on the network and the page reloaded, the stored reveal goes out by itself and confirms; without a reload a click on "Send the reveal again" sends exactly that reveal once and it confirms; the rare-sat scan names a coin in the mempool as unchecked and never says the wallet holds no rare sat, and after a block that coin is checked
  */
 /* eslint-disable no-console */
@@ -17,7 +17,7 @@ import { InscriptionParserService } from 'ordpool-parser';
 import {
   makeWatchOnlyTestAccount,
   fundCommonSats,
-  waitForElectrsSync,
+  waitForEsploraSync,
   waitForTxConfirmed,
   rpc,
   mineBlocks,
@@ -46,7 +46,7 @@ import { connectWatchOnly } from './watch-only-page';
  * from a fixed seed, BIP-86 taproot account m/86'/1'/7', keypath-only p2tr).
  *
  *   1. Derive the watch-only account; fund its receive address #0 on regtest,
- *      mine, wait for electrs + both ords to index the funding block.
+ *      mine, wait for rbitcoin + both ords to index the funding block.
  *   2. Open /inscribe, open the connect picker, choose "watch-only (xpub)",
  *      paste the account tpub. A plain tpub is script-type-ambiguous, so the
  *      first scan reveals the account-type selector; pick Taproot and scan
@@ -156,7 +156,7 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + watch-only
   // funding-safety scan correctly flags as asset-bearing, which disables the CTA
   // (expert-required) and makes this lane roll dice run to run. fundCommonSats
   // spends one mature input with the boundary sat absorbed into vout-0 change so
-  // the payment inherits common sats, then mines and waits for electrs + BOTH ord
+  // the payment inherits common sats, then mines and waits for rbitcoin + BOTH ord
   // instances to index it (the connect scan reads /output/<outpoint> on both).
   console.log(`[inscribe-xpub] funding ${paymentAddress} with ${FUND_AMOUNT_BTC} BTC on common sats`);
   await fundCommonSats(paymentAddress, FUND_AMOUNT_BTC);
@@ -268,7 +268,7 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + watch-only
   expect(revealTxId).not.toBe(commitTxId);
 
   // ─── 6. Confirm both txs, verify the inscription on-chain ──────
-  await waitForElectrsSync(mineBlocks(1));
+  await waitForEsploraSync(mineBlocks(1));
   const commitTx = await waitForTxConfirmed(commitTxId);
   const revealTx = await waitForTxConfirmed(revealTxId);
   console.log(`[inscribe-xpub] commit locktime=${commitTx.locktime} reveal locktime=${revealTx.locktime}`);
@@ -349,7 +349,7 @@ test('two inscriptions right after one another, the second at a higher fee rate,
   expect(new Set(all).size).toBe(4);
   expect(mempool()).toEqual(expect.arrayContaining(all));
 
-  await waitForElectrsSync(mineBlocks(1));
+  await waitForEsploraSync(mineBlocks(1));
   for (const { commitTxId, revealTxId } of [first, second]) {
     await waitForTxConfirmed(commitTxId);
     await waitForTxConfirmed(revealTxId);
@@ -394,8 +394,8 @@ async function commitOutRevealHeldBack(shotName: string): Promise<HeldBack> {
   const [commitTxId, revealTxId] = pair.map((raw) => (JSON.parse(rpc('decoderawtransaction', raw)) as { txid: string }).txid);
   expect(mempool()).toContain(commitTxId);
   expect(mempool()).not.toContain(revealTxId);
-  // `/tx/<txid>` is 404 until electrs has the commit; `/status` would answer 200 at once.
-  await expect.poll(async () => getTx(commitTxId).then((t) => t.txid, () => null), { message: 'electrs has the commit' }).toBe(commitTxId);
+  // `/tx/<txid>` is 404 until rbitcoin has the commit; `/status` would answer 200 at once.
+  await expect.poll(async () => getTx(commitTxId).then((t) => t.txid, () => null), { message: 'rbitcoin has the commit' }).toBe(commitTxId);
 
   await page.unrouteAll();
   return { page, commitTxId, revealTxId, revealHex: pair[1] };
@@ -403,7 +403,7 @@ async function commitOutRevealHeldBack(shotName: string): Promise<HeldBack> {
 
 /** One block later the reveal is confirmed and carries the fixture, byte for byte. */
 async function expectInscribed(revealTxId: string): Promise<void> {
-  await waitForElectrsSync(mineBlocks(1));
+  await waitForEsploraSync(mineBlocks(1));
   await waitForTxConfirmed(revealTxId);
   const reveal = await getTx(revealTxId) as unknown as { vin: { witness: string[] }[] };
   const [inscription] = InscriptionParserService.parse({ txid: revealTxId, vin: reveal.vin });
@@ -454,7 +454,7 @@ test('a coin in the mempool is unchecked, never a coin without a rare sat, until
   await shot(page, '12-coin-in-the-mempool');
 
   const tip = mineBlocks(1);
-  await waitForElectrsSync(tip);
+  await waitForEsploraSync(tip);
   await waitForOrdStockSync(tip);
   await waitForOrdSync(tip);
   await scan.click();

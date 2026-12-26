@@ -7,7 +7,7 @@ name: Probe (backend restart and the mempool cache)
 # stale and orphan keys against bitcoind's mempool, and a socket-only Redis at
 # a small maxmemory under noeviction and allkeys-lru
 # (backend/scripts/probe-redis-restart.sh). The backend
-# built from this checkout runs against a regtest bitcoind + ordpool-electrs +
+# built from this checkout runs against a regtest bitcoind + rbitcoin +
 # MariaDB (the SDK's consumer-environment); backend/scripts/probe-mempool-restart.sh
 # fills the mempool, stops the backend with SIGTERM as systemd does, and times
 # each start. The timings are in the log of the probe step.
@@ -69,25 +69,13 @@ jobs:
         working-directory: frontend
         run: grep -E '^[A-Z0-9_]+=' node_modules/ordpool-sdk/e2e/build-pins.env >> "$GITHUB_ENV"
 
-      - name: Checkout ordpool-electrs (for the electrs container)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          repository: ordpool-space/ordpool-electrs
-          ref: ${{ env.ORDPOOL_ELECTRS_SHA }}
-          path: ordpool-electrs
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Export GitHub Actions runtime for the gha cache backend
         uses: crazy-max/ghaction-github-runtime@3cb05d89e1f492524af3d41a1c98c83bc3025124 # v3.1.0
 
-      - name: Stabilise the electrs build context for layer caching
-        run: printf '.git\ntarget\n' > ordpool-electrs/.dockerignore
-
-      - name: Bring up consumer-environment (bitcoind + electrs + mariadb + redis)
-        env:
-          ELECTRS_SRC: ${{ github.workspace }}/ordpool-electrs
+      - name: Bring up consumer-environment (bitcoind + rbitcoin + mariadb + redis)
         run: |
           chmod +x frontend/node_modules/ordpool-sdk/e2e/consumer-environment-bootstrap.sh
           frontend/node_modules/ordpool-sdk/e2e/consumer-environment-bootstrap.sh --buildx-cache --with-redis > stack.json
@@ -129,7 +117,7 @@ jobs:
       - name: Dump container logs on failure
         if: failure()
         run: |
-          for c in "$E2E_PREFIX-consumer-bitcoind" "$E2E_PREFIX-consumer-electrs" "$E2E_PREFIX-consumer-mariadb" "$E2E_PREFIX-consumer-redis"; do
+          for c in "$E2E_PREFIX-consumer-bitcoind" "$E2E_PREFIX-consumer-rbitcoin" "$E2E_PREFIX-consumer-mariadb" "$E2E_PREFIX-consumer-redis"; do
             echo "=== $c ==="
             docker logs "$c" 2>&1 | tail -200 || true
           done

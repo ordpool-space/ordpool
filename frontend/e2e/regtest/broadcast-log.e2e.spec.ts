@@ -1,8 +1,8 @@
 /**
  * @test-kind e2e
- * Real:   the ordpool backend built from this checkout and run against the slot's bitcoind + ordpool-electrs + MariaDB (SDK consumer-environment); commit and reveal of a real inscription built by ordpool-sdk and signed by the regtest wallet
+ * Real:   the ordpool backend built from this checkout and run against the slot's bitcoind + rbitcoin + MariaDB (SDK consumer-environment); commit and reveal of a real inscription built by ordpool-sdk and signed by the regtest wallet
  * Faked:  nothing
- * Proves: every transaction electrs accepts through the backend's POST /api/tx and POST /api/txs/package is stored once in ordpool_broadcast_txs, with its endpoint, the request's Origin and the parser's traits; the dry run and refused transactions are not stored; a body that is not hex is answered 400 by the backend itself and the same transaction in hex is accepted afterwards; a database fault never fails the broadcast
+ * Proves: every transaction rbitcoin accepts through the backend's POST /api/tx and POST /api/txs/package is stored once in ordpool_broadcast_txs, with its endpoint, the request's Origin and the parser's traits; the dry run and refused transactions are not stored; a body that is not hex is answered 400 by the backend itself and the same transaction in hex is accepted afterwards; a database fault never fails the broadcast
  */
 import { test, expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
@@ -10,14 +10,14 @@ import { schnorr } from '@noble/curves/secp256k1';
 import { base64, hex } from '@scure/base';
 import * as btc from '@scure/btc-signer';
 import { createInscribeTransactions, Network, toScureNetwork } from 'ordpool-sdk';
-import { mineBlocks, regtestServiceUrls, rpc, waitForElectrsSync, waitForUtxoAt } from 'ordpool-sdk/e2e';
+import { mineBlocks, regtestServiceUrls, rpc, waitForEsploraSync, waitForUtxoAt } from 'ordpool-sdk/e2e';
 import { OrdpoolTransactionFlags } from 'ordpool-parser';
 
 /**
  * The broadcast log of the ordpool backend, against real nodes.
  *
  * The backend runs from source (the workflow builds it and points it at the
- * slot's electrs, bitcoind and MariaDB). Each case sends through the
+ * slot's rbitcoin, bitcoind and MariaDB). Each case sends through the
  * backend's /api routes exactly as a browser on one of our sites does, then
  * reads the table straight from MariaDB.
  *
@@ -60,12 +60,12 @@ async function post(path: string, body: string, contentType: string, origin?: st
   return { status: res.status, body: await res.text() };
 }
 
-/** A fresh 1 BTC coin of the regtest wallet, confirmed and visible in electrs. */
+/** A fresh 1 BTC coin of the regtest wallet, confirmed and visible in rbitcoin. */
 async function fundedCoin(): Promise<{ addr: string; pubkey: Uint8Array; utxo: { txid: string; vout: number; value: number } }> {
   const addr = rpc(WALLET, 'getnewaddress', '', 'bech32');
   const pubkey = new Uint8Array(Buffer.from(JSON.parse(rpc(WALLET, 'getaddressinfo', addr)).pubkey, 'hex'));
   rpc(WALLET, 'sendtoaddress', addr, '1.0');
-  await waitForElectrsSync(mineBlocks(1));
+  await waitForEsploraSync(mineBlocks(1));
   const utxo = await waitForUtxoAt(addr, 100_000_000);
   return { addr, pubkey, utxo: { txid: utxo.txid, vout: utxo.vout, value: utxo.value } };
 }
@@ -127,7 +127,7 @@ const hasFlag = (flags: bigint | null, flag: bigint) => flags !== null && (flags
 
 test.describe.configure({ mode: 'serial' });
 
-test.describe('broadcast log (ordpool backend against regtest electrs + MariaDB)', () => {
+test.describe('broadcast log (ordpool backend against regtest rbitcoin + MariaDB)', () => {
   test.beforeAll(async () => {
     await expect.poll(async () => (await fetch(`${BACKEND}/api/v1/backend-info`)).status, { timeout: 30_000 }).toBe(200);
     // The migration ran: the table is there and empty.
@@ -238,6 +238,6 @@ test.describe('broadcast log (ordpool backend against regtest electrs + MariaDB)
     }
     expect(logRows([payment.txid])).toEqual([]);
     expect((await fetch(`${BACKEND}/api/v1/backend-info`)).status).toBe(200);
-    await waitForElectrsSync(mineBlocks(1));
+    await waitForEsploraSync(mineBlocks(1));
   });
 });

@@ -1,7 +1,7 @@
 /**
  * @test-kind e2e
- * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, no extension: a watch-only tpub from makeWatchOnlyTestAccount (ordpool-sdk), its PSBT signed outside the browser with that account's key
- * Faked:  in the mint test the answer to the first send, so the node never hears of the mint; ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (/api/* proxied to electrs)
+ * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + rbitcoin (SDK consumer-environment), cat21-ord, ord-stock, no extension: a watch-only tpub from makeWatchOnlyTestAccount (ordpool-sdk), its PSBT signed outside the browser with that account's key
+ * Faked:  in the mint test the answer to the first send, so the node never hears of the mint; ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-esplora-stub.mjs stands in for both (/api/* proxied to rbitcoin)
  * Proves: "Your past mints": a mint that got lost on its way is "Not found" after a reload, with the wallet still connected and without one, a click on "Send again" sends exactly the kept transaction, and once in a block it is "Confirmed" with the number cat21-ord gives it, which the page asks with the one Accept header ord.cat21.space answers; "Your past inscriptions": an exported inscribe outlives a reload without a wallet, "Keep it" keeps it, the commit sent from elsewhere makes the page send the reveal by itself, and once in a block it is "Confirmed" with the number and block stock ord gives it
  */
 import { test, expect, BrowserContext, Locator, Page } from '@playwright/test';
@@ -9,7 +9,7 @@ import * as path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import {
   fundCommonSats, getTx, installContextErrorGuard, launchOfflineContext, makeWatchOnlyTestAccount, mineBlocks, regtestServiceUrls, rpc,
-  waitForElectrsSync, waitForOrdStockSync, waitForOrdSync, waitForTxConfirmed, waitForUtxoAt,
+  waitForEsploraSync, waitForOrdStockSync, waitForOrdSync, waitForTxConfirmed, waitForUtxoAt,
 } from 'ordpool-sdk/e2e';
 import { connectWatchOnly, disconnectWallet, WatchOnlyAccount } from './watch-only-page';
 import { connectedWalletButton } from './payment-address';
@@ -80,7 +80,7 @@ async function exportAndSign(page: Page, account: WatchOnlyAccount, button: stri
 /** One block, seen by every index the list asks. Answers the height. */
 async function mineAndIndex(txid: string): Promise<number> {
   const tip = mineBlocks(1);
-  await waitForElectrsSync(tip);
+  await waitForEsploraSync(tip);
   await waitForTxConfirmed(txid);
   await waitForOrdStockSync(tip);
   await waitForOrdSync(tip);
@@ -181,7 +181,7 @@ test('an exported inscribe outlives the page, and its reveal follows a commit se
   const { hex, complete } = JSON.parse(rpc('finalizepsbt', signed)) as { hex: string; complete: boolean };
   expect(complete).toBe(true);
   expect(rpc('sendrawtransaction', hex).trim()).toBe(commitTxId);
-  await expect.poll(async () => getTx(commitTxId).then((t) => t.txid, () => null), { message: 'electrs has the commit' }).toBe(commitTxId);
+  await expect.poll(async () => getTx(commitTxId).then((t) => t.txid, () => null), { message: 'rbitcoin has the commit' }).toBe(commitTxId);
   expect(mempool()).not.toContain(revealTxId);
   await page.reload();
   await expect.poll(mempool).toContain(revealTxId);

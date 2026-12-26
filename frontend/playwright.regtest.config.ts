@@ -5,7 +5,7 @@ import { E2E_TIMEOUT_ENV } from 'ordpool-sdk/e2e';
 /**
  * The per-wait bound (TESTING.md): every assertion, action, navigation and
  * page event, and, through ORDPOOL_E2E_TIMEOUT_MS, every SDK polling helper
- * (electrs, ord, bitcoind, a wallet popup search). A state that needs longer
+ * (rbitcoin, ord, bitcoind, a wallet popup search). A state that needs longer
  * to arrive is a defect in the app, the harness or the helper, fixed there,
  * never by raising this bound.
  */
@@ -25,7 +25,7 @@ const TEST_TIMEOUT_MS = 300_000;
  * responsibility for:
  *   - acquiring a stack slot (ordpool-sdk scripts/e2e-slots.mjs), whose
  *     environment gives every host port below,
- *   - bringing up bitcoind + electrs + mariadb (via the SDK's
+ *   - bringing up bitcoind + rbitcoin + mariadb (via the SDK's
  *     consumer-environment),
  *   - starting the SDK's fees stub on E2E_FEES_STUB_PORT,
  *   - serving the built frontend on E2E_APP_PORT (the specs read it

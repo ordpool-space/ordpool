@@ -1,7 +1,7 @@
 /**
  * @test-kind e2e
- * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, cat21-wallet built from source (onboarded by onboardCat21Wallet)
- * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs); ord /output/* (context route) -> cleanOutputFixture (ordpool-sdk) for every outpoint; the asset-scanner test's page route lets the seeded cat coin's /output/* through to the real regtest cat21-ord and stock ord and hands every other outpoint to the context route; the broadcast-failure test's page route POST /api/tx -> a hand-written 400; Cat21 Wallet's vendor backends -> installLeatherOfflineRoutes (ordpool-sdk, captured); its cat21-ord reads (ord.cat21.space) -> the regtest cat21-ord through installCat21WalletOrdRoutes (ordpool-sdk); its coin, history, fee and price reads (api.ordpool.space) -> the regtest electrs and the fees stub through installCat21WalletApiRoutes (ordpool-sdk)
+ * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + rbitcoin (SDK consumer-environment), cat21-ord, ord-stock, cat21-wallet built from source (onboarded by onboardCat21Wallet)
+ * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-esplora-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to rbitcoin); ord /output/* (context route) -> cleanOutputFixture (ordpool-sdk) for every outpoint; the asset-scanner test's page route lets the seeded cat coin's /output/* through to the real regtest cat21-ord and stock ord and hands every other outpoint to the context route; the broadcast-failure test's page route POST /api/tx -> a hand-written 400; Cat21 Wallet's vendor backends -> installLeatherOfflineRoutes (ordpool-sdk, captured); its cat21-ord reads (ord.cat21.space) -> the regtest cat21-ord through installCat21WalletOrdRoutes (ordpool-sdk); its coin, history, fee and price reads (api.ordpool.space) -> the regtest rbitcoin and the fees stub through installCat21WalletApiRoutes (ordpool-sdk)
  * Proves: the /cat21-mint page connects cat21-wallet on a bcrt1q payment address and mints a CAT-21 (locktime 21, every input sequence 0xfffffffd, output 0 at 546 sat); a cat-flagged coin names the cat on its card and picking the card spends it; a typed rate is the on-chain rate; a denied sign and a rejected broadcast show an error and no success, and the refused mint is "Not found" in the list of past mints
  */
 /* eslint-disable no-console */
@@ -13,7 +13,7 @@ import { Cat21ParserService, DigitalArtifactType } from 'ordpool-parser';
 
 import {
   waitForUtxoAt,
-  waitForElectrsSync,
+  waitForEsploraSync,
   rpc,
   mineBlocks,
   waitForTxConfirmed,
@@ -211,7 +211,7 @@ test.beforeAll(async () => {
   await installLeatherOfflineRoutes(context);
   await installCat21WalletOrdRoutes(context);
   // Its coins, history, fees and prices (api.ordpool.space) come from the regtest
-  // electrs and the fees stub, address by address.
+  // rbitcoin and the fees stub, address by address.
   await installCat21WalletApiRoutes(context, { backendUrl: regtestServiceUrls().feesStub });
 
   let [worker] = context.serviceWorkers();
@@ -305,7 +305,7 @@ test('cat21-wallet mint round-trip on regtest via the Angular /cat21-mint page',
   // The connector forwards Network.Regtest to CAT-21 wallet's
   // `getAddresses` as 'devnet', so the payment address must be `bcrt1q…`.
   // A mainnet `bc1q…` here is a connector regression, caught before a
-  // downstream mint fails on the regtest electrs funding path.
+  // downstream mint fails on the regtest rbitcoin funding path.
   const paymentAddr = await readPaymentAddress(page);
   console.log(`[cat21wallet] regtest payment address = ${paymentAddr}`);
   expect(paymentAddr).toMatch(/^bcrt1q/);
@@ -326,9 +326,9 @@ test('cat21-wallet mint round-trip on regtest via the Angular /cat21-mint page',
   const fundTxid = rpc(RPC_WALLET_ARG, 'sendtoaddress', paymentAddr, String(FUND_AMOUNT_BTC)).trim();
   console.log(`[cat21wallet] funded ${paymentAddr} +${FUND_AMOUNT_BTC} BTC tx=${fundTxid}`);
   const fundedTip = mineBlocks(1);
-  await waitForElectrsSync(fundedTip);
+  await waitForEsploraSync(fundedTip);
   // Poll the address→utxo index until the funding UTXO is visible
-  // (waitForElectrsSync confirms block height, not per-address indexing).
+  // (waitForEsploraSync confirms block height, not per-address indexing).
   await waitForUtxoAt(paymentAddr, Math.round(FUND_AMOUNT_BTC * 1e8));
 
   // Reload so the orchestrator picks up the new UTXO.
@@ -385,7 +385,7 @@ test('cat21-wallet mint round-trip on regtest via the Angular /cat21-mint page',
 
   // Mine confirmation block, verify on-chain.
   const confirmedTip = mineBlocks(1);
-  await waitForElectrsSync(confirmedTip);
+  await waitForEsploraSync(confirmedTip);
   const esploraTx = await waitForTxConfirmed(broadcastTxid);
   expect(esploraTx.locktime).toBe(21);
   expect(esploraTx.status.block_hash).toBeTruthy();
@@ -444,7 +444,7 @@ async function cat21walletMintAtRate(opts: {
     const fundTxid = rpc(RPC_WALLET_ARG, 'sendtoaddress', sharedPaymentAddress, String(FUND_BTC)).trim();
     console.log(`[${opts.scenarioLabel}] funded ${sharedPaymentAddress} +${FUND_BTC} BTC tx=${fundTxid}`);
     const tip = mineBlocks(1);
-    await waitForElectrsSync(tip);
+    await waitForEsploraSync(tip);
 
     const page = await context.newPage();
     await page.goto(`${FRONTEND_URL}${MINT_PATH}`, { waitUntil: 'domcontentloaded' });
@@ -496,7 +496,7 @@ async function cat21walletMintAtRate(opts: {
     const broadcastTxid = txidMatch![1];
 
     const confTip = mineBlocks(1);
-    await waitForElectrsSync(confTip);
+    await waitForEsploraSync(confTip);
     const tx = await waitForTxConfirmed(broadcastTxid);
     expect(tx.locktime).toBe(21);
     expect(tx.vout.length).toBeGreaterThanOrEqual(1);
@@ -596,7 +596,7 @@ test('asset scanner: a real cat on a funding coin is named on its card and the m
   const successHref = await successAlert.locator('a').first().getAttribute('href');
   const txidMatch = successHref?.match(/\/tx\/([0-9a-f]{64})/);
   if (!txidMatch) throw new Error(`mint success links no tx: ${successHref}`);
-  await waitForElectrsSync(mineBlocks(1));
+  await waitForEsploraSync(mineBlocks(1));
   const tx = await waitForTxConfirmed(txidMatch[1]);
   expect(tx.locktime).toBe(21);
   expect(tx.vout[0].value).toBe(546);
@@ -628,7 +628,7 @@ test('manual override: typing 1 while the picker suggests 100 — low rate wins 
 test('sign-popup cancel keeps state coherent on CAT-21 wallet', async () => {
   if (!sharedPaymentAddress) throw new Error(SHARED_ADDR_UNSET);
   rpc(RPC_WALLET_ARG, 'sendtoaddress', sharedPaymentAddress, '0.0003');
-  await waitForElectrsSync(mineBlocks(1));
+  await waitForEsploraSync(mineBlocks(1));
 
   const page = await context.newPage();
   await page.goto(`${FRONTEND_URL}${MINT_PATH}`, { waitUntil: 'domcontentloaded' });
@@ -664,7 +664,7 @@ test('sign-popup cancel keeps state coherent on CAT-21 wallet', async () => {
 test('broadcast failure surfaces as an error on CAT-21 wallet (not a fake success)', async () => {
   if (!sharedPaymentAddress) throw new Error(SHARED_ADDR_UNSET);
   rpc(RPC_WALLET_ARG, 'sendtoaddress', sharedPaymentAddress, '0.0003');
-  await waitForElectrsSync(mineBlocks(1));
+  await waitForEsploraSync(mineBlocks(1));
 
   const page = await context.newPage();
   const notFound = pathsNotFound(page);

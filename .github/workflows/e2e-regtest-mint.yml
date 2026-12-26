@@ -1,11 +1,11 @@
 name: E2E (regtest mint)
 
 # Full-stack mint round-trip on Bitcoin regtest:
-#   bitcoind + electrs + mariadb + cat21-ord + ord-stock (ordpool-sdk's
+#   bitcoind + rbitcoin + mariadb + cat21-ord + ord-stock (ordpool-sdk's
 #     consumer-environment)
-#   + ordpool-sdk's fees-electrs-stub, which answers the frontend's /api/v1
+#   + ordpool-sdk's fees-esplora-stub, which answers the frontend's /api/v1
 #     fees, prices and WebSocket snapshot and passes the Esplora /api/* paths
-#     through to electrs
+#     through to rbitcoin
 #   + the ordpool frontend built as a static bundle and served locally
 #   + the wallet extensions (Xverse, Unisat, Wizz, Leather, OKX, Alby) headed
 #     in xvfb, plus the watch-only xpub path
@@ -80,6 +80,7 @@ on:
       - 'frontend/e2e/regtest/funding-guard-unknown-content-xpub.e2e.spec.ts'
       - 'frontend/e2e/regtest/wallet-history.e2e.spec.ts'
       - 'frontend/e2e/regtest/watch-only-page.ts'
+      - 'frontend/e2e/regtest/xverse-app-phone.e2e.spec.ts'
       - 'frontend/e2e/regtest/refused-mint.ts'
       - 'frontend/src/app/components/_ordpool/wallet-history/**'
       # The funding scan-port token the mint and inscribe components inject.
@@ -164,24 +165,12 @@ jobs:
         run: chmod +x node_modules/ordpool-sdk/e2e/consumer-environment-bootstrap.sh
         working-directory: frontend
 
-      # ordpool-electrs, cat21-ord and cat21-wallet build from the shas the
+      # cat21-ord and cat21-wallet build from the shas the
       # pinned SDK was proven with (TESTING.md: CI builds exactly what is
       # pinned); the SDK's bootstrap fails under CI on a checkout at another sha.
       - name: Read the SDK's build pins
         working-directory: frontend
         run: grep -E '^[A-Z0-9_]+=' node_modules/ordpool-sdk/e2e/build-pins.env >> "$GITHUB_ENV"
-
-      # OUR electrs. The SDK's consumer-environment.yml builds the electrs
-      # service from the ordpool-electrs fork (not the upstream
-      # mempool/electrs image) — ELECTRS_SRC points its build context at
-      # this checkout. Absolute path because compose runs with cwd inside
-      # node_modules/ordpool-sdk/e2e/.
-      - name: Checkout ordpool-electrs (for the electrs container)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          repository: ordpool-space/ordpool-electrs
-          ref: ${{ env.ORDPOOL_ELECTRS_SHA }}
-          path: ordpool-electrs
 
       # cat21-ord source for BOTH ord containers the funding-safety scan
       # queries for real: cat21-ord (--index-cat21, cats) and
@@ -195,7 +184,7 @@ jobs:
           ref: ${{ env.CAT21_ORD_SHA }}
           path: cat21-ord
 
-      # buildx gha cache: reuse the compiled electrs image across runs
+      # buildx gha cache: reuse the compiled cat21-ord image across runs
       # instead of recompiling Rust (~10 min) every run. A docker-container
       # builder + the Actions runtime env make type=gha work; the
       # .dockerignore excludes each checkout's volatile .git/ so the COPY
@@ -206,12 +195,8 @@ jobs:
       - name: Export GitHub Actions runtime for the gha cache backend
         uses: crazy-max/ghaction-github-runtime@3cb05d89e1f492524af3d41a1c98c83bc3025124 # v3.1.0
 
-      - name: Stabilise the electrs build context for layer caching
-        run: printf '.git\ntarget\n' > ordpool-electrs/.dockerignore
-
-      - name: Bring up consumer-environment (bitcoind + electrs + mariadb + cat21-ord + ord-stock)
+      - name: Bring up consumer-environment (bitcoind + rbitcoin + mariadb + cat21-ord + ord-stock)
         env:
-          ELECTRS_SRC: ${{ github.workspace }}/ordpool-electrs
           # Both ords build from the one cat21-ord checkout; ORD_SRC falls
           # back to CAT21_ORD_SRC in the compose, so this one var feeds both.
           CAT21_ORD_SRC: ${{ github.workspace }}/cat21-ord
@@ -223,15 +208,15 @@ jobs:
             > stack.json
           cat stack.json
 
-      - name: Start the fees + electrs HTTP+WS shim
+      - name: Start the fees + rbitcoin HTTP+WS shim
         # We bring up just the SDK consumer-environment (bitcoind +
-        # electrs + mariadb). For the mempool-style API surface the
+        # rbitcoin + mariadb). For the mempool-style API surface the
         # frontend needs (/api/v1/fees/recommended + Esplora-shaped
         # /api/address/.../utxo + /api/tx/...) we use the tiny zero-
         # dep Node shim cat21-indexer uses for the same purpose. The
         # upstream mempool/backend Docker image only serves /api/v1/*
         # — it lacks ordpool's custom Express middleware that proxies
-        # /api/* to electrs, so the SDK's getUtxos 404s against it.
+        # /api/* to rbitcoin, so the SDK's getUtxos 404s against it.
         #
         # Run with cwd=frontend so the stub's dynamic `import('ws')`
         # resolves against frontend/node_modules/ws (a transitive dep
@@ -247,7 +232,7 @@ jobs:
         run: |
           cd frontend
           WS_ENABLED=1 \
-            nohup node node_modules/ordpool-sdk/e2e/regtest/fees-electrs-stub.mjs > ../fees-stub.log 2>&1 &
+            nohup node node_modules/ordpool-sdk/e2e/regtest/fees-esplora-stub.mjs > ../fees-stub.log 2>&1 &
           echo $! > ../fees-stub.pid
           cd ..
           for i in $(seq 1 30); do
@@ -265,7 +250,7 @@ jobs:
           echo "--- fees/recommended"
           curl -fsS "http://localhost:$E2E_FEES_STUB_PORT/api/v1/fees/recommended"
           echo
-          echo "--- blocks/tip/height (electrs)"
+          echo "--- blocks/tip/height (rbitcoin)"
           curl -fsS "http://localhost:$E2E_FEES_STUB_PORT/api/blocks/tip/height"
           echo
 
@@ -439,7 +424,7 @@ jobs:
       # websocketBaseUrl are absolute localhost URLs, then run plain
       # `ng serve` with no -c flag (the default has no proxyConfig).
       # The frontend talks directly to the fees stub, which
-      # in turn proxies /api/* to electrs.
+      # in turn proxies /api/* to rbitcoin.
 
       - name: Generate frontend config (Ordpool defaults)
         working-directory: frontend
@@ -449,7 +434,7 @@ jobs:
         working-directory: frontend
         # Three URL knobs that have to be rewritten in-place to land on
         # the regtest stub:
-        #   apiBaseUrl         '' → the fees stub  (mempool API + electrs proxy)
+        #   apiBaseUrl         '' → the fees stub  (mempool API + rbitcoin proxy)
         #   websocketBaseUrl   '' → the fees stub  (mempool WS)
         #   cat21BaseUrl       http://localhost:3333 → the fees stub
         #     (the wallet asset-scanner calls /api/status + /api/cats/numbers/...
@@ -861,6 +846,17 @@ jobs:
             --config=playwright.regtest.config.ts \
             --output=test-results/wallet-history
 
+      # A phone: "Open in Xverse" carries the page into the app's own browser,
+      # played by the SDK's replica of that provider, no extension.
+      - name: Run the Xverse app spec (Android and iPhone)
+        if: always()
+        working-directory: frontend
+        run: |
+          xvfb-run --auto-servernum --server-args='-screen 0 1280x900x24' \
+            npx playwright test e2e/regtest/xverse-app-phone.e2e.spec.ts \
+            --config=playwright.regtest.config.ts \
+            --output=test-results/xverse-app-phone
+
       # The unknown-content funding guard: an unconfirmed coin no ord has
       # indexed blocks the mint with its own warning, and the warning's Retry
       # scan re-reads ord once the coin confirms. Watch-only on its own account
@@ -916,7 +912,7 @@ jobs:
       - name: Dump container logs on failure
         if: failure()
         run: |
-          for c in "$E2E_PREFIX-consumer-bitcoind" "$E2E_PREFIX-consumer-electrs" "$E2E_PREFIX-consumer-mariadb"; do
+          for c in "$E2E_PREFIX-consumer-bitcoind" "$E2E_PREFIX-consumer-rbitcoin" "$E2E_PREFIX-consumer-mariadb"; do
             echo "=== $c ==="
             docker logs "$c" 2>&1 | tail -200 || true
           done

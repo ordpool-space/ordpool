@@ -10,7 +10,7 @@ import {
   KnownOrdinalWallets,
   KnownOrdinalWalletType,
   WalletInfo,
-  WalletRequestError,
+  connectFailureText,
 } from 'ordpool-sdk';
 import {
   WalletCapability,
@@ -33,18 +33,6 @@ import { StateService } from '@app/services/state.service';
 import { moneyOf } from '../calm-form';
 import { fiatRate$ } from '../fiat-available';
 import { WalletHistoryService } from '../wallet-history/wallet-history.service';
-
-/**
- * The message shown when a wallet connection fails. The wallet's own words come
- * from a WalletRequestError's `walletMessage` (what the wallet itself said,
- * never a bare code and never JSON); any other error, or a null walletMessage,
- * yields the plain "Connection failed." The raw `Error.message` is never shown
- * to the user: it is for logs and `describeTxFailure`, not a connect dialog.
- */
-export function connectFailure(err: unknown): string {
-  const words = err instanceof WalletRequestError ? err.walletMessage : null;
-  return words ? `Connection failed: ${words}` : 'Connection failed.';
-}
 
 @Component({
   selector: 'app-wallet-connect',
@@ -93,7 +81,7 @@ export class WalletConnectComponent implements OnDestroy {
   xpubError: string | null = null;
 
   // Shown in the connect dialog when connecting a wallet fails, so a failure is
-  // never a silently closing modal. Worded by connectFailure(); reset on open().
+  // never a silently closing modal. Worded by the SDK (connectFailureText); reset on open().
   connectError: string | null = null;
 
   /** Numbers each connect attempt. A late result from a superseded attempt (a
@@ -424,7 +412,7 @@ export class WalletConnectComponent implements OnDestroy {
         if (attempt !== this.connectAttempt) { return; } // superseded, stay silent
         // Surface the failure in the dialog instead of closing it silently: the
         // user stays in the picker, sees why, and can try another wallet.
-        this.connectError = connectFailure(err);
+        this.connectError = connectFailureText(err);
         this.connectButtonDisabled = false;
         this.cd.markForCheck();
       }

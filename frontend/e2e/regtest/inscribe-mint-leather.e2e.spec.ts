@@ -1,7 +1,7 @@
 /**
  * @test-kind e2e
- * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, Leather 6.102.0 (.crx, onboarded by onboardLeather)
- * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs); Leather's vendor backends (mempool.space reads, leather.io, hiro.so, price feeds, telemetry) -> installLeatherOfflineRoutes (ordpool-sdk, captured)
+ * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + rbitcoin (SDK consumer-environment), cat21-ord, ord-stock, Leather 6.102.0 (.crx, onboarded by onboardLeather)
+ * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-esplora-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to rbitcoin); Leather's vendor backends (mempool.space reads, leather.io, hiro.so, price feeds, telemetry) -> installLeatherOfflineRoutes (ordpool-sdk, captured)
  * Proves: the /inscribe page inscribes an SVG through Leather: commit and reveal confirm with locktime 21 and the on-chain body is br/gzip-compressed and decodes byte-identical to the fixture
  */
 /* eslint-disable no-console */
@@ -13,7 +13,7 @@ import { InscriptionParserService } from 'ordpool-parser';
 
 import {
   fundCommonSats,
-  waitForElectrsSync,
+  waitForEsploraSync,
   waitForTxConfirmed,
   rpc,
   mineBlocks,
@@ -177,7 +177,7 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + Leather', 
 
   // A coin on common sats: the funding-safety scan reads /output on both real
   // ords, and a plain sendtoaddress can hand this wallet the coinbase's uncommon
-  // first sat. fundCommonSats mines it and waits for electrs and both ords.
+  // first sat. fundCommonSats mines it and waits for rbitcoin and both ords.
   await fundCommonSats(paymentAddress, FUND_AMOUNT_BTC);
   console.log(`[inscribe-leather] funded ${paymentAddress} +${FUND_AMOUNT_BTC} BTC on common sats`);
 
@@ -224,7 +224,7 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + Leather', 
   expect(revealTxId).toMatch(/^[0-9a-f]{64}$/);
   expect(revealTxId).not.toBe(commitTxId);
 
-  await waitForElectrsSync(mineBlocks(1));
+  await waitForEsploraSync(mineBlocks(1));
   const commitTx = await waitForTxConfirmed(commitTxId);
   const revealTx = await waitForTxConfirmed(revealTxId);
   console.log(`[inscribe-leather] commit locktime=${commitTx.locktime} reveal locktime=${revealTx.locktime}`);

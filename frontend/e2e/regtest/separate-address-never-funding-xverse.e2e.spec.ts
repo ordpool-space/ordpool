@@ -1,7 +1,7 @@
 /**
  * @test-kind e2e
- * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, a real cat (seedDirtyCoin 'cat', an nLockTime=21 mint) and a real inscription (seedDirtyCoin 'inscription', ord wallet inscribe) on the Xverse ordinals address, Xverse 2.3.2 (.crx, vault seeded by the SDK global-setup)
- * Faked:  Xverse's vendor backend -> installXverseOfflineRoutes (ordpool-sdk, captured); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs)
+ * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + rbitcoin (SDK consumer-environment), cat21-ord, ord-stock, a real cat (seedDirtyCoin 'cat', an nLockTime=21 mint) and a real inscription (seedDirtyCoin 'inscription', ord wallet inscribe) on the Xverse ordinals address, Xverse 2.3.2 (.crx, vault seeded by the SDK global-setup)
+ * Faked:  Xverse's vendor backend -> installXverseOfflineRoutes (ordpool-sdk, captured); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-esplora-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to rbitcoin)
  * Proves: on a wallet with a separate payment address, the cat coin and the inscription coin of the ordinals address are never offered as funding, on /inscribe and on /cat21-mint; after a real inscribe and a real mint, both coins are unspent at the ordinals address with their value, and stock ord and cat21-ord still place the inscription and the cat on them
  */
 /* eslint-disable no-console */
@@ -26,7 +26,7 @@ import {
   rpc,
   seedDirtyCoin,
   waitForApprovalPopup,
-  waitForElectrsSync,
+  waitForEsploraSync,
   waitForOrdStockSync,
   waitForOrdSync,
   waitForTxConfirmed,
@@ -235,7 +235,7 @@ test('/inscribe: the cat and inscription coins of the ordinals address are never
   await expect(page.getByTestId('inscribe-success')).toBeVisible();
   const commitTxId = await page.getByTestId('inscribe-commit-txid').getAttribute('title');
   expect(commitTxId).toMatch(/^[0-9a-f]{64}$/);
-  await waitForElectrsSync(mineBlocks(1));
+  await waitForEsploraSync(mineBlocks(1));
   await waitForTxConfirmed(commitTxId as string);
   await assertAssetCoinsUntouched(commitTxId as string);
   await shot(page, '02-inscribe-success');
@@ -264,7 +264,7 @@ test('/cat21-mint: the cat and inscription coins of the ordinals address are nev
   const href = await success.locator('a').first().getAttribute('href');
   const mintTxId = href?.match(/\/tx\/([0-9a-f]{64})/)?.[1];
   expect(mintTxId).toMatch(/^[0-9a-f]{64}$/);
-  await waitForElectrsSync(mineBlocks(1));
+  await waitForEsploraSync(mineBlocks(1));
   await waitForTxConfirmed(mintTxId as string);
   await assertAssetCoinsUntouched(mintTxId as string);
   await shot(page, '04-mint-success');

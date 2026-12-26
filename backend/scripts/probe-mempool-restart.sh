@@ -3,7 +3,7 @@
 # without the disk mempool cache. A tool run (workflow_dispatch), not a test.
 #
 # Runs the backend built in ./dist against the slot's regtest bitcoind,
-# electrs and MariaDB (ordpool-sdk consumer-environment, slot env vars set),
+# rbitcoin and MariaDB (ordpool-sdk consumer-environment, slot env vars set),
 # fills the mempool with N wallet transactions, then:
 #   1. start with the disk cache on, wait until fees answer 200
 #   2. stop with SIGTERM (as systemd does), list the cache files it wrote
@@ -25,7 +25,7 @@ cat > probe.config.json <<EOF
     "INDEXING_BLOCKS_AMOUNT": 0, "CACHE_ENABLED": true, "CACHE_DIR": "${CACHE_DIR}", "AUTOMATIC_POOLS_UPDATE": false,
     "AUDIT": false, "RUST_GBT": false, "STDOUT_LOG_MIN_PRIORITY": "info" },
   "CORE_RPC": { "HOST": "127.0.0.1", "PORT": ${E2E_BITCOIND_RPC_HOST_PORT}, "USERNAME": "ordpool", "PASSWORD": "ordpool" },
-  "ESPLORA": { "REST_API_URL": "http://127.0.0.1:${E2E_ELECTRS_HOST_PORT}" },
+  "ESPLORA": { "REST_API_URL": "http://127.0.0.1:${E2E_ESPLORA_HOST_PORT}" },
   "DATABASE": { "ENABLED": true, "HOST": "127.0.0.1", "PORT": ${E2E_MARIADB_HOST_PORT}, "DATABASE": "mempool", "USERNAME": "mempool", "PASSWORD": "mempool" },
   "REDIS": { "ENABLED": false },
   "STATISTICS": { "ENABLED": false },

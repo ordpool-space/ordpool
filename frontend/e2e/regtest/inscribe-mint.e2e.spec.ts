@@ -1,7 +1,7 @@
 /**
  * @test-kind e2e
- * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, Xverse 2.3.2 (.crx, vault seeded by the SDK global-setup)
- * Faked:  Xverse's vendor backend -> installXverseOfflineRoutes (ordpool-sdk, captured); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs)
+ * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + rbitcoin (SDK consumer-environment), cat21-ord, ord-stock, Xverse 2.3.2 (.crx, vault seeded by the SDK global-setup)
+ * Faked:  Xverse's vendor backend -> installXverseOfflineRoutes (ordpool-sdk, captured); ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-esplora-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to rbitcoin)
  * Proves: the /inscribe page inscribes an SVG through Xverse: commit and reveal confirm with locktime 21 and the on-chain body is br/gzip-compressed and decodes byte-identical to the fixture; the inscription (stock ord) and both cats (cat21-ord) sit on the same sat of the reveal's first output; a real cat coin (seedCatCoin) picked to pay goes in with its cat on the sat the new inscription lands on: one info line in the SDK's words, no checkbox, no notice, the cat and the new inscription on that same sat at the ordinals address afterwards (cat21-ord and stock ord)
  */
 /* eslint-disable no-console */
@@ -15,7 +15,7 @@ import { InscriptionParserService } from 'ordpool-parser';
 // the SDK's compiled `ordpool-sdk/e2e` barrel.
 import {
   fundCommonSats,
-  waitForElectrsSync,
+  waitForEsploraSync,
   waitForTxConfirmed,
   rpc,
   mineBlocks,
@@ -47,12 +47,12 @@ import { readMultiAssetSat } from './multi-asset-sat';
  *
  *   1. Launch Chromium headed under xvfb with the cached Xverse `.crx`
  *      loaded (seed `user-data-dir` from the SDK's global-setup, already
- *      switched to Bitcoin Regtest against the local electrs URL).
+ *      switched to Bitcoin Regtest against the local rbitcoin URL).
  *   2. Unlock the vault with the SDK's PASSWORD_BY_WALLET.xverse.
  *   3. Navigate to /inscribe, click "connect your wallet", approve the
  *      Xverse connect popup, read the payment address from the rendered
  *      "could not find enough funds" hint.
- *   4. Fund the payment address, mine, wait for electrs, reload so the
+ *   4. Fund the payment address, mine, wait for rbitcoin, reload so the
  *      orchestrator re-fetches UTXOs.
  *   5. Drop the fixture file on the dropzone (a tiny SVG), pin the fee
  *      rate, wait for the Inscribe button to enable.
@@ -303,10 +303,10 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + Xverse', a
   sharedOrdinalsAddress = await readOrdinalsAddress(page);
   expect(paymentAddress).toMatch(/^bcrt1q/);
 
-  // ─── 4. Fund the payment address, mine, wait for electrs ──────
+  // ─── 4. Fund the payment address, mine, wait for rbitcoin ──────
   // A coin on common sats: the funding-safety scan reads /output on both real
   // ords, and a plain sendtoaddress can hand this wallet the coinbase's uncommon
-  // first sat. fundCommonSats mines it and waits for electrs and both ords.
+  // first sat. fundCommonSats mines it and waits for rbitcoin and both ords.
   await fundCommonSats(paymentAddress, FUND_AMOUNT_BTC);
   console.log(`[inscribe-page] funded ${paymentAddress} +${FUND_AMOUNT_BTC} BTC on common sats`);
 
@@ -368,7 +368,7 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + Xverse', a
   // Commit + reveal are already in the mempool (sent as one package
   // by the page). One block confirms both - bitcoind packs the reveal
   // in the same block as its unconfirmed commit parent.
-  await waitForElectrsSync(mineBlocks(1));
+  await waitForEsploraSync(mineBlocks(1));
   const commitTx = await waitForTxConfirmed(commitTxId);
   const revealTx = await waitForTxConfirmed(revealTxId);
   console.log(`[inscribe-page] commit locktime=${commitTx.locktime} reveal locktime=${revealTx.locktime}`);
@@ -417,7 +417,7 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + Xverse', a
   const multi = await readMultiAssetSat(commitTxId, revealTxId, 'xverse');
   console.log(`[inscribe-page] sat=${multi.sat} inscription=${multi.inscriptionId} cats=${multi.catNumbers.join(',')}`);
 
-  // ─── 11. Capture the reveal as electrs serves it ────────────────
+  // ─── 11. Capture the reveal as rbitcoin serves it ────────────────
   // ordpool's transaction page needs the full backend (blocks, cpfp, rbf,
   // mining pools), which this lane's stub does not serve. The page's artifact
   // list is DigitalArtifactsParserService.parse(tx) rendered by the artifact
@@ -425,7 +425,7 @@ test('inscribe round-trip on regtest via the Angular /inscribe page + Xverse', a
   // fixture for that jsdom test.
   fs.writeFileSync(
     path.resolve(RESULTS_DIR, 'inscribe-multi-asset-reveal.json'),
-    JSON.stringify({ capturedAt: new Date().toISOString(), source: 'regtest electrs /api/tx/<reveal>', sat: multi.sat, cats: multi.catNumbers, tx: revealFull }, null, 2),
+    JSON.stringify({ capturedAt: new Date().toISOString(), source: 'regtest rbitcoin /api/tx/<reveal>', sat: multi.sat, cats: multi.catNumbers, tx: revealFull }, null, 2),
   );
 });
 
@@ -500,7 +500,7 @@ test('a real cat coin picked to pay: one info line, no checkbox, and the cat sta
   if (!commitTxId || !revealTxId) throw new Error('the success panel names no commit or reveal');
 
   const tip = mineBlocks(1);
-  await waitForElectrsSync(tip);
+  await waitForEsploraSync(tip);
   const commitTx = await waitForTxConfirmed(commitTxId);
   await waitForTxConfirmed(revealTxId);
   // The cat coin paid the commit, as its first input.

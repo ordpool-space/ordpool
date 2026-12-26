@@ -13,8 +13,10 @@ jest.mock('ordpool-sdk', () => ({
   walletPickerView: jest.fn(jest.requireActual(
     require('path').join(require.resolve('ordpool-sdk/core'), '..', 'wallet', 'wallet-picker.js'),
   ).walletPickerView),
-  // The real WalletRequestError class, so connectFailure()'s `instanceof` check
-  // and `walletMessage` read run against the shape the component imports.
+  // The SDK's real sentence for a failed connect, and the real error it reads.
+  connectFailureText: jest.requireActual(
+    require('path').join(require.resolve('ordpool-sdk/core'), '..', 'wallet', 'connect-failure.js'),
+  ).connectFailureText,
   WalletRequestError: jest.requireActual(
     require('path').join(require.resolve('ordpool-sdk/core'), '..', 'wallet', 'wallet-error.js'),
   ).WalletRequestError,
@@ -58,7 +60,7 @@ import {
 } from 'ordpool-sdk';
 
 import { WalletHistoryService } from '../wallet-history/wallet-history.service';
-import { WalletConnectComponent, connectFailure } from './wallet-connect.component';
+import { WalletConnectComponent } from './wallet-connect.component';
 import { WalletRequestError } from 'ordpool-sdk';
 import { cat21Config } from '@app/services/ordinals/sdk-tokens';
 import { StateService } from '@app/services/state.service';
@@ -364,34 +366,6 @@ describe('WalletConnectComponent picker: platform + install-state detection', ()
 
 });
 
-describe('connectFailure', () => {
-
-  it('quotes the wallet\'s own words when a WalletRequestError carries them', () => {
-    const err = new WalletRequestError('xverse rpc -32000', { code: 4001, walletMessage: 'User rejected the request' });
-    expect(connectFailure(err)).toBe('Connection failed: User rejected the request');
-  });
-
-  it('falls back to the plain message when walletMessage is null', () => {
-    const err = new WalletRequestError('declined, no words', { code: 4001, walletMessage: null });
-    expect(connectFailure(err)).toBe('Connection failed.');
-  });
-
-  it('falls back to the plain message when walletMessage is empty', () => {
-    const err = new WalletRequestError('empty', { code: null, walletMessage: '' });
-    expect(connectFailure(err)).toBe('Connection failed.');
-  });
-
-  it('never shows a bare Error.message (not a WalletRequestError)', () => {
-    expect(connectFailure(new Error('TypeError: cannot read property foo of undefined'))).toBe('Connection failed.');
-  });
-
-  it('handles a non-Error rejection', () => {
-    expect(connectFailure('some string')).toBe('Connection failed.');
-    expect(connectFailure(undefined)).toBe('Connection failed.');
-  });
-
-});
-
 describe('WalletConnectComponent connect flow (connectWallet)', () => {
 
   let walletService: {
@@ -467,16 +441,32 @@ describe('WalletConnectComponent connect flow (connectWallet)', () => {
     (WalletConnectComponent as unknown as { connectModalOpen: boolean }).connectModalOpen = false;
   });
 
-  const rejectWith = (words: string | null) => new WalletRequestError('raw', { code: 4001, walletMessage: words });
+  /** A failure the person did not choose, with the wallet's words for it. */
+  const rejectWith = (words: string | null) => new WalletRequestError('raw', { code: -32603, walletMessage: words });
+
+  it.each([
+    ['a declined request', () => new WalletRequestError('raw', { code: 4001, walletMessage: 'User rejected the request' }), 'You declined the connection in your wallet.'],
+    ['a failure with the wallet\'s words', () => rejectWith('Wallet is busy'), 'Connection failed: Wallet is busy'],
+    ['a failure without words', () => rejectWith(null), 'Connection failed.'],
+    ['a failure with empty words', () => rejectWith(''), 'Connection failed.'],
+    ['an error of the code, whose text is for the log', () => new Error('cannot read property foo of undefined'), 'Connection failed.'],
+    ['a rejection that is no error', () => 'some string', 'Connection failed.'],
+    ['a rejection with nothing', () => undefined, 'Connection failed.'],
+  ])('%s: the dialog shows the SDK\'s sentence', (_name, error, sentence) => {
+    component.open();
+    component.connectWallet(KnownOrdinalWalletType.xverse);
+    connects[0].fail(error());
+    expect(component.connectError).toBe(sentence);
+  });
 
   it('a failed connect keeps the dialog open, shows the wallet\'s words, and re-enables the button', () => {
     component.open();
     component.connectWallet(KnownOrdinalWalletType.xverse);
     expect(component.connectButtonDisabled).toBe(true); // disabled while pending (not leather)
 
-    connects[0].fail(rejectWith('User rejected the request'));
+    connects[0].fail(rejectWith('Wallet is busy'));
 
-    expect(component.connectError).toBe('Connection failed: User rejected the request'); // shown via *ngIf="connectError"
+    expect(component.connectError).toBe('Connection failed: Wallet is busy'); // shown via *ngIf="connectError"
     expect(component.connectButtonDisabled).toBe(false); // button goes again
     expect(modalRefs[0].close).not.toHaveBeenCalled(); // dialog stays open
   });
@@ -495,8 +485,8 @@ describe('WalletConnectComponent connect flow (connectWallet)', () => {
   it('a new attempt clears the previous failure message before it resolves', () => {
     component.open();
     component.connectWallet(KnownOrdinalWalletType.xverse);
-    connects[0].fail(rejectWith('declined'));
-    expect(component.connectError).toBe('Connection failed: declined');
+    connects[0].fail(rejectWith('Wallet is busy'));
+    expect(component.connectError).toBe('Connection failed: Wallet is busy');
 
     component.connectWallet(KnownOrdinalWalletType.xverse); // retry
     expect(component.connectError).toBeNull(); // cleared immediately, before attempt 2 resolves

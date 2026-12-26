@@ -1,7 +1,7 @@
 /**
  * @test-kind e2e
- * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest, and the content scan's rare palindromes switched 'on'), served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock with --index-sats, a coin holding a real rare palindrome sat (seedPalindromeCoin, ordpool-sdk 55cbcd3), Leather 6.102.0 (.crx, onboarded by onboardLeather)
- * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs); Leather's vendor backends -> installLeatherOfflineRoutes (ordpool-sdk, captured)
+ * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest, and the content scan's rare palindromes switched 'on'), served statically, bitcoind + rbitcoin (SDK consumer-environment), cat21-ord, ord-stock with --index-sats, a coin holding a real rare palindrome sat (seedPalindromeCoin, ordpool-sdk 55cbcd3), Leather 6.102.0 (.crx, onboarded by onboardLeather)
+ * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-esplora-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to rbitcoin); Leather's vendor backends -> installLeatherOfflineRoutes (ordpool-sdk, captured)
  * Proves: with the rare palindrome check on, a coin that opens on a real palindrome sat, picked by hand, gets the SDK's info line for that sat before the button (the new cat lands on it at the wallet's own address), the notice does not name it, no checkbox asks, and its coin card names it, linked to that sat's page
  */
 /* eslint-disable no-console */

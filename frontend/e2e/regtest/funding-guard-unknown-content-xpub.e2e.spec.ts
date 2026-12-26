@@ -1,7 +1,7 @@
 /**
  * @test-kind e2e
- * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + ordpool-electrs (SDK consumer-environment), cat21-ord, ord-stock, no extension: a watch-only tpub from makeWatchOnlyTestAccount (ordpool-sdk)
- * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-electrs-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to electrs)
+ * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + rbitcoin (SDK consumer-environment), cat21-ord, ord-stock, no extension: a watch-only tpub from makeWatchOnlyTestAccount (ordpool-sdk)
+ * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-esplora-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to rbitcoin)
  * Proves: a funding coin no ord has indexed yet blocks the mint with the unknown-content warning and no Recommended mark, and the warning's Try again re-reads both ords once the coin confirms
  */
 /* eslint-disable no-console */
@@ -12,7 +12,7 @@ import {
   makeWatchOnlyTestAccount,
   getUtxos,
   waitForUtxoMatching,
-  waitForElectrsSync,
+  waitForEsploraSync,
   waitForOrdSync,
   waitForOrdStockSync,
   rpc,
@@ -30,7 +30,7 @@ import { coinCard, openCoinList } from './coin-list';
  * A coin whose content nobody could check is never auto-spent, on any wallet
  * topology, and the warning says that the scan got no answer rather than that
  * the coin carries an asset. Regtest produces that state without stopping any
- * service: an UNCONFIRMED coin. electrs lists it at once, while both ords
+ * service: an UNCONFIRMED coin. rbitcoin lists it at once, while both ords
  * answer its `/output` with `indexed: false` and `sat_ranges: null`, which the
  * SDK's scanner reads as not indexed (scan failed). Mining the block then
  * makes the same coin scannable, which is what the warning's Try again is for.
@@ -143,7 +143,7 @@ test('an unconfirmed funding coin blocks with the unknown-content warning, and T
 
   // ─── 4. Confirm the coin, then Try again from the warning ────────────
   const tip = mineBlocks(1);
-  await waitForElectrsSync(tip);
+  await waitForEsploraSync(tip);
   await waitForOrdStockSync(tip);
   await waitForOrdSync(tip);
   await page.getByTestId('funding-warning-retry').click();
