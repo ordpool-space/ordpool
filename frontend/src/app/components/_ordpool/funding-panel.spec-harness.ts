@@ -289,6 +289,8 @@ export class FakeNetwork {
    * `recordingInscribeTransport` documents. Both answer 404 while this is off.
    */
   takesPackages = false;
+  /** Core's reason with which the dry run (`POST /api/txs/test`) refuses the commit. */
+  commitRefusal: string | null = null;
   /** The pairs posted to `POST /api/txs/package`, in order. */
   readonly packages: string[][] = [];
   /** When set, electrs answers the UTXO read of every address with this status (a failed coin read). */
@@ -336,6 +338,9 @@ export class FakeNetwork {
     if (packageMatch && this.takesPackages && init?.method === 'POST' && typeof init.body === 'string') {
       const pair = JSON.parse(init.body) as string[];
       const ids = pair.map((raw) => btc.Transaction.fromRaw(hex.decode(raw), { allowUnknownInputs: true, allowUnknownOutputs: true, disableScriptCheck: true }).id);
+      if (packageMatch[1] === 'test' && this.commitRefusal !== null) {
+        return json(ids.map((txid, i) => (i === 0 ? { txid, wtxid: txid, allowed: false, 'reject-reason': this.commitRefusal } : { txid, wtxid: txid })));
+      }
       if (packageMatch[1] === 'test') { return json(ids.map((txid) => ({ txid, wtxid: txid, allowed: true, 'reject-reason': null }))); }
       this.packages.push(pair);
       return json({ package_msg: 'success', 'tx-results': Object.fromEntries(ids.map((txid) => [txid, { txid, error: null }])) });

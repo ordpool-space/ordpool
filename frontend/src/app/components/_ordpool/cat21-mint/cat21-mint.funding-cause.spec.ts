@@ -660,6 +660,20 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       expect(q('[data-testid="mint-error-txid"] a')).toBeNull();
     });
 
+    // The mint may be on its way, so a second click must stand beside the sentence that says so.
+    it('no clear answer: the sentence stays beside the button when the fee rate changes', async () => {
+      await boot(separateAddressLeatherWallet(), electrsUtxo('f', COVERING_SCANNED), cleanOutputFixture());
+      net.broadcastReject = 'no answer';
+      net.broadcastRejectStatus = 502;
+      mintButton().click();
+      await settle(() => fixture.detectChanges(), () => component.mintCat21Error() !== '');
+
+      component.onFeeRateInput('9');
+      await settle(() => fixture.detectChanges(), () => component.verdictFeeRate() === 9 && component.fundingCta().kind !== 'scanning');
+      expect(textOf(q('[data-testid="mint-error"]'))).toBe(UNSURE);
+      expect(net.broadcasts).toHaveLength(1);
+    });
+
     it('is copied whole, is there to copy by hand when the clipboard refuses, and goes with the next click and another wallet', async () => {
       const wallet = separateAddressLeatherWallet();
       await boot(wallet, electrsUtxo('f', COVERING_SCANNED), cleanOutputFixture());

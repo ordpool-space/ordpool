@@ -1354,6 +1354,24 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
       expect(net.packages).toHaveLength(2);
     });
 
+    // The coin is gone and the node does not know the commit: it may be the
+    // person's own, sent from the wallet. A second click must stand beside that sentence.
+    it('when nobody can tell whether the commit is out, the sentence stays beside the button when the fee rate changes', async () => {
+      leather = installLeatherSigner();
+      await boot(separateAddressLeatherWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
+      net.takesPackages = true;
+      net.commitRefusal = 'bad-txns-inputs-missingorspent';
+      inscribeButton().click();
+      await settle(() => fixture.detectChanges(), () => component.mintError() !== '');
+      const told = textOf(q('[data-testid="inscribe-error-message"]'));
+      expect(told).toBe('The coin that pays for this is already spent. If you sent the first transaction from your wallet, keep this page open or come back in this browser, so the second one can follow. If you did not, refresh your wallet and start again.');
+
+      component.onFeeRateInput('9');
+      await settle(() => fixture.detectChanges(), () => !component.repricing());
+      expect(textOf(q('[data-testid="inscribe-error-message"]'))).toBe(told);
+      expect(net.packages).toHaveLength(0);
+    });
+
     it('waits for the block when no other coin covers it: the SDK\'s sentence, no address, the button closed', async () => {
       leather = installLeatherSigner();
       await boot(separateAddressLeatherWallet(), electrsUtxo('e', COVERING_SCANNED), cleanOutputFixture());
