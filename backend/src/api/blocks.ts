@@ -48,6 +48,7 @@ import database from '../database';
 import { getBlockFirstSeenFromLogs, getOldestLogTimestampFromLogs, scanLogsForBlocksFirstSeen } from '../utils/file-read';
 import FlagValueRepository, { DataPerFlag, INDEXING_PRESETS, TARGET_FLAG_VALUES_VERSION } from '../repositories/FlagValueRepository';
 import { ORDPOOL_PARSER_FLAG_GENERATION } from './ordpool-parser-flag-version';
+import { averageFeeRate } from './_ordpool/average-fee-rate'; // HACK -- Ordpool
 import { LoopYielder } from './_ordpool/loop-yielder'; // HACK -- Ordpool: chunked loops in the hourly indexer
 import { SharedVisitorWork, visitorHasLeft } from './_ordpool/visitor-work'; // HACK -- Ordpool
 
@@ -323,7 +324,9 @@ class Blocks {
       extras.feeRange = feeStats.feeRange;
       extras.totalFees = stats.totalfee;
       extras.avgFee = stats.avgfee;
-      extras.avgFeeRate = stats.avgfeerate;
+      // HACK -- Ordpool: with its decimals, Bitcoin Core answers whole sat/vB
+      // extras.avgFeeRate = stats.avgfeerate;
+      extras.avgFeeRate = averageFeeRate(stats.totalfee, block.weight);
       extras.utxoSetChange = stats.utxo_increase;
       extras.avgTxSize = Math.round(stats.total_size / stats.txs * 100) * 0.01;
       extras.totalInputs = stats.ins;

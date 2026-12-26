@@ -12,7 +12,8 @@ const HEIGHT = 856_500;
 const hashOf = (height: number): string => height.toString(16).padStart(64, '0');
 const txid = (i: number): string => i.toString(16).padStart(64, 'e');
 const OLD_SCHEMA_VERSION = 14;
-const SCHEMA_VERSION = 16;
+const BEFORE_DEPLOY_INDEX = 15;
+const SCHEMA_VERSION = 17;
 const DEPLOY_TABLES = ['ordpool_stats_brc20_deploy', 'ordpool_stats_src20_deploy'];
 
 /** One entry in each satellite table except cat21_mint, told apart by `n`. */
@@ -471,7 +472,7 @@ describe('writing the ordpool stats of a block', () => {
       await insertBlock();
       await save15(HEIGHT, 1);
       await withoutDeployIndex();
-      await DB.query(`UPDATE state SET number = ${SCHEMA_VERSION - 1} WHERE name = 'ordpool_schema_version'`);
+      await DB.query(`UPDATE state SET number = ${BEFORE_DEPLOY_INDEX} WHERE name = 'ordpool_schema_version'`);
       expect(await deployKeys()).toEqual(BEFORE);
     });
     afterEach(migrate);
@@ -506,7 +507,8 @@ describe('writing the ordpool stats of a block', () => {
       await migrate();
       const statements = spy.mock.calls.map(([q]) => (typeof q === 'string' ? q : q.sql)).filter((sql) => /^(ALTER TABLE|UPDATE ordpool_stats)/.test(sql));
       spy.mockRestore();
-      expect(statements.map((sql) => sql.split(' ')[0])).toEqual(['ALTER', 'ALTER', 'UPDATE']);
+      expect(statements.map((sql) => sql.split(' ')[0])).toEqual(['ALTER', 'ALTER', 'UPDATE', 'ALTER']);
+      expect(statements[3]).toMatch(/^ALTER TABLE blocks /);
       expect(await stats()).toEqual(before.map((r) => ({ ...r, analyser_version: r.analyser_version === 2 ? 1 : r.analyser_version })));
       expect(await summaries()).toEqual(summariesBefore);
 
@@ -523,8 +525,9 @@ describe('writing the ordpool stats of a block', () => {
       await migrate();
       const alters = spy.mock.calls.map(([q]) => (typeof q === 'string' ? q : q.sql)).filter((sql) => /ALTER TABLE/i.test(sql));
       spy.mockRestore();
+      expect(alters.splice(2).map((sql) => sql.split(' ')[2])).toEqual(['blocks']);
       expect(alters.map((sql) => /^ALTER TABLE (\w+) WAIT 10\s[^;]*ADD UNIQUE KEY[^;]*DROP KEY[^;]*LOCK=NONE;$/.exec(sql)?.[1])).toEqual(DEPLOY_TABLES);
-      await DB.query(`UPDATE state SET number = ${SCHEMA_VERSION - 1} WHERE name = 'ordpool_schema_version'`);
+      await DB.query(`UPDATE state SET number = ${BEFORE_DEPLOY_INDEX} WHERE name = 'ordpool_schema_version'`);
       await migrate();
       expect([await deployKeys(), await schemaVersion()]).toEqual([AFTER, SCHEMA_VERSION]);
     });
@@ -539,7 +542,7 @@ describe('writing the ordpool stats of a block', () => {
         await holder.rollback();
         holder.release();
       }
-      expect([await deployKeys(), await schemaVersion()]).toEqual([[AFTER[0], BEFORE[1]], SCHEMA_VERSION - 1]);
+      expect([await deployKeys(), await schemaVersion()]).toEqual([[AFTER[0], BEFORE[1]], BEFORE_DEPLOY_INDEX]);
       await migrate();
       expect([await deployKeys(), await schemaVersion()]).toEqual([AFTER, SCHEMA_VERSION]);
     }, 60000);
@@ -692,7 +695,7 @@ describe('writing the ordpool stats of a block', () => {
       const alters = spy.mock.calls.map(([q]) => (typeof q === 'string' ? q : q.sql)).filter((sql) => /ALTER TABLE/i.test(sql));
       spy.mockRestore();
       expect(alters.map((sql) => /^ALTER TABLE (\w+) WAIT 10\s/.exec(sql)?.[1])).toEqual([
-        ...COLUMNS.map(([table]) => table), 'ordpool_stats_rune_mint', 'ordpool_stats_cat21_mint', 'ordpool_stats', ...DEPLOY_TABLES]);
+        ...COLUMNS.map(([table]) => table), 'ordpool_stats_rune_mint', 'ordpool_stats_cat21_mint', 'ordpool_stats', ...DEPLOY_TABLES, 'blocks']);
     });
 
     test('a table held by another connection ends the start with an error, the next start finishes', async () => {

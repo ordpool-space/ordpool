@@ -15,7 +15,7 @@ class OrdpoolDatabaseMigration {
   // counters move on different cadences but every generation bump must
   // come with a matching migration block; see
   // src/api/ordpool-parser-flag-version.ts for the linkage.
-  private static currentVersion = 16;
+  private static currentVersion = 17;
 
   private queryTimeout = 3600_000;
 
@@ -848,6 +848,15 @@ class OrdpoolDatabaseMigration {
       // stored block does cannot be read off its rows, the new columns hold their
       // defaults, so tasks/_ordpool/recalculate-blocks.ts has to take it again.
       queries.push('UPDATE ordpool_stats SET analyser_version = 1 WHERE analyser_version = 2;');
+    }
+
+    // Blocks pay fee rates below 1 sat/vB, which a whole number stores as 0 or 1.
+    // Every stored value stays what it is, and a version that writes whole
+    // numbers can go on writing them.
+    if (version <= 16) {
+      queries.push(`ALTER TABLE blocks WAIT 10
+        MODIFY COLUMN median_fee DOUBLE UNSIGNED NOT NULL DEFAULT 0,
+        MODIFY COLUMN avg_fee_rate DOUBLE UNSIGNED NOT NULL DEFAULT 0;`);
     }
 
     return queries;
