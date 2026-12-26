@@ -91,8 +91,11 @@ const MANY_RARE_RANGES: Array<[number, number]> = [
 const HUGE = electrsConfirmedUtxoFixture({ txid: 'c1c1'.repeat(16), vout: 0, value: 100_000_000_000 });
 /** A plain coin too small to pay for anything at the fee the page starts with. */
 const SMALL = electrsConfirmedUtxoFixture({ txid: 'e3e3'.repeat(16), vout: 0, value: 1_000 });
-/** A long etched rune name: its spacers (U+2022) offer no break point, so a narrow card must wrap it. */
-export const LONG_RUNE_NAME = 'UNCOMMON\u2022GOODS\u2022FOR\u2022EVERY\u2022SINGLE\u2022CAT';
+/**
+ * The longest rune name ord can write: the 28 letters of its highest rune (`crates/ordinals/src/rune.rs`), a spacer
+ * between every two. The spacers (U+2022) offer no break point, so a narrow card must wrap it.
+ */
+export const LONG_RUNE_NAME = [...'BCGDENLQRQWDSLRUGSNLBTMFIJAV'].join('\u2022');
 
 export interface Visit {
   /** A connected Leather wallet, or none. */
