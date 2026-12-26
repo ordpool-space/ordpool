@@ -133,6 +133,8 @@ export class WalkController {
   readonly startsWithTouchUi = walkStartsWithTouchUi();
 
   private active = false;
+  /** From the request until the reader leaves, the flight in included: the arrow keys belong to the walk. */
+  private ownsArrows = false;
   private readonly keys: Record<string, boolean> = {};
   private hintMode: 'controls' | 'relock' | 'off' = 'off';
   private sprinting = false;
@@ -209,6 +211,7 @@ export class WalkController {
   request(): void {
     if (!this.startsWithTouchUi) this.requestLook();
     this.o.collider.prepare();
+    this.ownsArrows = true;
   }
 
   /** The camera has arrived at the spawn: the walk takes over. */
@@ -232,6 +235,7 @@ export class WalkController {
   /** The reader is leaving: input stops counting, held keys are dropped. */
   end(): void {
     this.active = false;
+    this.ownsArrows = false;
     this.setHint('off');
     if (document.pointerLockElement === this.el.canvas) document.exitPointerLock?.();
     Object.keys(this.keys).forEach((k) => { this.keys[k] = false; });
@@ -361,15 +365,15 @@ export class WalkController {
   private attach(): () => void {
     const canvas = this.el.canvas;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!this.active) return;
-      this.keys[e.code] = true;
-      if (e.code === 'Space') e.preventDefault();
       // Arrow keys look; they must not scroll the page, nor reach its own
       // shortcuts: on a block's page left and right open the block beside it.
-      if (e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+      if (this.ownsArrows && (e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'ArrowLeft' || e.code === 'ArrowRight')) {
         e.preventDefault();
         e.stopPropagation();
       }
+      if (!this.active) return;
+      this.keys[e.code] = true;
+      if (e.code === 'Space') e.preventDefault();
       this.setLastInput('kbm');
       // Any key means the reader is under way and does not need the list.
       if (this.hintMode === 'controls') this.setHint('off');
