@@ -154,8 +154,8 @@ describe('a message Node cannot build', () => {
       for (const end = Date.now() + 3000; !what() && Date.now() < end;) { await new Promise((r) => setTimeout(r, 5)); }
       return what();
     };
-    // The body arrives in two parts, so end() comes after the connection.
-    const client = net.connect(port, '127.0.0.1', () => client.write('POST /api/tx HTTP/1.1\r\nHost: a\r\nContent-Length: 4\r\n\r\n02'));
+    // A GET with a body is streamed: it arrives in two parts, so end() comes after the connection.
+    const client = net.connect(port, '127.0.0.1', () => client.write('GET /api/blocks/tip/height HTTP/1.1\r\nHost: a\r\nContent-Length: 4\r\n\r\n02'));
     let answer = '';
     client.on('data', (c) => { answer += c.toString(); });
     expect(await until(() => connections === 1)).toBe(true);

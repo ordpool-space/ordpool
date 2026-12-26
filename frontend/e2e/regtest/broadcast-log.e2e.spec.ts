@@ -2,7 +2,7 @@
  * @test-kind e2e
  * Real:   the ordpool backend built from this checkout and run against the slot's bitcoind + ordpool-electrs + MariaDB (SDK consumer-environment); commit and reveal of a real inscription built by ordpool-sdk and signed by the regtest wallet
  * Faked:  nothing
- * Proves: every transaction electrs accepts through the backend's POST /api/tx and POST /api/txs/package is stored once in ordpool_broadcast_txs, with its endpoint, the request's Origin and the parser's traits; the dry run and refused transactions are not stored; a database fault never fails the broadcast
+ * Proves: every transaction electrs accepts through the backend's POST /api/tx and POST /api/txs/package is stored once in ordpool_broadcast_txs, with its endpoint, the request's Origin and the parser's traits; the dry run and refused transactions are not stored; a body that is not hex is answered 400 by the backend itself and the same transaction in hex is accepted afterwards; a database fault never fails the broadcast
  */
 import { test, expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
@@ -196,6 +196,33 @@ test.describe('broadcast log (ordpool backend against regtest electrs + MariaDB)
     expect(sent).toEqual({ status: 200, body: payment.txid });
     const [row] = await waitForRows([payment.txid], 1);
     expect(row).toEqual(expect.objectContaining({ endpoint: 'tx', origin: null, inscriptionCount: 0 }));
+  });
+
+  test('a body that is not hex is refused by the backend; the same transactions in hex are accepted', async () => {
+    const payment = signedPayment();
+    const badTx = { status: 400, body: 'expected a transaction in hex' };
+    for (const body of ['', payment.hex.slice(1), `${payment.hex.slice(0, 20)}\u0000${payment.hex.slice(20)}`, `0x${payment.hex}`]) {
+      expect(await post('/api/tx', body, 'text/plain')).toEqual(badTx);
+    }
+    expect(inMempool(payment.txid)).toBe(false);
+    // With a line break at the end, as a file sent with curl has it.
+    expect(await post('/api/tx', `${payment.hex}\n`, 'text/plain')).toEqual({ status: 200, body: payment.txid });
+    expect(inMempool(payment.txid)).toBe(true);
+
+    const pair = await signedInscribe('input check');
+    const badList = { status: 400, body: 'expected a JSON array of transactions in hex' };
+    for (const route of ['/api/txs/test', '/api/txs/package']) {
+      for (const list of [[pair.commitHex, 1], [pair.commitHex, `${pair.revealHex}\n`], [pair.commitHex, pair.revealHex.slice(1)]]) {
+        expect(await post(route, JSON.stringify(list), 'application/json')).toEqual(badList);
+      }
+    }
+    expect([inMempool(pair.commitTxid), inMempool(pair.revealTxid)]).toEqual([false, false]);
+    await settle();
+    expect(logRows([pair.commitTxid, pair.revealTxid])).toEqual([]);
+
+    const sent = await post('/api/txs/package', JSON.stringify([pair.commitHex, pair.revealHex]), 'application/json');
+    expect([sent.status, JSON.parse(sent.body).package_msg]).toEqual([200, 'success']);
+    await waitForRows([payment.txid, pair.commitTxid, pair.revealTxid], 3);
   });
 
   test('with the table gone the broadcast still succeeds, and the backend keeps serving', async () => {

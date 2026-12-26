@@ -262,6 +262,48 @@ export function broadcastEndpointOf(method: string, reqPath: string): BroadcastE
   return null;
 }
 
+// HACK -- Ordpool: a transaction is sent on only if it is hex. `POST /tx` is one
+// transaction as text; `POST /txs/test` and `POST /txs/package` are a JSON array
+// of them. The check follows the most lenient Esplora server (rbitcoin, which
+// trims whitespace and double quotes around a `/tx` body before it decodes), so
+// it refuses nothing a server would take. Of a `/tx` body only the hex is sent
+// on, without what surrounds it; a list is sent on as it came.
+type TxBodyKind = 'one' | 'list';
+
+const NOT_HEX = /[^0-9a-fA-F]/;
+
+function txBodyKind(method: string, reqPath: string): TxBodyKind | null {
+  if (method !== 'POST') { return null; }
+  if (reqPath === '/tx') { return 'one'; }
+  return reqPath === '/txs/test' || reqPath === '/txs/package' ? 'list' : null;
+}
+
+function isTxHex(s: string): boolean {
+  return s.length > 0 && s.length % 2 === 0 && !NOT_HEX.test(s);
+}
+
+/** The hex of the one transaction a `POST /tx` body carries, without surrounding whitespace and double quotes, or null. */
+export function txHexOf(body: string): string | null {
+  const text = body.trim();
+  let start = 0;
+  let end = text.length;
+  while (start < end && text[start] === '"') { start++; }
+  while (end > start && text[end - 1] === '"') { end--; }
+  const hex = text.slice(start, end);
+  return isTxHex(hex) ? hex : null;
+}
+
+/** Whether a `POST /txs/test` or `POST /txs/package` body is a JSON array of transactions in hex. The count is the server's to judge. */
+export function isTxHexListBody(body: string): boolean {
+  let list: unknown;
+  try {
+    list = JSON.parse(body);
+  } catch {
+    return false;
+  }
+  return Array.isArray(list) && list.every((tx) => typeof tx === 'string' && isTxHex(tx));
+}
+
 /**
  * Called once electrs has answered a broadcast and the answer went to the
  * client. Never awaited by the proxy.
@@ -410,6 +452,17 @@ export function createElectrsProxyMiddleware(
         for (const r of upstreamReqs) { r.destroy(); }
       }
     });
+    const answerTimeout = (): void => {
+      if (res.headersSent) {
+        res.destroy();
+        return;
+      }
+      // 503 with Retry-After, not 504: Cloudflare replaces an origin 504
+      // (and 502) with its own page without our CORS headers, and the
+      // browser then sees a CORS failure; an origin 503 reaches it whole.
+      res.setHeader('Retry-After', String(limits.retryAfterS));
+      res.status(503).type('text/plain').send('upstream timeout');
+    };
     // The deadline is an idle timeout: it runs from the upstream request and
     // starts again with every sign of life on that exchange (the upstream's
     // headers, each body chunk either way), so a slow but streaming answer is
@@ -428,15 +481,7 @@ export function createElectrsProxyMiddleware(
           timer = null;
           timedOut = true;
           r.destroy(new Error(`upstream timeout after ${upstreamTimeoutMs} ms`));
-          if (!res.headersSent) {
-            // 503 with Retry-After, not 504: Cloudflare replaces an origin 504
-            // (and 502) with its own page without our CORS headers, and the
-            // browser then sees a CORS failure; an origin 503 reaches it whole.
-            res.setHeader('Retry-After', String(limits.retryAfterS));
-            res.status(503).type('text/plain').send('upstream timeout');
-          } else {
-            res.destroy();
-          }
+          answerTimeout();
         }, upstreamTimeoutMs);
       };
       arm();
@@ -463,7 +508,8 @@ export function createElectrsProxyMiddleware(
       }
       if (res.destroyed || res.writableEnded) { granted(); return; }
       release = granted;
-      guarded(forward);
+      const kind = txBodyKind(req.method, req.path);
+      if (kind) { checkThenForward(kind); } else { guarded(() => forward()); }
     });
 
     // Node throws synchronously for a message it cannot build. That ends this
@@ -485,7 +531,64 @@ export function createElectrsProxyMiddleware(
       }
     };
 
-    const forward = (): void => {
+    // HACK -- Ordpool: reads a transaction body whole and checks it before the
+    // upstream request begins. The slot is held meanwhile, so a client that
+    // stops sending is cut off by the same idle deadline as an upstream.
+    const checkThenForward = (kind: TxBodyKind): void => {
+      const chunks: Buffer[] = [];
+      let received = 0;
+      let done = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const finish = (): void => {
+        done = true;
+        clearTimeout(timer);
+        chunks.length = 0;
+      };
+      const arm = (): void => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          finish();
+          answerTimeout();
+          req.resume();
+        }, upstreamTimeoutMs);
+      };
+      arm();
+      res.on('close', finish);
+      req.on('data', (chunk: Buffer) => {
+        if (done) { return; }
+        received += chunk.length;
+        if (received > MAX_PROXIED_BODY_BYTES) {
+          finish();
+          res.status(413).end();
+          return;
+        }
+        chunks.push(chunk);
+        arm();
+      });
+      req.on('end', () => {
+        if (done) { return; }
+        const body = Buffer.concat(chunks);
+        finish();
+        const text = body.toString('utf8');
+        if (kind === 'one') {
+          const hex = txHexOf(text);
+          if (hex === null) {
+            res.status(400).type('text/plain').send('expected a transaction in hex');
+            return;
+          }
+          guarded(() => forward(Buffer.from(hex)));
+          return;
+        }
+        if (!isTxHexListBody(text)) {
+          res.status(400).type('text/plain').send('expected a JSON array of transactions in hex');
+          return;
+        }
+        guarded(() => forward(body));
+      });
+    };
+
+    /** `body`: what is sent on when the request body has been read already; otherwise it is streamed. */
+    const forward = (body?: Buffer): void => {
       const injectOtsCommit = req.method === 'GET' && TX_DETAIL_PATH.test(req.path);
       const broadcastEndpoint = broadcastEndpointOf(req.method, req.path);
       const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
@@ -498,6 +601,12 @@ export function createElectrsProxyMiddleware(
       // answer a different page in a different order with 200, so the refusal
       // reaches the client instead.
       const shFallback = socketPath !== null && fallbackUpstream !== null && req.method === 'GET' && isAddressRoute(req.path) && !hasRbitcoinOnlyQuery(req.url);
+      const headers = upstreamHeaders(req.headers, hostHeader, broadcastEndpoint !== null || shFallback || injectOtsCommit);
+      if (body) {
+        // The client's framing describes the body it sent, not this one.
+        delete headers['transfer-encoding'];
+        headers['content-length'] = String(body.length);
+      }
       const proxyReq = watch(http.request({
         ...upstream,
         path: upstreamPath,
@@ -505,7 +614,7 @@ export function createElectrsProxyMiddleware(
         // A broadcast answer is read by the broadcast log, a refusal is read
         // for its reason, and a tx detail is read for isOtsCommit and its
         // confirmation (Cache-Control), so all three are asked for uncompressed.
-        headers: upstreamHeaders(req.headers, hostHeader, broadcastEndpoint !== null || shFallback || injectOtsCommit),
+        headers,
       }, (electrsRes) => {
         applyImmutableBlockCacheHeader(req.path, electrsRes);
         if (req.method === 'GET') { applyTxCacheHeader(req.path, electrsRes.statusCode, electrsRes.headers); }
@@ -623,6 +732,11 @@ export function createElectrsProxyMiddleware(
           res.status(502).send('electrs proxy error');
         }
       });
+      if (body) {
+        proxyReq.write(body);
+        proxyReq.end();
+        return;
+      }
       // Counted while streaming, because a chunked body declares no length.
       let received = 0;
       req.on('data', (chunk: Buffer) => {

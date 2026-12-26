@@ -56,7 +56,7 @@ function close(server: http.Server): Promise<void> {
   return new Promise((resolve) => server.close(() => resolve()));
 }
 
-function fetchText(url: string, opts: http.RequestOptions = {}): Promise<{ status: number, body: string, headers: http.IncomingHttpHeaders }> {
+function fetchText(url: string, opts: http.RequestOptions = {}, body?: string): Promise<{ status: number, body: string, headers: http.IncomingHttpHeaders }> {
   return new Promise((resolve, reject) => {
     const req = http.request(url, opts, (res) => {
       const chunks: Buffer[] = [];
@@ -64,7 +64,7 @@ function fetchText(url: string, opts: http.RequestOptions = {}): Promise<{ statu
       res.on('end', () => resolve({ status: res.statusCode || 0, body: Buffer.concat(chunks).toString('utf8'), headers: res.headers }));
     });
     req.on('error', reject);
-    req.end();
+    req.end(body);
   });
 }
 
@@ -245,7 +245,7 @@ describe('electrs-proxy-middleware', () => {
 
     const { server, url } = await startServer(app);
     try {
-      const r = await fetchText(`${url}/api/tx`, { method: 'POST' });
+      const r = await fetchText(`${url}/api/tx`, { method: 'POST' }, '0200');
       expect(r.status).toBe(200);
       expect(receivedMethod).toBe('POST');
       // POSTed broadcasts come back without `isOtsCommit` injection.
@@ -333,7 +333,7 @@ describe('CORS preflight (OPTIONS) termination', () => {
 
     const { server, url } = await startServer(app);
     try {
-      const r = await fetchText(`${url}/api/tx`, { method: 'POST' });
+      const r = await fetchText(`${url}/api/tx`, { method: 'POST' }, '0200');
       expect(r.status).toBe(200);
       expect(electrs.seen).toEqual([{ method: 'POST', url: '/tx' }]);
     } finally {
@@ -778,7 +778,8 @@ describe('public Esplora route allowlist', () => {
     try {
       const statuses: string[] = [];
       for (const [method, path] of cases) {
-        const r = await fetchText(`${url}/api${path}`, { method });
+        const body = method === 'POST' ? (path === '/tx' ? '0200' : '["0200"]') : undefined;
+        const r = await fetchText(`${url}/api${path}`, { method }, body);
         statuses.push(`${method} ${path} ${r.status}`);
       }
       return { statuses, seen };
