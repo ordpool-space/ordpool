@@ -36,6 +36,7 @@ import {
 } from 'ordpool-sdk/e2e';
 import { connectedWalletButton, readOrdinalsAddress, readPaymentAddress } from './payment-address';
 import { coinCard, openCoinList } from './coin-list';
+import { otherProbeFile } from './inscribe-probe-file';
 import { rareSatAt } from './landing-rare';
 import { readMultiAssetSat } from './multi-asset-sat';
 
@@ -453,7 +454,7 @@ test('a real cat coin picked to pay: one info line, no checkbox, and the cat sta
   const page = await context.newPage();
   await page.goto(`${FRONTEND_URL}${MINT_PATH}`, { waitUntil: 'domcontentloaded' });
   await reconnectXverse(page, new Set(context.pages()));
-  await page.setInputFiles('[data-testid="inscribe-file-input"]', FIXTURE_PATH);
+  await page.setInputFiles('[data-testid="inscribe-file-input"]', otherProbeFile(30));
   await expect(page.locator('[data-testid="inscribe-detected-type"]')).toHaveText(EXPECTED_CONTENT_TYPE);
   const feeRateInput = page.locator('[data-testid="inscribe-fee-rate"]');
   await feeRateInput.fill('1');

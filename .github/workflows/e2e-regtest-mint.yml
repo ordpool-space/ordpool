@@ -87,6 +87,7 @@ on:
       - 'frontend/src/app/services/ordinals/sdk-tokens.ts'
       - 'frontend/e2e/regtest/fixtures/**'
       - 'frontend/e2e/regtest/payment-address.ts'
+      - 'frontend/e2e/regtest/inscribe-probe-file.ts'
       - 'frontend/e2e/regtest/coin-list.ts'
       # One sat, several assets: the inscribe specs read both ords; the
       # Unisat one checks the coin card, whose strings calm-form.ts holds.

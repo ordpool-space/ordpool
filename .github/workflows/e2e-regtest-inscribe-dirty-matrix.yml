@@ -53,6 +53,7 @@ on:
       - 'frontend/e2e/regtest/funding-guard-palindrome-leather.e2e.spec.ts'
       - 'frontend/e2e/regtest/fixtures/**'
       - 'frontend/e2e/regtest/payment-address.ts'
+      - 'frontend/e2e/regtest/inscribe-probe-file.ts'
 
 permissions:
   contents: read

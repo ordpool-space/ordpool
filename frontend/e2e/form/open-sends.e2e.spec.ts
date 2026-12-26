@@ -220,6 +220,27 @@ test('the same file still needs the tick once the node has the first one, until 
   await expect(page.getByTestId('inscribe-btn')).toBeEnabled();
 });
 
+test('after a reload the same file needs a tick although the first one went out, and another file does not', async ({ page }) => {
+  const node = await silentNode(page);
+  node.answers = true;
+  await visit(page, '/inscribe', { wallet: true, coins: 'both' });
+  await page.getByTestId('inscribe-file-input').setInputFiles(textFile('twice.txt'));
+  await page.getByTestId('inscribe-btn').click();
+  await expect(page.getByTestId('inscribe-success')).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId('history-tile')).toBeVisible();
+  await expect(entries(page)).toHaveCount(0);
+  await page.getByTestId('inscribe-file-input').setInputFiles(textFile('another.txt'));
+  await expect(page.getByTestId('inscribe-btn')).toBeEnabled();
+  await expect(page.getByTestId('inscribe-repeat')).toHaveCount(0);
+  await page.getByTestId('inscribe-file-input').setInputFiles(textFile('twice.txt'));
+  await expect(page.getByTestId('inscribe-repeat-warning')).toHaveText(REPEAT_INSCRIBE.file.warning);
+  await expect(page.getByTestId('inscribe-btn')).toBeDisabled();
+  await look(page, 'repeat-4-after-a-reload');
+  await page.getByLabel(REPEAT_INSCRIBE.file.confirm).check();
+  await expect(page.getByTestId('inscribe-btn')).toBeEnabled();
+});
+
 test('a full browser storage: the page says it, the button stays on, and the next click goes through', async ({ page }) => {
   const node = await silentNode(page);
   node.answers = true;

@@ -41,6 +41,7 @@ import {
   Network,
   KnownOrdinalWalletType,
 } from 'ordpool-sdk';
+import { otherProbeFile } from './inscribe-probe-file';
 import { connectedWalletButton, readPaymentAddress } from './payment-address';
 
 /**
@@ -108,9 +109,10 @@ const INSCRIBE_PATH = '/inscribe';
 
 const CLEAN_FUND_BTC = 0.001; // 100_000 sat, well above the inscribe requirement and > every dirty coin
 
-// The inscription fixture: a tiny SVG, CONSTANT across all four cells so the
-// envelope (and therefore the measured requirement/preferred) is identical per
-// cell. detectMimeType sniffs the `<svg` prefix → image/svg+xml.
+// The inscription fixture: a tiny SVG. Each cell inscribes its own file of this
+// length (otherProbeFile), so the envelope (and therefore the measured
+// requirement/preferred) is identical per cell and no cell repeats a content.
+// detectMimeType sniffs the `<svg` prefix → image/svg+xml.
 const FIXTURE_PATH = path.resolve(__dirname, 'fixtures/inscribe-probe.svg');
 const FIXTURE_BYTES = new Uint8Array(fs.readFileSync(FIXTURE_PATH));
 const EXPECTED_CONTENT_TYPE = 'image/svg+xml';
@@ -381,7 +383,7 @@ async function runDirtyCoinCell(asset: DirtyCoinAsset, label: string, cellIndex:
 
   // Re-pick the file AFTER the reload (reload clears the component's picked-file
   // state). setInputFiles works on the hidden dropzone input.
-  await page.setInputFiles('[data-testid="inscribe-file-input"]', FIXTURE_PATH);
+  await page.setInputFiles('[data-testid="inscribe-file-input"]', otherProbeFile(30 + cellIndex));
   await expect(page.locator('[data-testid="inscribe-file-name"]')).toContainText('inscribe-probe.svg');
   await expect(page.locator('[data-testid="inscribe-detected-type"]')).toHaveText(EXPECTED_CONTENT_TYPE);
   await shot(page, `${asset}-01-after-seed`);
