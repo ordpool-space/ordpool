@@ -5,10 +5,13 @@ import { INSCRIBED_COIN_INSCRIPTION, SECOND_INSCRIPTION, textFile, visit } from 
 /**
  * What the paying coin carries changes between the tick and the click: the
  * SDK reads the coin again before it signs, so the wallet is not asked. The
- * page then has to show what goes along now, unticked, and the next tick and
- * click have to reach the wallet: whoever confirms again is not sent round in
- * circles.
+ * page then has to say so and show what goes along now, unticked, and the next
+ * tick and click have to reach the wallet: whoever confirms again is not sent
+ * round in circles.
  */
+
+/** The SDK's sentence for it (`src/cat21-core/asset-consent.ts`, `consentStaleOf`). */
+const WHY = 'What goes along with this transaction changed after you confirmed it. Read the list below again and confirm what goes along.';
 const SHOTS = path.resolve(__dirname, '../../test-results/consent-changed');
 
 const FORMS = [
@@ -43,11 +46,13 @@ for (const form of FORMS) {
     await expect(box).toContainText(INSCRIBED_COIN_INSCRIPTION);
     await expect(check).not.toBeChecked();
     await expect(button).toBeDisabled();
+    await expect(box.getByTestId(`${form.name}-consent-lead`)).toHaveText(WHY);
     expect(await asked()).toEqual([]);
     await page.screenshot({ path: `${SHOTS}/${form.name}-changed-390.png`, fullPage: true });
 
     for (const c of await page.locator(`[data-testid^="${form.name}-consent-check-"]`).all()) { await c.check(); }
     await expect(button).toBeEnabled();
+    await expect(page.getByText(WHY)).toHaveCount(0);
     await button.click();
     await expect.poll(asked).toEqual(['signPsbt']);
   });
