@@ -184,7 +184,7 @@ describe('recalculating stored blocks', () => {
     test('no other code of the backend refers to it', () => {
       const sources = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? sources(path.join(dir, e.name)) : e.name.endsWith('.ts') ? [path.join(dir, e.name)] : []);
       const using = sources(path.join(__dirname, '..')).filter((f) => /from '[^']*\/recalculat(ion|e-blocks)'/.test(fs.readFileSync(f, 'utf8'))).map((f) => path.relative(path.join(__dirname, '..'), f));
-      expect(using.sort()).toEqual(['__integration_tests__/recalculate-blocks.test.ts', '__integration_tests__/recalculate-nonstandard.test.ts', 'tasks/_ordpool/recalculate-blocks.test.ts', 'tasks/_ordpool/recalculate-blocks.ts']);
+      expect(using.sort()).toEqual(['__integration_tests__/recalculate-blocks.test.ts', '__integration_tests__/recalculate-nonstandard.test.ts', '__integration_tests__/recalculate-static-flags.test.ts', 'tasks/_ordpool/recalculate-blocks.test.ts', 'tasks/_ordpool/recalculate-blocks.ts']);
     });
   });
 

@@ -17,13 +17,17 @@ export abstract class LockedRun {
     private readonly commits: boolean,
     protected readonly stop: AbortSignal,
     private readonly say: (line: string) => void,
+    /** false: the run only reads, so it may go on beside one that writes. */
+    private readonly locks = true,
   ) {}
 
   async run(): Promise<'complete' | 'stopped'> {
     this.connection = await (await DB.getPool()).getConnection();
     try {
-      const [lock] = await this.query<RowDataPacket[]>(`SELECT GET_LOCK(CONCAT(DATABASE(), '.ordpool_recalculation'), 0) AS got`);
-      if (lock.got !== 1) { throw new Error('another recalculation is running'); }
+      if (this.locks) {
+        const [lock] = await this.query<RowDataPacket[]>(`SELECT GET_LOCK(CONCAT(DATABASE(), '.ordpool_recalculation'), 0) AS got`);
+        if (lock.got !== 1) { throw new Error('another recalculation is running'); }
+      }
       return await this.runLocked();
     } finally {
       // Ends an open transaction and frees the lock, also where the server no longer answers.

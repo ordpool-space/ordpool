@@ -720,6 +720,31 @@ export class Common {
       */
     }
 
+    // HACK -- Ordpool: the static flags of mempool are a function of their own
+    flags = this.setStaticFlags(tx, flags, height);
+
+    // HACK -- Ordpool: parser ORs in artifact (parser-derived) flags and
+    // returns the combined bigint. Placed at the very end so the early-
+    // return path above (when tx.flags was already computed) skips this
+    // call -- the parser-derived bits are static once the witness is known.
+    // The OTS bit is handled separately above the early-return because it's
+    // dynamic (eventual consistency from the poller); see the addOtsFlag
+    // block earlier in this function.
+    try {
+      flags = await DigitalArtifactAnalyserService.analyseTransaction(tx, flags);
+    } catch (e) {
+      logger.warn('ordpool-parser analyseTransaction failed: ' + (e instanceof Error ? e.message : e));
+    }
+
+    return flags.toString();
+  }
+
+  /**
+   * HACK -- Ordpool: the flags of mempool that follow from the transaction, the
+   * outputs it spends and its height alone, without the parser. A program that
+   * compares stored flags needs only these (tasks/_ordpool/).
+   */
+  static setStaticFlags(tx: TransactionExtended, flags: bigint, height?: number): bigint {
     // Process static flags
     if (tx.version === 1) {
       flags |= TransactionFlags.v1;
@@ -870,20 +895,7 @@ export class Common {
       flags |= TransactionFlags.nonstandard;
     }
 
-    // HACK -- Ordpool: parser ORs in artifact (parser-derived) flags and
-    // returns the combined bigint. Placed at the very end so the early-
-    // return path above (when tx.flags was already computed) skips this
-    // call -- the parser-derived bits are static once the witness is known.
-    // The OTS bit is handled separately above the early-return because it's
-    // dynamic (eventual consistency from the poller); see the addOtsFlag
-    // block earlier in this function.
-    try {
-      flags = await DigitalArtifactAnalyserService.analyseTransaction(tx, flags);
-    } catch (e) {
-      logger.warn('ordpool-parser analyseTransaction failed: ' + (e instanceof Error ? e.message : e));
-    }
-
-    return flags.toString();
+    return flags;
   }
 
   // HACK -- Ordpool: async

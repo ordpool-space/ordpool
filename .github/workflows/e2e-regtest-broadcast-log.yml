@@ -6,10 +6,11 @@ name: E2E (regtest broadcast log)
 # frontend/e2e/regtest/broadcast-log.e2e.spec.ts sends a real inscription's
 # commit and reveal through its /api routes, then reads ordpool_broadcast_txs
 # straight from MariaDB. frontend/e2e/regtest/recalculate-nonstandard.e2e.spec.ts
-# starts the program of that name from the same build against the same rbitcoin
-# and MariaDB. frontend/e2e/regtest/address-summary-fallback.e2e.spec.ts starts
-# the backend once more with electrs as the fallback behind rbitcoin. No
-# browser, no wallet extension.
+# and recalculate-static-flags.e2e.spec.ts start the programs of those names from
+# the same build against the same rbitcoin and MariaDB.
+# frontend/e2e/regtest/address-summary-fallback.e2e.spec.ts starts the backend
+# once more with electrs as the fallback behind rbitcoin. No browser, no wallet
+# extension.
 
 on:
   workflow_dispatch:
@@ -28,6 +29,8 @@ on:
       - 'backend/package-lock.json'
       - 'frontend/e2e/regtest/broadcast-log.e2e.spec.ts'
       - 'frontend/e2e/regtest/recalculate-nonstandard.e2e.spec.ts'
+      - 'frontend/e2e/regtest/recalculate-static-flags.e2e.spec.ts'
+      - 'frontend/e2e/regtest/stored-marks.ts'
       - 'frontend/e2e/regtest/address-summary-fallback.e2e.spec.ts'
       - 'frontend/playwright.regtest.config.ts'
       - 'frontend/e2e/tsconfig.json'
@@ -164,10 +167,10 @@ jobs:
           done
           echo "backend never answered"; tail -200 ../backend.log; exit 1
 
-      - name: Run the two specs
+      - name: Run the broadcast log and the programs over stored blocks
         working-directory: frontend
         run: |
-          npx playwright test e2e/regtest/broadcast-log.e2e.spec.ts e2e/regtest/recalculate-nonstandard.e2e.spec.ts \
+          npx playwright test e2e/regtest/broadcast-log.e2e.spec.ts e2e/regtest/recalculate-nonstandard.e2e.spec.ts e2e/regtest/recalculate-static-flags.e2e.spec.ts \
             --config=playwright.regtest.config.ts \
             --output=test-results/broadcast-log
 

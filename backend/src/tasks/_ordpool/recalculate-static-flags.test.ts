@@ -1,0 +1,129 @@
+import { TransactionFlags as F } from '../../mempool.interfaces';
+import { deviationsOf, STATIC_FLAGS } from './flag-reasons';
+import { editFlags } from './mark-run';
+import { readStaticFlagOptions, spread } from './recalculate-static-flags';
+import { isNonStandardUpstream } from './upstream-standardness';
+
+/** Real transactions with the flags our database held for them, and real ones the rule of Bitcoin Core refuses. Sources are in the files. */
+const real = require('../../__tests__/api/test-data/stored-flag-transactions.json');
+const policy = require('../../__tests__/api/test-data/core-policy-transactions.json');
+
+const RANGE = { START: '767505', END: '980655', PAUSE_MS: '50', PAUSE_FROM: '03:20', PAUSE_TO: '04:30', MIN_FREE_GB: '100', DISK_PATH: '/' };
+const COMPARE = { MODE: 'compare', SAMPLE: '200', ...RANGE };
+const DRY = { MODE: 'dry-run', BITS: 'nonstandard,coinjoin', CONTROL: '930286,980222', ...RANGE };
+const WRITE = { MODE: 'write', BITS: 'nonstandard', FLAG_LOG: '/tmp/log.ndjson', ...RANGE };
+const read = (env: object): unknown => readStaticFlagOptions(env as NodeJS.ProcessEnv);
+
+describe('the settings of a run over the static flags', () => {
+  const both = { start: 767505, end: 980655, pauseMs: 50, dailyPause: { from: '03:20', to: '04:30' }, minFreeBytes: 100e9, diskPath: '/' };
+  it('reads them all', () => {
+    expect(read(COMPARE)).toEqual({ ...both, write: false, bits: null, sample: 200, control: [], flagLog: null });
+    expect(read({ ...COMPARE, SAMPLE: 'all' })).toEqual({ ...both, write: false, bits: null, sample: null, control: [], flagLog: null });
+    expect(read(DRY)).toEqual({ ...both, write: false, bits: ['nonstandard', 'coinjoin'], sample: null, control: [930286, 980222], flagLog: null });
+    expect(read(WRITE)).toEqual({ ...both, write: true, bits: ['nonstandard'], sample: null, control: [], flagLog: '/tmp/log.ndjson' });
+  });
+  it.each([COMPARE, DRY, WRITE].flatMap((env) => Object.keys(env).map((name) => [env.MODE, name, env] as const)))('refuses %s without %s', (_mode, name, env) => {
+    expect(() => read({ ...env, [name]: undefined })).toThrow(new RegExp(name));
+  });
+  it.each<[object, object, RegExp]>([
+    [COMPARE, { BITS: 'nonstandard' }, /BITS has no meaning/], [COMPARE, { FLAG_LOG: '/tmp/log' }, /FLAG_LOG has no meaning/], [COMPARE, { CONTROL: '930286' }, /CONTROL has no meaning/],
+    [COMPARE, { SAMPLE: '1' }, /SAMPLE 1 is not between 2/], [COMPARE, { SAMPLE: '213152' }, /not between 2 and the 213151 heights/], [COMPARE, { START: '980656' }, /above END/],
+    [DRY, { SAMPLE: '200' }, /SAMPLE belongs to MODE=compare/], [DRY, { BITS: 'nonstandard,cpfp_parent' }, /BITS names cpfp_parent/], [DRY, { BITS: 'ordpool_cat21' }, /BITS names ordpool_cat21/],
+    [DRY, { FLAG_LOG: '/tmp/log' }, /keeps no log/], [WRITE, { CONTROL: '930286' }, /CONTROL belongs to a dry run/],
+  ])('refuses %j with %j', (env, wrong, message) => {
+    expect(() => read({ ...env, ...wrong })).toThrow(message);
+  });
+});
+
+test('a sample is spread evenly over the range and holds both ends', () => {
+  expect([...spread(0, 980_000, 5)]).toEqual([0, 245_000, 490_000, 735_000, 980_000]);
+  expect([...spread(10, 13, 4)]).toEqual([10, 11, 12, 13]);
+});
+
+test('compared is every flag of mempool but the four that depend on more than the transaction', () => {
+  const others = Object.keys(F).filter((name) => !name.startsWith('ordpool_') && !(STATIC_FLAGS as readonly string[]).includes(name));
+  expect(others.sort()).toEqual(['acceleration', 'cpfp_child', 'cpfp_parent', 'replacement']);
+});
+
+describe('deviationsOf', () => {
+  const NAMES = [
+    ['coinbase', 'nonstandard', 'coinbase'],
+    ['anchorSpend', 'nonstandard', 'anchor called unknown'],
+    ['dustWithoutFee', 'nonstandard', 'no activation height'],
+    ['widerCoinjoin', 'coinjoin', 'wider coinjoin rule'],
+  ];
+  it.each(NAMES)('%s, as it is stored: %s because of "%s"', (name, flag, reason) => {
+    const { tx, height, storedFlags } = real[name];
+    expect(deviationsOf(BigInt(storedFlags), tx, height)).toEqual([{ flag, stored: true, reason }]);
+  });
+  it('an ordinary transaction, as it is stored, has none', () => {
+    expect(deviationsOf(BigInt(real.ordinary.storedFlags), real.ordinary.tx, real.ordinary.height)).toEqual([]);
+  });
+
+  /** The flags as the backend computes them, taken from the deviations of a transaction that has none stored. */
+  const computed = (tx: any, height: number): bigint => deviationsOf(0n, tx, height).reduce((flags, { flag }) => flags | F[flag], 0n);
+  const changed = (tx: any, parts: object): any => ({ ...tx, ...parts });
+  const { ordinary } = real;
+  const withInput = (parts: object, prevout: object = {}): any => changed(ordinary.tx, { vin: [{ ...ordinary.tx.vin[0], ...parts, prevout: { ...ordinary.tx.vin[0].prevout, ...prevout } }] });
+
+  it.each<[string, any, number, string]>([
+    ['a stack item of 208 bytes', real.largeStackItem.tx, 971_894, 'taproot script path'],
+    ['an OP_SUCCESS', policy.opSuccess, 758_737, 'op_success'],
+    ['two dust outputs', policy.twoDustOutputs, 953_243, 'outputs'],
+    ['synthetic: version 0', changed(ordinary.tx, { version: 0 }), 980_222, 'version below 1'],
+    ['synthetic: version 3 in block 863500', changed(ordinary.tx, { version: 3 }), 863_500, 'no activation height'],
+    ['synthetic: a P2WSH script above 3600 bytes', changed(withInput({ witness: ['ab'.repeat(3601)] }, { scriptpubkey: `0020${'11'.repeat(32)}`, scriptpubkey_type: 'v0_p2wsh' }), { weight: 4100 }), 980_222, 'witness limits'],
+    ['synthetic: Taproot inside P2SH', withInput({ witness: [], scriptsig: `225120${'11'.repeat(32)}` }, { scriptpubkey: `a914${'11'.repeat(20)}87`, scriptpubkey_type: 'p2sh' }), 980_222, 'future witness version in p2sh'],
+    ['synthetic: too many sigops', changed(ordinary.tx, { sigops: 16_001 }), 980_222, 'sigops not counted'],
+  ])('%s: the mark is missing', (_name, tx, height, reason) => {
+    const flags = computed(tx, height);
+    expect(flags & F.nonstandard).toBe(F.nonstandard);
+    expect(deviationsOf(flags & ~F.nonstandard, tx, height)).toEqual([{ flag: 'nonstandard', stored: false, reason }]);
+  });
+
+  it('synthetic: a server that called an unknown script multisig for its last byte', () => {
+    const tx = changed(ordinary.tx, { vout: [{ scriptpubkey: '0102ae', scriptpubkey_asm: '', scriptpubkey_type: 'unknown', value: 100_000 }, ...ordinary.tx.vout] });
+    const flags = computed(tx, 980_222);
+    expect(deviationsOf(flags | F.p2ms, tx, 980_222)).toEqual([{ flag: 'p2ms', stored: true, reason: 'unknown script called multisig' }]);
+    // The last byte alone explains nothing: this one ends in another opcode.
+    const other = changed(tx, { vout: [{ ...tx.vout[0], scriptpubkey: '010251' }, ...ordinary.tx.vout] });
+    expect(deviationsOf(computed(other, 980_222) | F.p2ms, other, 980_222)).toEqual([{ flag: 'p2ms', stored: true, reason: null }]);
+  });
+
+  it('has no reason where no known computation gives the stored value', () => {
+    const { tx, height, storedFlags } = ordinary;
+    const flags = BigInt(storedFlags);
+    expect(deviationsOf(flags | F.nonstandard | F.coinjoin | F.annex, tx, height)).toEqual([
+      { flag: 'nonstandard', stored: true, reason: null }, { flag: 'annex', stored: true, reason: null }, { flag: 'coinjoin', stored: true, reason: null },
+    ]);
+    expect(deviationsOf(flags & ~F.p2wpkh, tx, height)).toEqual([{ flag: 'p2wpkh', stored: false, reason: null }]);
+    // Too heavy under every rule there was, so the missing mark is not explained by its version.
+    const heavy = changed(tx, { version: 0, weight: 400_001 });
+    expect(deviationsOf(computed(heavy, height) & ~F.nonstandard, heavy, height)).toEqual([{ flag: 'nonstandard', stored: false, reason: null }]);
+  });
+
+  it('says nothing about flags of the surroundings and of the parser', () => {
+    const others = F.cpfp_parent | F.cpfp_child | F.replacement | F.acceleration | F.ordpool_cat21 | F.ordpool_inscription;
+    expect(deviationsOf(BigInt(ordinary.storedFlags) ^ others, ordinary.tx, ordinary.height)).toEqual([]);
+  });
+});
+
+test("upstream's rule ends at the first dust output and does not see what follows", () => {
+  const dust = policy.oneDustOutputNoFee;
+  const odd = { scriptpubkey: '51', scriptpubkey_asm: 'OP_PUSHNUM_1', scriptpubkey_type: 'unknown', value: 100_000 };
+  expect(isNonStandardUpstream({ ...dust, vout: [odd, ...dust.vout] }, 953_243)).toBe(true);
+  expect(isNonStandardUpstream({ ...dust, vout: [...dust.vout, odd] }, 953_243)).toBe(false);
+});
+
+describe('editFlags', () => {
+  const text = JSON.stringify([{ txid: 'a', flags: `${F.v2 | F.nonstandard}` }, { txid: 'b', flags: 4 }, { txid: 'c' }]);
+  it('changes the named bits only and keeps a number a number', () => {
+    const edits = new Map([['a', { set: F.annex, clear: F.nonstandard }], ['b', { set: F.nonstandard, clear: 0n }], ['c', { set: F.annex, clear: 0n }]]);
+    const { text: after, changes } = editFlags(text, edits);
+    expect(JSON.parse(after)).toEqual([{ txid: 'a', flags: `${F.v2 | F.annex}` }, { txid: 'b', flags: 36 }, { txid: 'c' }]);
+    expect(changes).toEqual([['a', `${F.v2 | F.nonstandard}`, `${F.v2 | F.annex}`], ['b', 4, 36]]);
+  });
+  it('names no change where the bits are right already', () => {
+    expect(editFlags(text, new Map([['a', { set: F.nonstandard, clear: F.annex }]]))).toEqual({ text, changes: [] });
+  });
+});

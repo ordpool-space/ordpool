@@ -32,6 +32,7 @@ describe('programs started by hand (integration, built, own process)', () => {
     'recalculate-blocks': [2, 'MODE is neither'],
     'recalculate-fee-rates': [2, 'MODE is neither dry-run nor write: undefined'],
     'recalculate-nonstandard': [2, 'MODE is neither dry-run nor write: undefined'],
+    'recalculate-static-flags': [2, 'MODE is neither compare nor dry-run nor write: undefined'],
   };
 
   function start(program: string, settings: Record<string, string> = {}): { code: number | null; out: string; err: string } {
