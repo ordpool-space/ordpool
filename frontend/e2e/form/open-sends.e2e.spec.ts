@@ -426,7 +426,7 @@ test('a success whose first transaction then gets a higher fee: its box, its car
   await look(page, 'success-remade-2-past-ones');
 });
 
-test('the first transaction gets a higher fee twice, and the second time the new second one does not go out: box and card say to keep the page open; after a reload they say to leave the fee alone', async ({ page }) => {
+test('the first transaction gets a higher fee twice, and the second time the new second one does not go out: box and card say to keep the page open; after a reload they say to leave the fee alone, and the cards of the replaced ones say nothing', async ({ page }) => {
   const node = await silentNode(page);
   await page.clock.install();
   await visit(page, '/inscribe', { wallet: true, coins: 'clean' });
@@ -449,7 +449,9 @@ test('the first transaction gets a higher fee twice, and the second time the new
   await expect.poll(async () => { await page.clock.runFor(15_000); return card.getAttribute('data-finding'); }).toBe('commit-only');
   await expect(card.getByTestId('history-fee-warning')).toHaveText(KEEP_FIRST_FEE);
   await expect(page.getByTestId('inscribe-reveal-pending-commit')).toHaveAttribute('title', again.id);
-  await expect(page.getByTestId('inscribe-reveal-fee-warning')).toHaveText(KEEP_FIRST_FEE);
+  // The cards of the replaced ones stay, and say nothing about a fee nobody can raise.
+  await expect(page.getByTestId('history-card')).toHaveCount(3);
+  await expect.poll(async () => { await page.clock.runFor(15_000); return feeAdvice(page); }).toEqual(both(KEEP_FIRST_FEE));
   await look(page, 'raised-twice-2-after-a-reload');
 });
 
