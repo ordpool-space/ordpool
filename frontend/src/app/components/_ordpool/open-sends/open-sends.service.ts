@@ -17,22 +17,8 @@ export interface ToldByForm {
 export class OpenSendsService {
   private readonly history = inject(WalletHistoryService);
 
-  /**
-   * The history's node, asked after the history: both look after a missing
-   * reveal, and one page sends it once. A reveal the node has just refused to
-   * the history is the history's to send again.
-   */
-  private readonly node: HistoryNodePorts = {
-    ...this.history.node,
-    txStatus: async (txid) => { await this.history.idle(); return this.history.node.txStatus(txid); },
-    sendTransaction: async (raw) => {
-      if (this.history.stranded().some((s) => s.revealHex === raw)) { throw new Error('the wallet history sends this reveal again'); }
-      return this.history.node.sendTransaction(raw);
-    },
-  };
-
-  /** A loaded page has one network. */
-  readonly sends = new OpenSends(() => this.node);
+  /** A loaded page has one network. The SDK takes a node of its own for every look at an entry. */
+  readonly sends = new OpenSends(() => this.nodeForOneLook());
 
   readonly list = signal<readonly OpenSend[]>([]);
 
@@ -73,6 +59,32 @@ export class OpenSendsService {
       // The past ones on the screen say the same as this list.
       if (isDecided || isReplaced) { this.history.lookAgain(); }
     }));
+  }
+
+  /**
+   * The history's node, asked after the history: both look after a missing
+   * reveal, and one page sends it once. A reveal the node has just refused to
+   * the history is the history's to send again.
+   *
+   * Once a look sends, its questions wait for nothing: a round of the history
+   * that finds the same reveal missing waits for that send, and the send ends
+   * with a question when the node refuses. Both would wait forever.
+   */
+  private nodeForOneLook(): HistoryNodePorts {
+    const { node } = this.history;
+    let isSending = false;
+    return {
+      ...node,
+      txStatus: async (txid) => {
+        if (!isSending) { await this.history.idle(); }
+        return node.txStatus(txid);
+      },
+      sendTransaction: async (raw) => {
+        isSending = true;
+        if (this.history.stranded().some((s) => s.revealHex === raw)) { throw new Error('the wallet history sends this reveal again'); }
+        return node.sendTransaction(raw);
+      },
+    };
   }
 
   /** The person closed the entry with the only copy, knowing what that means. */

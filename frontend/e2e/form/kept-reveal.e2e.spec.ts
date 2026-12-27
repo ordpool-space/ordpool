@@ -157,6 +157,28 @@ test('the node has the commit only after the reload: a later lookup finds it', a
   await expectRecoverable(page, node);
 });
 
+test('a lookup starts while the node is still refusing the reveal: the box is there all the same', async ({ page }) => {
+  const node = await commitOnlyNode(page, new Promise<void>(() => undefined));
+  await inscribe(page);
+  await expect.poll(() => node.revealHex).not.toBe('');
+  const isAbout = (txid: string) => new RegExp(`/api/tx/${txid}$`);
+  // The first lookup after the reload finds neither of the two, and from its answer on the node has the commit.
+  await page.route(isAbout(node.commitTxId), async (r) => { await r.fulfill({ status: 404, body: 'Transaction not found' }); node.known.add(node.commitTxId); }, { times: 1 });
+  let refuse = (): void => undefined;
+  const refused = new Promise<void>((r) => { refuse = r; });
+  await page.route(/\/api\/tx$/, async (r) => { await refused; await r.fallback(); }, { times: 1 });
+  const sending = page.waitForRequest(/\/api\/tx$/);
+  await page.clock.install();
+  await page.reload();
+  await sending;
+  // The next lookup, 10 s after the first, finds the commit and wants to send the same reveal.
+  const found = page.waitForResponse((r) => isAbout(node.commitTxId).test(r.url()) && r.status() === 200);
+  await page.clock.runFor(10_000);
+  await (await found).finished();
+  refuse();
+  await expectRecoverable(page, node);
+});
+
 test('a batch is kept with every inscription id, and other pages lead back to it', async ({ page }) => {
   const node = await commitOnlyNode(page);
   await inscribe(page, true);
