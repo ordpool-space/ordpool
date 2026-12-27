@@ -688,14 +688,13 @@ export class Cat21MintComponent implements OnInit {
   /** Template handler: per-row "Scan anyway" / "Retry scan" button. The row's
    *  own scan runs first, because `rescanFunding()` scans only the coins that
    *  cover the mint, and a row that does not cover would keep its old badge.
-   *  A retried row then re-decides the funding once its scan answers: the
-   *  verdict was taken while that coin's content was unknown, and
-   *  `rescanFunding()` brings the recommendation and a pin's
-   *  `contents-changed` up to the new scan. */
+   *  Every answer then re-decides the funding: the verdict was taken while that
+   *  coin's content was unknown, whether its scan failed or a silent index was
+   *  never asked about it, and `rescanFunding()` brings the recommendation and
+   *  a pin's `contents-changed` up to the new scan. */
   scanRow(row: ViableSimulation): void {
-    const retried = row.bucket === 'failed';
     this.scanner.scan(`${row.paymentOutput.txid}:${row.paymentOutput.vout}`).subscribe({
-      complete: () => { if (retried) { void this.orchestrator.rescanFunding(); } },
+      complete: () => { void this.orchestrator.rescanFunding(); },
     });
   }
 

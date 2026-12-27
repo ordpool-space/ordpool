@@ -498,6 +498,59 @@ describe('InscribeMintComponent funding causes (real ordpool-sdk)', () => {
     });
   });
 
+  // A locked button without a reason is a dead end, so the two are pinned
+  // together: whatever locks the choice of a coin, the warning above the button
+  // says what the coin carries. It is the reason that is asserted, never the
+  // lock alone.
+  describe('locked always means: the warning is visible', () => {
+    const expectLockedWithReason = (lines: ReadonlyArray<string>): void => {
+      expect(component.fundingStatus()).toBe('expert-required');
+      expect(inscribeButton().disabled).toBe(true);
+      const warning = q('[data-testid="funding-warning"]');
+      expect(textOf(warning?.querySelector('[data-testid="funding-notice-heading"]') ?? null)).toBe('Choose a coin for this payment');
+      expect(Array.from(warning?.querySelectorAll('[data-testid="funding-warning-assets"] li') ?? []).map((li) => textOf(li))).toEqual(lines);
+      expect(textOf(warning?.querySelector('[data-testid="funding-notice-sentence"]') ?? null)).not.toBe('');
+    };
+    const COULD_NOT_BE_CHECKED = ['What it carries could not be checked.'];
+
+    it.each<[string, () => WalletInfo, () => CoinScan, string[]]>([
+      ['an inscription, one address', oneAddressWallet, () => leavingInscriptionFixture(INSCRIPTION_ID), [INSCRIPTION_LINE]],
+      ['a rune, one address', oneAddressWallet, () => runeOutputFixture(RUNE_NAME), [RUNE_LINE]],
+      ['no answer, one address', oneAddressWallet, () => 'ord-unavailable', COULD_NOT_BE_CHECKED],
+      ['no answer, separate addresses', separateAddressWallet, () => 'ord-unavailable', COULD_NOT_BE_CHECKED],
+      ['not indexed yet, separate addresses', separateAddressWallet, () => notIndexedOutputFixture(), COULD_NOT_BE_CHECKED],
+    ])('%s', async (_case, wallet, scan, lines) => {
+      await boot(wallet(), electrsUtxo('a', COVERING_SCANNED), scan());
+      expectLockedWithReason(lines);
+    });
+
+    it('assets without a name, separate addresses', async () => {
+      const coin = electrsUtxo('b', COVERING_UNSCANNED);
+      await boot(separateAddressWallet(), coin, null, bareHasAssetsPort(outpointOf(coin)));
+      expectLockedWithReason(['It carries assets that could not be named.']);
+    });
+
+    // SEAM TEST, load-bearing: the lock and the notice are two answers of the
+    // SDK, the status and `fundingNoticeView`. Here every asset of the coin
+    // stays on the landing sat, which needs no notice once the coin is being
+    // spent, while the status still locks the button.
+    it.each<[string, () => CoinScan, string[]]>([
+      ['an inscription', () => leavingInscriptionFixture(INSCRIPTION_ID), [INSCRIPTION_LINE]],
+      ['a rune', () => runeOutputFixture(RUNE_NAME), [RUNE_LINE]],
+    ])('also when everything on the coin would stay: %s', async (_case, scan, lines) => {
+      await boot(oneAddressWallet(), electrsUtxo('a', COVERING_SCANNED), scan());
+      const { snap } = component as unknown as { snap: WritableSignal<InscribeSnapshot> };
+      const rec = snap().fundingRecommendation;
+      const coin = rec.recommended;
+      if (!coin?.assets) { throw new Error('the locked coin names no assets'); }
+      const { inscriptionIds, runeNames } = coin.assets;
+      const landingCovered = { inscriptionIds, runeNames, catIds: [], rareSats: [] };
+      snap.set({ ...snap(), fundingRecommendation: { ...rec, recommended: { ...coin, landingCovered } } });
+      fixture.detectChanges();
+      expectLockedWithReason(lines);
+    });
+  });
+
   // Every funding box stands BEFORE the button it explains, in every state:
   // a reader meets what the coin carries, or that it could not be named or
   // checked, before the click (HQ rule: a notice shown after the click does

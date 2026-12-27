@@ -14,7 +14,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { BehaviorSubject, of } from 'rxjs';
 
-import { outpointKey, shortenIdentifier, shortenOutpoint, TxnOutput, UtxoContentScanner, WalletInfo } from 'ordpool-sdk';
+import { AUTO_SCAN_MAX_VALUE_SAT, outpointKey, shortenIdentifier, shortenOutpoint, TxnOutput, UtxoContentScanner, WalletInfo } from 'ordpool-sdk';
 
 import { SeoService } from '../../../services/seo.service';
 import { StateService } from '../../../services/state.service';
@@ -479,6 +479,68 @@ describe('InscribeMintComponent dropped selection (real ordpool-sdk)', () => {
       expect(textOf(q('[data-testid="inscribe-funding-reconfirm"]'))).toContain(
         `The selected funding UTXO ${shortenOutpoint(outpointKey(small))} now carries assets that were not shown when it was selected.`,
       );
+    });
+  });
+
+  // SEAM TEST, load-bearing: once an index stays silent, the SDK stops asking
+  // about the rest of the coins (`checkCoins`). Those rows read "Not scanned"
+  // while the funding verdict was taken with their content unknown. Checking
+  // one from its row has to re-decide the funding, or the page keeps a verdict
+  // the row beside it contradicts. Both coins are above the auto-scan ceiling,
+  // so nothing but the row's own button asks about them.
+  describe('a coin that was never asked about, checked from its row', () => {
+    const first = electrsUtxo('a', AUTO_SCAN_MAX_VALUE_SAT + 10_000);
+    const second = electrsUtxo('b', AUTO_SCAN_MAX_VALUE_SAT + 20_000);
+    const bucketOf = (coin: TxnOutput): string | null => row(coin).getAttribute('data-bucket');
+
+    /** Forget every answer of the index, which leaves the rows not scanned and the funding verdict as it is. */
+    async function leaveUnasked(): Promise<void> {
+      TestBed.inject(UtxoContentScanner).reset();
+      await settle(() => fixture.detectChanges(), () => bucketOf(first) === 'unscanned' && bucketOf(second) === 'unscanned');
+    }
+
+    function check(coin: TxnOutput): void {
+      const button = row(coin).querySelector('[data-testid="utxo-row-scan"]');
+      if (!(button instanceof HTMLButtonElement)) { throw new Error(`no check on ${outpointOf(coin)}`); }
+      expect(textOf(button)).toBe('Check');
+      button.click();
+    }
+
+    beforeEach(async () => {
+      await boot([first, second]);
+      net.scans.set(outpointOf(first), 'ord-unavailable');
+      net.scans.set(outpointOf(second), 'ord-unavailable');
+      TestBed.inject(UtxoContentScanner).reset();
+      component.retryFundingScan();
+      await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'warning' && !component.utxoLoading());
+    });
+
+    it('a clean answer makes it the coin the inscription spends, and the warning goes', async () => {
+      await leaveUnasked();
+      expect(q('[data-testid="funding-warning"]')?.getAttribute('data-cause')).toBe('unknown-content');
+      expect(inscribeButton().disabled).toBe(true);
+
+      net.scans.set(outpointOf(first), cleanOutputFixture());
+      check(first);
+      await settle(() => fixture.detectChanges(), () => component.fundingCta().kind === 'ready');
+      expect(resolvedOutpoint()).toBe(outpointOf(first));
+      expect(q('[data-testid="funding-warning"]')).toBeNull();
+      await settle(() => fixture.detectChanges(), () => !inscribeButton().disabled);
+    });
+
+    it('an inscription on the picked coin drops the pick, and the notice names it', async () => {
+      await pickUncheckedAndConfirm(first);
+      await leaveUnasked();
+      expect(component.droppedSelection()).toBeNull();
+
+      const found = 'd'.repeat(64) + 'i0';
+      net.scans.set(outpointOf(first), leavingInscriptionFixture(found));
+      check(first);
+      await settle(() => fixture.detectChanges(), () => component.droppedSelection() !== null && component.fundingCta().kind === 'notice');
+      expect(q('[data-testid="funding-dropped-selection"]')?.getAttribute('data-reason')).toBe('contents-changed');
+      expect(namedOutpoint(q('[data-testid="funding-dropped-outpoint"]'))).toBe(outpointOf(first));
+      expect(q('[data-testid="funding-asset-notice"] [data-testid="funding-notice-assets"] a')?.getAttribute('title')).toBe(found);
+      expect(leather.requests).toEqual([]);
     });
   });
 
