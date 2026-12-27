@@ -576,18 +576,23 @@ export function isNonStandard(tx: Transaction, height?: number, network?: string
       }
       if (taprootInfo.scriptPath) {
         // script path spend
+        /* HACK -- Ordpool: the three cases below are non-standard, upstream returns false for them.
+           Bitcoin Core v30.2 refuses an empty control block and a stack item above 80 bytes in
+           IsWitnessStandard (src/policy/policy.cpp), and an unknown leaf version through
+           SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION (src/script/interpreter.cpp). All three
+           are policy since v0.21.0, before Taproot was active (block 709632), so no height applies. */
         // control block is required
         if (!taprootInfo.controlBlock.length) {
-          return false;
+          return true; // HACK -- Ordpool: upstream returns false
         } else {
           // Leaf version must be 0xc0 (aka Tapscript, see BIP 342)
           if (taprootInfo.scriptPath.leafVersion !== 0xc0) {
-            return false;
+            return true; // HACK -- Ordpool: upstream returns false
           }
         }
         // remaining witness items (except for the script) must be within MAX_STANDARD_TAPSCRIPT_STACK_ITEM_SIZE limit
         if (taprootInfo.stack.some(v => v.length > 160)) {
-          return false;
+          return true; // HACK -- Ordpool: upstream returns false
         }
       }
     }
