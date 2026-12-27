@@ -27,12 +27,13 @@ test('grey outline buttons on /inscribe read at 4.5:1', async ({ page }) => {
 test('hover fills an outline button with orange and keeps the label white', async ({ page }) => {
   await visit(page, '/inscribe', { wallet: false });
   // The mode tile (btn-outline-primary) and an outline-info button like Details or Hide diagram.
-  await page.evaluate(() => {
+  // Through the locator, which waits until the form is there to take the button.
+  await page.locator('app-inscribe-mint').evaluate((form) => {
     const b = document.createElement('button');
     b.className = 'btn btn-outline-info btn-sm';
     b.textContent = 'Details';
     b.setAttribute('data-testid', 'probe-outline-info');
-    document.querySelector('app-inscribe-mint')?.prepend(b);
+    form.prepend(b);
   });
   for (const id of ['inscribe-mode-batch', 'probe-outline-info']) {
     const el = page.getByTestId(id);
