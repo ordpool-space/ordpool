@@ -1,7 +1,7 @@
 /**
  * @test-kind e2e
  * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + rbitcoin (SDK consumer-environment), cat21-ord, ord-stock, Xverse 2.3.2 (.crx, vault seeded by the SDK global-setup)
- * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-esplora-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to rbitcoin); ord /output/* (context route) -> cleanOutputFixture (ordpool-sdk) for every outpoint; Xverse's vendor backend -> installXverseOfflineRoutes (ordpool-sdk, captured); the asset-scanner test's page route lets the seeded cat coin's /output/* through to the real regtest cat21-ord and stock ord and hands every other outpoint to the context route; the broadcast-failure test's page route POST /api/tx -> a hand-written 400
+ * Faked:  ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-esplora-stub.mjs stands in for both (hand-set fees with /admin/fees presets, a one-frame /api/v1/ws snapshot, empty /api/status and /api/cats, /api/* proxied to rbitcoin); Xverse's vendor backend -> installXverseOfflineRoutes (ordpool-sdk, captured); the broadcast-failure test's page route POST /api/tx -> a hand-written 400
  * Proves: the /cat21-mint page mints a CAT-21 through Xverse (locktime 21, every input sequence >= 0xfffffffe, output 0 at 546 sat, parses as a cat); fee tiles set the rate and rates below 0.1 keep Mint disabled; a cat-flagged coin names the cat on its card and picking the card spends it; a cancelled sign and a rejected broadcast show an error and no success, and the refused mint is "Not found" in the list of past mints; a typed rate (100, and 1 against a hot fee preset) is the on-chain rate
  */
 /* eslint-disable no-console */
@@ -15,9 +15,9 @@ import { Cat21ParserService, DigitalArtifactType } from 'ordpool-parser';
 // sourced from the SDK's compiled `ordpool-sdk/e2e` barrel.
 import {
   waitForUtxoAt,
-  waitForEsploraSync,
+  sendFromWalletChangeFirst,
   rpc,
-  mineBlocks,
+  mineIndexed,
   waitForTxConfirmed,
   waitForApprovalPopup,
   raceApprovalPopup,
@@ -29,13 +29,10 @@ import {
   PASSWORD_BY_WALLET,
   launchWalletContext,
   regtestServiceUrls,
-  regtestWallet,
   seedCatCoin,
   getCat21OrdOutputCats,
   seedInscribedCoin,
   getStockOrdInscription,
-  waitForOrdStockSync,
-  waitForOrdSync,
   getOrdInscription,
   getUtxos,
 } from 'ordpool-sdk/e2e';
@@ -43,7 +40,6 @@ import { keepNumbersOnOneLine, shortenIdentifier } from 'ordpool-sdk';
 import { rareSatAt } from './landing-rare';
 import { connectedWalletButton, readPaymentAddress } from './payment-address';
 import { coinCard, expectCatCoinRefusedThenPickAnother, openCoinList } from './coin-list';
-import { cleanOutputFixture } from 'ordpool-sdk/testing';
 import { pathsNotFound, refusedMintIsListed } from './refused-mint';
 
 /**
@@ -62,8 +58,8 @@ import { pathsNotFound, refusedMintIsListed } from './refused-mint';
  *   4. Click the connect-wallet affordance, approve the Xverse connect
  *      popup, read back the connected payment + ordinals addresses
  *      from the rendered UI.
- *   5. Fund the wallet's payment address via `sendtoaddress`, mine a
- *      block, wait for rbitcoin to index the funding UTXO.
+ *   5. Fund the wallet's payment address with common sats, mine a block,
+ *      wait for rbitcoin and both ords to index the funding UTXO.
  *   6. Wait for the UI to surface at least one viable UTXO row, pick
  *      a sensible fee rate from the rate input (we ship 1 sat/vB), and
  *      click Mint.
@@ -88,8 +84,6 @@ import { pathsNotFound, refusedMintIsListed } from './refused-mint';
 
 const FRONTEND_URL = regtestServiceUrls().app;
 
-/** The bitcoind wallet the SDK's bootstrap creates and its helpers spend from. */
-const RPC_WALLET_ARG = `-rpcwallet=${regtestWallet()}`;
 const MINT_PATH = '/cat21-mint';
 
 // In regtest, 1 BTC = 100M sats. Fund with 0.001 BTC (100,000 sats) —
@@ -110,8 +104,7 @@ const SEED_USER_DATA_DIR =
 
 const RESULTS_DIR = path.resolve(__dirname, '../../test-results');
 
-// cat21-ord (cats) and the fees stub, as the regtest stack publishes them.
-const CAT21_ORD_URL = regtestServiceUrls().ord;
+// The fees stub, as the regtest stack publishes it.
 const FEES_STUB_URL = regtestServiceUrls().feesStub;
 
 let context: BrowserContext;
@@ -231,34 +224,13 @@ test.beforeAll(async () => {
   await installXverseOfflineRoutes(context);
   errorGuard = installContextErrorGuard(context);
 
-  // Funding-safety force-scan (the SDK orchestrator's fundingRecommendation$)
-  // probes ord `/output/<outpoint>` for every covering candidate, regardless of
-  // size. On regtest those outpoints don't exist at the prod ord hosts baked into
-  // the frontend, so without a mock they 404 -> the funding coin lands in the
-  // `failed` bucket -> the SDK refuses to safe-auto-fund and the Mint button stays
-  // disabled. Every mint-flow test funds with a plain payment, so classify each
-  // outpoint clean at the CONTEXT level. The asset-scanner test registers its own
-  // page-level `**/output/*` route, which Playwright evaluates before this one, so
-  // its cat-bearing outpoint is still named on its coin card.
-  // With /output answered here, no test in this file reads a funding coin's
-  // real sats, so they fund with a plain sendtoaddress: fundCommonSats would
-  // add nothing, and the asset-scanner test needs the funding txid.
-  await context.route('**/output/*', async (route) => {
-    // Canonical /output shape from the SDK's cleanOutputFixture, so this mock
-    // tracks the classifier contract instead of drifting from it. A hand-written
-    // body that omitted `sat_ranges` is what reddened both base mint lanes once
-    // the classifier began requiring proof-of-indexing; the fixture carries the
-    // ranges a real indexed output has, and an SDK spec pins it to the
-    // classifier. Route each host to its half: the stock ord gets the
-    // ord response, cat21-ord the cats.
-    const fx = cleanOutputFixture();
-    const body = route.request().url().startsWith(CAT21_ORD_URL) ? fx.cat21Ord : fx.ord;
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify(body),
-    });
-  });
+  // The page reads every coin's content from the regtest stock ord and cat21-ord,
+  // so it knows the cat coins a test leaves behind and pays with none of them. A
+  // coin has to be clean and known to both:
+  // - every test funds with sendFromWalletChangeFirst, so the coinbase's uncommon
+  //   first sat goes to change;
+  // - every block is mined with mineIndexed, because a coin that one of the two
+  //   ords has not indexed yet counts as not checked.
 
   let [worker] = context.serviceWorkers();
   if (!worker) {
@@ -341,13 +313,12 @@ test('cat21 mint round-trip on regtest via the Angular /cat21-mint page + Xverse
   sharedPaymentAddress = paymentAddress;
 
   // ─── 4. Fund the payment address, mine, wait for rbitcoin ──────
-  const fundTxid = rpc(RPC_WALLET_ARG, 'sendtoaddress', wallet.paymentAddress, String(FUND_AMOUNT_BTC)).trim();
+  const fundTxid = sendFromWalletChangeFirst(wallet.paymentAddress, FUND_AMOUNT_BTC);
   console.log(`[mint-page] funded ${wallet.paymentAddress} with ${FUND_AMOUNT_BTC} BTC tx=${fundTxid}`);
-  const fundedTip = mineBlocks(1);
-  await waitForEsploraSync(fundedTip);
+  await mineIndexed();
 
   // Poll the address→utxo index until the funding UTXO is visible.
-  // waitForEsploraSync only confirms the block HEIGHT; rbitcoin indexes
+  // mineIndexed only waits for the BLOCK; rbitcoin indexes
   // the address→utxo mapping a tick later, so an immediate getUtxos can
   // miss the fresh output.
   await waitForUtxoAt(wallet.paymentAddress, FUND_AMOUNT_SATS);
@@ -446,8 +417,7 @@ test('cat21 mint round-trip on regtest via the Angular /cat21-mint page + Xverse
   console.log(`[mint-page] success txid = ${broadcastTxid}`);
 
   // ─── 8. Mine the confirmation block, parse the cat21 ───────────
-  const confirmedTip = mineBlocks(1);
-  await waitForEsploraSync(confirmedTip);
+  await mineIndexed();
   const esploraTx = await waitForTxConfirmed(broadcastTxid);
   console.log(`[mint-page] locktime=${esploraTx.locktime}  block_hash=${esploraTx.status.block_hash}`);
   expect(esploraTx.locktime).toBe(21);
@@ -519,7 +489,7 @@ test('asset scanner: a real cat on a funding coin is named on its card and the m
   expect(catCoin.cat.satpoint).toBe(`${catOutpoint}:0`);
   console.log(`[asset-scanner] Cat #${catCoin.cat.catNumber} on ${catCoin.cat.satpoint}`);
 
-  // ─── 2. Open a fresh page; the cat coin is read from the real services
+  // ─── 2. Open a fresh page ───────────────────────────────────────
   // Anti-cheating pattern (2026-07-21 orderbook post-mortem): every
   // `/output/` URL is regex-parsed strictly; one that does not match the
   // shape is recorded in `badOutputCalls`, asserted empty at the end.
@@ -527,11 +497,8 @@ test('asset scanner: a real cat on a funding coin is named on its card and the m
   const badOutputCalls: string[] = [];
   await page.route('**/output/*', async (route) => {
     const url = route.request().url();
-    const m = url.match(/\/output\/([0-9a-f]{64}):(\d+)(?:\?|#|$)/i);
-    if (!m) { badOutputCalls.push(url); }
-    const requestedOutpoint = m ? `${m[1].toLowerCase()}:${m[2]}` : '';
-    if (requestedOutpoint === catOutpoint.toLowerCase()) { await route.continue(); return; }
-    await route.fallback();
+    if (!/\/output\/[0-9a-f]{64}:\d+(?:\?|#|$)/i.test(url)) { badOutputCalls.push(url); }
+    await route.continue();
   });
 
   await page.goto(`${FRONTEND_URL}${MINT_PATH}`, { waitUntil: 'domcontentloaded' });
@@ -575,8 +542,7 @@ test('asset scanner: a real cat on a funding coin is named on its card and the m
   if (!txidMatch) throw new Error(`mint success links no tx: ${href}`);
   const mintTxid = txidMatch[1];
 
-  const confTip = mineBlocks(1);
-  await waitForEsploraSync(confTip);
+  await mineIndexed();
   const mintTx = await waitForTxConfirmed(mintTxid);
   expect(mintTx.locktime).toBe(21);
   expect(mintTx.vout[0].value).toBe(546);
@@ -628,13 +594,8 @@ test('an inscription away from the landing sat: the notice names it, no checkbox
   const rare = await rareSatAt(coinOutpoint);
   console.log(`[inscription-at] ${seeded.inscriptionId} on ${seeded.satpoint}, landing sat: ${rare ?? 'plain'}`);
 
-  // ─── 2. A fresh page; this coin is read from the real services ──
+  // ─── 2. A fresh page ────────────────────────────────────────────
   const page = await context.newPage();
-  await page.route('**/output/*', async (route) => {
-    const m = route.request().url().match(/\/output\/([0-9a-f]{64}):(\d+)(?:\?|#|$)/i);
-    if (m && `${m[1].toLowerCase()}:${m[2]}` === coinOutpoint.toLowerCase()) { await route.continue(); return; }
-    await route.fallback();
-  });
   await page.goto(`${FRONTEND_URL}${MINT_PATH}`, { waitUntil: 'domcontentloaded' });
   await reconnectXverse(page, new Set(context.pages()));
 
@@ -672,10 +633,8 @@ test('an inscription away from the landing sat: the notice names it, no checkbox
   if (!txidMatch) throw new Error(`mint success links no tx: ${href}`);
   const mintTxid = txidMatch[1];
 
-  const tip = mineBlocks(1);
-  await waitForEsploraSync(tip);
+  await mineIndexed();
   const mintTx = await waitForTxConfirmed(mintTxid);
-  await waitForOrdStockSync(tip);
   expect(`${mintTx.vin[0].txid}:${mintTx.vin[0].vout}`).toBe(coinOutpoint);
   expect(mintTx.vout[0].value).toBe(546);
   const changeVout = mintTx.vout.findIndex((o: { scriptpubkey_address?: string }) => o.scriptpubkey_address === paymentAddress);
@@ -708,8 +667,8 @@ test('sign-popup cancel keeps state coherent', async () => {
   if (!sharedPaymentAddress) throw new Error(SHARED_ADDR_UNSET);
 
   const FUND_BTC = 0.0003;
-  rpc(RPC_WALLET_ARG, 'sendtoaddress', sharedPaymentAddress, String(FUND_BTC));
-  await waitForEsploraSync(mineBlocks(1));
+  sendFromWalletChangeFirst(sharedPaymentAddress, FUND_BTC);
+  await mineIndexed();
 
   const page = await context.newPage();
   await page.goto(`${FRONTEND_URL}${MINT_PATH}`, { waitUntil: 'domcontentloaded' });
@@ -768,8 +727,8 @@ test('broadcast failure surfaces as an error, not a fake success', async () => {
   if (!sharedPaymentAddress) throw new Error(SHARED_ADDR_UNSET);
 
   const FUND_BTC = 0.0003;
-  rpc(RPC_WALLET_ARG, 'sendtoaddress', sharedPaymentAddress, String(FUND_BTC));
-  await waitForEsploraSync(mineBlocks(1));
+  sendFromWalletChangeFirst(sharedPaymentAddress, FUND_BTC);
+  await mineIndexed();
 
   const page = await context.newPage();
   const notFound = pathsNotFound(page);
@@ -887,10 +846,9 @@ async function ordpoolMintAtRate(opts: {
   try {
     // ─── Fund a fresh UTXO at the shared payment address ─────────
     const FUND_BTC = 0.001;
-    const fundTxid = rpc(RPC_WALLET_ARG, 'sendtoaddress', sharedPaymentAddress, String(FUND_BTC)).trim();
+    const fundTxid = sendFromWalletChangeFirst(sharedPaymentAddress, FUND_BTC);
     console.log(`[${opts.scenarioLabel}] funded ${sharedPaymentAddress} +${FUND_BTC} BTC tx=${fundTxid}`);
-    const tip = mineBlocks(1);
-    await waitForEsploraSync(tip);
+    await mineIndexed();
 
     // ─── Open page, auto-reconnect ───────────────────────────────
     const page = await context.newPage();
@@ -939,8 +897,7 @@ async function ordpoolMintAtRate(opts: {
     const broadcastTxid = txidMatch![1];
 
     // ─── Mine confirmation, parse, compute on-chain fee_rate ─────
-    const confTip = mineBlocks(1);
-    await waitForEsploraSync(confTip);
+    await mineIndexed();
     const tx = await waitForTxConfirmed(broadcastTxid);
     expect(tx.locktime).toBe(21);
     expect(tx.status.block_hash).toBeTruthy();
@@ -1025,13 +982,8 @@ async function mintPayingACatToTheMiner(opts: { label: string; valueSats: number
     expect(Math.max(0, ...others.map((u) => u.value)), 'every other coin is at most 100_000 sats').toBeLessThanOrEqual(100_000);
   }
 
-  // ─── 2. A fresh page; this coin is read from the real services ──
+  // ─── 2. A fresh page ────────────────────────────────────────────
   const page = await context.newPage();
-  await page.route('**/output/*', async (route) => {
-    const m = route.request().url().match(/\/output\/([0-9a-f]{64}):(\d+)(?:\?|#|$)/i);
-    if (m && `${m[1].toLowerCase()}:${m[2]}` === coinOutpoint.toLowerCase()) { await route.continue(); return; }
-    await route.fallback();
-  });
   await page.goto(`${FRONTEND_URL}${MINT_PATH}`, { waitUntil: 'domcontentloaded' });
   await reconnectXverse(page, new Set(context.pages()));
   const feeRateInput = page.locator('[data-testid="cat21-fee-rate"]').first();
@@ -1094,10 +1046,8 @@ async function mintPayingACatToTheMiner(opts: { label: string; valueSats: number
   if (!txidMatch) throw new Error(`mint success links no tx: ${href}`);
   const mintTxid = txidMatch[1];
 
-  const tip = mineBlocks(1);
-  await waitForEsploraSync(tip);
+  await mineIndexed();
   const mintTx = await waitForTxConfirmed(mintTxid);
-  await waitForOrdSync(tip);
   expect(mintTx.vin.map((v: { txid: string; vout: number }) => `${v.txid}:${v.vout}`)).toContain(coinOutpoint);
   const minted = mintTx.vout.reduce((sum: number, o: { value: number }) => sum + o.value, 0);
   console.log(`[${opts.label}] mint ${mintTxid} fee=${opts.valueSats - minted} (inputs beyond this coin: ${mintTx.vin.length - 1})`);

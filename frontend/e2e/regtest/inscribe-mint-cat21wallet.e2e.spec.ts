@@ -20,6 +20,7 @@ import {
   getTx,
   waitForApprovalPopup,
   onboardCat21Wallet,
+  readCat21WalletSignRequest,
   raceApprovalPopup,
   approvalGate,
   clickApprovalAndRequireClose,
@@ -99,10 +100,13 @@ async function approveCat21WalletConnect(knownPages: Set<Page>, opts: { reloaded
 }
 
 // CAT-21 wallet closes its own popup on sign completion.
-// local: SDK approveCat21WalletSignPopup anchors on the button's role name, not the sign-psbt-confirm-button testid, and does not require the popup to close.
+// local: the spec opens the popup itself, so it takes only the SDK's reading step (readCat21WalletSignRequest) and anchors on the sign-psbt-confirm-button testid.
 async function clickCat21WalletApproval(popup: Page): Promise<void> {
   const btn = popup.getByTestId('sign-psbt-confirm-button');
   await expect(btn).toBeVisible();
+  // Confirm is free once the request was read to its end; a tick the wallet asks
+  // for is not named here, so it fails the test.
+  await readCat21WalletSignRequest(popup);
   await clickApprovalAndRequireClose(btn, popup, { label: 'cat21-wallet sign popup' });
 }
 
