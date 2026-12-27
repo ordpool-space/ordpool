@@ -151,6 +151,18 @@ describe('recalculate-nonstandard (integration, live MariaDB)', () => {
     expect(await everything()).toEqual(before);
   });
 
+  test('the way back keeps the two tables apart, also where both rows end with the same text and version', async () => {
+    // Both transactions lose the mark in the template, in the block only the first one has it.
+    await store(HEIGHT, textOf([ANCHOR, UNMARKED]), textOf([ANCHOR, UNMARKED], []));
+    await DB.query('UPDATE blocks_templates SET version = 6');
+    const before = await everything();
+    const file = newLog();
+    await run({ flagLog: file });
+    expect(await summaryOf(HEIGHT)).toBe(await templateOf(HEIGHT));
+    expect(await undo(file, [HEIGHT])).toContain('2 restored, 0 skipped, 0 built anew by the backend, 0 without a row');
+    expect(await everything()).toEqual(before);
+  });
+
   test('without the switch the templates are neither read nor changed', async () => {
     await store(HEIGHT, textOf([ANCHOR]), textOf([ANCHOR]));
     expect((await run({ templates: false })).counts).toEqual({ blocks_summaries: { ...NONE, changedRows: 1, cleared: 1 } });
