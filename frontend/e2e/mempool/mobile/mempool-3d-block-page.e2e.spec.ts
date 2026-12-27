@@ -128,8 +128,8 @@ for (const where of ['block page', 'next block page'] as const) for (const api o
       await expect.poll(() => look(page)).toEqual(FULL);
       await page.getByTestId('mempool3d-walk-toggle').tap();
       await expect.poll(() => look(page)).toEqual(ON_PAGE);
-      const before = await page.evaluate(() => { scrollTo(0, 0); return scrollY; });
-      await page.evaluate(() => scrollBy(0, 300));
+      const before = await page.evaluate(() => { scrollTo({ top: 0, behavior: 'instant' }); return scrollY; });
+      await page.evaluate(() => scrollBy({ top: 300, behavior: 'instant' }));
       expect(await page.evaluate(() => scrollY)).toBeGreaterThan(before);
     });
 
