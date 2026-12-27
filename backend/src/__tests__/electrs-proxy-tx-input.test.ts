@@ -25,6 +25,8 @@ function listen(handler: http.RequestListener): Promise<string> {
   });
 }
 afterEach(async () => {
+  // Spies first: with a spy still on the fake setTimeout, useRealTimers() deletes the global instead of putting the real one back.
+  jest.restoreAllMocks();
   jest.useRealTimers();
   for (const s of servers.splice(0)) {
     s.closeAllConnections();

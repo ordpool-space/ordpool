@@ -16,6 +16,7 @@ import config from '../config';
 import logger from '../logger';
 import { createElectrsProxyMiddleware } from '../electrs-proxy-middleware';
 import ElectrsApi from '../api/bitcoin/esplora-api';
+import { esploraReadiness, EsploraNotReadyError, RbitcoinReadiness, READYZ_POLL_MS, setEsploraReadiness } from '../api/_ordpool/rbitcoin-readiness';
 
 /**
  * rbitcoin's refusal of an unpaged scripthash join above `--max-sh-creates`.
@@ -75,7 +76,7 @@ function get(url: string): Promise<Answer> {
 }
 
 /** rbitcoin on a unix socket and electrs on TCP, each with a fixed answer. */
-async function stack(socketAnswer: Answer, electrsAnswer: Answer): Promise<{ socketPath: string, electrsUrl: string, rbitcoin: Seen[], electrs: Seen[], stop: () => Promise<void> }> {
+async function stack(socketAnswer: Answer, electrsAnswer: Answer): Promise<{ socketPath: string, electrsUrl: string, rbitcoin: Seen[], electrs: Seen[], stopRbitcoin: () => Promise<void>, stop: () => Promise<void> }> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sh-cap-'));
   const socketPath = path.join(dir, 'esplora.sock');
   const rb = esplora(socketAnswer);
@@ -85,6 +86,7 @@ async function stack(socketAnswer: Answer, electrsAnswer: Answer): Promise<{ soc
   const electrsUrl = `http://127.0.0.1:${(el.server.address() as AddressInfo).port}`;
   return {
     socketPath, electrsUrl, rbitcoin: rb.seen, electrs: el.seen,
+    stopRbitcoin: () => close(rb.server),
     stop: async () => { await close(rb.server); await close(el.server); fs.rmSync(dir, { recursive: true, force: true }); },
   };
 }
@@ -102,7 +104,18 @@ async function viaProxy(electrsUrl: string, socketPath: string | null, route: st
   }
 }
 
-beforeEach(() => (logger.warn as jest.Mock).mockClear());
+const savedEsplora = { ...config.ESPLORA };
+beforeEach(async () => {
+  // rbitcoin answers "ok" on /readyz: the refusals below come from a server that is ready (rbitcoin-readiness.ts).
+  const open = new RbitcoinReadiness('http://127.0.0.1:9/readyz', async () => new Response('ok\n'));
+  await open.poll();
+  setEsploraReadiness(open);
+  (logger.warn as jest.Mock).mockClear();
+});
+afterEach(() => {
+  Object.assign(config.ESPLORA, savedEsplora);
+  setEsploraReadiness(undefined);
+});
 
 describe('electrs proxy: rbitcoin max-sh-creates refusal', () => {
   test.each(['/address/' + ADDRESS, '/address/' + ADDRESS + '/utxo', '/address/' + ADDRESS + '/txs'])('%s refused by the socket is answered by electrs', async (route) => {
@@ -269,5 +282,85 @@ describe('esplora-api: rbitcoin max-sh-creates refusal', () => {
       expect(s.electrs).toEqual([{ url: '/address/' + ADDRESS }]);
       expect(s.rbitcoin).toEqual([]);
     } finally { await s.stop(); }
+  });
+});
+
+describe('the fallback around a restart of rbitcoin, with the production gate', () => {
+  /** Wait until `cond` holds, by event-loop turns, which the fake timers leave alone. */
+  async function settle(cond: () => boolean, what: string): Promise<void> {
+    for (let i = 0; i < 20_000 && !cond(); i++) { await new Promise((r) => setImmediate(r)); }
+    if (!cond()) { throw new Error(`not reached: ${what}`); }
+  }
+
+  afterEach(() => { jest.useRealTimers(); });
+
+  test('closed until rbitcoin is ready, closed again while its socket is gone, and each time the next "ok" brings electrs\' answer back', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask', 'Date', 'hrtime', 'performance'] });
+    const route = '/address/' + ADDRESS;
+    const readyz: Answer = { status: 503, body: 'not ready: mempool not yet checked against the peer\n' };
+    let polls = 0;
+    const health = http.createServer((_req, res) => { polls++; res.writeHead(readyz.status); res.end(readyz.body); });
+    await listen(health, 0);
+    const s = await stack({ status: 503, body: CAP_REFUSAL }, { status: 200, body: ELECTRS_BODY });
+
+    // As index.ts: the gate comes from the configuration, is started once, and nothing else touches it.
+    config.ESPLORA.UNIX_SOCKET_PATH = s.socketPath;
+    config.ESPLORA.REST_API_URL = s.electrsUrl;
+    config.ESPLORA.SH_CREATES_FALLBACK_URL = s.electrsUrl;
+    config.ESPLORA.FALLBACK = [];
+    config.ESPLORA.READYZ_URL = `http://127.0.0.1:${(health.address() as AddressInfo).port}/readyz`;
+    setEsploraReadiness(undefined);
+    const gate = esploraReadiness();
+    if (!gate) { throw new Error('no gate although a socket is configured'); }
+    const app = express();
+    app.use('/api', createElectrsProxyMiddleware(s.electrsUrl, () => undefined));
+    const server = http.createServer(app);
+    await listen(server, 0);
+    const visitor = (): Promise<Answer> => get(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api${route}`);
+    const backend = new ElectrsApi();
+    const nextPoll = async (): Promise<void> => {
+      const before = polls;
+      // One step only: the poll it starts has a time limit of its own on the same clock.
+      jest.advanceTimersByTime(READYZ_POLL_MS);
+      await settle(() => polls > before, 'the next poll');
+    };
+    const closed = async (): Promise<void> => {
+      expect(await visitor()).toEqual({ status: 503, body: 'upstream not ready' });
+      await expect(backend.$getAddress(ADDRESS)).rejects.toBeInstanceOf(EsploraNotReadyError);
+    };
+    const answeredByElectrs = async (): Promise<void> => {
+      s.electrs.length = 0;
+      expect(await visitor()).toEqual({ status: 200, body: ELECTRS_BODY });
+      expect(await backend.$getAddress(ADDRESS)).toEqual(JSON.parse(ELECTRS_BODY));
+      expect(s.electrs).toEqual([{ url: route }, { url: route }]);
+    };
+    let rbitcoinBack: http.Server | null = null;
+    try {
+      gate.start();
+      await settle(() => gate.why().startsWith('not ready'), 'the first answer');
+      await closed();
+      expect([s.rbitcoin, s.electrs]).toEqual([[], []]);
+
+      Object.assign(readyz, { status: 200, body: 'ok\n' });
+      await nextPoll();
+      await settle(() => gate.isReady(), 'the gate open');
+      await answeredByElectrs();
+
+      await s.stopRbitcoin();
+      await closed();
+      expect(gate.isReady()).toBe(false);
+
+      rbitcoinBack = esplora({ status: 503, body: CAP_REFUSAL }).server;
+      await listen(rbitcoinBack, s.socketPath);
+      await nextPoll();
+      await settle(() => gate.isReady(), 'the gate open again');
+      await answeredByElectrs();
+    } finally {
+      gate.stop();
+      await close(server);
+      await close(health);
+      if (rbitcoinBack) { await close(rbitcoinBack); }
+      await s.stop();
+    }
   });
 });

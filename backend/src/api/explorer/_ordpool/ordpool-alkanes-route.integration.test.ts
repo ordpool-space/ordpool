@@ -57,13 +57,16 @@ jest.mock('../../../repositories/AlkaneMetadataRepository', () => ({
 }));
 jest.mock('./alkanes-rpc-config', () => ({
   __esModule: true,
-  getAlkanesRpcConfig: jest.fn(() => ({ urls: ['http://alkanes.test/rpc'], timeoutMs: 5000, negativeCacheMs: 3_600_000 })),
+  getAlkanesRpcConfig: jest.fn(),
 }));
 jest.mock('../../ordpool-fetch', () => ({ __esModule: true, fetchWithTimeout: jest.fn() }));
 
 import generalOrdpoolRoutes from './ordpool.routes';
 import { fetchWithTimeout } from '../../ordpool-fetch';
+import { getAlkanesRpcConfig } from './alkanes-rpc-config';
 import AlkaneMetadataRepository from '../../../repositories/AlkaneMetadataRepository';
+
+const rpcConfig = (url: string) => ({ urls: [url], timeoutMs: 5000, negativeCacheMs: 3_600_000 });
 
 const ALK_DIR = path.resolve(__dirname, '../../../../testdata/alkanes');
 
@@ -105,6 +108,7 @@ describe('backend GET /api/v1/ordpool/alkanes/:block/:tx: real RPC-assembly over
 
   beforeEach(() => {
     jest.clearAllMocks();
+    (getAlkanesRpcConfig as jest.Mock).mockReturnValue(rpcConfig('http://alkanes.test/rpc'));
     (AlkaneMetadataRepository.$getByAlkaneId as jest.Mock).mockResolvedValue(null);
     // Route each simulate call to the captured response for that alkane id + selector.
     (fetchWithTimeout as jest.Mock).mockImplementation(async (_url: string, opts: { body: string }) => {
@@ -176,6 +180,8 @@ describe('backend GET /api/v1/ordpool/alkanes/:block/:tx: real RPC-assembly over
   });
 
   it('answers 503 with Retry-After, not cacheable, while the RPC server wants a pause', async () => {
+    // A server of its own: the service leaves a server that answers 429 alone for ALKANES_HOST_PAUSE_MS.
+    (getAlkanesRpcConfig as jest.Mock).mockReturnValue(rpcConfig('http://alkanes-paused.test/rpc'));
     (fetchWithTimeout as jest.Mock).mockImplementation(async () => new Response('', { status: 429 }));
     const res = await request(await loopback(app)).get('/api/v1/ordpool/alkanes/2/5');
     expect([res.status, res.headers['retry-after'], res.headers['cache-control']]).toEqual([503, '5', 'no-store']);

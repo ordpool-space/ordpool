@@ -151,6 +151,11 @@ function state(mempool: { [txid: string]: MempoolTransactionExtended }, cm: { ge
   });
 }
 
+beforeAll(() => {
+  // the worker loads config.ts itself, outside jest's module mocks
+  process.env.MEMPOOL_CONFIG_FILE = path.resolve(__dirname, '../../mempool-config.test.json');
+});
+
 describe('cluster mempool worker: byte-identical to the in-thread ClusterMempool', () => {
   jest.setTimeout(120_000);
 
@@ -169,10 +174,6 @@ describe('cluster mempool worker: byte-identical to the in-thread ClusterMempool
     setLinearizeRandom(Math.random);
   });
 
-  beforeAll(() => {
-    // the worker loads config.ts itself, outside jest's module mocks
-    process.env.MEMPOOL_CONFIG_FILE = path.resolve(__dirname, '../../mempool-config.test.json');
-  });
   afterAll(async () => {
     await OrdpoolClusterMempoolClient.$terminate();
   });

@@ -34,6 +34,8 @@ describe('the parser pauses while it reads a transaction', () => {
   beforeEach(() => {
     started = [];
     finish = [];
+    for (const txid of Object.keys(mempool.getMempool())) { delete mempool.getMempool()[txid]; }
+    mempool['mempoolCacheKeys'].clear();
     jest.spyOn(DigitalArtifactAnalyserService, 'analyseTransaction').mockImplementation((...args: unknown[]) => new Promise((resolve) => {
       const [{ txid }, flags] = args as [{ txid: string }, bigint];
       started.push(txid);
@@ -77,8 +79,6 @@ describe('the parser pauses while it reads a transaction', () => {
     ['in bulk', () => mempool.$reloadMempool(2)],
     ['from the saved mempool', () => mempool.$setMempool({ f: tx('f'), g: tx('g') })],
   ])('a transaction that cannot be classified joins without flags, the others with theirs: %s', async (_name, load) => {
-    for (const txid of Object.keys(mempool.getMempool())) { delete mempool.getMempool()[txid]; }
-    mempool['mempoolCacheKeys'].clear();
     // The first page, then an empty one; the reload asks for a page again as long as it cannot take it in.
     const pages = jest.spyOn(bitcoinApi, '$getAllMempoolTransactions').mockImplementation(async (last?: unknown) => last || pages.mock.calls.length > 5 ? [] : [tx('f'), tx('g')]);
     logger.warn.mockClear();
