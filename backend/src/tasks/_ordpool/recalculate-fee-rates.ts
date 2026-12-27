@@ -21,8 +21,8 @@
  *                 may go past midnight
  *
  * All block data comes from the database, no block is read from a node. The median comes from
- * the stored summary of the block, through the function the backend uses for a
- * new block, the average from the fees and the weight in the row itself. Only
+ * the stored summary of the block and is the one the backend gives a new block,
+ * the average comes from the fees and the weight in the row itself. Only
  * median_fee and avg_fee_rate are written.
  *
  * A stored median is replaced only by the value it was rounded from, at most
@@ -36,7 +36,7 @@
  * Exit code: 0 complete, 1 stopped by an error, 2 wrong usage, 3 stopped by a signal.
  */
 import { averageFeeRate } from '../../api/_ordpool/average-fee-rate';
-import { Common } from '../../api/common';
+import { medianFeeRate } from '../../api/_ordpool/median-fee-rate';
 import DB from '../../database';
 import { TransactionStripped } from '../../mempool.interfaces';
 import { DailyPause, isPaused, startManually } from './manual-run';
@@ -123,9 +123,7 @@ export async function recalculateFeeRates(options: FeeRateOptions, sources: FeeR
       sources.log(`block ${height} ${hash}: ${summary.length} of ${row.tx_count} transactions in the summary, left as it is`);
       return 'withoutSummary';
     }
-    const { medianFee } = Common.calcEffectiveFeeStatistics(summary.map((tx) => ({
-      txid: tx.txid, weight: tx.vsize * 4, fee: tx.fee, effectiveFeePerVsize: tx.rate, acceleration: tx.acc,
-    })));
+    const medianFee = medianFeeRate(summary);
     const median = isRounded(row.median_fee, medianFee) ? medianFee : row.median_fee;
     const average = averageFeeRate(row.fees, row.weight);
     const kept = median !== medianFee;
