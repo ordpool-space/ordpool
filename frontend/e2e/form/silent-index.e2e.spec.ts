@@ -62,3 +62,52 @@ for (const form of FORMS) {
     await page.screenshot({ path: `${SHOTS}/${form.name}-unlocked-360.png`, fullPage: true });
   });
 }
+
+/**
+ * Someone who picks a coin themselves while ord is silent. The page has asked
+ * about its coins since it opened, so the picked one is read next, then the
+ * confirmation appears, and ticking it unlocks the button without another read.
+ * The limits are those of the SDK (one read time limit plus the last tries).
+ */
+const STEP_MS = 5_000;
+const WARNING_MS = 50_000;
+const CONFIRMATION_MS = 100_000;
+
+/** Move the page's clock on in steps until `isDone`; how far it was moved, or Infinity when that took more than one step past `limit`. */
+async function moveClockUntil(page: Page, isDone: () => Promise<boolean>, limit: number): Promise<number> {
+  let moved = 0;
+  while (moved <= limit && !(await isDone())) {
+    await page.clock.runFor(STEP_MS);
+    moved += STEP_MS;
+    // Real time for the page to render what the step released.
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))));
+  }
+  return (await isDone()) ? moved : Infinity;
+}
+
+for (const form of FORMS) {
+  for (const coins of ['thirty-small', 'twelve'] as const) {
+    test(`${form.name}: a coin picked while the index is silent can be confirmed and used, ${coins}`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 1000 });
+      await page.clock.install();
+      await visit(page, form.path, { wallet: true, coins, isIndexSilent: () => true });
+      await form.prepare(page);
+      await expect(page.getByTestId('funding-scanning-reason')).toBeVisible();
+
+      const warning = page.getByTestId('funding-warning');
+      expect(await moveClockUntil(page, () => warning.isVisible(), WARNING_MS)).toBeLessThanOrEqual(WARNING_MS + STEP_MS);
+      await expect(warning).toHaveAttribute('data-cause', 'unknown-content');
+
+      await page.locator('[data-testid="utxo-row"][data-bucket="unscanned"]').first().getByTestId('utxo-row-pick').click();
+      const check = page.getByTestId(`${form.name}-consent-check-0`);
+      expect(await moveClockUntil(page, () => check.isVisible(), CONFIRMATION_MS)).toBeLessThanOrEqual(CONFIRMATION_MS + STEP_MS);
+      await expect(check).not.toBeChecked();
+      await expect(page.getByTestId(form.button)).toBeDisabled();
+
+      // The clock is not moved from here on.
+      await check.check();
+      await expect(page.getByTestId(form.button)).toBeEnabled();
+      await page.screenshot({ path: `${SHOTS}/${form.name}-picked-${coins}-390.png`, fullPage: true });
+    });
+  }
+}
