@@ -45,6 +45,10 @@ const INSCRIPTION_ID = 'c'.repeat(64) + 'i0';
 
 /** The notice box as a reader sees it: the SDK's fundingNoticeView wording (HQ FORM-CONCEPT.md, the notice box). */
 const LEAVE_SENTENCE = 'They leave the coin and go to whoever this transaction pays, back to you as change, or to the miners.';
+/** The warning's sentences for a coin still to be chosen, whose every asset the SDK followed through the build (ordpool-sdk `fundingNoticeView`, `landingFates`). */
+const STAY_IF_PICKED = 'They stay yours when you pay with this coin.';
+const LEAVE_IF_PICKED = 'When you pay with this coin, they leave your wallet and go to whoever this transaction pays or to the miners. You are asked to confirm that after you pick it.';
+const SOME_LEAVE_IF_PICKED = 'When you pay with this coin, some of them leave your wallet and go to whoever this transaction pays or to the miners. The others stay yours. You are asked to confirm the ones that leave after you pick it.';
 /** The notice's sentence for a coin whose every asset the SDK followed through the build: what it still names returns home (ordpool-sdk d7da4f37). */
 const HOME_SENTENCE = 'They leave the coin and come back to you, so they stay yours.';
 const UNKNOWN_SENTENCE = 'Whatever it carries leaves the coin and goes to whoever this transaction pays, back to you as change, or to the miners.';
@@ -63,7 +67,7 @@ const INSCRIPTION_LINE = `Inscription ${shortenIdentifier(INSCRIPTION_ID)}`;
 const RUNE_NAME = 'ORDPOOL•NOTICE';
 const RUNE_LINE = `Rune ${RUNE_NAME} 1000 @`;
 const NAMED_ASSETS_TEXT = (layout: string): string =>
-  `Choose a coin for this payment ${INSCRIPTION_LINE} ${LEAVE_SENTENCE} ${layout} Choose a coin`;
+  `Choose a coin for this payment ${INSCRIPTION_LINE} ${STAY_IF_PICKED} ${layout} Choose a coin`;
 const UNNAMED_ASSETS_TEXT = (layout: string): string =>
   `Choose a coin for this payment It carries assets that could not be named. ${UNKNOWN_SENTENCE} ${layout} Choose a coin`;
 const UNKNOWN_CONTENT_TEXT = (layout: string): string =>
@@ -190,6 +194,40 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       expect(q('[data-testid="utxo-recommended"]')).toBeNull();
       expect(q('[data-testid="mint-total-cost"]')).toBeNull();
       expect(textOf(q('[data-testid="utxo-row"][data-bucket="assets"] [data-testid="utxo-row-assets"]'))).toBe(`Inscription ${shortenIdentifier(INSCRIPTION_ID)}`);
+    });
+  });
+
+  describe('the warning says what happens to the assets when the coin is picked', () => {
+    const OTHER_ID = 'd'.repeat(64) + 'i0';
+    /** The last sat of the coin: behind the postage and the change, so it is part of the fee. */
+    const LAST_SAT = COVERING_SCANNED - 1;
+    const at = (offsets: ReadonlyArray<readonly [string, number]>): CoinScan => {
+      const one = inscribedOutputFixture(offsets[0][0]);
+      return { ...one, ord: { ...one.ord, inscriptions: offsets.map(([id]) => id) }, inscriptionOffset: new Map(offsets) };
+    };
+
+    it.each<[string, () => CoinScan, string]>([
+      ['all come back as change', () => at([[INSCRIPTION_ID, 1000], [OTHER_ID, 2000]]), STAY_IF_PICKED],
+      ['all go to the miners', () => at([[INSCRIPTION_ID, LAST_SAT]]), LEAVE_IF_PICKED],
+      ['one comes back, one goes to the miners', () => at([[INSCRIPTION_ID, 1000], [OTHER_ID, LAST_SAT]]), SOME_LEAVE_IF_PICKED],
+      ['a rune comes back', () => runeOutputFixture(RUNE_NAME), STAY_IF_PICKED],
+      ['a cat without a position was not followed: the general sentence, no promise', () => catOutputFixture(), LEAVE_SENTENCE],
+    ])('%s', async (_case, scan, sentence) => {
+      await boot(oneAddressWallet(), electrsUtxo('a', COVERING_SCANNED), scan());
+      expect(q('[data-testid="funding-warning"]')?.getAttribute('data-cause')).toBe('named-assets');
+      expect(textOf(q('[data-testid="funding-warning"] [data-testid="funding-notice-sentence"]'))).toBe(sentence);
+      expect(mintButton().disabled).toBe(true);
+    });
+
+    it('keeps its word: after picking a coin of which one asset leaves, exactly that one has to be confirmed', async () => {
+      await boot(oneAddressWallet(), electrsUtxo('a', COVERING_SCANNED), at([[INSCRIPTION_ID, 1000], [OTHER_ID, LAST_SAT]]));
+      (q('[data-testid="utxo-row"][data-bucket="assets"] [data-testid="utxo-row-pick"]') as HTMLInputElement).click();
+      await settle(() => fixture.detectChanges(), () => component.consentRequests().length > 0);
+      const statements = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="mint-consent-statement"]')).map((e) => textOf(e));
+      expect(statements).toEqual([`I know that Inscription ${OTHER_ID} goes to the miner as fee and is lost.`]);
+      expect((q('[data-testid="mint-consent-check-0"]') as HTMLInputElement).checked).toBe(false);
+      expect(q('[data-testid="mint-consent-check-1"]')).toBeNull();
+      expect(mintButton().disabled).toBe(true);
     });
   });
 

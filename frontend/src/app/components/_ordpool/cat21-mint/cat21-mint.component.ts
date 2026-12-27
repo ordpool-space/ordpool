@@ -766,13 +766,14 @@ export class Cat21MintComponent implements OnInit {
 
   /**
    * The notice box while the funding is blocked (expert-required), from the
-   * SDK: the best-fit coin as its scan left it (bucket and assets), so the
-   * SDK's words cover named assets, assets the scan could not name, a scan
-   * that got no answer, and found assets beside content ord could not check.
+   * SDK: the best-fit coin as the recommendation carries it, with its scan
+   * answer and with where each of its assets would go. So the SDK's words
+   * cover assets that stay, assets that leave, assets the scan could not name,
+   * a scan that got no answer, and found assets beside content ord could not
+   * check.
    */
   warningView(wallet: WalletInfo | null | undefined): FundingNoticeView | null {
-    const coin = this.snap().fundingRecommendation.recommended;
-    const pick: FundingNoticePick = coin ? { bucket: coin.bucket, assets: coin.assets } : { bucket: 'failed' };
+    const pick: FundingNoticePick = this.snap().fundingRecommendation.recommended ?? { bucket: 'failed' };
     return noticeFor(pick, this.snap().resolvedFundingStatus, wallet, (name) => this.runeTxEtching(name));
   }
 

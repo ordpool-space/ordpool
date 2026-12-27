@@ -234,11 +234,12 @@ export function cardOutpoint(el: Element | null): string {
 /**
  * What the fake network answers for one coin: both `/output` reads, and where
  * stock ord's `/inscription` places each inscription the scan names
- * (`inscriptionOffset`, the sat offset into the coin; 0 when absent), and
+ * (`inscriptionOffset`, the sat offset into the coin, one for all of them or
+ * one per inscription id; 0 when absent), and
  * whether electrs says a mempool transaction spends the coin while it still
  * lists it in the UTXO read (`spentInMempool`; unspent when absent).
  */
-export type CoinScan = (OutputFixture & { inscriptionOffset?: number; spentInMempool?: boolean }) | 'ord-unavailable';
+export type CoinScan = (OutputFixture & { inscriptionOffset?: number | ReadonlyMap<string, number>; spentInMempool?: boolean }) | 'ord-unavailable';
 
 /**
  * A coin carrying `id` 1000 sats in, off its first sat: the new inscription
@@ -307,7 +308,7 @@ export class FakeNetwork {
       if (scan === 'ord-unavailable' || !(scan.ord.inscriptions ?? []).includes(id)) { continue; }
       const [txid, vout] = outpoint.split(':');
       const value = (scan.ord as { value?: number }).value ?? 0;
-      return ordInscriptionAnswer(id, { txid, vout: Number(vout), value } as TxnOutput, (scan.ord as { address?: string }).address ?? '', scan.inscriptionOffset ?? 0);
+      return ordInscriptionAnswer(id, { txid, vout: Number(vout), value } as TxnOutput, (scan.ord as { address?: string }).address ?? '', (typeof scan.inscriptionOffset === 'object' ? scan.inscriptionOffset.get(id) : scan.inscriptionOffset) ?? 0);
     }
     return undefined;
   }
