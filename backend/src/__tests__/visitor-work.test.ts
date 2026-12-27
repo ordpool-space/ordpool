@@ -96,7 +96,8 @@ describe('Esplora requests for a visitor', () => {
     }));
     expect(String(result)).toContain('took longer than 100 ms');
     await until(() => open === 0, 'the request is cut off');
-    expect(limiter.active('tx')).toBe(0);
+    // The server sees the end of the connection before the client gives its slot back.
+    await until(() => limiter.active('tx') === 0, 'the slot is free');
   });
 
   test('a closed connection frees the slot once its last request to Esplora has ended', async () => {
