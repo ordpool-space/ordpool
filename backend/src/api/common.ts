@@ -1,6 +1,6 @@
 import * as bitcoinjs from 'bitcoinjs-lib';
 import { Request } from 'express';
-import { DigitalArtifactAnalyserService } from 'ordpool-parser';
+import { DigitalArtifactAnalyserService, getRedeemScript, hasOpSuccess, isWitnessStandard, solveScript } from 'ordpool-parser';
 import { getOtsFlag } from './ordpool-ots-flag';
 import { lookupVariableFlags, storeVariableFlags } from './ordpool-variable-flags-memo'; // HACK -- Ordpool
 import { EffectiveFeeStats, MempoolBlockWithTransactions, TransactionExtended, MempoolTransactionExtended, TransactionStripped, WorkingEffectiveFeeStats, TransactionClassified, TransactionFlags } from '../mempool.interfaces';
@@ -25,6 +25,8 @@ const MAX_STANDARD_TAPSCRIPT_STACK_ITEM_SIZE = 80;
 const MAX_STANDARD_P2WSH_SCRIPT_SIZE = 3600;
 const MAX_STANDARD_SCRIPTSIG_SIZE = 1650;
 const DUST_RELAY_TX_FEE = 3;
+const MAX_DUST_OUTPUTS_PER_TX = 1; // HACK -- Ordpool: src/policy/policy.h in Bitcoin Core v30.2
+const TX_MIN_STANDARD_VERSION = 1; // HACK -- Ordpool: src/policy/policy.h in Bitcoin Core v30.2
 const MAX_OP_RETURN_RELAY = 83;
 const DEFAULT_PERMIT_BAREMULTISIG = true;
 const MAX_TX_LEGACY_SIGOPS = 2_500 * 4; // witness-adjusted sigops
@@ -163,6 +165,11 @@ export class Common {
    * For now, just pull out individual rules into versioned functions where necessary.
    */
   static isNonStandard(tx: TransactionExtended, height?: number): boolean {
+    // HACK -- Ordpool: a coinbase is never relayed, so no rule below applies to it (Bitcoin Core v30.2, src/validation.cpp, PreChecks refuses it as "coinbase")
+    if (tx.vin[0]?.is_coinbase) {
+      return false;
+    }
+
     // version
     if (this.isNonStandardVersion(tx, height)) {
       return true;
@@ -214,17 +221,28 @@ export class Common {
         if (sigops > MAX_P2SH_SIGOPS) {
           return true;
         }
+        // HACK -- Ordpool: only version 0 has a meaning inside P2SH, every other witness program is kept for upgrades
+        // (Bitcoin Core v30.2, SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM in VerifyWitnessProgram, src/script/interpreter.cpp)
+        const redeemScript = getRedeemScript(vin.scriptsig);
+        if (redeemScript !== null && ['witness_unknown', 'witness_v1_taproot', 'anchor'].includes(solveScript(redeemScript).type)) {
+          return true;
+        }
       // HACK -- Ordpool: the script says that this is an anchor, whatever the esplora server calls its type
       } else if (vin.prevout?.scriptpubkey === '51024e73') {
         if (this.isNonStandardAnchor(vin, height)) {
           return true;
         }
+      /* HACK -- Ordpool: the script decides, a server can call an unknown script anything
       } else if (['unknown', 'provably_unspendable', 'empty'].includes(vin.prevout?.scriptpubkey_type || '')) {
         return true;
       } else if (vin.prevout?.scriptpubkey_type === 'anchor' && this.isNonStandardAnchor(vin, height)) {
         return true;
+      */
+      } else if (vin.prevout && ['nonstandard', 'witness_unknown'].includes(solveScript(vin.prevout.scriptpubkey).type)) {
+        return true;
       }
       // bad-witness-nonstandard
+      /* HACK -- Ordpool: the parser reads the witness the way Bitcoin Core does, upstream returns false for three non-standard cases
       if (vin.prevout?.scriptpubkey_type === 'v1_p2tr' && vin.witness?.length) {
         const hasAnnex = vin.witness.length > 1 && vin.witness[vin.witness.length - 1].startsWith('50');
         // annex is non-standard
@@ -234,34 +252,49 @@ export class Common {
         if (vin.witness.length > (hasAnnex ? 2 : 1)) {
           // script path spend
           const controlBlock = vin.witness[vin.witness.length - (hasAnnex ? 2 : 1)];
-          /* HACK -- Ordpool: the three cases below are non-standard, upstream returns false for them.
-             Bitcoin Core v30.2 refuses an empty control block and a stack item above 80 bytes in
-             IsWitnessStandard (src/policy/policy.cpp), and an unknown leaf version through
-             SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION (src/script/interpreter.cpp). All three
-             are policy since v0.21.0, before Taproot was active (block 709632), so no height applies. */
           // control block is required
           if (!controlBlock.length) {
-            return true; // HACK -- Ordpool: upstream returns false
+            return false;
           } else {
             // Leaf version must be 0xc0 (aka Tapscript, see BIP 342)
             if ((parseInt(controlBlock.slice(0, 2), 16) & 0xfe) !== 0xc0) {
-              return true; // HACK -- Ordpool: upstream returns false
+              return false;
             }
           }
           // remaining witness items (except for the script) must be within MAX_STANDARD_TAPSCRIPT_STACK_ITEM_SIZE limit
           if (vin.witness.slice(0, vin.witness.length - (hasAnnex ? 3 : 2)).some(v => v.length > 160)) {
-            return true; // HACK -- Ordpool: upstream returns false
+            return false;
           }
         }
       }
       // TODO: other bad-witness-nonstandard cases
+      */
+      if (vin.prevout && vin.witness?.length) {
+        // HACK -- Ordpool: P2WSH limits, a witness on an anchor or on a script without a witness program, Taproot annex, control block and stack items
+        // (Bitcoin Core v30.2, IsWitnessStandard in src/policy/policy.cpp)
+        if (!isWitnessStandard(vin.prevout.scriptpubkey, vin.scriptsig, vin.witness)) {
+          return true;
+        }
+        // a Taproot script path spend: script and control block are the last two items, an annex is refused above
+        if (vin.witness.length > 1 && solveScript(vin.prevout.scriptpubkey).type === 'witness_v1_taproot') {
+          // HACK -- Ordpool: another leaf version than 0xc0 (Tapscript, BIP 342) is kept for upgrades, and so is every OP_SUCCESS
+          // (Bitcoin Core v30.2, SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION and SCRIPT_VERIFY_DISCOURAGE_OP_SUCCESS in src/script/interpreter.cpp).
+          // Both are policy since v0.21.0, before Taproot was active (block 709632), so no height applies.
+          const leafVersion = parseInt(vin.witness[vin.witness.length - 1].slice(0, 2), 16) & 0xfe;
+          if (leafVersion !== 0xc0 || hasOpSuccess(vin.witness[vin.witness.length - 2])) {
+            return true;
+          }
+        }
+      }
     }
 
     // output validation
     let opreturnCount = 0;
     let opreturnBytes = 0;
+    let dustCount = 0; // HACK -- Ordpool
     for (const vout of tx.vout) {
       // scriptpubkey
+      /* HACK -- Ordpool: the script decides, a server can call an unknown script anything
       if (['nonstandard', 'provably_unspendable', 'empty'].includes(vout.scriptpubkey_type)) {
         // (non-standard output type)
         return true;
@@ -285,6 +318,19 @@ export class Common {
         opreturnCount++;
         opreturnBytes += vout.scriptpubkey.length / 2;
       }
+      */
+      // (Bitcoin Core v30.2, IsStandard in src/policy/policy.cpp, Solver in src/script/solver.cpp)
+      const solved = solveScript(vout.scriptpubkey);
+      if (solved.type === 'nonstandard') {
+        return true;
+      } else if (solved.type === 'multisig') {
+        if (!DEFAULT_PERMIT_BAREMULTISIG || solved.n < 1 || solved.n > 3 || solved.m < 1 || solved.m > solved.n) {
+          return true;
+        }
+      } else if (solved.type === 'nulldata') {
+        opreturnCount++;
+        opreturnBytes += vout.scriptpubkey.length / 2;
+      }
       // dust
       // (we could probably hardcode this for the different output types...)
       if (vout.scriptpubkey_type !== 'op_return') {
@@ -300,9 +346,17 @@ export class Common {
         }
         if (vout.value < (dustSize * DUST_RELAY_TX_FEE)) {
           // under minimum output size
+          /* HACK -- Ordpool: counted and judged after the loop, a later output can be non-standard for its own reason
           return !Common.isStandardEphemeralDust(tx, height);
+          */
+          dustCount++;
         }
       }
+    }
+
+    // HACK -- Ordpool: at most one dust output, and only without a fee (Bitcoin Core v30.2, IsStandardTx in src/policy/policy.cpp, PreCheckEphemeralTx in src/policy/ephemeral_policy.cpp)
+    if (dustCount > MAX_DUST_OUTPUTS_PER_TX || (dustCount > 0 && !this.isStandardEphemeralDust(tx, height))) {
+      return true;
     }
 
     // op_return
@@ -363,7 +417,7 @@ export class Common {
       TX_MAX_STANDARD_VERSION = 2;
     }
 
-    if (tx.version > TX_MAX_STANDARD_VERSION) {
+    if (tx.version > TX_MAX_STANDARD_VERSION || tx.version < TX_MIN_STANDARD_VERSION) { // HACK -- Ordpool: the lower bound (Bitcoin Core v30.2, IsStandardTx in src/policy/policy.cpp)
       return true;
     }
     return false;
