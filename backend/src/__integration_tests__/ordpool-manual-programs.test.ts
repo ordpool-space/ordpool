@@ -1,8 +1,12 @@
-import { spawnSync } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
 import * as fs from 'fs';
+import * as http from 'http';
+import { AddressInfo } from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import DB from '../database';
+import { TransactionFlags } from '../mempool.interfaces';
+import { ANCHOR_SPEND_HEIGHT, anchorSpend } from './nonstandard-fixtures';
 import { cleanupTestData, insertTestBlock, insertTestPool, setupOrdpoolTestDatabase, waitForDatabase } from './test-helpers';
 
 /**
@@ -27,6 +31,7 @@ describe('programs started by hand (integration, built, own process)', () => {
     'detect-pre-first-inscription-height': [1, 'Usage: START='],
     'recalculate-blocks': [2, 'MODE is neither'],
     'recalculate-fee-rates': [2, 'MODE is neither dry-run nor write: undefined'],
+    'recalculate-nonstandard': [2, 'MODE is neither dry-run nor write: undefined'],
   };
 
   function start(program: string, settings: Record<string, string> = {}): { code: number | null; out: string; err: string } {
@@ -85,5 +90,62 @@ describe('programs started by hand (integration, built, own process)', () => {
     expect({ code, err }).toEqual({ code: 0, err: '' });
     expect(out).toContain(`fee rates: block ${height} ${hash}: median 0 -> 0.25, average 0 -> ${552_566 / (3_994_052 / 4)}`);
     expect(out).toContain('fee rates: complete, 1 of 1 blocks');
+  }, 90_000);
+
+  // As in production: esplora is rbitcoin on a unix socket, and its /readyz says when it may be asked.
+  test.each([
+    ['works through a block and logs it', 200, 'ok\n'],
+    ['ends without asking while the node is not ready', 503, 'not ready: mempool not yet checked against the peer\n'],
+  ])('recalculate-nonstandard %s', async (_what, status, answer) => {
+    const hash = ANCHOR_SPEND_HEIGHT.toString(16).padStart(64, '0');
+    await cleanupTestData();
+    const poolId = await insertTestPool({ name: 'Unknown', slug: 'unknown' });
+    await insertTestBlock({ height: ANCHOR_SPEND_HEIGHT, hash, poolId, weight: 3_994_052, tx_count: 1, blockTimestamp: new Date('2026-12-20T00:00:00Z') });
+    const tx = anchorSpend();
+    const [clean, marked] = [TransactionFlags.v2, TransactionFlags.v2 | TransactionFlags.nonstandard].map((flags) => `${flags}`);
+    const textWith = (flags: string): string => JSON.stringify([{ txid: tx.txid, fee: 1, vsize: 80, value: 256, rate: 0.0125, flags, time: 1 }]);
+    await DB.query('INSERT INTO blocks_summaries (height, id, transactions, version) VALUES (?, ?, ?, 6)', [ANCHOR_SPEND_HEIGHT, hash, textWith(marked)]);
+
+    const requests: string[] = [];
+    const esplora = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => body += chunk).on('end', () => {
+        requests.push(`${req.method} ${req.url} ${body}`);
+        res.setHeader('Content-Type', 'application/json').end(JSON.stringify([tx]));
+      });
+    });
+    const health = http.createServer((_req, res) => { res.statusCode = status; res.end(answer); });
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'esplora-'));
+    const socket = path.join(folder, 's');
+    const log = path.join(folder, 'marks.ndjson');
+    try {
+      await new Promise<void>((resolve) => esplora.listen(socket, resolve));
+      await new Promise<void>((resolve) => health.listen(0, '127.0.0.1', resolve));
+      const config = JSON.parse(fs.readFileSync(path.join(build, 'config.json'), 'utf8'));
+      Object.assign(config.ESPLORA, { UNIX_SOCKET_PATH: socket, READYZ_URL: `http://127.0.0.1:${(health.address() as AddressInfo).port}/readyz` });
+      fs.writeFileSync(path.join(folder, 'config.json'), JSON.stringify(config));
+      const hour = String((new Date().getUTCHours() + 12) % 24).padStart(2, '0');
+      // Not spawnSync: the two servers answer from this process.
+      const child = spawn(process.execPath, [`${TASKS}/recalculate-nonstandard.js`], { cwd: build, timeout: 60_000, env: {
+        PATH: process.env.PATH, MEMPOOL_CONFIG_FILE: path.join(folder, 'config.json'), MODE: 'write', TEMPLATES: 'yes', FLAG_LOG: log,
+        START: `${ANCHOR_SPEND_HEIGHT}`, END: `${ANCHOR_SPEND_HEIGHT}`, PAUSE_MS: '0', PAUSE_FROM: `${hour}:00`, PAUSE_TO: `${hour}:01`, MIN_FREE_GB: '0', DISK_PATH: '/',
+      } });
+      let said = '';
+      child.stdout.on('data', (chunk) => said += chunk);
+      child.stderr.on('data', (chunk) => said += chunk);
+      const code = await new Promise((resolve) => child.on('close', resolve));
+      const [rows] = await DB.query('SELECT transactions, version FROM blocks_summaries WHERE id = ?', [hash]);
+      if (status === 200) {
+        expect(said).toContain('non-standard: complete, 1 of 1 blocks');
+        expect({ code, rows, requests }).toEqual({ code: 0, rows: [{ transactions: textWith(clean), version: 6 }], requests: [`POST /internal/txs ["${tx.txid}"]`] });
+        expect(JSON.parse(fs.readFileSync(log, 'utf8'))).toMatchObject({ height: ANCHOR_SPEND_HEIGHT, hash, changes: [[tx.txid, marked, clean]] });
+      } else {
+        expect(said).toContain(`the esplora server is not ready: ${answer.trim()}`);
+        expect({ code, rows, requests, log: fs.readFileSync(log, 'utf8') }).toEqual({ code: 1, rows: [{ transactions: textWith(marked), version: 6 }], requests: [], log: '' });
+      }
+    } finally {
+      await Promise.all([esplora, health].map((server) => new Promise((resolve) => server.close(resolve))));
+      fs.rmSync(folder, { recursive: true, force: true });
+    }
   }, 90_000);
 });

@@ -9,6 +9,25 @@ export function isPaused({ from, to }: DailyPause, now: Date): boolean {
   return from < to ? time >= from && time < to : time >= from || time < to;
 }
 
+/** A setting that is a whole number. None is defaulted. */
+export function readWhole(env: NodeJS.ProcessEnv, name: string): number {
+  const text = env[name];
+  if (!text || !/^\d+$/.test(text)) { throw new Error(`${name} is not a whole number: ${text}`); }
+  return Number(text);
+}
+
+/** PAUSE_FROM and PAUSE_TO. */
+export function readDailyPause(env: NodeJS.ProcessEnv): DailyPause {
+  const time = (name: string): string => {
+    const text = env[name];
+    if (!text || !/^([01]\d|2[0-3]):[0-5]\d$/.test(text)) { throw new Error(`${name} is not a time of day like 07:05: ${text}`); }
+    return text;
+  };
+  const pause = { from: time('PAUSE_FROM'), to: time('PAUSE_TO') };
+  if (pause.from === pause.to) { throw new Error(`PAUSE_FROM and PAUSE_TO are both ${pause.from}`); }
+  return pause;
+}
+
 /** What a program someone starts by hand needs around its work. */
 export interface ManualRun<O> {
   /** Stands in front of every line the program writes. */

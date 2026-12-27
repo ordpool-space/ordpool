@@ -5,14 +5,20 @@ import * as path from 'path';
 /** A transaction whose flags changed: its txid, the flags before and after, each exactly as it stands in the stored JSON, a number as a number. */
 export type FlagChange = [txid: string, before: string | number, after: string | number];
 
+/** The two tables that keep flags, and the column each keeps them in: the transactions of a block, and those of its expected block (the template). */
+export const FLAG_COLUMNS = { blocks_summaries: 'transactions', blocks_templates: 'template' } as const;
+export type FlagLogTable = keyof typeof FLAG_COLUMNS;
+
 /** One recalculated block as the log keeps it, one line of JSON per block. */
 export interface FlagLogEntry {
+  /** Named only for a template; an entry without it belongs to `blocks_summaries`. */
+  table?: 'blocks_templates';
   height: number;
   hash: string;
-  /** The version of the summary before and after. */
+  /** The version of the row before and after. */
   from: number;
   to: number;
-  /** sha256 of the stored `transactions`, before and after. */
+  /** sha256 of the stored transactions, before and after. */
   before: string;
   after: string;
   changes: FlagChange[];
@@ -20,6 +26,8 @@ export interface FlagLogEntry {
 
 /** An entry without its changes, which stay in the file until they are needed. */
 export type LoggedBlock = Omit<FlagLogEntry, 'changes'> & { offset: number; length: number };
+
+export const tableOf = ({ table }: Pick<FlagLogEntry, 'table'>): FlagLogTable => table ?? 'blocks_summaries';
 
 /** Stands behind a line that was only half written. */
 const CUT = '{"cut":true}';
@@ -53,6 +61,7 @@ function parseEntry(line: string): FlagLogEntry | null {
   const isHash = (value: unknown): boolean => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
   const isFlags = (value: unknown): boolean => typeof value === 'string' || typeof value === 'number';
   const valid = entry !== null && typeof entry === 'object'
+    && (entry.table === undefined || entry.table === 'blocks_templates')
     && [entry.height, entry.from, entry.to].every(Number.isInteger)
     && [entry.hash, entry.before, entry.after].every(isHash)
     && Array.isArray(entry.changes)

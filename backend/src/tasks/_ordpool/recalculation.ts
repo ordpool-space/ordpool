@@ -7,17 +7,17 @@ import {
   TransactionSimplePlus,
 } from 'ordpool-parser';
 import * as path from 'path';
-import { PoolConnection } from 'mysql2/promise';
 import { RowDataPacket } from 'mysql2/typings/mysql';
 
 import { findDayDifferences, rebuildDay } from '../../api/explorer/_ordpool/ordpool-stats-daily';
 import ordpoolOtsTxidSet from '../../api/ordpool-ots-txid-set';
 import { ORDPOOL_PARSER_FLAG_GENERATION, RECALCULATED_FLAG_GENERATION } from '../../api/ordpool-parser-flag-version';
 import config from '../../config';
-import DB, { TransactionQuery } from '../../database';
+import { TransactionQuery } from '../../database';
 import ordpoolBlocksRepository, { ORDPOOL_SATELLITE_TABLES, ORDPOOL_STATS_COLUMNS } from '../../repositories/OrdpoolBlocksRepository';
 import { DailyPause, isPaused } from './manual-run';
-import { FlagChange, FlagLogReader, FlagLogWriter, LoggedBlock, sha256, undoChanges } from './flag-log';
+import { FlagChange, FlagLogReader, FlagLogTable, FlagLogWriter, FLAG_COLUMNS, LoggedBlock, sha256, tableOf, undoChanges } from './flag-log';
+import { LockedRun } from './locked-run';
 
 /** `flags-undo` takes back what `flags` wrote, with the log of that run. */
 export type RecalculationKind = 'statistics' | 'flags' | 'flags-undo';
@@ -60,6 +60,8 @@ export interface RecalculationSources {
 }
 
 interface OpenBlock { hash: string; height: number; version: number | null }
+/** One row the log names: a block can have one of its transactions and one of its template. */
+interface LoggedRow extends OpenBlock { table: FlagLogTable }
 
 /** The version a block has once it is recalculated; one place per kind. */
 export const TARGET_VERSION: Record<Exclude<RecalculationKind, 'flags-undo'>, () => number> = {
@@ -173,8 +175,7 @@ function storedValue(column: typeof ORDPOOL_STATS_COLUMNS[number], stats: Ordpoo
  *   not counted,
  * - the free disk space falls below the limit, also where the log lies.
  */
-export class Recalculation {
-  private connection!: PoolConnection;
+export class Recalculation extends LockedRun {
   private loggedBlocks = new Map<string, LoggedBlock[]>();
   private readonly undone = { restored: 0, skipped: 0, rebuilt: 0, missing: 0 };
   private readonly firstHeight = getFirstInscriptionHeight(config.MEMPOOL.NETWORK);
@@ -182,26 +183,16 @@ export class Recalculation {
   constructor(
     private readonly options: RecalculationOptions,
     private readonly sources: RecalculationSources,
-    private readonly stop: AbortSignal,
-  ) {}
-
-  async run(): Promise<'complete' | 'stopped'> {
-    this.connection = await (await DB.getPool()).getConnection();
-    try {
-      const [lock] = await this.query<RowDataPacket[]>(`SELECT GET_LOCK(CONCAT(DATABASE(), '.ordpool_recalculation'), 0) AS got`);
-      if (lock.got !== 1) { throw new Error('another recalculation is running'); }
-      return await this.runLocked();
-    } finally {
-      // Ends an open transaction and frees the lock, also where the server no longer answers.
-      this.connection.destroy();
-    }
+    stop: AbortSignal,
+  ) {
+    super(options.write, stop, (line) => sources.log(line));
   }
 
-  private async runLocked(): Promise<'complete' | 'stopped'> {
+  protected async runLocked(): Promise<'complete' | 'stopped'> {
     const { kind, write, listed, pauseMs, dailyPause, minFreeBytes, diskPath, flagLog } = this.options;
     const { log } = this.sources;
     const settings = `pause ${pauseMs} ms and from ${dailyPause.from} to ${dailyPause.to}, at least ${minFreeBytes / 1e9} GB free on ${diskPath}`;
-    const open = kind === 'flags-undo' ? await this.openLoggedBlocks(settings) : await this.openBlocks(kind, settings);
+    const open: (OpenBlock | LoggedRow)[] = kind === 'flags-undo' ? await this.openLoggedBlocks(settings) : await this.openBlocks(kind, settings);
 
     const skippedBefore = await this.skippedCount();
     const totals = { list: { blocks: 0, ms: 0 }, range: { blocks: 0, ms: 0 } };
@@ -224,7 +215,7 @@ export class Recalculation {
       try {
         result = kind === 'statistics' ? await this.recalculateStatistics(block)
           : kind === 'flags' ? await this.recalculateFlags(block)
-          : await this.undoFlags(block);
+          : await this.undoFlags(block as LoggedRow);
       } catch (e) {
         throw new Error(`block ${block.height} ${block.hash}: ${e instanceof Error ? e.message : e}. ${summary()}`);
       }
@@ -271,14 +262,15 @@ export class Recalculation {
    * The blocks of the log at the wanted heights. The hash counts, not the chain:
    * a block that has left the best chain since is taken back as well.
    */
-  private async openLoggedBlocks(settings: string): Promise<OpenBlock[]> {
+  private async openLoggedBlocks(settings: string): Promise<LoggedRow[]> {
     const { write, heights } = this.options;
     this.loggedBlocks = await this.logReader().blocks();
     const wanted = new Set(heights);
-    const open = [...this.loggedBlocks.values()].map(([{ hash, height }]) => ({ hash, height, version: null }))
+    const open = [...this.loggedBlocks.values()].flatMap((entries) => [...new Set(entries.map(tableOf))].map((table) => ({ hash: entries[0].hash, height: entries[0].height, version: null, table })))
       .filter((b) => wanted.has(b.height)).sort((a, b) => a.height - b.height);
     const logged = new Set(open.map((b) => b.height));
-    this.sources.log(`${write ? 'write' : 'dry run'}, flags-undo: ${heights.length} heights, ${open.length} blocks of them in the log, ${heights.length - logged.size} heights not in it, ${settings}`);
+    const templates = open.filter((b) => b.table === 'blocks_templates').length;
+    this.sources.log(`${write ? 'write' : 'dry run'}, flags-undo: ${heights.length} heights, ${open.length - templates} blocks${templates ? ` and ${templates} templates` : ''} of them in the log, ${heights.length - logged.size} heights not in it, ${settings}`);
     return open;
   }
 
@@ -484,10 +476,11 @@ export class Recalculation {
    * Puts back what the log says a block held before. The first case that fits
    * decides; a summary that fits none of them was written by someone else.
    */
-  private async undoFlags({ hash }: OpenBlock): Promise<string> {
-    const entries = this.loggedBlocks.get(hash) ?? [];
+  private async undoFlags({ hash, table }: LoggedRow): Promise<string> {
+    const entries = (this.loggedBlocks.get(hash) ?? []).filter((e) => tableOf(e) === table);
+    const column = FLAG_COLUMNS[table];
     const [count, result] = await this.transaction<[keyof typeof this.undone, string]>(async (query) => {
-      const [row] = await query<RowDataPacket[]>('SELECT transactions, version FROM blocks_summaries WHERE id = ? FOR UPDATE', [hash]);
+      const [row] = await query<RowDataPacket[]>(`SELECT ${column} AS transactions, version FROM ${table} WHERE id = ? FOR UPDATE`, [hash]);
       if (!row) { return ['missing', `${hash} has no row any more`]; }
       const stored = sha256(row.transactions);
       // A block can be logged several times, the last line is the one that was committed.
@@ -496,8 +489,8 @@ export class Recalculation {
         const changes = await this.logReader().changes(written);
         const text = undoChanges(row.transactions, changes);
         if (sha256(text) !== written.before) { throw new Error('the restored summary is not the one that was logged'); }
-        await query('UPDATE blocks_summaries SET transactions = ?, version = ? WHERE id = ?', [text, written.from, hash]);
-        const [after] = await query<RowDataPacket[]>('SELECT transactions, version FROM blocks_summaries WHERE id = ?', [hash]);
+        await query(`UPDATE ${table} SET ${column} = ?, version = ? WHERE id = ?`, [text, written.from, hash]);
+        const [after] = await query<RowDataPacket[]>(`SELECT ${column} AS transactions, version FROM ${table} WHERE id = ?`, [hash]);
         if (after.transactions !== text || after.version !== written.from) { throw new Error('the summary reads back differently'); }
         return ['restored', `version ${row.version} -> ${written.from}, ${changes.length} with their old flags`];
       }
@@ -506,7 +499,7 @@ export class Recalculation {
       throw new Error(`the summary has version ${row.version} and a text the log does not know`);
     });
     this.undone[count]++;
-    return result;
+    return table === 'blocks_templates' ? `template, ${result}` : result;
   }
 
   /** A block can leave the best chain while it is computed. The shared lock keeps it as it is until the commit. */
@@ -538,40 +531,6 @@ export class Recalculation {
     }
     this.sources.log(`daily rows of ${days.size} days built and compared with their blocks in ${Date.now() - t0} ms`);
     return true;
-  }
-
-  private readonly query: TransactionQuery = async (sql, params) =>
-    (await this.connection.query({ sql, timeout: config.DATABASE.TIMEOUT }, params))[0] as never;
-
-  /**
-   * One transaction on the connection of the run, at most three times when it
-   * meets the backend in a deadlock or waits too long for a row. Any other
-   * error ends the run, which closes the connection and thereby undoes it.
-   */
-  private async transaction<R>(work: (query: TransactionQuery) => Promise<R>): Promise<R> {
-    for (let attempt = 1; ; attempt++) {
-      try {
-        await this.query('START TRANSACTION');
-        const result = await work(this.query);
-        await this.query(this.options.write ? 'COMMIT' : 'ROLLBACK');
-        return result;
-      } catch (e) {
-        const errno = (e as { errno?: number }).errno;
-        if ((errno !== 1213 && errno !== 1205) || attempt === 3) { throw e; }
-        await this.query('ROLLBACK');
-        this.sources.log(`the backend held a row, attempt ${attempt} of 3`);
-      }
-    }
-  }
-
-  /** Ends early when a signal comes. */
-  private pause(ms: number): Promise<void> {
-    return new Promise((resolve) => {
-      if (this.stop.aborted) { resolve(); return; }
-      const end = (): void => { clearTimeout(timer); this.stop.removeEventListener('abort', end); resolve(); };
-      const timer = setTimeout(end, ms);
-      this.stop.addEventListener('abort', end);
-    });
   }
 }
 

@@ -5,7 +5,9 @@ name: E2E (regtest broadcast log)
 # MariaDB (the SDK's consumer-environment), and
 # frontend/e2e/regtest/broadcast-log.e2e.spec.ts sends a real inscription's
 # commit and reveal through its /api routes, then reads ordpool_broadcast_txs
-# straight from MariaDB. No browser, no wallet extension.
+# straight from MariaDB. frontend/e2e/regtest/recalculate-nonstandard.e2e.spec.ts
+# starts the program of that name from the same build against the same rbitcoin
+# and MariaDB. No browser, no wallet extension.
 
 on:
   workflow_dispatch:
@@ -16,9 +18,13 @@ on:
       - 'backend/src/api/_ordpool/ordpool-broadcast-log.ts'
       - 'backend/src/api/ordpool-database-migration.ts'
       - 'backend/src/index.ts'
+      - 'backend/src/api/bitcoin/esplora-api.ts'
+      - 'backend/src/api/common.ts'
+      - 'backend/src/tasks/_ordpool/**'
       - 'backend/package.json'
       - 'backend/package-lock.json'
       - 'frontend/e2e/regtest/broadcast-log.e2e.spec.ts'
+      - 'frontend/e2e/regtest/recalculate-nonstandard.e2e.spec.ts'
       - 'frontend/playwright.regtest.config.ts'
       - 'frontend/e2e/tsconfig.json'
       - 'frontend/package-lock.json'
@@ -140,10 +146,10 @@ jobs:
           done
           echo "backend never answered"; tail -200 ../backend.log; exit 1
 
-      - name: Run the broadcast-log spec
+      - name: Run the two specs
         working-directory: frontend
         run: |
-          npx playwright test e2e/regtest/broadcast-log.e2e.spec.ts \
+          npx playwright test e2e/regtest/broadcast-log.e2e.spec.ts e2e/regtest/recalculate-nonstandard.e2e.spec.ts \
             --config=playwright.regtest.config.ts \
             --output=test-results/broadcast-log
 

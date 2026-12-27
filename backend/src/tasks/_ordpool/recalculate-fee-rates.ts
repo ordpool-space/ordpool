@@ -39,7 +39,7 @@ import { averageFeeRate } from '../../api/_ordpool/average-fee-rate';
 import { medianFeeRate } from '../../api/_ordpool/median-fee-rate';
 import DB from '../../database';
 import { TransactionStripped } from '../../mempool.interfaces';
-import { DailyPause, isPaused, startManually } from './manual-run';
+import { DailyPause, isPaused, readDailyPause, readWhole, startManually } from './manual-run';
 
 const USAGE = 'MODE=dry-run|write START=n END=n PAUSE_MS=n PAUSE_FROM=hh:mm PAUSE_TO=hh:mm node tasks/_ordpool/recalculate-fee-rates.js';
 
@@ -62,23 +62,12 @@ interface FeeRateRow { fees: number; weight: number; tx_count: number; median_fe
 
 /** Every setting is required and none is defaulted. */
 export function readFeeRateOptions(env: NodeJS.ProcessEnv): FeeRateOptions {
-  const whole = (name: string): number => {
-    const text = env[name];
-    if (!text || !/^\d+$/.test(text)) { throw new Error(`${name} is not a whole number: ${text}`); }
-    return Number(text);
-  };
-  const time = (name: string): string => {
-    const text = env[name];
-    if (!text || !/^([01]\d|2[0-3]):[0-5]\d$/.test(text)) { throw new Error(`${name} is not a time of day like 07:05: ${text}`); }
-    return text;
-  };
   if (env.MODE !== 'dry-run' && env.MODE !== 'write') { throw new Error(`MODE is neither dry-run nor write: ${env.MODE}`); }
   const options = {
-    write: env.MODE === 'write', start: whole('START'), end: whole('END'), pauseMs: whole('PAUSE_MS'),
-    dailyPause: { from: time('PAUSE_FROM'), to: time('PAUSE_TO') },
+    write: env.MODE === 'write', start: readWhole(env, 'START'), end: readWhole(env, 'END'), pauseMs: readWhole(env, 'PAUSE_MS'),
+    dailyPause: readDailyPause(env),
   };
   if (options.start > options.end) { throw new Error(`START ${options.start} is above END ${options.end}`); }
-  if (options.dailyPause.from === options.dailyPause.to) { throw new Error(`PAUSE_FROM and PAUSE_TO are both ${options.dailyPause.from}`); }
   return options;
 }
 
