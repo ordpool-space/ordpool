@@ -2,7 +2,7 @@ import { test, expect, Page } from '@playwright/test';
 import * as path from 'node:path';
 import { base64, hex } from '@scure/base';
 import * as btc from '@scure/btc-signer';
-import { KEEP_FIRST_FEE, ONLY_COPY_QUESTION, OPEN_INSCRIBE_REMADE, OPEN_SEND_REPLACED, OPEN_SEND_SENT, REPEAT_INSCRIBE } from 'ordpool-sdk';
+import { FEE_RAISED_KEEP_PAGE, KEEP_FIRST_FEE, ONLY_COPY_QUESTION, OPEN_INSCRIBE_REMADE, OPEN_SEND_REPLACED, OPEN_SEND_SENT, REPEAT_INSCRIBE } from 'ordpool-sdk';
 import { LEATHER, textFile, visit } from './form-harness';
 
 /**
@@ -17,11 +17,11 @@ const PAYMENT_KEY = new Uint8Array(32).fill(0x11);
 const read = (raw: string): btc.Transaction =>
   btc.Transaction.fromRaw(hex.decode(raw), { allowUnknownOutputs: true, allowUnknownInputs: true, disableScriptCheck: true });
 
-interface Node { sent: btc.Transaction[]; known: Set<string>; answers: boolean; spentBy: string | null }
+interface Node { sent: btc.Transaction[]; known: Set<string>; confirmed: Set<string>; answers: boolean; spentBy: string | null }
 
 /** A Leather that signs, and a node behind a gateway: while `answers` is false every send ends in a 502. */
 async function silentNode(page: Page): Promise<Node> {
-  const node: Node = { sent: [], known: new Set(), answers: false, spentBy: null };
+  const node: Node = { sent: [], known: new Set(), confirmed: new Set(), answers: false, spentBy: null };
   await page.exposeFunction('signWithPaymentKey', (psbtHex: string) => {
     const tx = btc.Transaction.fromPSBT(hex.decode(psbtHex));
     tx.signIdx(PAYMENT_KEY, 0);
@@ -48,9 +48,9 @@ async function silentNode(page: Page): Promise<Node> {
     return r.fulfill({ json: { package_msg: 'success', 'tx-results': Object.fromEntries(pair.map(({ id }) => [id, { txid: id }])) } });
   });
   await page.route(/\/api\/tx\/[0-9a-f]{64}$/, (r) => (node.known.has(r.request().url().slice(-64))
-    ? r.fulfill({ json: { txid: r.request().url().slice(-64), status: { confirmed: false } } })
+    ? r.fulfill({ json: { txid: r.request().url().slice(-64), status: { confirmed: node.confirmed.has(r.request().url().slice(-64)) } } })
     : r.fulfill({ status: 404, body: 'Transaction not found' })));
-  await page.route(/\/api\/tx\/[0-9a-f]{64}\/status$/, (r) => r.fulfill({ json: { confirmed: false } }));
+  await page.route(/\/api\/tx\/[0-9a-f]{64}\/status$/, (r) => r.fulfill({ json: { confirmed: node.confirmed.has(r.request().url().slice(-71, -7)) } }));
   return node;
 }
 
@@ -58,16 +58,17 @@ async function silentNode(page: Page): Promise<Node> {
 const spendElsewhere = (page: Page, txid: string) => page.route(/\/api\/tx\/[0-9a-f]{64}\/outspend\/\d+$/, (r) =>
   r.fulfill({ json: { spent: true, txid, vin: 0, status: { confirmed: true, block_height: 900_000, block_hash: '00'.repeat(32), block_time: 1_750_000_000 } } }));
 
-/** The person raised the fee of `first` in their wallet: the same coins and outputs, and one more coin that pays for it, in the mempool. */
-async function raiseFee(page: Page, node: Node, first: btc.Transaction): Promise<btc.Transaction> {
+/** The person raised the fee of `first` in their wallet: the same coins and outputs, and one more coin (`payer`) that pays for it, in the mempool. */
+async function raiseFee(page: Page, node: Node, first: btc.Transaction, payer = '77'.repeat(32)): Promise<btc.Transaction> {
   const raised = new btc.Transaction({ allowUnknownOutputs: true, allowUnknownInputs: true, disableScriptCheck: true, version: first.version, lockTime: first.lockTime });
-  const inputs = [...Array.from({ length: first.inputsLength }, (_, i) => first.getInput(i)), { txid: '77'.repeat(32), index: 0, sequence: 0xfffffffd, finalScriptWitness: [new Uint8Array(64).fill(1)] }];
+  const inputs = [...Array.from({ length: first.inputsLength }, (_, i) => first.getInput(i)), { txid: payer, index: 0, sequence: 0xfffffffd, finalScriptWitness: [new Uint8Array(64).fill(1)] }];
   for (let i = 0; i < first.outputsLength; i++) { raised.addOutput(first.getOutput(i)); }
   for (const { txid, index, sequence } of inputs) { raised.addInput({ txid, index, sequence }); }
   // Signatures come last: a signed transaction takes no further input or output.
   inputs.forEach(({ finalScriptWitness }, i) => raised.updateInput(i, { finalScriptWitness }, true));
   expect(raised.id).not.toBe(first.id);
-  node.known.delete(first.id);
+  // A node drops what spends an output of the replaced one with it.
+  [first, ...node.sent.filter((tx) => hex.encode(tx.getInput(0).txid ?? new Uint8Array()) === first.id)].forEach(({ id }) => node.known.delete(id));
   node.known.add(raised.id);
   await page.route(/\/api\/tx\/[0-9a-f]{64}\/outspend\/\d+$/, (r) => r.fulfill({ json: { spent: true, txid: raised.id, vin: 0, status: { confirmed: false } } }));
   await page.route(`**/api/tx/${raised.id}/hex`, (r) => r.fulfill({ body: raised.hex }));
@@ -90,6 +91,14 @@ const setStorageFull = (page: Page, full: boolean) => page.evaluate((f) => { (wi
 const goTo = (page: Page, to: string) => page.evaluate((url) => { history.pushState({}, '', url); dispatchEvent(new PopStateEvent('popstate')); }, to);
 
 const entries = (page: Page) => page.getByTestId('open-send');
+
+/** Every advice about the fee on the screen, each with the place that gives it. */
+const feeAdvice = (page: Page): Promise<string[][]> => page.locator('[data-testid$="fee-warning"]').evaluateAll((els) => els.map((e) => [e.getAttribute('data-testid') ?? '', (e.textContent ?? '').trim()]));
+/** From the block of `first` on there is nothing to advise. */
+async function goesWithTheBlock(page: Page, node: Node, first: btc.Transaction): Promise<void> {
+  node.confirmed.add(first.id);
+  await expect.poll(async () => { await page.clock.runFor(15_000); return feeAdvice(page); }).toEqual([]);
+}
 
 /** One picture per width, and nothing of the list reaches past the screen or its box. */
 async function look(page: Page, name: string): Promise<void> {
@@ -373,10 +382,15 @@ test('the first transaction gets a higher fee in the wallet: the second one is m
   await expect.poll(() => node.sent.map((tx) => hex.encode(tx.getInput(0).txid ?? new Uint8Array()))).toEqual([raised.id]);
   expect(node.sent[0].getOutput(0)).toEqual(pair[1].getOutput(0));
   await expect(page.getByTestId('inscribe-reveal-pending')).toHaveCount(0);
+  await expect.poll(() => feeAdvice(page)).toEqual([['open-send-fee-warning', FEE_RAISED_KEEP_PAGE]]);
   await look(page, 'remade-1-inscribe-page');
   await goTo(page, '/cat21-mint');
   await expect(page.getByTestId('open-send-sentence')).toHaveText(OPEN_INSCRIBE_REMADE);
+  await expect.poll(() => feeAdvice(page)).toEqual([['open-send-fee-warning', FEE_RAISED_KEEP_PAGE]]);
   await look(page, 'remade-2-other-page');
+  await goesWithTheBlock(page, node, raised);
+  await expect(page.getByTestId('open-send-sentence')).toHaveText(OPEN_INSCRIBE_REMADE);
+  await look(page, 'remade-3-in-a-block');
 });
 
 test('a success whose first transaction then gets a higher fee: its box, its card and its file name follow the new pair', async ({ page }) => {
@@ -393,6 +407,7 @@ test('a success whose first transaction then gets a higher fee: its box, its car
   await expect(commit).toHaveAttribute('href', `/tx/${pair[0].id}`);
   await expect(reveal).toHaveAttribute('href', `/tx/${pair[1].id}`);
   await expect(entries(page)).toHaveCount(0);
+  expect(await feeAdvice(page)).toEqual([['inscribe-fee-warning', KEEP_FIRST_FEE]]);
   const raised = await raiseFee(page, node, pair[0]);
   node.known.delete(pair[1].id);
   node.sent.length = 0;
@@ -401,6 +416,7 @@ test('a success whose first transaction then gets a higher fee: its box, its car
   expect(node.sent.map((tx) => hex.encode(tx.getInput(0).txid ?? new Uint8Array()))).toEqual([raised.id]);
   await expect(reveal).toHaveAttribute('href', `/tx/${node.sent[0].id}`);
   await expect(page.getByTestId('open-send-sentence')).toHaveText(OPEN_INSCRIBE_REMADE);
+  await expect(page.getByTestId('inscribe-fee-warning')).toHaveText(FEE_RAISED_KEEP_PAGE);
   await look(page, 'success-remade-1-box');
   await page.getByTestId('inscribe-another').click();
   // Nothing on this page asks for the list again: it is read because the first transaction was replaced.
@@ -408,6 +424,33 @@ test('a success whose first transaction then gets a higher fee: its box, its car
   await expect(card).toHaveCount(1);
   await expect(card.getByTestId('history-title')).toHaveText('open.txt');
   await look(page, 'success-remade-2-past-ones');
+});
+
+test('the first transaction gets a higher fee twice, and the second time the new second one does not go out: box and card say to keep the page open; after a reload they say to leave the fee alone', async ({ page }) => {
+  const node = await silentNode(page);
+  await page.clock.install();
+  await visit(page, '/inscribe', { wallet: true, coins: 'clean' });
+  await send(page, 'inscribe');
+  await page.getByTestId('start-over').click();
+  await expect.poll(() => feeAdvice(page)).toEqual([['inscribe-reveal-fee-warning', KEEP_FIRST_FEE]]);
+  const raised = await raiseFee(page, node, node.sent[0]);
+  node.answers = true;
+  await page.clock.runFor(16_000);
+  await expect(page.getByTestId('open-send-sentence')).toHaveText(OPEN_INSCRIBE_REMADE);
+  node.answers = false;
+  const again = await raiseFee(page, node, raised, '78'.repeat(32));
+  const both = (advice: string) => [['inscribe-reveal-fee-warning', advice], ['history-fee-warning', advice]];
+  await expect.poll(async () => { await page.clock.runFor(15_000); return feeAdvice(page); }).toEqual(both(FEE_RAISED_KEEP_PAGE));
+  await expect(page.getByTestId('inscribe-reveal-pending-commit')).toHaveAttribute('title', again.id);
+  await look(page, 'raised-twice-1-not-out');
+  // The key that makes the second one again was only in the page.
+  await page.reload();
+  const card = page.locator(`[data-testid="history-card"][data-txid="${again.id}"]`);
+  await expect.poll(async () => { await page.clock.runFor(15_000); return card.getAttribute('data-finding'); }).toBe('commit-only');
+  await expect(card.getByTestId('history-fee-warning')).toHaveText(KEEP_FIRST_FEE);
+  await expect(page.getByTestId('inscribe-reveal-pending-commit')).toHaveAttribute('title', again.id);
+  await expect(page.getByTestId('inscribe-reveal-fee-warning')).toHaveText(KEEP_FIRST_FEE);
+  await look(page, 'raised-twice-2-after-a-reload');
 });
 
 test('a second transaction that was only in the page is no longer guarded once a new one is out for it', async ({ page }) => {
