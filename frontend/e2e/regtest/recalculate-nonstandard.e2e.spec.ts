@@ -42,7 +42,7 @@ test('the mark goes from a real anchor spend and from nothing else', async () =>
   sql(`CREATE OR REPLACE DATABASE ${DATABASE}; GRANT ALL ON ${DATABASE}.* TO 'mempool'@'%';
     CREATE TABLE ${DATABASE}.blocks LIKE mempool.blocks; CREATE TABLE ${DATABASE}.blocks_summaries LIKE mempool.blocks_summaries;
     SET SESSION sql_mode = '';
-    INSERT INTO ${DATABASE}.blocks (height, hash, stale) VALUES (${HEIGHT}, '${HASH}', 0);
+    INSERT INTO ${DATABASE}.blocks (height, hash, fee_span, stale) VALUES (${HEIGHT}, '${HASH}', '[]', 0);
     INSERT INTO ${DATABASE}.blocks_summaries (height, id, transactions, version) VALUES (${HEIGHT}, '${HASH}', '${textWith(V2 | MARK)}', 6)`);
 
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'nonstandard-e2e-'));
