@@ -133,10 +133,12 @@ describe('the non-standard mark follows Bitcoin Core v30.2', () => {
     });
 
     it('synthetic: only version 0 is standard inside P2SH (VerifyWitnessProgram in src/script/interpreter.cpp)', async () => {
-      const inP2sh = (redeemScript: string): any => withInput(spend('a914' + '55'.repeat(20) + '87', 'p2sh', undefined, (redeemScript.length / 2).toString(16).padStart(2, '0') + redeemScript));
+      const inP2sh = (redeemScript: string, type = 'p2sh'): any => withInput(spend('a914' + '55'.repeat(20) + '87', type, undefined, (redeemScript.length / 2).toString(16).padStart(2, '0') + redeemScript));
       expect(await isMarked(inP2sh(P2WPKH))).toBe(false);
       for (const redeemScript of ['5120' + '77'.repeat(32), '5114' + '77'.repeat(20), '51024e73', '6002' + '7777']) {
         expect(await isMarked(inP2sh(redeemScript))).toBe(true);
+        // the script counts, not the type name of the server
+        expect(await isMarked(inP2sh(redeemScript, 'unknown'))).toBe(true);
       }
     });
 
@@ -167,6 +169,7 @@ describe('the non-standard mark follows Bitcoin Core v30.2', () => {
       // the script counts, not the type name of the server
       const renamed = changed(real[name], { vout: real[name].vout.map((vout: any) => ({ ...vout, scriptpubkey_type: 'unknown' })) });
       expect(await isMarked(renamed, 920_999)).toBe(true);
+      expect(await isMarked(renamed, 921_000)).toBe(false);
     });
 
     it.each([

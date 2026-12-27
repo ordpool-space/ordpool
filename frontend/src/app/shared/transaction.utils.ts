@@ -6,7 +6,7 @@ import { StateService } from '@app/services/state.service';
 import { hash, Hash } from '@app/shared/sha256';
 import { AddressType, AddressTypeInfo, detectAddressType } from '@app/shared/address-utils';
 import * as secp256k1 from '@noble/secp256k1';
-import { DigitalArtifactAnalyserService, getRedeemScript, hasOpSuccess, isWitnessStandard, solveScript, OrdpoolTransactionFlags, ordpoolFlagsShownAt } from 'ordpool-parser';
+import { DigitalArtifactAnalyserService, getRedeemScript, hasOpSuccess, isPushOnly, isWitnessStandard, solveScript, OrdpoolTransactionFlags, ordpoolFlagsShownAt } from 'ordpool-parser';
 // HACK -- Ordpool: client-side resolver for the indexer-derived ordpool_ots
 // bit; see ORDPOOL-FLAGS-ARCHITECTURE.md §4.
 import type { OtsKnowledgeService } from '@app/services/ordinals/ots-knowledge.service';
@@ -549,6 +549,7 @@ export function isNonStandard(tx: Transaction, height?: number, network?: string
       return true;
     }
     // scriptsig-not-pushonly
+    /* HACK -- Ordpool: the script decides, the opcode names in the text of the server are another source
     if (vin.scriptsig_asm) {
       for (const op of vin.scriptsig_asm.split(' ')) {
         if (opcodes[op] && opcodes[op] > opcodes['OP_16']) {
@@ -556,8 +557,17 @@ export function isNonStandard(tx: Transaction, height?: number, network?: string
         }
       }
     }
+    */
+    // (Bitcoin Core v30.2, IsStandardTx in src/policy/policy.cpp, IsPushOnly in src/script/script.cpp)
+    if (!isPushOnly(vin.scriptsig)) {
+      return true;
+    }
     // bad-txns-nonstandard-inputs
+    const spentType = vin.prevout && solveScript(vin.prevout.scriptpubkey).type; // HACK -- Ordpool
+    /* HACK -- Ordpool: the script decides, not the type name of the server
     if (vin.prevout?.scriptpubkey_type === 'p2sh') {
+    */
+    if (spentType === 'scripthash') {
       // TODO: evaluate script (https://github.com/bitcoin/bitcoin/blob/1ac627c485a43e50a9a49baddce186ee3ad4daad/src/policy/policy.cpp#L177)
       // countScriptSigops returns the witness-scaled sigops, so divide by 4 before comparison with MAX_P2SH_SIGOPS
       const sigops = (countScriptSigops(vin.inner_redeemscript_asm || '') / 4);
@@ -581,7 +591,7 @@ export function isNonStandard(tx: Transaction, height?: number, network?: string
     } else if (vin.prevout?.scriptpubkey_type === 'anchor' && isNonStandardAnchor(vin, height, network)) {
       return true;
     */
-    } else if (vin.prevout && ['nonstandard', 'witness_unknown'].includes(solveScript(vin.prevout.scriptpubkey).type)) {
+    } else if (spentType === 'nonstandard' || spentType === 'witness_unknown') {
       return true;
     }
     // bad-witness-nonstandard
@@ -618,7 +628,7 @@ export function isNonStandard(tx: Transaction, height?: number, network?: string
         return true;
       }
       // a Taproot script path spend: script and control block are the last two items, an annex is refused above
-      if (vin.witness.length > 1 && solveScript(vin.prevout.scriptpubkey).type === 'witness_v1_taproot') {
+      if (vin.witness.length > 1 && spentType === 'witness_v1_taproot') {
         // HACK -- Ordpool: another leaf version than 0xc0 (Tapscript, BIP 342) is kept for upgrades, and so is every OP_SUCCESS
         // (Bitcoin Core v30.2, SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION and SCRIPT_VERIFY_DISCOURAGE_OP_SUCCESS in src/script/interpreter.cpp).
         // Both are policy since v0.21.0, before Taproot was active (block 709632), so no height applies.
@@ -674,7 +684,11 @@ export function isNonStandard(tx: Transaction, height?: number, network?: string
       opreturnBytes += vout.scriptpubkey.length / 2;
     }
     // dust
+    /* HACK -- Ordpool: the script decides, not the type name of the server
     if (vout.scriptpubkey_type !== 'op_return' && isDustOutput(vout.value, vout.scriptpubkey)) {
+    */
+    // HACK -- Ordpool: no OP_RETURN output is dust, whatever the server calls it (Bitcoin Core v30.2, GetDustThreshold in src/policy/policy.cpp, IsUnspendable in src/script/script.h)
+    if (solved.type !== 'nulldata' && isDustOutput(vout.value, vout.scriptpubkey)) {
       // under minimum output size
       /* HACK -- Ordpool: counted and judged after the loop, a later output can be non-standard for its own reason
       return !isStandardEphemeralDust(tx, height, network);
