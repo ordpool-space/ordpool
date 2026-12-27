@@ -40,12 +40,25 @@ on:
       - 'frontend/e2e/tsconfig.json'
       # The page-driven components this spec boots. A template change here
       # breaks the spec WITHOUT touching its file, and frontend/src/** is too
-      # broad for this heavy lane, so scope to just the inscribe / wallet-
-      # connect surfaces plus the page shell.
+      # broad for this heavy lane. So the list names every ordpool file the two
+      # forms and the page shell show or use, and e2e-lane-paths.spec.ts
+      # follows the source and fails when one is missing.
+      - 'frontend/src/app/components/_ordpool/asset-consent/**'
+      - 'frontend/src/app/components/_ordpool/asset-list/**'
+      - 'frontend/src/app/components/_ordpool/cat21-mint/**'
+      - 'frontend/src/app/components/_ordpool/family-footer/**'
       - 'frontend/src/app/components/_ordpool/inscribe-mint/**'
-      # The funding scan-port token the mint and inscribe components inject.
-      - 'frontend/src/app/services/ordinals/sdk-tokens.ts'
+      - 'frontend/src/app/components/_ordpool/iso-cube/**'
+      - 'frontend/src/app/components/_ordpool/open-sends/**'
+      - 'frontend/src/app/components/_ordpool/ordpool-fees-box-clickable/**'
+      - 'frontend/src/app/components/_ordpool/ots-stamp-verify/**'
+      - 'frontend/src/app/components/_ordpool/psbt-export-prompt/**'
+      - 'frontend/src/app/components/_ordpool/wallet-ask/**'
       - 'frontend/src/app/components/_ordpool/wallet-connect/**'
+      - 'frontend/src/app/components/_ordpool/wallet-history/**'
+      - 'frontend/src/app/components/_ordpool/*'
+      - 'frontend/src/app/services/ordinals/sdk-tokens.ts'
+      - 'frontend/src/app/services/ordinals/ord-api.service.ts'
       - 'frontend/src/app/components/master-page/**'
       - 'frontend/e2e/regtest/cat21-inscribe-dirty-matrix.e2e.spec.ts'
       - 'frontend/e2e/regtest/funding-guard-notice-leather.e2e.spec.ts'
@@ -54,6 +67,8 @@ on:
       - 'frontend/e2e/regtest/fixtures/**'
       - 'frontend/e2e/regtest/payment-address.ts'
       - 'frontend/e2e/regtest/inscribe-probe-file.ts'
+      - 'frontend/e2e/regtest/coin-list.ts'
+      - 'frontend/e2e/regtest/landing-rare.ts'
 
 permissions:
   contents: read

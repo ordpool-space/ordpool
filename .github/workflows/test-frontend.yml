@@ -7,6 +7,8 @@ on:
     paths:
       - 'frontend/**'
       - '.github/workflows/test-frontend.yml'
+      # e2e-lane-paths.spec.ts reads which paths start the wallet lanes
+      - '.github/workflows/e2e-regtest-*.yml'
       # the binding mapping docs; frontend/src/**/mapping-doc-sync checks them against the code table
       - 'docs/*-mapping.md'
 

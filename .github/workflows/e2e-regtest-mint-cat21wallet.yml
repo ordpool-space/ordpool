@@ -26,6 +26,7 @@ on:
       - 'frontend/e2e/regtest/refused-mint.ts'
       - 'frontend/e2e/regtest/inscribe-mint-cat21wallet.e2e.spec.ts'
       - 'frontend/e2e/regtest/payment-address.ts'
+      - 'frontend/e2e/regtest/coin-list.ts'
       - '.github/workflows/e2e-regtest-mint-cat21wallet.yml'
       # An SDK pin bump changes the app bundle this page-driven spec boots,
       # so dep bumps must trigger it (matches the sibling mint lane).
@@ -41,15 +42,25 @@ on:
       # The page-driven components this spec boots. A template or formatting
       # change here (e.g. grouping the Fund address into chunks) breaks the
       # spec WITHOUT touching its file, and frontend/src/** is deliberately
-      # excluded as too broad. Scope to just the mint / wallet-connect
-      # surfaces the spec interacts with. Same blind spot that let a
-      # Fund-address format change land unverified (dcd30a56e).
-      # MAINTENANCE: extend this list when the spec boots another _ordpool
-      # component, or the same silent-drift break returns for it.
+      # excluded as too broad. So the list names every ordpool file the two
+      # forms and the page shell show or use, and e2e-lane-paths.spec.ts
+      # follows the source and fails when one is missing.
+      - 'frontend/src/app/components/_ordpool/asset-consent/**'
+      - 'frontend/src/app/components/_ordpool/asset-list/**'
       - 'frontend/src/app/components/_ordpool/cat21-mint/**'
-      # The funding scan-port token the mint and inscribe components inject.
-      - 'frontend/src/app/services/ordinals/sdk-tokens.ts'
+      - 'frontend/src/app/components/_ordpool/family-footer/**'
+      - 'frontend/src/app/components/_ordpool/inscribe-mint/**'
+      - 'frontend/src/app/components/_ordpool/iso-cube/**'
+      - 'frontend/src/app/components/_ordpool/open-sends/**'
+      - 'frontend/src/app/components/_ordpool/ordpool-fees-box-clickable/**'
+      - 'frontend/src/app/components/_ordpool/ots-stamp-verify/**'
+      - 'frontend/src/app/components/_ordpool/psbt-export-prompt/**'
+      - 'frontend/src/app/components/_ordpool/wallet-ask/**'
       - 'frontend/src/app/components/_ordpool/wallet-connect/**'
+      - 'frontend/src/app/components/_ordpool/wallet-history/**'
+      - 'frontend/src/app/components/_ordpool/*'
+      - 'frontend/src/app/services/ordinals/sdk-tokens.ts'
+      - 'frontend/src/app/services/ordinals/ord-api.service.ts'
 
 permissions:
   contents: read

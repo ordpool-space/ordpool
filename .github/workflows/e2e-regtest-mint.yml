@@ -37,18 +37,25 @@ on:
       # The page-driven components these specs actually boot. A template or
       # formatting change here (e.g. grouping the Fund address into chunks)
       # breaks the specs WITHOUT touching their files, and frontend/src/**
-      # is deliberately excluded as too broad — so scope to just the mint /
-      # inscribe / wallet-connect surfaces the specs interact with. This is
-      # the blind spot that let a Fund-address format change land unverified
-      # (dcd30a56e) a few commits after its cause.
-      # MAINTENANCE: this list must name every _ordpool component the specs
-      # below boot. When a new spec boots another component, add its dir here
-      # or the same silent-drift break returns for that component.
+      # is deliberately excluded as too broad. So the list names every ordpool
+      # file the two forms and the page shell show or use, and
+      # e2e-lane-paths.spec.ts follows the source and fails when one is missing.
+      - 'frontend/src/app/components/_ordpool/asset-consent/**'
+      - 'frontend/src/app/components/_ordpool/asset-list/**'
       - 'frontend/src/app/components/_ordpool/cat21-mint/**'
+      - 'frontend/src/app/components/_ordpool/family-footer/**'
       - 'frontend/src/app/components/_ordpool/inscribe-mint/**'
-      - 'frontend/src/app/components/_ordpool/wallet-connect/**'
-      # The watch-only (xpub) inscribe spec drives the PSBT export/paste dialog.
+      - 'frontend/src/app/components/_ordpool/iso-cube/**'
+      - 'frontend/src/app/components/_ordpool/open-sends/**'
+      - 'frontend/src/app/components/_ordpool/ordpool-fees-box-clickable/**'
+      - 'frontend/src/app/components/_ordpool/ots-stamp-verify/**'
       - 'frontend/src/app/components/_ordpool/psbt-export-prompt/**'
+      - 'frontend/src/app/components/_ordpool/wallet-ask/**'
+      - 'frontend/src/app/components/_ordpool/wallet-connect/**'
+      - 'frontend/src/app/components/_ordpool/wallet-history/**'
+      - 'frontend/src/app/components/_ordpool/*'
+      - 'frontend/src/app/services/ordinals/sdk-tokens.ts'
+      - 'frontend/src/app/services/ordinals/ord-api.service.ts'
       # The page shell every one of these specs boots. A change here (e.g.
       # adding the family-footer strip) alters the rendered page without
       # touching any component dir above, so the shell must trigger the lane
@@ -82,17 +89,13 @@ on:
       - 'frontend/e2e/regtest/watch-only-page.ts'
       - 'frontend/e2e/regtest/xverse-app-phone.e2e.spec.ts'
       - 'frontend/e2e/regtest/refused-mint.ts'
-      - 'frontend/src/app/components/_ordpool/wallet-history/**'
-      # The funding scan-port token the mint and inscribe components inject.
-      - 'frontend/src/app/services/ordinals/sdk-tokens.ts'
       - 'frontend/e2e/regtest/fixtures/**'
       - 'frontend/e2e/regtest/payment-address.ts'
       - 'frontend/e2e/regtest/inscribe-probe-file.ts'
       - 'frontend/e2e/regtest/coin-list.ts'
-      # One sat, several assets: the inscribe specs read both ords; the
-      # Unisat one checks the coin card, whose strings calm-form.ts holds.
+      - 'frontend/e2e/regtest/landing-rare.ts'
+      # One sat, several assets: the inscribe specs read both ords.
       - 'frontend/e2e/regtest/multi-asset-sat.ts'
-      - 'frontend/src/app/components/_ordpool/calm-form.ts'
 
 permissions:
   contents: read
