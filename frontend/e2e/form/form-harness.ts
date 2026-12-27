@@ -124,7 +124,12 @@ export interface Visit {
   rate?: boolean | 'high';
   /** While it holds, both ords take a coin's `/output` read and never answer it. */
   isIndexSilent?: () => boolean;
+  /** While it holds, the inscribed coin carries `SECOND_INSCRIPTION` too, on the same sat as the first. */
+  hasSecondInscription?: () => boolean;
 }
+
+/** An inscription that joins the inscribed coin while the page is open (`hasSecondInscription`). */
+export const SECOND_INSCRIPTION = `${'5e'.repeat(32)}i0`;
 
 /**
  * The SDK's clean coin on sats a mainnet scan also calls plain. The captured
@@ -170,7 +175,7 @@ function manyRareSatsOutputFixture(): ReturnType<typeof rareSatOutputFixture> {
   return { ord: { ...fx.ord, sat_ranges: MANY_RARE_RANGES }, cat21Ord: { ...fx.cat21Ord, sat_ranges: MANY_RARE_RANGES } } as ReturnType<typeof rareSatOutputFixture>;
 }
 
-export async function visit(page: Page, path: string, { wallet, coins = 'clean', rate = true, isIndexSilent = () => false }: Visit): Promise<void> {
+export async function visit(page: Page, path: string, { wallet, coins = 'clean', rate = true, isIndexSilent = () => false, hasSecondInscription = () => false }: Visit): Promise<void> {
   const connected = wallet === 'one-address' ? ONE_ADDRESS : LEATHER;
   if (wallet) {
     await page.addInitScript((w) => { localStorage.setItem('LAST_CONNECTED_WALLET', w); }, JSON.stringify(connected));
@@ -198,6 +203,7 @@ export async function visit(page: Page, path: string, { wallet, coins = 'clean',
     const fx = outpoint.startsWith('a55e') ? inscribedOutputFixture(INSCRIPTION_ID) : outpoint.startsWith('b0b0') ? runeOutputFixture(LONG_RUNE_NAME) : outpoint.startsWith('a1a1') ? rareInscribedOutputFixture()
       : outpoint.startsWith('d00d') ? notIndexedOutputFixture() : outpoint.startsWith('ca7c') ? catOutputFixture()
       : outpoint.startsWith('e1e1') ? manyInscriptionsOutputFixture() : outpoint.startsWith('e2e2') ? manyRareSatsOutputFixture() : plainOutputFixture();
+    if (outpoint.startsWith('a55e') && hasSecondInscription()) { fx.ord.inscriptions = [INSCRIPTION_ID, SECOND_INSCRIPTION]; }
     const owner = outpoint.startsWith('a1a1') ? connected.ordinalsAddress : connected.paymentAddress;
     return r.fulfill(json(atWalletAddress(url.includes('ord.cat21.space') ? fx.cat21Ord : fx.ord, owner)));
   });
@@ -214,7 +220,7 @@ export async function visit(page: Page, path: string, { wallet, coins = 'clean',
     const id = decodeURIComponent(r.request().url().split('/inscription/')[1]);
     const placed = MANY_STAYING.includes(id) ? { id, coin: MANY, address: connected.paymentAddress, offset: 0 }
       : MANY_TO_FEE.includes(id) ? { id, coin: MANY, address: connected.paymentAddress, offset: MANY.value - 1 }
-        : { id: INSCRIPTION_ID, ...inscribedCoin };
+        : { id: id === SECOND_INSCRIPTION ? id : INSCRIPTION_ID, ...inscribedCoin };
     return r.fulfill(json({
       ...Object.values(inscribedAt0CoinAnswers().ordInscriptions)[0],
       id: placed.id,
