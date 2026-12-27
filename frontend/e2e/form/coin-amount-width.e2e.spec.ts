@@ -27,7 +27,10 @@ for (const width of [320, 390]) {
         await card.screenshot({ path: `${SHOTS}/${width}${form.replace('/', '-')}-${coins}.png` });
         const box = await card.evaluate((c) => {
           const section = c.closest('[data-form-section]') as HTMLElement;
-          const column = Math.min(section.parentElement?.getBoundingClientRect().right ?? Infinity, document.documentElement.clientWidth);
+          // The lock around the fields has `display: contents`, so no box: the column is the first ancestor with one.
+          let around = section.parentElement;
+          while (around && getComputedStyle(around).display === 'contents') { around = around.parentElement; }
+          const column = Math.min(around?.getBoundingClientRect().right ?? Infinity, document.documentElement.clientWidth);
           const text = c.querySelector('[data-testid="utxo-row-amount"]') as HTMLElement;
           const range = document.createRange();
           range.selectNodeContents(text);

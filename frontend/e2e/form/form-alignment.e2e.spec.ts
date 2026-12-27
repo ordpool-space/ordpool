@@ -43,6 +43,10 @@ async function boxes(page: Page, selector: string): Promise<Box[]> {
 
 /** Every selector names at least one visible element, and each starts on the column's left edge. */
 async function expectOneLeftEdge(page: Page, selectors: string[]): Promise<void> {
+  // Some parts appear once the dropped file is read ("Advanced"), so the measurement starts when all of them are there.
+  for (const selector of selectors) {
+    await expect.poll(async () => (await boxes(page, selector)).length, { message: `${selector} is on the page` }).toBeGreaterThan(0);
+  }
   const { column } = await tokens(page);
   for (const selector of selectors) {
     const found = await boxes(page, selector);
@@ -53,12 +57,28 @@ async function expectOneLeftEdge(page: Page, selectors: string[]): Promise<void>
   }
 }
 
+/**
+ * The visible boxes the layout of `parent` places: its children, and in the
+ * place of a child with `display: contents` (the lock around the fields), which
+ * has no box of its own, that child's children.
+ */
+async function sectionBoxes(page: Page, parent: string): Promise<Box[]> {
+  return page.locator(parent).evaluateAll((els, sel) => {
+    const placed = (e: Element): Element[] => Array.from(e.children).flatMap((k) => getComputedStyle(k).display === 'contents' ? placed(k) : [k]);
+    return els
+      .flatMap(placed)
+      .map((e) => e.getBoundingClientRect())
+      .filter((r) => r.width > 0 && r.height > 0)
+      .map((r) => ({ what: sel, left: r.left, top: r.top, bottom: r.bottom }));
+  }, parent);
+}
+
 /** The sections of the column and of the form sit exactly one large gap apart. */
 async function expectSectionGaps(page: Page): Promise<void> {
   const { gap } = await tokens(page);
   expect(gap).toBeGreaterThan(0);
   for (const parent of ['.mint-column', '.mint-form']) {
-    const kids = await boxes(page, `${parent} > *`);
+    const kids = await sectionBoxes(page, parent);
     expect(kids.length, `${parent} has sections`).toBeGreaterThan(1);
     for (let i = 1; i < kids.length; i++) {
       const between = kids[i].top - kids[i - 1].bottom;
@@ -88,14 +108,18 @@ async function expectPartGaps(page: Page, token: string, selector: string): Prom
     return h;
   }, token);
   expect(inner).toBeGreaterThan(0);
-  const sections = await page.locator(selector).evaluateAll((els) => els
-    .map((e) => ({
-      what: (e.getAttribute('data-form-section') ?? e.getAttribute('data-testid') ?? e.className).toString(),
-      top: e.getBoundingClientRect().top,
-      height: e.getBoundingClientRect().height,
-      kids: Array.from(e.children).map((k) => k.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0).map((r) => ({ top: r.top, bottom: r.bottom })),
-    }))
-    .filter((s) => s.height > 0 && s.kids.length > 0));
+  const sections = await page.locator(selector).evaluateAll((els) => {
+    // A child with `display: contents` has no box: its children stand in its place.
+    const placed = (e: Element): Element[] => Array.from(e.children).flatMap((k) => getComputedStyle(k).display === 'contents' ? placed(k) : [k]);
+    return els
+      .map((e) => ({
+        what: (e.getAttribute('data-form-section') ?? e.getAttribute('data-testid') ?? e.className).toString(),
+        top: e.getBoundingClientRect().top,
+        height: e.getBoundingClientRect().height,
+        kids: placed(e).map((k) => k.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0).map((r) => ({ top: r.top, bottom: r.bottom })),
+      }))
+      .filter((s) => s.height > 0 && s.kids.length > 0);
+  });
   for (const sec of sections) {
     expect(Math.abs(sec.kids[0].top - sec.top), `${sec.what}: its first part starts at its top`).toBeLessThanOrEqual(TOLERANCE);
     for (let i = 1; i < sec.kids.length; i++) {
