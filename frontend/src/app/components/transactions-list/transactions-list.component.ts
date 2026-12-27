@@ -264,6 +264,10 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
         }
 
         for (const vout of [...tx.vout, ...tx.vin.map(vin => vin.prevout).filter(prevout => prevout)]) {
+          // HACK -- Ordpool: the script says that this is an anchor, whatever the esplora server calls its type
+          if (vout.scriptpubkey === '51024e73') {
+            vout.scriptpubkey_type = 'anchor';
+          }
           if (vout.scriptpubkey_type !== 'op_return') {
             vout.postQuantumScheme ??= postQuantumScheme(vout.scriptpubkey);
             vout.postQuantumScriptHash ??= vout.postQuantumScheme && scriptHash(vout.scriptpubkey);

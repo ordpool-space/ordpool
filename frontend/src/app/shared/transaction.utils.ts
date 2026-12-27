@@ -557,6 +557,11 @@ export function isNonStandard(tx: Transaction, height?: number, network?: string
       if (sigops > MAX_P2SH_SIGOPS) {
         return true;
       }
+    // HACK -- Ordpool: the script says that this is an anchor, whatever the esplora server calls its type
+    } else if (vin.prevout?.scriptpubkey === '51024e73') {
+      if (isNonStandardAnchor(vin, height, network)) {
+        return true;
+      }
     } else if (['unknown', 'provably_unspendable', 'empty'].includes(vin.prevout?.scriptpubkey_type || '')) {
       return true;
     } else if (vin.prevout?.scriptpubkey_type === 'anchor' && isNonStandardAnchor(vin, height, network)) {

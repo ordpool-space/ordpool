@@ -214,6 +214,11 @@ export class Common {
         if (sigops > MAX_P2SH_SIGOPS) {
           return true;
         }
+      // HACK -- Ordpool: the script says that this is an anchor, whatever the esplora server calls its type
+      } else if (vin.prevout?.scriptpubkey === '51024e73') {
+        if (this.isNonStandardAnchor(vin, height)) {
+          return true;
+        }
       } else if (['unknown', 'provably_unspendable', 'empty'].includes(vin.prevout?.scriptpubkey_type || '')) {
         return true;
       } else if (vin.prevout?.scriptpubkey_type === 'anchor' && this.isNonStandardAnchor(vin, height)) {
