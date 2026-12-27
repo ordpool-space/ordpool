@@ -7,7 +7,9 @@ name: E2E (regtest broadcast log)
 # commit and reveal through its /api routes, then reads ordpool_broadcast_txs
 # straight from MariaDB. frontend/e2e/regtest/recalculate-nonstandard.e2e.spec.ts
 # starts the program of that name from the same build against the same rbitcoin
-# and MariaDB. No browser, no wallet extension.
+# and MariaDB. frontend/e2e/regtest/address-summary-fallback.e2e.spec.ts starts
+# the backend once more with electrs as the fallback behind rbitcoin. No
+# browser, no wallet extension.
 
 on:
   workflow_dispatch:
@@ -16,6 +18,7 @@ on:
     paths:
       - 'backend/src/electrs-proxy-middleware.ts'
       - 'backend/src/api/_ordpool/ordpool-broadcast-log.ts'
+      - 'backend/src/api/_ordpool/sh-creates-fallback.ts'
       - 'backend/src/api/ordpool-database-migration.ts'
       - 'backend/src/index.ts'
       - 'backend/src/api/bitcoin/esplora-api.ts'
@@ -25,6 +28,7 @@ on:
       - 'backend/package-lock.json'
       - 'frontend/e2e/regtest/broadcast-log.e2e.spec.ts'
       - 'frontend/e2e/regtest/recalculate-nonstandard.e2e.spec.ts'
+      - 'frontend/e2e/regtest/address-summary-fallback.e2e.spec.ts'
       - 'frontend/playwright.regtest.config.ts'
       - 'frontend/e2e/tsconfig.json'
       - 'frontend/package-lock.json'
@@ -81,13 +85,27 @@ jobs:
         working-directory: frontend
         run: grep -E '^[A-Z0-9_]+=' node_modules/ordpool-sdk/e2e/build-pins.env >> "$GITHUB_ENV"
 
+      # The fallback spec asks electrs. The specs' Esplora server stays
+      # rbitcoin, so electrs joins the stack through its compose profile alone.
+      - name: Checkout ordpool-electrs (the fallback Esplora server)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ordpool-space/ordpool-electrs
+          ref: ${{ env.ORDPOOL_ELECTRS_SHA }}
+          path: ordpool-electrs
+
+      - name: Add electrs to the stack
+        run: |
+          echo "ELECTRS_SRC=$GITHUB_WORKSPACE/ordpool-electrs" >> "$GITHUB_ENV"
+          echo "COMPOSE_PROFILES=electrs" >> "$GITHUB_ENV"
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Export GitHub Actions runtime for the gha cache backend
         uses: crazy-max/ghaction-github-runtime@3cb05d89e1f492524af3d41a1c98c83bc3025124 # v3.1.0
 
-      - name: Bring up consumer-environment (bitcoind + rbitcoin + mariadb)
+      - name: Bring up consumer-environment (bitcoind + rbitcoin + electrs + mariadb)
         run: |
           chmod +x frontend/node_modules/ordpool-sdk/e2e/consumer-environment-bootstrap.sh
           frontend/node_modules/ordpool-sdk/e2e/consumer-environment-bootstrap.sh --buildx-cache > stack.json
@@ -153,6 +171,15 @@ jobs:
             --config=playwright.regtest.config.ts \
             --output=test-results/broadcast-log
 
+      # Last, in its own step: it mines so many blocks that the regtest subsidy
+      # ends (halving every 150 blocks) and the block times run ahead of the clock.
+      - name: Run the address summary spec
+        working-directory: frontend
+        run: |
+          npx playwright test e2e/regtest/address-summary-fallback.e2e.spec.ts \
+            --config=playwright.regtest.config.ts \
+            --output=test-results/address-summary
+
       - name: Backend log
         if: always()
         run: tail -300 backend.log || true
@@ -173,7 +200,7 @@ jobs:
       - name: Dump container logs on failure
         if: failure()
         run: |
-          for c in "$E2E_PREFIX-consumer-bitcoind" "$E2E_PREFIX-consumer-rbitcoin" "$E2E_PREFIX-consumer-mariadb"; do
+          for c in "$E2E_PREFIX-consumer-bitcoind" "$E2E_PREFIX-consumer-rbitcoin" "$E2E_PREFIX-consumer-electrs" "$E2E_PREFIX-consumer-mariadb"; do
             echo "=== $c ==="
             docker logs "$c" 2>&1 | tail -200 || true
           done
