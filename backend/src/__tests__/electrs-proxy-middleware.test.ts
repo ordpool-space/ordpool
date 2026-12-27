@@ -618,9 +618,9 @@ describe('upstream nginx access rules', () => {
       expect(electrs.seen.map(s => s.url)).toEqual([
         '/address/bc1q/txs/summary',
         `/scripthash/${T}/txs/summary/${T}`,
-        `/address/bc1q/txs/summary?after_txid=${T}`,
+        `/address/bc1q/txs/summary/${T}`,
       ]);
-      for (const q of ['?limit=25', '?limit=4999', '?limit=5000&order=asc', '?limit=5000&offset=25']) {
+      for (const q of ['?limit=25', '?limit=4999', '?limit=5000&order=asc', '?limit=5000&offset=25', '?limit=5000&after_txid=ab', '?after_txid=']) {
         const r = await fetchText(`${url}/api/address/bc1q/txs/summary${q}`);
         expect([r.status, r.body]).toEqual([501, PAGING_NEEDS_RBITCOIN]);
       }

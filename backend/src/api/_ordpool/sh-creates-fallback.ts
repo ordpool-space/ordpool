@@ -6,8 +6,11 @@ import logger from '../../logger';
  * rbitcoin `ordpool-patched` ef5cb3d, `crates/rbitcoin-store/src/error.rs:103-106`
  * (`scripthash join exceeds --max-sh-creates ({creates} creates, cap {cap})`),
  * mapped to `SERVICE_UNAVAILABLE` in `crates/rbitcoin-esplora/src/server.rs:2398-2400`.
- * electrs answers the same query, so the backend asks electrs for exactly
- * that request instead.
+ * electrs answers the same query, so the backend asks electrs for that
+ * request instead, in the form electrs reads (`electrsQuery` in
+ * `electrs-proxy-middleware.ts`): `/txs/summary?limit=5000` goes there without
+ * its `limit`, because 5000 rows are what electrs answers by itself, and a
+ * summary's `after_txid` goes there as a path segment.
  *
  * rbitcoin also answers 503 while it cannot yet serve a large script and
  * electrs can (rbitcoin `largeaddr/totals-fold` 6381380df,

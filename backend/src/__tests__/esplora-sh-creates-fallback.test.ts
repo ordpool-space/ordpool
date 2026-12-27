@@ -178,6 +178,80 @@ describe('electrs proxy: rbitcoin max-sh-creates refusal', () => {
     } finally { await s.stop(); }
   });
 
+  // The balance history of an address page asks for the longest summary. electrs
+  // answers up to 5000 rows by itself (ordpool-electrs src/config.rs,
+  // --rest-default-max-address-summary-txs), so it gets the request without `limit`.
+  // It reads the cursor from the path alone (src/rest.rs, `last_seen_txid`).
+  test.each([
+    ['/address/' + ADDRESS + '/txs/summary?limit=5000', '/address/' + ADDRESS + '/txs/summary'],
+    ['/address/' + ADDRESS + '/txs/summary?limit=5000&after_txid=' + 'a'.repeat(64), '/address/' + ADDRESS + '/txs/summary/' + 'a'.repeat(64)],
+    ['/address/' + ADDRESS + '/txs/summary/' + 'a'.repeat(64) + '?limit=5000', '/address/' + ADDRESS + '/txs/summary/' + 'a'.repeat(64)],
+    ['/scripthash/' + 'b'.repeat(64) + '/txs/summary?limit=5000', '/scripthash/' + 'b'.repeat(64) + '/txs/summary'],
+  ])('%s refused by the socket is answered by electrs, which sees no limit', async (route, atElectrs) => {
+    const s = await stack({ status: 503, body: PAGE_BUDGET }, { status: 200, body: ELECTRS_BODY });
+    try {
+      expect(await viaProxy(s.electrsUrl, s.socketPath, route)).toEqual({ status: 200, body: ELECTRS_BODY });
+      expect(s.rbitcoin).toEqual([{ url: route }]);
+      expect(s.electrs).toEqual([{ url: atElectrs }]);
+    } finally { await s.stop(); }
+  });
+
+  test.each([
+    '/address/' + ADDRESS + '/txs/summary?limit=100',
+    '/address/' + ADDRESS + '/txs/summary?limit=5000&order=asc',
+  ])('%s refused by the socket passes through: electrs would answer other rows', async (route) => {
+    const s = await stack({ status: 503, body: PAGE_BUDGET }, { status: 200, body: ELECTRS_BODY });
+    try {
+      expect(await viaProxy(s.electrsUrl, s.socketPath, route)).toEqual({ status: 503, body: PAGE_BUDGET });
+      expect(s.rbitcoin).toEqual([{ url: route }]);
+      expect(s.electrs).toEqual([]);
+    } finally { await s.stop(); }
+  });
+
+  // The cursor becomes a path segment for electrs, so nothing but one txid may
+  // get there; electrs would read anything else as "no cursor" and answer the
+  // first page again. The values are written as a client sends them, percent-encoded.
+  test.each([
+    ['empty', 'after_txid='],
+    ['given twice', `after_txid=${'a'.repeat(64)}&after_txid=${'b'.repeat(64)}`],
+    ['given twice, the same', `after_txid=${'a'.repeat(64)}&after_txid=${'a'.repeat(64)}`],
+    ['63 digits', `after_txid=${'a'.repeat(63)}`],
+    ['65 digits', `after_txid=${'a'.repeat(65)}`],
+    ['64 characters, one no hex digit', `after_txid=${'a'.repeat(63)}g`],
+    ['a line break behind the txid', `after_txid=${'a'.repeat(64)}%0a`],
+    ['a path up', 'after_txid=../../../internal/txs'],
+    ['a path up, encoded', 'after_txid=..%2F..%2Futxo'],
+    ['a slash behind the txid, encoded', `after_txid=${'a'.repeat(64)}%2F..%2Futxo`],
+    ['a query behind the txid, encoded', `after_txid=${'a'.repeat(64)}%3Fmax_txs%3D1`],
+  ])('a summary cursor that is not one txid (%s) keeps the refusal, electrs is not asked', async (_case, cursor) => {
+    for (const query of [cursor, `limit=5000&${cursor}`]) {
+      const s = await stack({ status: 503, body: PAGE_BUDGET }, { status: 200, body: ELECTRS_BODY });
+      const route = `/address/${ADDRESS}/txs/summary?${query}`;
+      try {
+        expect(await viaProxy(s.electrsUrl, s.socketPath, route)).toEqual({ status: 503, body: PAGE_BUDGET });
+        expect(s.rbitcoin).toEqual([{ url: route }]);
+        expect(s.electrs).toEqual([]);
+      } finally { await s.stop(); }
+    }
+  });
+
+  test('a summary cursor in the path and in the query keeps the refusal, electrs is not asked', async () => {
+    const s = await stack({ status: 503, body: PAGE_BUDGET }, { status: 200, body: ELECTRS_BODY });
+    const route = `/address/${ADDRESS}/txs/summary/${'a'.repeat(64)}?limit=5000&after_txid=${'b'.repeat(64)}`;
+    try {
+      expect(await viaProxy(s.electrsUrl, s.socketPath, route)).toEqual({ status: 503, body: PAGE_BUDGET });
+      expect(s.electrs).toEqual([]);
+    } finally { await s.stop(); }
+  });
+
+  test.each(['ab', `${'a'.repeat(64)}g`, '..%2Futxo'])('a summary path cursor that is no txid (%s) is 404 and reaches neither server', async (segment) => {
+    const s = await stack({ status: 503, body: PAGE_BUDGET }, { status: 200, body: ELECTRS_BODY });
+    try {
+      expect((await viaProxy(s.electrsUrl, s.socketPath, `/address/${ADDRESS}/txs/summary/${segment}?limit=5000`)).status).toBe(404);
+      expect([s.rbitcoin, s.electrs]).toEqual([[], []]);
+    } finally { await s.stop(); }
+  });
+
   test('a malformed order is dropped before the socket, so the refusal still falls back to electrs', async () => {
     const s = await stack({ status: 503, body: CAP_REFUSAL }, { status: 200, body: ELECTRS_BODY });
     const route = '/address/' + ADDRESS + '/txs';
