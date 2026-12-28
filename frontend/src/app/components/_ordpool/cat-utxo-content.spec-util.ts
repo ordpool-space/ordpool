@@ -17,7 +17,7 @@ export function catUtxoContentOf(outpoint: string, verdict: UtxoClassification):
   const verdictOnly = typeof verdict === 'string' ? verdict : verdict.verdict;
   const detail = typeof verdict === 'string' ? undefined : verdict.assets;
   if (verdictOnly === 'clean') {
-    return { indexed: true, spent: false, assets: [], runeNames: [], runeBalances: {} };
+    return { indexed: true, spent: false, assets: [], runeNames: [], runeBalances: {}, rareSats: [], moreRareSats: false };
   }
   if (!detail) { throw new Error(`the assets on ${outpoint} could not be read`); }
   const catSatpoint = `${outpoint}:0`;
@@ -31,5 +31,7 @@ export function catUtxoContentOf(outpoint: string, verdict: UtxoClassification):
     ],
     runeNames: [...detail.runeNames],
     runeBalances: detail.runeBalances ?? null,
+    rareSats: [...detail.rareSats],
+    moreRareSats: detail.moreRareSats,
   };
 }
