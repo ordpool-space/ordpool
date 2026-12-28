@@ -40,7 +40,7 @@ function isNonStandardOutput({ scriptpubkey: script, scriptpubkey_type: type, sc
   }
 }
 
-function isDust({ scriptpubkey: script, scriptpubkey_type: type, value }: Vout): boolean {
+export function isDust({ scriptpubkey: script, scriptpubkey_type: type, value }: Vout): boolean {
   const size = script.length / 2;
   return type !== 'op_return' && value < (size + getVarIntLength(size) + 8 + (Common.isWitnessProgram(script) ? 67 : 148)) * 3;
 }

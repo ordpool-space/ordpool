@@ -73,4 +73,22 @@ describe('the limits of the non-standard mark (Bitcoin Core v30.2)', () => {
       expect(await isMarked(transaction({ vin: [input({ prevout: output('51', type) })] }))).toBe(true);
     }
   });
+
+  it.each([
+    ['P2PKH', P2PKH, 'p2pkh', 546],
+    ['P2SH', P2SH, 'p2sh', 540],
+    ['P2WPKH', '0014' + '22'.repeat(20), 'v0_p2wpkh', 294],
+    ['P2WSH', '0020' + '44'.repeat(32), 'v0_p2wsh', 330],
+    ['P2TR', '5120' + '77'.repeat(32), 'v1_p2tr', 330],
+  ])('synthetic: %s with the dust limit is standard, one sat less is not (GetDustThreshold in src/policy/policy.cpp)', async (_name, script, type, limit) => {
+    expect(await isMarked(transaction({ vout: [output(script, type, limit)] }))).toBe(false);
+    expect(await isMarked(transaction({ vout: [output(script, type, limit - 1)] }))).toBe(true);
+  });
+
+  it('synthetic: an OP_RETURN of 83 bytes is standard before block 921000, 84 are not (IsStandardTx in src/policy/policy.cpp)', async () => {
+    const carrying = (bytes: number): any => transaction({ vout: [output('6a4c' + (bytes - 3).toString(16) + '01'.repeat(bytes - 3), 'op_return', 0)] });
+    expect(await isMarked(carrying(83), 920_999)).toBe(false);
+    expect(await isMarked(carrying(84), 920_999)).toBe(true);
+    expect(await isMarked(carrying(84), 921_000)).toBe(false);
+  });
 });

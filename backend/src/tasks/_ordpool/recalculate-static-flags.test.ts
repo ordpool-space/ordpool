@@ -7,6 +7,9 @@ import { isNonStandardUpstream } from './upstream-standardness';
 /** Real transactions with the flags our database held for them, and real ones the rule of Bitcoin Core refuses. Sources are in the files. */
 const real = require('../../__tests__/api/test-data/stored-flag-transactions.json');
 const policy = require('../../__tests__/api/test-data/core-policy-transactions.json');
+const postQuantum = require('../../__tests__/api/test-data/transactions-post-quantum.json');
+/** Transaction b10c0000004d of block 850000, which spends and creates outputs of every type, bare multisig among them. */
+const everyType = require('../../__tests__/api/test-data/transactions-random.json')[3];
 
 const RANGE = { START: '767505', END: '980655', PAUSE_MS: '50', PAUSE_FROM: '03:20', PAUSE_TO: '04:30', MIN_FREE_GB: '100', DISK_PATH: '/' };
 const COMPARE = { MODE: 'compare', SAMPLE: '200', ...RANGE };
@@ -66,10 +69,16 @@ describe('deviationsOf', () => {
   const { ordinary } = real;
   const withInput = (parts: object, prevout: object = {}): any => changed(ordinary.tx, { vin: [{ ...ordinary.tx.vin[0], ...parts, prevout: { ...ordinary.tx.vin[0].prevout, ...prevout } }] });
 
+  const odd = { scriptpubkey: '51', scriptpubkey_asm: 'OP_PUSHNUM_1', scriptpubkey_type: 'unknown', value: 100_000 };
+  const withOutput = (scriptpubkey: string, scriptpubkey_asm: string, scriptpubkey_type: string): any =>
+    changed(ordinary.tx, { vout: [...ordinary.tx.vout, { scriptpubkey, scriptpubkey_asm, scriptpubkey_type, value: 100_000 }] });
+
   it.each<[string, any, number, string]>([
     ['a stack item of 208 bytes', real.largeStackItem.tx, 971_894, 'taproot script path'],
     ['an OP_SUCCESS', policy.opSuccess, 758_737, 'op_success'],
-    ['two dust outputs', policy.twoDustOutputs, 953_243, 'outputs'],
+    ['two dust outputs', policy.twoDustOutputs, 953_243, 'more than one dust output'],
+    ['synthetic: a script without a type after a dust output', changed(policy.oneDustOutputNoFee, { vout: [...policy.oneDustOutputNoFee.vout, odd] }), 953_243, 'outputs beside a dust output'],
+    ['synthetic: an OP_RETURN with an opcode behind it', withOutput('6a61', 'OP_RETURN OP_NOP', 'op_return'), 980_222, 'output without a type'],
     ['synthetic: version 0', changed(ordinary.tx, { version: 0 }), 980_222, 'version below 1'],
     ['synthetic: version 3 in block 863500', changed(ordinary.tx, { version: 3 }), 863_500, 'no activation height'],
     ['synthetic: a P2WSH script above 3600 bytes', changed(withInput({ witness: ['ab'.repeat(3601)] }, { scriptpubkey: `0020${'11'.repeat(32)}`, scriptpubkey_type: 'v0_p2wsh' }), { weight: 4100 }), 980_222, 'witness limits'],
@@ -79,6 +88,47 @@ describe('deviationsOf', () => {
     const flags = computed(tx, height);
     expect(flags & F.nonstandard).toBe(F.nonstandard);
     expect(deviationsOf(flags & ~F.nonstandard, tx, height)).toEqual([{ flag: 'nonstandard', stored: false, reason }]);
+  });
+
+  const KEY = '88'.repeat(32);
+  it.each([
+    ['a hybrid key', `514107${KEY.repeat(2)}51ae`, `OP_PUSHNUM_1 OP_PUSHBYTES_65 07${KEY.repeat(2)} OP_PUSHNUM_1 OP_CHECKMULTISIG`],
+    ['a key pushed with OP_PUSHDATA1', `514c2102${KEY}51ae`, `OP_PUSHNUM_1 OP_PUSHDATA1 02${KEY} OP_PUSHNUM_1 OP_CHECKMULTISIG`],
+  ])("synthetic: upstream's rule marks a multisig with %s", (_name, script, asm) => {
+    const tx = withOutput(script, asm, 'multisig');
+    const flags = computed(tx, 980_222);
+    expect(flags & F.nonstandard).toBe(0n);
+    expect(deviationsOf(flags | F.nonstandard, tx, 980_222)).toEqual([{ flag: 'nonstandard', stored: true, reason: 'multisig key upstream does not read' }]);
+    // The key explains the mark only where nothing else sets it: here an OP_RETURN with another type name does as well.
+    const other = changed(tx, { vout: [...tx.vout, { scriptpubkey: '6a0101', scriptpubkey_asm: '', scriptpubkey_type: 'unknown', value: 0 }] });
+    expect(deviationsOf(computed(other, 980_222) | F.nonstandard, other, 980_222)).toEqual([{ flag: 'nonstandard', stored: true, reason: null }]);
+  });
+
+  it.each([
+    ['an OP_RETURN called unknown', '6a0101', 'unknown'],
+    ['a P2PKH called multisig', `76a914${'66'.repeat(20)}88ac`, 'multisig'],
+  ])('synthetic: a mark that only a wrong type name of the server sets has no reason: %s', (_name, script, type) => {
+    const tx = withOutput(script, '', type);
+    const flags = computed(tx, 980_222);
+    expect(flags & F.nonstandard).toBe(0n);
+    expect(isNonStandardUpstream(tx, 980_222)).toBe(true);
+    expect(deviationsOf(flags | F.nonstandard, tx, 980_222)).toEqual([{ flag: 'nonstandard', stored: true, reason: null }]);
+  });
+
+  it('a server that called every multisig of a transaction unknown', () => {
+    const tx = everyType;
+    const flags = computed(tx, tx.status.block_height);
+    expect(flags & F.p2ms).toBe(F.p2ms);
+    expect(deviationsOf(flags & ~F.p2ms, tx, tx.status.block_height)).toEqual([{ flag: 'p2ms', stored: false, reason: 'multisig called unknown' }]);
+  });
+
+  it('a backend without the post-quantum flag', () => {
+    const [tx] = postQuantum;
+    const flags = computed(tx, tx.status.block_height);
+    expect(flags & F.post_quantum).toBe(F.post_quantum);
+    expect(deviationsOf(flags & ~F.post_quantum, tx, tx.status.block_height)).toEqual([{ flag: 'post_quantum', stored: false, reason: 'no post-quantum flag' }]);
+    // The other way round no backend stores it, so nothing explains it.
+    expect(deviationsOf(BigInt(ordinary.storedFlags) | F.post_quantum, ordinary.tx, ordinary.height)).toEqual([{ flag: 'post_quantum', stored: true, reason: null }]);
   });
 
   it('synthetic: a server that called an unknown script multisig for its last byte', () => {
@@ -97,6 +147,10 @@ describe('deviationsOf', () => {
       { flag: 'nonstandard', stored: true, reason: null }, { flag: 'annex', stored: true, reason: null }, { flag: 'coinjoin', stored: true, reason: null },
     ]);
     expect(deviationsOf(flags & ~F.p2wpkh, tx, height)).toEqual([{ flag: 'p2wpkh', stored: false, reason: null }]);
+    // A multisig without valid keys is marked under every rule there was, whatever the server calls it.
+    const { multisigWithoutValidKeys: keyless } = policy;
+    const at = keyless.status.block_height;
+    expect(deviationsOf(computed(keyless, at) & ~F.nonstandard, keyless, at)).toEqual([{ flag: 'nonstandard', stored: false, reason: null }]);
     // Too heavy under every rule there was, so the missing mark is not explained by its version.
     const heavy = changed(tx, { version: 0, weight: 400_001 });
     expect(deviationsOf(computed(heavy, height) & ~F.nonstandard, heavy, height)).toEqual([{ flag: 'nonstandard', stored: false, reason: null }]);

@@ -2,7 +2,7 @@ import { getRedeemScript, hasOpSuccess, isWitnessStandard, solveScript } from 'o
 
 import { Common } from '../../api/common';
 import { TransactionExtended, TransactionFlags } from '../../mempool.interfaces';
-import { endsAtScriptPath, isNonStandardUpstream } from './upstream-standardness';
+import { endsAtScriptPath, isDust, isNonStandardUpstream } from './upstream-standardness';
 
 /** The flags of mempool that follow from a transaction, the outputs it spends and its height alone (`Common.setStaticFlags`). */
 export const STATIC_FLAGS = [
@@ -56,11 +56,33 @@ function whyInput({ prevout, scriptsig, witness }: Vin): string | null {
   return type === 'witness_v1_taproot' && witness?.length > 1 && hasOpSuccess(witness[witness.length - 2]) ? 'op_success' : null;
 }
 
+/** What the rule of this backend looks at in the outputs and upstream's does not. */
+function whyOutputs({ vout }: TransactionExtended): string | null {
+  const dust = vout.filter(isDust).length;
+  if (dust > 1) { return 'more than one dust output'; }
+  // Upstream's rule ends at the dust output: it sees neither a type nor the size of the OP_RETURNs behind it.
+  if (dust === 1) { return 'outputs beside a dust output'; }
+  return vout.some((out) => typeOf(out.scriptpubkey) === 'nonstandard') ? 'output without a type' : null;
+}
+
 /** The first thing the rule of this backend looks at and upstream's does not. */
-function whyStricter(tx: TransactionExtended): string {
+function whyStricter(tx: TransactionExtended): string | null {
   if (tx.version < 1) { return 'version below 1'; }
   if (tx.vin.some(endsAtScriptPath)) { return 'taproot script path'; }
-  return tx.vin.map(whyInput).find((why) => why !== null) ?? 'outputs';
+  return tx.vin.map(whyInput).find((why) => why !== null) ?? whyOutputs(tx);
+}
+
+/**
+ * Why upstream's rule marks a transaction and the rule of this backend does not.
+ * There is one case: a bare multisig with a key Bitcoin Core accepts and
+ * upstream does not read, because it is a hybrid key (06, 07) or is not pushed
+ * with OP_PUSHBYTES. The mark has this reason only when it is gone once the
+ * multisigs count as ordinary outputs.
+ */
+function whyWider(tx: TransactionExtended, height: number): string | null {
+  const isMultisig = (out: TransactionExtended['vout'][number]): boolean => out.scriptpubkey_type === 'multisig' && typeOf(out.scriptpubkey) === 'multisig';
+  const read = { ...tx, vout: tx.vout.map((out) => isMultisig(out) ? { ...out, scriptpubkey_type: 'p2pk' } : out) };
+  return isNonStandardUpstream(read, height) ? null : 'multisig key upstream does not read';
 }
 
 /**
@@ -74,7 +96,7 @@ function whyNonStandard(given: TransactionExtended, height: number, stored: bool
   const tx = renamed(given, isAnchor, 'anchor');
   if (isNonStandardUpstream(tx, height) === stored) {
     if (!stored) { return whyStricter(tx); }
-    return tx.vin[0].is_coinbase ? 'coinbase' : 'upstream rule';
+    return tx.vin[0].is_coinbase ? 'coinbase' : whyWider(tx, height);
   }
   if (isNonStandardUpstream(renamed(tx, isAnchor, 'unknown'), height) === stored) { return 'anchor called unknown'; }
   if (isNonStandardUpstream(renamed(tx, looksLikeMultisig, 'multisig'), height) === stored) { return 'unknown script called multisig'; }
@@ -91,6 +113,7 @@ function reasonOf(flag: StaticFlag, stored: boolean, tx: TransactionExtended, he
       if (gives(renamed(tx, looksLikeMultisig, 'multisig'))) { return 'unknown script called multisig'; }
       return gives(renamed(tx, (script) => typeOf(script) === 'multisig', 'unknown')) ? 'multisig called unknown' : null;
     case 'coinjoin': return stored && wasCoinjoin(tx) ? 'wider coinjoin rule' : null;
+    // A backend that does not know this flag stores it for no transaction, so there is nothing to compute.
     case 'post_quantum': return stored ? null : 'no post-quantum flag';
     default: return null;
   }
@@ -99,7 +122,8 @@ function reasonOf(flag: StaticFlag, stored: boolean, tx: TransactionExtended, he
 /**
  * Compares the stored flags of a transaction with the ones the backend
  * computes. A deviation has a reason only when a computation the backend is
- * known to have used gives exactly the stored value.
+ * known to have used gives exactly the stored value. For a missing post-quantum
+ * flag that computation is the backend without this flag.
  */
 export function deviationsOf(stored: bigint, tx: TransactionExtended, height: number): Deviation[] {
   const different = stored ^ Common.setStaticFlags(tx, 0n, height);
