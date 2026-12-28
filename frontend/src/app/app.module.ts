@@ -1,5 +1,5 @@
 import { BrowserModule } from '@angular/platform-browser';
-import { inject, ModuleWithProviders, NgModule } from '@angular/core';
+import { inject, ModuleWithProviders, NgModule, provideAppInitializer } from '@angular/core';
 import { HTTP_INTERCEPTORS, provideHttpClient, withInterceptorsFromDi } from '@angular/common/http';
 import { BrowserAnimationsModule } from '@angular/platform-browser/animations';
 import { ZONE_SERVICE } from '@app/injection-tokens';
@@ -38,6 +38,8 @@ import { Cat21ApiService, Cat21SdkConfig, Cat21Service, UtxoContentScanner, Wall
 import { cat21Config, bitcoinNetwork, contentScanFor } from '@app/services/ordinals/sdk-tokens';
 import { environment } from '@environments/environment';
 import { BlockstreamApiService } from '@app/services/ordinals/blockstream-api.service';
+import { MissingPageComponent } from '@components/_ordpool/missing-page/missing-page.component';
+import { MissingPageService } from '@components/_ordpool/missing-page/missing-page.service';
 
 
 const providers = [
@@ -107,10 +109,13 @@ const providers = [
     AppRoutingModule,
     BrowserAnimationsModule,
     SharedModule,
+    MissingPageComponent, // HACK -- Ordpool
   ],
   providers: [
     provideHttpClient(withInterceptorsFromDi()),
     DatePipe,
+    // HACK -- Ordpool: listens before the first navigation
+    provideAppInitializer(() => { inject(MissingPageService); }),
     ...providers
   ]
 })

@@ -1,0 +1,40 @@
+import { Location } from '@angular/common';
+import { inject, Injectable, signal } from '@angular/core';
+import { NavigationError, NavigationStart, Router } from '@angular/router';
+import { isMissingChunk } from '@app/shared/ordpool-chunk-retry';
+
+/**
+ * The address of a page whose files did not arrive, after every repeat of
+ * `withChunkRetry`. The first navigation is over before the root component
+ * exists, so this service is started by an app initializer.
+ */
+@Injectable({ providedIn: 'root' })
+export class MissingPageService {
+  private readonly router = inject(Router);
+  private readonly location = inject(Location);
+  private readonly missing = signal<string | null>(null);
+  readonly url = this.missing.asReadonly();
+
+  constructor() {
+    this.router.events.subscribe((event) => {
+      if (event instanceof NavigationStart) {
+        this.missing.set(null);
+      } else if (event instanceof NavigationError && isMissingChunk(event.error)) {
+        this.missing.set(event.url);
+        // The router puts the address of the page before back. On the first
+        // navigation there is none and it writes "/", so a reload would open
+        // the start page.
+        if (!this.router.navigated) {
+          this.location.replaceState(event.url);
+        }
+      }
+    });
+  }
+
+  tryAgain(): void {
+    const url = this.missing();
+    if (url !== null) {
+      this.router.navigateByUrl(url);
+    }
+  }
+}
