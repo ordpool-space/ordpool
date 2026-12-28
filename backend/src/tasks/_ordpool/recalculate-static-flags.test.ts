@@ -124,6 +124,22 @@ describe('deviationsOf', () => {
     expect(deviationsOf(flags & ~F.p2ms, tx, tx.status.block_height)).toEqual([{ flag: 'p2ms', stored: false, reason: 'multisig called unknown' }]);
   });
 
+  it('the spend of a multisig of 20 keys, as it is stored: electrs calls that output unknown', () => {
+    const { tx, height, storedFlags } = real.multisigOf20;
+    expect(deviationsOf(BigInt(storedFlags), tx, height)).toEqual([
+      { flag: 'nonstandard', stored: true, reason: 'multisig called unknown' }, { flag: 'p2ms', stored: false, reason: 'multisig called unknown' },
+    ]);
+  });
+
+  it.each([
+    [3, '53', null], [15, '5f', null], [16, '60', 'multisig called unknown'], [17, '0111', 'multisig called unknown'],
+  ])('synthetic: electrs knows a multisig of up to 15 keys, so the mark on the spend of one of %d (%s) has the reason %s', (keys, number, reason) => {
+    const tx = withInput({ witness: [] }, { scriptpubkey: `51${`2102${KEY}`.repeat(keys)}${number}ae`, scriptpubkey_type: 'multisig' });
+    const flags = computed(tx, 980_222);
+    expect(flags & (F.nonstandard | F.p2ms)).toBe(F.p2ms);
+    expect(deviationsOf(flags | F.nonstandard, tx, 980_222)).toEqual([{ flag: 'nonstandard', stored: true, reason }]);
+  });
+
   it('a backend without the post-quantum flag', () => {
     const [tx] = postQuantum;
     const flags = computed(tx, tx.status.block_height);

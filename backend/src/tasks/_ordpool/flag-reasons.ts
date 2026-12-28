@@ -27,6 +27,13 @@ const typeOf = (script: string | undefined): string => solveScript(script ?? '')
 /** A server that looks only at the last byte, OP_CHECKMULTISIG or OP_CHECKMULTISIGVERIFY, calls such a script multisig. */
 const looksLikeMultisig = (script: string): boolean => ['nonstandard', 'witness_unknown'].includes(typeOf(script)) && /a[ef]$/.test(script);
 
+/**
+ * A multisig that electrs calls unknown (is_bare_multisig in its src/rest.rs):
+ * the number of keys in front of OP_CHECKMULTISIG has to be one of OP_1 to
+ * OP_15. Bitcoin Core reads up to 20 keys, and pushes a number above 16 as a byte.
+ */
+const isMultisigElectrsMisses = (script: string): boolean => typeOf(script) === 'multisig' && !/5[1-9a-f]ae$/.test(script);
+
 /** The transaction as a server describes it that gives these scripts another type name. */
 function renamed(tx: TransactionExtended, applies: (script: string) => boolean, name: string): TransactionExtended {
   const rename = <T extends { scriptpubkey: string; scriptpubkey_type: string }>(out: T): T => applies(out.scriptpubkey) ? { ...out, scriptpubkey_type: name } : out;
@@ -100,6 +107,7 @@ function whyNonStandard(given: TransactionExtended, height: number, stored: bool
   }
   if (isNonStandardUpstream(renamed(tx, isAnchor, 'unknown'), height) === stored) { return 'anchor called unknown'; }
   if (isNonStandardUpstream(renamed(tx, looksLikeMultisig, 'multisig'), height) === stored) { return 'unknown script called multisig'; }
+  if (isNonStandardUpstream(renamed(tx, isMultisigElectrsMisses, 'unknown'), height) === stored) { return 'multisig called unknown'; }
   if (isNonStandardUpstream(tx, WITHOUT_ACTIVATION) === stored) { return 'no activation height'; }
   return isNonStandardUpstream({ ...tx, sigops: 0 }, height) === stored ? 'sigops not counted' : null;
 }
