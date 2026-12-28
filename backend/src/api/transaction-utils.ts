@@ -286,7 +286,7 @@ class TransactionUtils {
       }
     }
 
-    if (vin.prevout.scriptpubkey_type === 'v0_p2wsh' && vin.witness) {
+    if (vin.prevout.scriptpubkey_type === 'v0_p2wsh' && vin.witness?.length) { // HACK -- Ordpool: Core's transactions carry an empty list, and before segwit such an output was spent without a witness
       const witnessScript = vin.witness[vin.witness.length - 1];
       vin.inner_witnessscript_asm = this.convertScriptSigAsm(witnessScript);
     }

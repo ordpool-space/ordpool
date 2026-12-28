@@ -34,7 +34,7 @@ const textOf = (rows: Row[]): string => JSON.stringify(rows.map(([tx, flags], i)
 /** The run against MariaDB: what it compares, what it changes, what it leaves alone, and the way back. */
 describe('recalculate-static-flags (integration, live MariaDB)', () => {
   const LOGS = fs.mkdtempSync(path.join(os.tmpdir(), 'static-flags-'));
-  const OPTIONS: StaticFlagOptions = { bits: ['nonstandard'], sample: null, write: true, start: HEIGHT, end: HEIGHT, control: [], pauseMs: 0, dailyPause: DAILY_PAUSE, minFreeBytes: 0, diskPath: '/', flagLog: null };
+  const OPTIONS: StaticFlagOptions = { bits: ['nonstandard'], sample: null, source: 'esplora', write: true, start: HEIGHT, end: HEIGHT, control: [], pauseMs: 0, dailyPause: DAILY_PAUSE, minFreeBytes: 0, diskPath: '/', flagLog: null };
   const COMPARE = { bits: null, write: false };
   let logs = 0;
   let poolId: number;

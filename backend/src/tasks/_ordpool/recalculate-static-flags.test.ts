@@ -20,10 +20,11 @@ const read = (env: object): unknown => readStaticFlagOptions(env as NodeJS.Proce
 describe('the settings of a run over the static flags', () => {
   const both = { start: 767505, end: 980655, pauseMs: 50, dailyPause: { from: '03:20', to: '04:30' }, minFreeBytes: 100e9, diskPath: '/' };
   it('reads them all', () => {
-    expect(read(COMPARE)).toEqual({ ...both, write: false, bits: null, sample: 200, control: [], flagLog: null });
-    expect(read({ ...COMPARE, SAMPLE: 'all' })).toEqual({ ...both, write: false, bits: null, sample: null, control: [], flagLog: null });
-    expect(read(DRY)).toEqual({ ...both, write: false, bits: ['nonstandard', 'coinjoin'], sample: null, control: [930286, 980222], flagLog: null });
-    expect(read(WRITE)).toEqual({ ...both, write: true, bits: ['nonstandard'], sample: null, control: [], flagLog: '/tmp/log.ndjson' });
+    expect(read(COMPARE)).toEqual({ ...both, write: false, bits: null, sample: 200, source: 'esplora', control: [], flagLog: null });
+    expect(read({ ...COMPARE, SOURCE: 'bitcoind' })).toMatchObject({ bits: null, source: 'bitcoind' });
+    expect(read({ ...COMPARE, SAMPLE: 'all' })).toEqual({ ...both, write: false, bits: null, sample: null, source: 'esplora', control: [], flagLog: null });
+    expect(read(DRY)).toEqual({ ...both, write: false, bits: ['nonstandard', 'coinjoin'], sample: null, source: 'esplora', control: [930286, 980222], flagLog: null });
+    expect(read(WRITE)).toEqual({ ...both, write: true, bits: ['nonstandard'], sample: null, source: 'esplora', control: [], flagLog: '/tmp/log.ndjson' });
   });
   it.each([COMPARE, DRY, WRITE].flatMap((env) => Object.keys(env).map((name) => [env.MODE, name, env] as const)))('refuses %s without %s', (_mode, name, env) => {
     expect(() => read({ ...env, [name]: undefined })).toThrow(new RegExp(name));
@@ -31,6 +32,7 @@ describe('the settings of a run over the static flags', () => {
   it.each<[object, object, RegExp]>([
     [COMPARE, { BITS: 'nonstandard' }, /BITS has no meaning/], [COMPARE, { FLAG_LOG: '/tmp/log' }, /FLAG_LOG has no meaning/], [COMPARE, { CONTROL: '930286' }, /CONTROL has no meaning/],
     [COMPARE, { SAMPLE: '1' }, /SAMPLE 1 is not between 2/], [COMPARE, { SAMPLE: '213152' }, /not between 2 and the 213151 heights/], [COMPARE, { START: '980656' }, /above END/],
+    [COMPARE, { SOURCE: 'electrs' }, /SOURCE is none of esplora bitcoind: electrs/], [DRY, { SOURCE: 'bitcoind' }, /SOURCE belongs to MODE=compare/], [WRITE, { SOURCE: 'bitcoind' }, /SOURCE belongs to MODE=compare/],
     [DRY, { SAMPLE: '200' }, /SAMPLE belongs to MODE=compare/], [DRY, { BITS: 'nonstandard,cpfp_parent' }, /BITS names cpfp_parent/], [DRY, { BITS: 'ordpool_cat21' }, /BITS names ordpool_cat21/],
     [DRY, { FLAG_LOG: '/tmp/log' }, /keeps no log/], [WRITE, { CONTROL: '930286' }, /CONTROL belongs to a dry run/],
   ])('refuses %j with %j', (env, wrong, message) => {

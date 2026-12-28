@@ -4,8 +4,12 @@ import * as http from 'http';
 import { AddressInfo } from 'net';
 import * as os from 'os';
 import * as path from 'path';
+import { Common } from '../api/common';
+import bitcoinClient from '../api/bitcoin/bitcoin-client';
+import transactionUtils from '../api/transaction-utils';
 import DB from '../database';
 import { TransactionFlags } from '../mempool.interfaces';
+import { nodeSources } from '../tasks/_ordpool/node-sources';
 import { ANCHOR_SPEND_HEIGHT, anchorSpend } from './nonstandard-fixtures';
 import { cleanupTestData, insertTestBlock, insertTestPool, setupOrdpoolTestDatabase, waitForDatabase } from './test-helpers';
 
@@ -115,6 +119,63 @@ describe('programs started by hand (integration, built, own process)', () => {
       expect(asked).toEqual([['getblockstats', [hash, ['avgfeerate', 'total_weight', 'totalfee']]]]);
     } finally {
       await new Promise((resolve) => bitcoind.close(resolve));
+      fs.rmSync(folder, { recursive: true, force: true });
+    }
+  }, 90_000);
+
+  test('recalculate-static-flags with SOURCE=bitcoind asks bitcoind for one block after the other, and the esplora server for nothing', async () => {
+    const { block } = require('../__tests__/api/test-data/core-block-every-script.json');
+    const heights = [981_701, 981_702, 981_703];
+    const hashes = heights.map((height) => height.toString(16).padStart(64, '0'));
+    jest.spyOn(bitcoinClient, 'getBlock').mockImplementation(async () => structuredClone(block));
+    const txs = await nodeSources('bitcoind').readBlockTransactions(hashes[0]);
+    jest.restoreAllMocks();
+    await cleanupTestData();
+    const poolId = await insertTestPool({ name: 'Unknown', slug: 'unknown' });
+    for (const [i, height] of heights.entries()) {
+      await insertTestBlock({ height, hash: hashes[i], poolId, weight: 3_994_052, tx_count: txs.length, blockTimestamp: new Date('2026-12-20T00:00:00Z') });
+      const summary = txs.map((tx) => ({ txid: tx.txid, fee: 1, vsize: 80, value: 256, rate: 0.0125, flags: `${Common.setStaticFlags(transactionUtils.extendMempoolTransaction(tx), 0n, height)}`, time: 1 }));
+      await DB.query('INSERT INTO blocks_summaries (height, id, transactions, version) VALUES (?, ?, ?, 6)', [height, hashes[i], JSON.stringify(summary)]);
+    }
+
+    const asked: unknown[] = [];
+    let [open, most, versions] = [0, 0, 0];
+    const bitcoind = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => body += chunk).on('end', () => {
+        const { id, method, params } = JSON.parse(body);
+        const answer = (result: object): unknown => res.setHeader('Content-Type', 'application/json').end(JSON.stringify({ id, error: null, result }));
+        // backend-info asks for the version once when it is loaded.
+        if (method === 'getnetworkinfo') { versions++; answer({ version: 300200, subversion: '/Satoshi:30.2.0/' }); return; }
+        asked.push([method, params]);
+        most = Math.max(most, ++open);
+        setTimeout(() => { open--; answer(block); }, 50);
+      });
+    });
+    let esploraRequests = 0;
+    const esplora = http.createServer((_req, res) => { esploraRequests++; res.statusCode = 503; res.end('not ready'); });
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'bitcoind-'));
+    try {
+      for (const server of [bitcoind, esplora]) { await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve)); }
+      const [corePort, esploraPort] = [bitcoind, esplora].map((server) => (server.address() as AddressInfo).port);
+      const config = JSON.parse(fs.readFileSync(path.join(build, 'config.json'), 'utf8'));
+      Object.assign(config.CORE_RPC, { HOST: '127.0.0.1', PORT: corePort });
+      Object.assign(config.ESPLORA, { REST_API_URL: `http://127.0.0.1:${esploraPort}`, READYZ_URL: `http://127.0.0.1:${esploraPort}/readyz` });
+      fs.writeFileSync(path.join(folder, 'config.json'), JSON.stringify(config));
+      const hour = String((new Date().getUTCHours() + 12) % 24).padStart(2, '0');
+      const child = spawn(process.execPath, [`${TASKS}/recalculate-static-flags.js`], { cwd: build, timeout: 60_000, env: {
+        PATH: process.env.PATH, MEMPOOL_CONFIG_FILE: path.join(folder, 'config.json'), MODE: 'compare', SAMPLE: 'all', SOURCE: 'bitcoind',
+        START: `${heights[0]}`, END: `${heights[2]}`, PAUSE_MS: '0', PAUSE_FROM: `${hour}:00`, PAUSE_TO: `${hour}:01`, MIN_FREE_GB: '0', DISK_PATH: '/',
+      } });
+      let said = '';
+      child.stdout.on('data', (chunk) => said += chunk);
+      child.stderr.on('data', (chunk) => said += chunk);
+      const code = await new Promise((resolve) => child.on('close', resolve));
+      expect(said).toContain('3 blocks, blocks_summaries, transactions from bitcoind, pause');
+      expect(said).toContain(`complete, 3 of 3 blocks, the last one ${heights[2]}, {"transactions":${3 * txs.length},"changedRows":0,"unchangedRows":3,`);
+      expect({ code, asked, most, versions, esploraRequests }).toEqual({ code: 0, versions: 1, asked: hashes.map((hash) => ['getblock', [hash, 3]]), most: 1, esploraRequests: 0 });
+    } finally {
+      await Promise.all([bitcoind, esplora].map((server) => new Promise((resolve) => server.close(resolve))));
       fs.rmSync(folder, { recursive: true, force: true });
     }
   }, 90_000);

@@ -35,6 +35,7 @@ on:
       - 'frontend/e2e/regtest/recalculate-static-flags.e2e.spec.ts'
       - 'frontend/e2e/regtest/recalculate-fee-rates.e2e.spec.ts'
       - 'frontend/e2e/regtest/stored-marks.ts'
+      - 'frontend/e2e/regtest/every-script-block.ts'
       - 'frontend/e2e/regtest/address-summary-fallback.e2e.spec.ts'
       - 'frontend/playwright.regtest.config.ts'
       - 'frontend/e2e/tsconfig.json'

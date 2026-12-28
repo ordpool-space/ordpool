@@ -117,6 +117,8 @@ export abstract class MarkRun extends LockedRun {
   protected abstract visit(height: number, hash: string): Promise<boolean | null>;
   /** The blocks the run goes through, out of the stored ones of the range. */
   protected choose(blocks: StoredBlock[]): StoredBlock[] { return blocks; }
+  /** What else the first line of the log says about the run. */
+  protected details(): string { return ''; }
   /** What makes the run fail once every block is done; null: nothing. */
   protected failure(): string | null { return null; }
 
@@ -125,7 +127,7 @@ export abstract class MarkRun extends LockedRun {
     const { log } = this.sources;
     if (write) { await this.logWriter().markCut(); }
     const { blocks, gaps } = await this.selectBlocks();
-    log(`${write ? 'write' : this.changes ? 'dry run' : 'comparison'}, heights ${start} to ${end}, ${blocks.length} blocks, ${this.tables.join(' and ')}, pause ${pauseMs} ms and from ${dailyPause.from} to ${dailyPause.to}, at least ${minFreeBytes / 1e9} GB free on ${diskPath}`);
+    log(`${write ? 'write' : this.changes ? 'dry run' : 'comparison'}, heights ${start} to ${end}, ${blocks.length} blocks, ${this.tables.join(' and ')}${this.details()}, pause ${pauseMs} ms and from ${dailyPause.from} to ${dailyPause.to}, at least ${minFreeBytes / 1e9} GB free on ${diskPath}`);
 
     const wrong = new Set<number>();
     let done = 0;

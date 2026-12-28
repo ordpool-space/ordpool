@@ -21,6 +21,9 @@
  *   SAMPLE        required for compare, refused otherwise: "all", or how many
  *                 blocks, spread evenly over the stored ones, the first and the
  *                 last included
+ *   SOURCE        who gives the transactions of a block: "esplora", as without
+ *                 this setting, or "bitcoind", which is asked for one block
+ *                 after the other. Only for compare, refused otherwise
  *   BITS          required for dry-run and write, refused for compare: the flags
  *                 to correct, by the names below. Every other flag is compared
  *                 and counted, and stays as it is stored
@@ -68,7 +71,7 @@
  * 2 wrong usage, 3 stopped by a signal.
  */
 // First, because esplora-api and common import each other: loaded from this end, Common is there when esplora-api reads it.
-import { nodeSources } from './node-sources';
+import { BlockSource, BLOCK_SOURCES, nodeSources } from './node-sources';
 
 import { RowDataPacket } from 'mysql2/typings/mysql';
 import { solveScript } from 'ordpool-parser';
@@ -82,13 +85,14 @@ import { deviationsOf, StaticFlag, STATIC_FLAGS } from './flag-reasons';
 import { readWhole, startManually } from './manual-run';
 import { FlagEdit, isReadable, MarkOptions, MarkRun, MarkSources, readMarkOptions, readRunOptions, StoredBlock, StoredTransaction } from './mark-run';
 
-const USAGE = 'MODE=compare|dry-run|write [SAMPLE=all|n] [BITS=name,name] START=n END=n [CONTROL=n,n] [FLAG_LOG=path] PAUSE_MS=n PAUSE_FROM=hh:mm PAUSE_TO=hh:mm MIN_FREE_GB=n DISK_PATH=path node tasks/_ordpool/recalculate-static-flags.js';
+const USAGE = 'MODE=compare|dry-run|write [SAMPLE=all|n] [SOURCE=esplora|bitcoind] [BITS=name,name] START=n END=n [CONTROL=n,n] [FLAG_LOG=path] PAUSE_MS=n PAUSE_FROM=hh:mm PAUSE_TO=hh:mm MIN_FREE_GB=n DISK_PATH=path node tasks/_ordpool/recalculate-static-flags.js';
 
 export interface StaticFlagOptions extends MarkOptions {
   /** The flags to correct; null: the run only reads. */
   bits: StaticFlag[] | null;
   /** How many blocks of the range; null: all of them. */
   sample: number | null;
+  source: BlockSource;
 }
 
 export interface StaticFlagSources extends MarkSources {
@@ -126,17 +130,21 @@ export function readStaticFlagOptions(env: NodeJS.ProcessEnv): StaticFlagOptions
     const options = readRunOptions(env);
     const sample = env.SAMPLE === 'all' ? null : readWhole(env, 'SAMPLE');
     if (sample !== null && (sample < 2 || sample > options.end - options.start + 1)) { throw new Error(`SAMPLE ${sample} is not between 2 and the ${options.end - options.start + 1} heights of the range`); }
-    return { ...options, write: false, control: [], flagLog: null, bits: null, sample };
+    const source = BLOCK_SOURCES.find((known) => known === (env.SOURCE ?? 'esplora'));
+    if (!source) { throw new Error(`SOURCE is none of ${BLOCK_SOURCES.join(' ')}: ${env.SOURCE}`); }
+    return { ...options, write: false, control: [], flagLog: null, bits: null, sample, source };
   }
   if (env.MODE !== 'dry-run' && env.MODE !== 'write') { throw new Error(`MODE is neither compare nor dry-run nor write: ${env.MODE}`); }
-  if (env.SAMPLE !== undefined) { throw new Error('SAMPLE belongs to MODE=compare'); }
+  for (const name of ['SAMPLE', 'SOURCE']) {
+    if (env[name] !== undefined) { throw new Error(`${name} belongs to MODE=compare`); }
+  }
   if (!env.BITS) { throw new Error('BITS is missing'); }
   const bits = env.BITS.split(',').map((name) => {
     const flag = STATIC_FLAGS.find((known) => known === name);
     if (!flag) { throw new Error(`BITS names ${name}, which is none of ${STATIC_FLAGS.join(' ')}`); }
     return flag;
   });
-  return { ...readMarkOptions(env), bits, sample: null };
+  return { ...readMarkOptions(env), bits, sample: null, source: 'esplora' };
 }
 
 /** Whole numbers spread evenly over a range, both ends included. */
@@ -163,6 +171,8 @@ export class StaticFlagRun extends MarkRun {
     const spent = Object.entries(this.spent).map(([name, ms]) => `${name} ${Math.round(ms)} ms`).join(', ');
     return `${JSON.stringify(this.counts)}, ${spent}`;
   }
+
+  protected details(): string { return `, transactions from ${this.options.source}`; }
 
   protected choose(blocks: StoredBlock[]): StoredBlock[] {
     const { sample } = this.options;
@@ -251,6 +261,6 @@ if (require.main === module) {
       const options = readStaticFlagOptions(process.env);
       return { options, flagLog: options.flagLog === null ? null : await FlagLogWriter.open(options.flagLog) };
     },
-    run: ({ options, flagLog }, stop, log) => new StaticFlagRun(options, { ...nodeSources(), flagLog, log }, stop).run(),
+    run: ({ options, flagLog }, stop, log) => new StaticFlagRun(options, { ...nodeSources(options.source), flagLog, log }, stop).run(),
   });
 }
