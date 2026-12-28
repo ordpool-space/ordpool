@@ -261,6 +261,12 @@ test.describe('mempool 3D pointer and filter', () => {
     expect((await events(page)).at(-1)).toMatchObject({ kind: 'hover', txid: null });
   });
 
+  /** The full transaction, for the cube's faces and for the tooltip, which asks the backend itself. */
+  const serveFullTx = async (page: Page, full: { txid: string }) => {
+    await page.addInitScript(`window.__mempool3dFullTxs = ${JSON.stringify({ [full.txid]: full })};`);
+    await page.route(`**/api/tx/${full.txid}`, (route) => route.fulfill({ json: full }));
+  };
+
   test('resting on an HTML inscription\'s cube opens its live page on it, and leaving closes it', async ({ page }) => {
     // Mainnet transaction, captured from api.ordpool.space on 2026-12-28; its preview page is made up.
     const full = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../src/app/components/_ordpool/cube-world/fixtures/tx-html-inscription.json'), 'utf8'));
@@ -270,7 +276,7 @@ test.describe('mempool 3D pointer and filter', () => {
       asked.push(new URL(route.request().url()).pathname);
       return route.fulfill({ contentType: 'text/html', body: '<!doctype html><body style="margin:0;background:#00f000"></body>' });
     });
-    await page.addInitScript(`window.__mempool3dFullTxs = ${JSON.stringify({ [full.txid]: full })};`);
+    await serveFullTx(page, full);
     await mount(page, [html, ...big]);
     await settled(page);
     const faces = () => page.evaluate(() => (window as unknown as Win).__mempool3d?.faces);
@@ -292,15 +298,15 @@ test.describe('mempool 3D pointer and filter', () => {
     await expect(page.locator('.cube-pages iframe')).toHaveCount(0);
   });
 
-  test('resting on an image inscription\'s cube draws the image on it and loads no page', async ({ page }) => {
+  test('resting on an image inscription\'s cube draws the image on it and opens no page on the cube', async ({ page }) => {
     const full = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../src/app/components/_ordpool/cube-world/fixtures/tx-inscription-with-runestone.json'), 'utf8'));
     const image: Tx = { txid: full.txid, fee: 12500, vsize: 5000, value: 1092, rate: 10, flags: '75519745047646068745' };
-    const asked: string[] = [];
-    page.on('request', (r) => { if (r.url().includes('/preview/')) asked.push(r.url()); });
+    // The tooltip shows the image by its preview page; the cube does not.
+    await page.route('**/preview/**', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
     await page.route('**/content/**', (route) => route.fulfill({
       contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#ff0"/></svg>',
     }));
-    await page.addInitScript(`window.__mempool3dFullTxs = ${JSON.stringify({ [full.txid]: full })};`);
+    await serveFullTx(page, full);
     await mount(page, [image, ...big]);
     await settled(page);
     const p = await point(page, image.txid);
@@ -313,7 +319,7 @@ test.describe('mempool 3D pointer and filter', () => {
     // The page would open with the next choice of cubes, a few frames on.
     await page.evaluate(() => new Promise<void>((done) => { let n = 30; const f = () => (n-- ? requestAnimationFrame(f) : done()); f(); }));
     expect((await faces())?.pages).toEqual([]);
-    expect(asked).toEqual([]);
+    await expect(page.locator('.cube-pages iframe')).toHaveCount(0);
   });
 
   test('a click on a cube opens its transaction, a drag across it does not', async ({ page }) => {
