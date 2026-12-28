@@ -129,7 +129,7 @@ test('the notice goes away with the next page that opens', async ({ page }) => {
   await visit(page, '/inscribe', { wallet: false });
   await page.getByTestId('footer-privacy-policy').click();
   await untilGivenUp(page, seen);
-  await page.getByTestId('footer-terms-of-service').click();
-  await expect(page).toHaveURL(/\/terms-of-service$/);
+  await page.getByTestId('footer-block-layout').click();
+  await expect(page).toHaveURL(/\/block-layout$/);
   await expect(page.getByTestId('missing-page')).toHaveCount(0);
 });
