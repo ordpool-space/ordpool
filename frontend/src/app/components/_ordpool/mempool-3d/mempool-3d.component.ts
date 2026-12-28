@@ -68,6 +68,14 @@ const SCROLLED_AWAY_PX = 60;
   template: `
     <div #host class="mempool3d-host" data-testid="mempool3d-host">
       <app-walk-overlay #overlay></app-walk-overlay>
+      <!-- The view's files come on first use and are asked for again while one
+           is missing (withChunkRetry), so the stage can stay empty for a while. -->
+      @if (!canWalk) {
+        <div class="loading-note" role="status" data-testid="mempool3d-loading">
+          <span class="skeleton-loader"></span>
+          <span class="visually-hidden" i18n="bitmap.loading-3d">Loading the 3D view&hellip;</span>
+        </div>
+      }
       <div class="view-buttons">
         @if (fullscreenElement) {
           <button type="button" class="btn btn-sm fullscreen-toggle" (click)="screen.toggle()"
@@ -90,6 +98,10 @@ const SCROLLED_AWAY_PX = 60;
     :host { display: block; width: 100%; aspect-ratio: 1 / 1; }
     .mempool3d-host { position: relative; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; }
     .mempool3d-host > canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important; display: block; }
+    /* Waits a moment, so a view that is there at once does not flash it. */
+    .loading-note { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; animation: loading-note-in 0.2s 0.4s both; }
+    .loading-note .skeleton-loader { width: 60%; height: 1rem; }
+    @keyframes loading-note-in { from { opacity: 0; } }
     :host(.fills-screen) { aspect-ratio: auto; height: 100%; }
     .view-buttons { position: absolute; right: 8px; bottom: 8px; z-index: 5; display: flex; gap: 8px; }
     .view-buttons .btn { background: var(--panel-bg); border: 1px solid var(--panel-border); color: #fff; }

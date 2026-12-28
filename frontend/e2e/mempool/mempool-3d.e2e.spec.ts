@@ -89,6 +89,24 @@ test.describe('mempool 3D field', () => {
     });
   }
 
+  for (const { label, width, height } of [{ label: 'desktop', width: 1280, height: 800 }, { label: 'phone', width: 390, height: 844 }]) {
+    test(`says that it loads while its files are on their way, and stops once the field stands (${label})`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      let arrive!: () => void;
+      const arrived = new Promise<void>((resolve) => { arrive = resolve; });
+      await page.route(/cube-world-parts_ts\.js$/, async (route) => { await arrived; await route.continue(); });
+      const mounted = mount(page, mempoolSet(40));
+      const note = page.getByTestId('mempool3d-loading');
+      await expect(note).toHaveText('Loading the 3D view…');
+      await expect(note).toHaveCSS('opacity', '1');
+      await expect(note.locator('.skeleton-loader')).toBeInViewport({ ratio: 1 });
+      arrive();
+      expect(await mounted).toEqual([]);
+      await expect(page.getByTestId('mempool-3d').locator('canvas').first()).toBeVisible();
+      await expect(note).toHaveCount(0);
+    });
+  }
+
   test('draws the still field refined once the rain is over', async ({ page }) => {
     // The test browser draws in software and would start on the low tier, which draws no refined frame: the high tier is pinned.
     await page.addInitScript(() => localStorage.setItem('ordpool-cube-quality-preference', 'high'));
