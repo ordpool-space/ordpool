@@ -3,6 +3,7 @@
   <!-- Media / rich content: served by the backend /preview/<id> route,
        never rendered client-side from the parsed witness. -->
   <iframe
+    [class.html-page]="isHtmlPage"
     [src]="'/preview/' + inscriptionId | safeResourceUrl"
     sandbox="allow-scripts"
     scrolling="no"

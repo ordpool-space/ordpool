@@ -24,6 +24,19 @@ describe('PreviewViewerComponent', () => {
     expect(component.previewInstructions$).toBeUndefined();
   });
 
+  it.each([
+    ['text/html', true],
+    ['text/html;charset=utf-8', true],
+    ['Text/HTML ; charset=utf-8', true],
+    ['image/svg+xml', false],
+    ['text/markdown', false],
+    ['application/pdf', false],
+  ])('%s: a page of its own is %s', (contentType, isPage) => {
+    component.parsedInscription = inscription(contentType);
+
+    expect(component.isHtmlPage).toBe(isPage);
+  });
+
   it('builds the client-side preview for inert text', async () => {
     const sentinel = { previewContent: 'SENTINEL', renderDirectly: false, instructionsFor: 'deadbeefi0' } as PreviewInstructions;
     jest.spyOn(InscriptionPreviewService, 'getPreview').mockResolvedValue(sentinel);

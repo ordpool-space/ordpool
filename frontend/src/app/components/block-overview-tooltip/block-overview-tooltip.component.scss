@@ -250,6 +250,21 @@ th, td {
       white-space: normal;
     }
 
+    // An HTML inscription is a page laid out for a square, often with controls
+    // over its picture. A flat frame would crop it, so it is laid out in a
+    // square of 400px and scaled down whole to the preview's 180px. The
+    // negative margin takes back the layout height the scaling frees.
+    .artifact-box iframe.html-page {
+      display: block;
+      width: 400px;
+      height: 400px;
+      max-width: none;
+      max-height: none;
+      margin: 0 0 -220px calc(50% - 90px);
+      transform: scale(0.45);
+      transform-origin: 0 0;
+    }
+
     .artifact-box pre,
     .artifact-box code {
       white-space: pre-wrap;

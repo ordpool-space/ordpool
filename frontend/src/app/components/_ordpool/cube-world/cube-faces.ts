@@ -97,9 +97,10 @@ export interface Candidate {
  * view first: those in front of the camera whose edge spans at least
  * `minShare` of the view's height (measured to the box's nearest point, so a
  * big cube counts from its near side), or `minShare * KEEP` for a cube in
- * `kept`, which also ranks higher by STICK.
+ * `kept`, which also ranks higher by STICK. The cube the reader points at
+ * (`pointed`) comes first whatever its size.
  */
-export function prominentCubes(boxes: ReadonlyMap<string, CubeBoxNow>, view: FaceView, minShare: number, kept: ReadonlySet<string> = new Set()): Candidate[] {
+export function prominentCubes(boxes: ReadonlyMap<string, CubeBoxNow>, view: FaceView, minShare: number, kept: ReadonlySet<string> = new Set(), pointed: string | null = null): Candidate[] {
   const { eye, dir } = view;
   const tanV = Math.tan((view.fov * Math.PI) / 360);
   const span = 2 * tanV;
@@ -125,11 +126,11 @@ export function prominentCubes(boxes: ReadonlyMap<string, CubeBoxNow>, view: Fac
     const dist = Math.max(Math.hypot(dx, dy, dz), 1e-3);
     const share = box.edge / (dist * span);
     const keep = kept.has(id);
-    if (share < minShare * (keep ? KEEP : 1)) continue;
+    if (id !== pointed && share < minShare * (keep ? KEEP : 1)) continue;
     const weight = share * (0.3 + 0.7 * Math.max(0, 1 - angle / halfCone)) * (keep ? STICK : 1);
     out.push({ id, box, share, weight });
   }
-  out.sort((a, b) => b.weight - a.weight);
+  out.sort((a, b) => Number(b.id === pointed) - Number(a.id === pointed) || b.weight - a.weight);
   return out;
 }
 
@@ -208,6 +209,12 @@ export class CubeFaces {
     return this.details.get(id)?.page ?? null;
   }
 
+  /** Whether only the live page shows cube `id`'s artifact: its drawing is a mere label. */
+  needsPage(id: string): boolean {
+    const detail = this.details.get(id);
+    return !!detail?.page && detail.artifact?.kind === 'label';
+  }
+
   /** How many cats stand on cubes now; for tests. */
   get catCount(): number {
     return this.cats.size;
@@ -215,11 +222,12 @@ export class CubeFaces {
 
   /**
    * Chooses the cubes to dress from `view` and dresses or undresses them.
-   * `boxes` is every cube's drawn box now.
+   * `boxes` is every cube's drawn box now, `pointed` the cube the reader
+   * points at: it is dressed and loaded in full whatever its size.
    */
-  update(boxes: ReadonlyMap<string, CubeBoxNow>, view: FaceView): void {
+  update(boxes: ReadonlyMap<string, CubeBoxNow>, view: FaceView, pointed: string | null = null): void {
     if (this.disposed) return;
-    const ranked = prominentCubes(boxes, view, this.reach.minShare, new Set(this.dressed.keys()))
+    const ranked = prominentCubes(boxes, view, this.reach.minShare, new Set(this.dressed.keys()), pointed)
       .filter((c) => this.host.tx(c.id) !== null)
       .slice(0, this.reach.max);
     this.ranked = ranked;

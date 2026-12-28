@@ -16,3 +16,9 @@ Captured the same way on 2026-12-25:
 | `tx-rune-mint.json` | `3880d1b53218d21bfc0c4ee6fcda3b82be3ef37f7074f5169f830d9d65814c01` | 981557 | a mint of UNCOMMON•GOODS |
 | `tx-rune-transfer.json` | `e56c93f98c7cac568d7443523ee105a297199a9c8acb2468249680cbd3bad43e` | 981557 | a transfer of DOG•GO•TO•THE•MOON |
 | `tx-rune-etching.json` | `e79134080a83fe3e0e06ed6990c5a9b63b362313341745707a2bff7d788a1375` | 840000 | the etching of DOG•GO•TO•THE•MOON beside an inscription that shows its delegate's content |
+
+Captured the same way on 2026-12-28:
+
+| File | txid | Block | Why |
+|---|---|---|---|
+| `tx-html-inscription.json` | `33604f69522bc48e3edc1a92eedc461aa2aaae76f4848c4d51334f0dcaf5d8c4` | 982025 | an HTML inscription, which only a live page can show |

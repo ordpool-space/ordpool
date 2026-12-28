@@ -8,6 +8,8 @@ type Css3d = typeof import('three/examples/jsm/renderers/CSS3DRenderer.js');
 const MIN_SHARE = 0.3;
 /** An open frame stays until its cube spans less than this part of MIN_SHARE: a page does not reload at the edge. */
 const KEEP = 0.7;
+/** The cube the reader points at opens its frame from this part of the view's height on: smaller, a page is a few pixels. */
+const POINTED_SHARE = 0.03;
 /** Edge of a frame's page in CSS pixels, before it is scaled onto the cube. */
 const PAGE_PX = 600;
 /** The frame's edge as part of the cube's: a rim of the cube stays around it. */
@@ -16,7 +18,8 @@ const FILL = 0.94;
 /**
  * Which cubes show their live page: the most prominent ones that have one,
  * are near enough, and are seen from the side it is on (+Z); an open one
- * keeps its place before a newcomer.
+ * keeps its place before a newcomer. The cube the reader points at
+ * (`pointed`) comes before all of them, from much farther away.
  */
 export function chooseFrames(
   ranked: readonly Candidate[],
@@ -24,11 +27,14 @@ export function chooseFrames(
   eyeZ: number,
   open: ReadonlySet<string>,
   max: number,
+  pointed: string | null = null,
 ): Array<{ id: string; box: CubeBoxNow; page: string }> {
   const out: Array<{ id: string; box: CubeBoxNow; page: string }> = [];
-  for (const c of [...ranked].sort((a, b) => Number(open.has(b.id)) - Number(open.has(a.id)))) {
+  const first = (id: string) => (id === pointed ? 2 : open.has(id) ? 1 : 0);
+  for (const c of [...ranked].sort((a, b) => first(b.id) - first(a.id))) {
     if (out.length >= max) break;
-    if (c.share < MIN_SHARE * (open.has(c.id) ? KEEP : 1) || eyeZ <= c.box.z + c.box.edge) continue;
+    const from = c.id === pointed ? POINTED_SHARE : MIN_SHARE * (open.has(c.id) ? KEEP : 1);
+    if (c.share < from || eyeZ <= c.box.z + c.box.edge) continue;
     const page = pageOf(c.id);
     if (page) out.push({ id: c.id, box: c.box, page });
   }
@@ -41,7 +47,7 @@ interface Frame {
 }
 
 /**
- * Live inscription pages on the nearest cubes: an iframe laid under the
+ * Live inscription pages on the nearest cubes and the one pointed at: an iframe laid under the
  * canvas and moved with the cube by a CSS 3D transform, seen through a hole
  * the canvas leaves on the cube's artifact face. The hole is part of the 3D
  * scene, so whatever stands in front of the page covers it. Pages take no

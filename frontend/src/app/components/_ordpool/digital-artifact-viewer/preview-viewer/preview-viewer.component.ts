@@ -22,12 +22,15 @@ export class PreviewViewerComponent {
   // (renderViaBackend). Inert content renders client-side from
   // previewInstructions.previewContent, which we only build in that case.
   renderViaBackend = false;
+  /** A page of its own, laid out for a square; a small panel shows it scaled down instead of cropped. */
+  isHtmlPage = false;
   inscriptionId: string | undefined;
   previewInstructions$: Promise<PreviewInstructions> | undefined;
 
   @Input()
   set parsedInscription(inscription: ParsedInscription | undefined) {
     this.renderViaBackend = renderInscriptionViaBackend(inscription?.contentType);
+    this.isHtmlPage = /^text\/html\s*(;|$)/i.test(inscription?.contentType ?? '');
     this.inscriptionId = inscription?.inscriptionId;
     this.previewInstructions$ = (this.renderViaBackend || !inscription)
       ? undefined

@@ -32,6 +32,16 @@ describe('cube frames: choosing the pages', () => {
     expect(ids(chooseFrames([at('new', 0.9), at('open', 0.25)], page, 10, new Set(['open']), 1))).toEqual(['open']);
     expect(ids(chooseFrames([at('new', 0.9), at('open', 0.2)], page, 10, new Set(['open']), 1))).toEqual(['new']);
   });
+
+  it('opens the cube pointed at from afar and before every other, but not one of a few pixels or seen from behind', () => {
+    const ranked = [at('near', 0.9), at('open', 0.5), at('pointed', 0.05)];
+    expect(ids(chooseFrames(ranked, page, 10, new Set(['open']), 1, 'pointed'))).toEqual(['pointed']);
+    expect(ids(chooseFrames(ranked, page, 10, new Set(['open']), 2, 'pointed'))).toEqual(['pointed', 'open']);
+    expect(ids(chooseFrames([at('pointed', 0.031), at('other', 0.05)], page, 10, none, 2, 'pointed'))).toEqual(['pointed']);
+    expect(chooseFrames([at('pointed', 0.029)], page, 10, none, 2, 'pointed')).toEqual([]);
+    expect(chooseFrames([at('pointed', 0.05)], page, 2, none, 2, 'pointed')).toEqual([]);
+    expect(chooseFrames([at('pointed', 0.05)], page, 10, none, 0, 'pointed')).toEqual([]);
+  });
 });
 
 describe('the live page of an artifact', () => {

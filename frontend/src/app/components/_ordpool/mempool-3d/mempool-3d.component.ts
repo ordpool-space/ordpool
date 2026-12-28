@@ -612,6 +612,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
       hoveredId = id;
       pinned = pin && id !== null;
       field.setHighlight(id);
+      dresser.point(id);
       stage.requestRender();
       const tx = id ? byId.get(id) : undefined;
       emitHover(tx && at ? { tx, position: { x: at.clientX, y: at.clientY }, pinned } : null);

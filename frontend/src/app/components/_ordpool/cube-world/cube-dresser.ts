@@ -16,6 +16,8 @@ type Css3d = typeof import('three/examples/jsm/renderers/CSS3DRenderer.js');
 const FACE_REACH: FaceReach = { minShare: 0.08, max: 24, detailMax: 6, px: 128 };
 /** Frames between two choices of the cubes that carry faces. */
 const FACE_EVERY = 8;
+/** The pointer rests this long (ms) on a cube before the cube is dressed: sweeping across the field loads nothing. */
+const POINT_DWELL_MS = 200;
 
 /** Which image route a transaction's image comes from, by its image flags (the 2D drawing's priority), or null. */
 export function cubeImageKind(flags: bigint): CubeImageKind | null {
@@ -42,8 +44,8 @@ export interface DressedWorld {
 /**
  * Everything a cube shows beyond its colour, for any cube world: the image on
  * every image-bearing cube, near or far, and up close the six faces and the
- * minted cat (CubeFaces), and right in front of the reader the inscription's
- * live page (CubeFrames). Decides when the cubes to dress are chosen again.
+ * minted cat (CubeFaces), and right in front of the reader, or under the
+ * pointer, the inscription's live page (CubeFrames). Decides when the cubes to dress are chosen again.
  */
 export class CubeDresser {
   readonly faces: CubeFaces;
@@ -55,6 +57,8 @@ export class CubeDresser {
   private sinceChoice = 0;
   /** The cubes to dress may have changed: the camera or the cubes moved, or other cubes came. */
   private stale = true;
+  /** The cube under the pointer, since when (null: not yet seen by a frame), and whether it has been there long enough. */
+  private pointed: { id: string; since: number | null; rested: boolean } | null = null;
   private readonly eye: InstanceType<Three['Vector3']>;
   private readonly dir: InstanceType<Three['Vector3']>;
   private readonly lastView: InstanceType<Three['Matrix4']>;
@@ -80,6 +84,13 @@ export class CubeDresser {
     this.faces.setReach({ ...FACE_REACH, max: look.faces, detailMax: look.details, px: look.facePx });
     this.pages = look.pages;
     this.stale = true;
+  }
+
+  /** The cube the reader points at, null for none: at rest on it, its faces and its live page show at any size worth a look. */
+  point(id: string | null): void {
+    if (id === (this.pointed?.id ?? null)) return;
+    if (this.pointed?.rested) this.stale = true;
+    this.pointed = id === null ? null : { id, since: null, rested: false };
   }
 
   /** The cubes that carry an image, by their flags; the first ones fill the atlas first. */
@@ -119,13 +130,23 @@ export class CubeDresser {
       this.lastView.copy(camera.matrixWorld);
       this.stale = true;
     }
+    if (this.pointed && !this.pointed.rested) {
+      this.pointed.since ??= now;
+      if (now - this.pointed.since >= POINT_DWELL_MS) {
+        this.pointed.rested = true;
+        this.stale = true;
+      }
+    }
     if (++this.sinceChoice >= FACE_EVERY && this.stale) {
       this.sinceChoice = 0;
       this.stale = false;
       this.eye.copy(camera.position).sub(group.position);
       camera.getWorldDirection(this.dir);
-      this.faces.update(this.world.boxes(now), { eye: this.eye, dir: this.dir, fov: camera.fov, aspect: camera.aspect });
-      this.frames.set(chooseFrames(this.faces.prominent, (id) => this.faces.pageOf(id), this.eye.z, this.frames.open, this.pages));
+      const pointed = this.pointed?.rested ? this.pointed.id : null;
+      this.faces.update(this.world.boxes(now), { eye: this.eye, dir: this.dir, fov: camera.fov, aspect: camera.aspect }, pointed);
+      // An image or a text is drawn on the face itself: from afar only a page needs its frame.
+      const page = pointed !== null && this.faces.needsPage(pointed) ? pointed : null;
+      this.frames.set(chooseFrames(this.faces.prominent, (id) => this.faces.pageOf(id), this.eye.z, this.frames.open, this.pages, page));
     }
     return { redraw, catsTurned: turnCats && this.faces.animate(dt) };
   }

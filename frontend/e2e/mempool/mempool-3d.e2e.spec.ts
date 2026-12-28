@@ -8,6 +8,8 @@
  *         window.__mempool3dPush, the way a projected-block update arrives.
  */
 import { expect, Page, test } from '@playwright/test';
+import * as fs from 'fs';
+import * as path from 'path';
 import { countPointerLockRequests, lockRequests } from '../bitmap/_shared/bitmap-3d-input';
 
 interface Tx { txid: string; fee: number; vsize: number; value: number; rate?: number; flags?: string }
@@ -28,7 +30,7 @@ interface Hook {
 }
 type PointerEvt = { kind: 'hover' | 'click'; txid: string | null; pinned?: boolean; keyModifier?: boolean; position?: { x: number; y: number } };
 type Win = {
-  __mempool3d?: Hook & { hovered: string | null; screenPoint(txid: string): { x: number; y: number } | null; colorOf(txid: string): number[] | null };
+  __mempool3d?: Hook & { hovered: string | null; faces: { cubes: Array<{ id: string; detailed: boolean; artifact: string | null; front: string | null }>; pages: Array<{ id: string; loaded: boolean }> }; screenPoint(txid: string): { x: number; y: number } | null; colorOf(txid: string): number[] | null };
   __mempool3dPush?: (txs: Tx[]) => void;
   __mempool3dFilter?: (flags: string, mode: 'and' | 'or') => void;
   __mempool3dLayout?: (a: 'block' | 'fee' | 'bitmap') => void;
@@ -257,6 +259,61 @@ test.describe('mempool 3D pointer and filter', () => {
     await page.mouse.move(2, 2);
     await page.waitForFunction(() => (window as unknown as Win).__mempool3d?.hovered === null, undefined, { polling: 100 });
     expect((await events(page)).at(-1)).toMatchObject({ kind: 'hover', txid: null });
+  });
+
+  test('resting on an HTML inscription\'s cube opens its live page on it, and leaving closes it', async ({ page }) => {
+    // Mainnet transaction, captured from api.ordpool.space on 2026-12-28; its preview page is made up.
+    const full = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../src/app/components/_ordpool/cube-world/fixtures/tx-html-inscription.json'), 'utf8'));
+    const html: Tx = { txid: full.txid, fee: full.fee, vsize: 5455.75, value: 1330, rate: 1.2008797653958945, flags: '2883438457584107530' };
+    const asked: string[] = [];
+    await page.route('**/preview/**', (route) => {
+      asked.push(new URL(route.request().url()).pathname);
+      return route.fulfill({ contentType: 'text/html', body: '<!doctype html><body style="margin:0;background:#00f000"></body>' });
+    });
+    await page.addInitScript(`window.__mempool3dFullTxs = ${JSON.stringify({ [full.txid]: full })};`);
+    await mount(page, [html, ...big]);
+    await settled(page);
+    const faces = () => page.evaluate(() => (window as unknown as Win).__mempool3d?.faces);
+    // From the overview the cube is too small to be dressed by itself.
+    expect((await faces())?.cubes.map((c) => c.id)).not.toContain(html.txid);
+    expect((await faces())?.pages).toEqual([]);
+
+    const p = await point(page, html.txid);
+    expect(p).not.toBeNull();
+    if (!p) return;
+    await page.mouse.move(p.x, p.y);
+    await expect.poll(async () => (await faces())?.pages, { timeout: 15_000 }).toEqual([{ id: html.txid, loaded: true }]);
+    await expect(page.locator('.cube-pages iframe')).toHaveAttribute('src', `/preview/${html.txid}i0`);
+    await expect(page.locator('.cube-pages iframe')).toHaveAttribute('sandbox', 'allow-scripts');
+    expect(asked).toContain(`/preview/${html.txid}i0`);
+
+    await page.mouse.move(2, 2);
+    await expect.poll(async () => (await faces())?.pages).toEqual([]);
+    await expect(page.locator('.cube-pages iframe')).toHaveCount(0);
+  });
+
+  test('resting on an image inscription\'s cube draws the image on it and loads no page', async ({ page }) => {
+    const full = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../src/app/components/_ordpool/cube-world/fixtures/tx-inscription-with-runestone.json'), 'utf8'));
+    const image: Tx = { txid: full.txid, fee: 12500, vsize: 5000, value: 1092, rate: 10, flags: '75519745047646068745' };
+    const asked: string[] = [];
+    page.on('request', (r) => { if (r.url().includes('/preview/')) asked.push(r.url()); });
+    await page.route('**/content/**', (route) => route.fulfill({
+      contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#ff0"/></svg>',
+    }));
+    await page.addInitScript(`window.__mempool3dFullTxs = ${JSON.stringify({ [full.txid]: full })};`);
+    await mount(page, [image, ...big]);
+    await settled(page);
+    const p = await point(page, image.txid);
+    expect(p).not.toBeNull();
+    if (!p) return;
+    await page.mouse.move(p.x, p.y);
+    const faces = () => page.evaluate(() => (window as unknown as Win).__mempool3d?.faces);
+    await expect.poll(async () => (await faces())?.cubes.find((c) => c.id === image.txid), { timeout: 15_000 })
+      .toMatchObject({ detailed: true, front: 'artifact', artifact: expect.stringMatching(/^image /) });
+    // The page would open with the next choice of cubes, a few frames on.
+    await page.evaluate(() => new Promise<void>((done) => { let n = 30; const f = () => (n-- ? requestAnimationFrame(f) : done()); f(); }));
+    expect((await faces())?.pages).toEqual([]);
+    expect(asked).toEqual([]);
   });
 
   test('a click on a cube opens its transaction, a drag across it does not', async ({ page }) => {

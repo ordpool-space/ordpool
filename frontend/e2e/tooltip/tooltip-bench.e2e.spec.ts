@@ -145,6 +145,29 @@ for (const vp of VIEWPORTS) {
       expect(unexplained(errors), 'no console error on the bench').toEqual([]);
     });
 
+    test('an HTML inscription is shown whole: a square page, scaled down to the preview\'s height and centred', async ({ page }) => {
+      await openBench(page);
+      const pages = await page.locator('section.case iframe.html-page').evaluateAll((frames) => frames.map((f) => {
+        const b = f.getBoundingClientRect();
+        const box = (f.closest('.artifact-box') as HTMLElement).getBoundingClientRect();
+        return {
+          laidOut: [(f as HTMLElement).offsetWidth, (f as HTMLElement).offsetHeight],
+          shown: [Math.round(b.width), Math.round(b.height)],
+          offCentre: Math.abs((b.left + b.right) / 2 - (box.left + box.right) / 2),
+          below: box.bottom - b.bottom,
+        };
+      }));
+      expect(pages.length).toBeGreaterThan(0);
+      for (const p of pages) {
+        expect(p.laidOut).toEqual([400, 400]);
+        expect(p.shown).toEqual([180, 180]);
+        expect(p.offCentre).toBeLessThanOrEqual(1);
+        // The panel ends with the page: the scaling leaves no empty space, and cuts nothing off.
+        expect(p.below).toBeGreaterThanOrEqual(-0.5);
+        expect(p.below).toBeLessThan(30);
+      }
+    });
+
     test('a long transfer shows three edicts and counts the rest', async ({ page }) => {
       await openBench(page);
       const edicts = page.getByTestId('bench-case-edicts-reserved-name');

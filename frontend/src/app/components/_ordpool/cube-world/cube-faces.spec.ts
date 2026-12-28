@@ -37,6 +37,16 @@ describe('cube faces: choosing the cubes', () => {
     expect(prominentCubes(boxes, view, share * 1.1, new Set(['b'])).map((c) => c.id)).toEqual(['b']);
     expect(prominentCubes(boxes, view, share * 0.5, new Set(['b'])).map((c) => c.id)).toEqual(['b', 'a']);
   });
+
+  it('takes the cube pointed at first, however small it appears, but not one out of view', () => {
+    const boxes = new Map([
+      ['big', box(-1, -8, 4)],
+      ['small', box(-0.5, -60, 1)],
+      ['behind', box(-0.5, 4, 1)],
+    ]);
+    expect(prominentCubes(boxes, view, 0.08, new Set(['big']), 'small').map((c) => c.id)).toEqual(['small', 'big']);
+    expect(prominentCubes(boxes, view, 0.08, new Set(), 'behind').map((c) => c.id)).toEqual(['big']);
+  });
 });
 
 describe('cube cat', () => {
