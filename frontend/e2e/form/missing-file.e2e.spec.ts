@@ -52,7 +52,8 @@ for (const width of [360, 1280]) {
     expect(errors.some((e) => e.includes('ChunkLoadError')), errors.join('\n')).toBe(true);
     await page.clock.runFor(600_000);
     expect(seen.requests).toBe(6);
-    // A reload now opens the page that was asked for.
+    // Nothing is under the notice, so there is nothing to close it for. A reload opens the page that was asked for.
+    await expect(page.getByTestId('missing-page-close')).toHaveCount(0);
     await expect(page).toHaveURL(/\/privacy-policy$/);
     isAway = false;
     await page.getByTestId('missing-page-retry').click();
@@ -78,5 +79,8 @@ test('a later click whose page stays away leaves the form as it was filled in', 
   await expect(page.getByTestId('missing-page')).toBeInViewport({ ratio: 1 });
   await expect(page).toHaveURL(/\/inscribe$/);
   await expect(cost).toBeVisible();
+  await expect(page.getByText('kept.txt').first()).toBeVisible();
+  await page.getByTestId('missing-page-close').click();
+  await expect(page.getByTestId('missing-page')).toHaveCount(0);
   await expect(page.getByText('kept.txt').first()).toBeVisible();
 });

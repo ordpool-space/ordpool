@@ -14,6 +14,9 @@ export class MissingPageService {
   private readonly location = inject(Location);
   private readonly missing = signal<string | null>(null);
   readonly url = this.missing.asReadonly();
+  private readonly pageBelow = signal(false);
+  /** Whether a page is shown under the notice, so there is something to go on with. */
+  readonly hasPageBelow = this.pageBelow.asReadonly();
 
   constructor() {
     this.router.events.subscribe((event) => {
@@ -21,6 +24,7 @@ export class MissingPageService {
         this.missing.set(null);
       } else if (event instanceof NavigationError && isMissingChunk(event.error)) {
         this.missing.set(event.url);
+        this.pageBelow.set(this.router.navigated);
         // The router puts the address of the page before back. On the first
         // navigation there is none and it writes "/", so a reload would open
         // the start page.
@@ -29,6 +33,10 @@ export class MissingPageService {
         }
       }
     });
+  }
+
+  close(): void {
+    this.missing.set(null);
   }
 
   tryAgain(): void {
