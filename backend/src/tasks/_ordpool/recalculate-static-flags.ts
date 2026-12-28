@@ -19,11 +19,14 @@
  *                 run that writes; dry-run computes, writes and compares inside a
  *                 transaction and rolls it back; write commits it
  *   SAMPLE        required for compare, refused otherwise: "all", or how many
- *                 blocks, spread evenly from START to END, both included
+ *                 blocks, spread evenly over the stored ones, the first and the
+ *                 last included
  *   BITS          required for dry-run and write, refused for compare: the flags
  *                 to correct, by the names below. Every other flag is compared
  *                 and counted, and stays as it is stored
- *   START, END    a range of heights, both ends included
+ *   START, END    a range of heights, both ends included. compare leaves out a
+ *                 height without a stored block and names their number at the
+ *                 end; dry-run and write end at once when there is one
  *   CONTROL       required for a dry run, refused otherwise: heights that are known
  *                 to hold a wrong flag of BITS. The run fails when it finds none in one
  *   PAUSE_MS      pause after every block
@@ -77,7 +80,7 @@ import { TransactionFlags } from '../../mempool.interfaces';
 import { FlagLogWriter } from './flag-log';
 import { deviationsOf, StaticFlag, STATIC_FLAGS } from './flag-reasons';
 import { readWhole, startManually } from './manual-run';
-import { FlagEdit, isReadable, MarkOptions, MarkRun, MarkSources, readMarkOptions, readRunOptions, StoredTransaction } from './mark-run';
+import { FlagEdit, isReadable, MarkOptions, MarkRun, MarkSources, readMarkOptions, readRunOptions, StoredBlock, StoredTransaction } from './mark-run';
 
 const USAGE = 'MODE=compare|dry-run|write [SAMPLE=all|n] [BITS=name,name] START=n END=n [CONTROL=n,n] [FLAG_LOG=path] PAUSE_MS=n PAUSE_FROM=hh:mm PAUSE_TO=hh:mm MIN_FREE_GB=n DISK_PATH=path node tasks/_ordpool/recalculate-static-flags.js';
 
@@ -136,7 +139,7 @@ export function readStaticFlagOptions(env: NodeJS.ProcessEnv): StaticFlagOptions
   return { ...readMarkOptions(env), bits, sample: null };
 }
 
-/** Heights spread evenly over a range, both ends included. */
+/** Whole numbers spread evenly over a range, both ends included. */
 export const spread = (start: number, end: number, count: number): Set<number> =>
   new Set(Array.from({ length: count }, (_, i) => start + Math.round(i * (end - start) / (count - 1))));
 
@@ -161,11 +164,12 @@ export class StaticFlagRun extends MarkRun {
     return `${JSON.stringify(this.counts)}, ${spent}`;
   }
 
-  protected heights(): (height: number) => boolean {
-    const { sample, start, end } = this.options;
-    if (sample === null) { return () => true; }
-    const chosen = spread(start, end, sample);
-    return (height) => chosen.has(height);
+  protected choose(blocks: StoredBlock[]): StoredBlock[] {
+    const { sample } = this.options;
+    if (sample === null) { return blocks; }
+    // More places than blocks give every block once.
+    const chosen = spread(0, blocks.length - 1, sample);
+    return blocks.filter((_, i) => chosen.has(i));
   }
 
   protected failure(): string | null {

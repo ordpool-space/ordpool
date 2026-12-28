@@ -26,6 +26,9 @@ export interface MarkSources {
   log(line: string): void;
 }
 
+/** A block of the best chain, as the table of the blocks names it. */
+export interface StoredBlock { height: number; hash: string }
+
 export type StoredTransaction = { txid: string; flags?: string | number };
 
 /** Every setting is required and none is defaulted. */
@@ -112,8 +115,8 @@ export abstract class MarkRun extends LockedRun {
   protected abstract tally(): string;
   /** Does one block. Whether its summary held a flag that is wrong; null: a signal came before it was written. */
   protected abstract visit(height: number, hash: string): Promise<boolean | null>;
-  /** The heights of the range the run goes through. */
-  protected heights(): (height: number) => boolean { return () => true; }
+  /** The blocks the run goes through, out of the stored ones of the range. */
+  protected choose(blocks: StoredBlock[]): StoredBlock[] { return blocks; }
   /** What makes the run fail once every block is done; null: nothing. */
   protected failure(): string | null { return null; }
 
@@ -121,13 +124,13 @@ export abstract class MarkRun extends LockedRun {
     const { write, start, end, control, pauseMs, dailyPause, minFreeBytes, diskPath, flagLog } = this.options;
     const { log } = this.sources;
     if (write) { await this.logWriter().markCut(); }
-    const blocks = await this.selectBlocks();
+    const { blocks, gaps } = await this.selectBlocks();
     log(`${write ? 'write' : this.changes ? 'dry run' : 'comparison'}, heights ${start} to ${end}, ${blocks.length} blocks, ${this.tables.join(' and ')}, pause ${pauseMs} ms and from ${dailyPause.from} to ${dailyPause.to}, at least ${minFreeBytes / 1e9} GB free on ${diskPath}`);
 
     const wrong = new Set<number>();
     let done = 0;
     let last = 'none';
-    const progress = (): string => `${done} of ${blocks.length} blocks, the last one ${last}, ${this.tally()}`;
+    const progress = (): string => `${done} of ${blocks.length} blocks, the last one ${last}, ${this.tally()}${gaps}`;
     for (const { height, hash } of blocks) {
       for (let announced = false; !this.stop.aborted && isPaused(dailyPause, this.sources.now()); announced = true) {
         if (!announced) { log(`waiting for the end of the daily pause at ${dailyPause.to}, ${progress()}`); }
@@ -162,16 +165,23 @@ export abstract class MarkRun extends LockedRun {
     return this.sources.flagLog;
   }
 
-  /** The blocks of the best chain in the range, from below. */
-  private async selectBlocks(): Promise<{ height: number; hash: string }[]> {
+  /**
+   * The blocks of the best chain in the range, from below. The backend stores
+   * every block from the first inscription on, and an older one when a visitor
+   * asks for it. A run that only reads goes on without the others and says how
+   * many they are; a run that changes something ends.
+   */
+  private async selectBlocks(): Promise<{ blocks: StoredBlock[]; gaps: string }> {
     const { start, end } = this.options;
     const rows = await this.query<RowDataPacket[]>('SELECT height, hash FROM blocks WHERE stale = 0 AND height BETWEEN ? AND ? ORDER BY height', [start, end]);
     const found = new Set(rows.map((row) => row.height));
     const missing: number[] = [];
     for (let height = start; height <= end; height++) { if (!found.has(height)) { missing.push(height); } }
-    if (missing.length) { throw new Error(`no block is stored at ${missing.length} heights, the first is ${missing[0]}`); }
-    const wanted = this.heights();
-    return (rows as unknown as { height: number; hash: string }[]).filter(({ height }) => wanted(height));
+    if (missing.length && (this.changes || !rows.length)) { throw new Error(`no block is stored at ${missing.length} heights, the first is ${missing[0]}`); }
+    return {
+      blocks: this.choose(rows as unknown as StoredBlock[]),
+      gaps: missing.length ? `, no block is stored at ${missing.length} heights between ${missing[0]} and ${missing[missing.length - 1]}` : '',
+    };
   }
 
   /**

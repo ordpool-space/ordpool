@@ -199,6 +199,38 @@ describe('recalculate-static-flags (integration, live MariaDB)', () => {
     expect(read).toEqual([0, 2, 4].map((i) => hashOf(HEIGHT + i)));
   });
 
+  describe('heights without a stored block', () => {
+    beforeEach(async () => { for (const i of [0, 1, 5, 6, 8]) { await store(HEIGHT + i, [[ORDINARY, ORDINARY_FLAGS]]); } });
+    const RANGE = { start: HEIGHT - 1, end: HEIGHT + 9 };
+
+    test('a comparison leaves them out and names their number at its end', async () => {
+      expect(await run({ ...COMPARE, ...RANGE })).toEqual({ result: 'complete', counts: { ...NONE, transactions: 5, unchangedRows: 5 } });
+      expect(lines[lines.length - 1]).toMatch(new RegExp(`^complete, 5 of 5 blocks, .*, no block is stored at 6 heights between ${HEIGHT - 1} and ${HEIGHT + 9}$`));
+    });
+
+    test('a comparison without a gap says nothing about them', async () => {
+      await run({ ...COMPARE, end: HEIGHT + 1 });
+      expect(lines[lines.length - 1]).toMatch(/^complete, 2 of 2 blocks, .* ms$/);
+    });
+
+    test('a sample is spread over the stored blocks, and takes them all when it asks for more', async () => {
+      await run({ ...COMPARE, ...RANGE, sample: 3 });
+      expect(read).toEqual([0, 5, 8].map((i) => hashOf(HEIGHT + i)));
+      read = [];
+      await run({ ...COMPARE, ...RANGE, sample: 6 });
+      expect(read).toEqual([0, 1, 5, 6, 8].map((i) => hashOf(HEIGHT + i)));
+    });
+
+    test('a comparison ends when the range holds no stored block at all', async () => {
+      expect((await run({ ...COMPARE, start: HEIGHT + 2, end: HEIGHT + 4 })).failed).toBe(`no block is stored at 3 heights, the first is ${HEIGHT + 2}`);
+    });
+
+    test.each([['dry run', { write: false, control: [HEIGHT] }], ['write run', {}]])('a %s ends before it reads a block', async (_name, options) => {
+      expect((await run({ ...options, ...RANGE })).failed).toBe(`no block is stored at 6 heights, the first is ${HEIGHT - 1}`);
+      expect(read).toEqual([]);
+    });
+  });
+
   test('a dry run rolls back, and fails where CONTROL names a block without a wrong flag', async () => {
     await store(HEIGHT, [[ANCHOR, ANCHOR_FLAGS]]);
     await store(HEIGHT + 1, [[ORDINARY, ORDINARY_FLAGS]]);
