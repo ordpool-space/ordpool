@@ -80,7 +80,14 @@ export const bitmap3dResilienceSuite = (label: 'desktop' | 'mobile'): void => {
       // the chunk, does to the lazy three.js load.
       await page.route(/three/, route => route.abort());
 
+      // The site asks for a missing file again for about half a minute before
+      // it gives up. The clock of the page runs through those waits.
+      await page.clock.install();
       await viewToggle(page).dispatchEvent('click');
+      await expect(async () => {
+        await page.clock.runFor(16_000);
+        await expect(threeDNote(page)).toBeVisible({ timeout: 100 });
+      }).toPass({ timeout: 30_000 });
 
       // Back on the SVG with the reason on screen, not stuck under the
       // loading cover with both toggles waiting on a renderer that will

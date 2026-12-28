@@ -132,10 +132,10 @@
        screen gets the reason too. It sits outside the stage, which is why
        every path that sets it also leaves fullscreen. None of these lock
        the 3D button. A failed load asks for a reload rather than another
-       press: chunks load as module scripts, and the browser keeps a failed
-       module fetch in its module map for the life of the document, so the
-       same page can never fetch that chunk again. A tab older than the
-       deploy that renamed the chunk needs the reload anyway. -->
+       press: withChunkRetry has already asked for the chunk several times,
+       chunks load as module scripts, and a browser may keep a failed module
+       fetch in its module map for the life of the document. A tab older than
+       the deploy that renamed the chunk needs the reload anyway. -->
   @switch (threeDNote) {
     @case ('context-lost') {
       <p class="mt-2 mb-0 smaller-text text-warning" role="status" data-testid="bitmap-3d-note" i18n="bitmap.context-lost">

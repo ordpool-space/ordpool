@@ -5,6 +5,8 @@
 // once, so one such answer leaves the route empty or a 3D view missing until
 // the visitor reloads. The bundler forgets a part that failed, so asking again
 // needs no reload, and nothing the visitor typed is lost.
+// A browser that keeps a failed module script for the life of the document
+// gets the original error after the last wait.
 
 /**
  * Waits before each repeat. They add up to 31 seconds, longer than the files of
