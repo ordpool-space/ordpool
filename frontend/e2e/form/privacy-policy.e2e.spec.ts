@@ -10,9 +10,9 @@ import { visit } from './form-harness';
 const SECTIONS = [
   'ordpool.space has no accounts, sets no tracking cookies and never sees your keys.',
   'Cloudflare delivers the site and its API and processes your IP address to do so. We count visits with Cloudflare Web Analytics, which uses no cookies.',
-  'Our server keeps technical logs for up to one year. They contain errors and the requested address, which may include a Bitcoin address or txid you looked up.',
+  'Our server keeps technical logs for as long as we need them to run the site. They contain errors and the requested address, which may include a Bitcoin address or txid you looked up.',
   'Transactions you send through ordpool.space are recorded with their txid, time and the sending site. They are public on the blockchain anyway.',
-  'Your browser stores your language choice and form inputs locally. They are not sent to us.',
+  'Your browser stores your language choice, your form inputs and the history of your own transactions.',
 ];
 
 test('the privacy policy describes ordpool.space and only ordpool.space', async ({ page }) => {

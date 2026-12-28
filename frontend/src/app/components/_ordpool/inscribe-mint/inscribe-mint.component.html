@@ -12,7 +12,7 @@
 
     <header class="mint-section" data-form-section="title">
       <h1 class="mint-title" data-testid="page-title">Inscribe a file</h1>
-      <div class="mint-lede" data-testid="page-lede">Put a file on Bitcoin; you pay only the network fee.&ngsp;<details class="mint-why"><summary>Why?</summary>&ngsp;There is no service fee: your wallet signs both transactions and this page sends them to the network. Both carry nLockTime 21, so every inscription also mints two CAT-21 cats.</details></div>
+      <div class="mint-lede" data-testid="page-lede">Put a file on Bitcoin; you pay only the network fee.&ngsp;<details class="mint-why"><summary>Why?</summary>&ngsp;There is no service fee: this page sends both transactions to the network. Both carry nLockTime 21, so every inscription also mints two CAT-21 cats.</details></div>
     </header>
 
     <ng-container *ngIf="{ connectedWallet: connectedWallet$ | async, fiat: fiatRate$ | async } as x">

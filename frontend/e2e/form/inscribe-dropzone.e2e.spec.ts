@@ -5,7 +5,7 @@ import { contrast, settledPair } from '../shared/contrast';
 /**
  * What /inscribe says before anyone pays: the dropzone names what it takes (an
  * upload icon, the common formats, that JavaScript is refused, the size cap),
- * and the price says the page adds no fee of its own. Each text is read on its
+ * and the lede and the price say the page adds no fee of its own. Each text is read on its
  * own ground (FAMILY_UX 4.5:1).
  */
 test('the dropzone names the formats and the cap, readable', async ({ page }) => {
@@ -28,3 +28,11 @@ for (const wallet of [false, true]) {
     expect(contrast(pair.fg, pair.bg), JSON.stringify(pair)).toBeGreaterThanOrEqual(4.5);
   });
 }
+
+/** One signature covers a new file, so the lede names who sends the two transactions and leaves the signing out. */
+test('the lede says why there is only the network fee', async ({ page }) => {
+  await visit(page, '/inscribe', { wallet: false });
+  const lede = page.getByTestId('page-lede');
+  await lede.locator('summary').click();
+  await expect(lede.locator('details')).toHaveText('Why? There is no service fee: this page sends both transactions to the network. Both carry nLockTime 21, so every inscription also mints two CAT-21 cats.');
+});
