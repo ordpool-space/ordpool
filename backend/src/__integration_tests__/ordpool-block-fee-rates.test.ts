@@ -24,8 +24,9 @@ describe('fee rates of a stored block (integration, live MariaDB)', () => {
   const COLUMNS = ['avg_fee_rate', 'median_fee'];
   const BEFORE_FEE_DECIMALS = 16;
   const HEIGHT = 981_527;
-  const WEIGHT = 3_994_052; // weight and fees of block 981527
+  const WEIGHT = 3_994_052; // weight and fees of block 981527, and the weight of all its transactions but the coinbase
   const FEES = 552_566;
+  const PAYING_WEIGHT = 3_991_944;
   const hashOf = (height: number): string => height.toString(16).padStart(64, '0');
   const migrate = (): Promise<void> => ordpoolDatabaseMigration.$initializeOrMigrateDatabase();
   let poolId: number;
@@ -42,15 +43,15 @@ describe('fee rates of a stored block (integration, live MariaDB)', () => {
   }
 
   /** `getblockstats` of a block: Bitcoin Core answers `avgfeerate` in whole sat/vB. */
-  const statsOf = (totalfee: number, weight: number): Record<string, unknown> => ({
-    avgfee: 55, avgfeerate: Math.floor(totalfee * 4 / weight), feerate_percentiles: [0, 0, 0, 0, 0], minfeerate: 0, maxfeerate: 60, totalfee,
+  const statsOf = (totalfee: number, total_weight: number): Record<string, unknown> => ({
+    avgfee: 55, avgfeerate: total_weight ? Math.floor(totalfee * 4 / total_weight) : 0, total_weight, feerate_percentiles: [0, 0, 0, 0, 0], minfeerate: 0, maxfeerate: 60, totalfee,
     ins: 11134, outs: 20825, total_out: 347283470005, total_size: 1183286, txs: 10027, utxo_increase: 9691,
     swtxs: 1598, swtotal_size: 466048, swtotal_weight: 1122940,
   });
 
   /** A block as the backend builds and stores it when the node reports it. */
   async function mine(height: number, weight: number, totalFees: number, rates: number[]): Promise<void> {
-    mockNode.stats = statsOf(totalFees, weight);
+    mockNode.stats = statsOf(totalFees, rates.length ? PAYING_WEIGHT : 0);
     const tx = (i: number, rest: object): any => ({
       txid: i.toString(16).padStart(64, 'a'), version: 2, locktime: 0, size: 100, weight: 400_000, vsize: 100_000, fee: 0, status: { confirmed: true },
       vin: [], vout: [], ...rest,
@@ -92,11 +93,19 @@ describe('fee rates of a stored block (integration, live MariaDB)', () => {
     const served = await Promise.all([0, 1, 2].map((i) => BlocksRepository.$getBlockByHeight(HEIGHT + i)));
     const rates = served.map((b) => [b?.extras.medianFee, b?.extras.avgFeeRate]);
     expect(rates[0][0]).toBeCloseTo(0.20228310502283106, 12);
-    expect(rates[0][1]).toBeCloseTo(0.5533888, 6); // 552566 / (3994052 / 4)
+    expect(rates[0][1]).toBeCloseTo(0.5536811, 6); // 552566 / (3991944 / 4)
     expect(rates[1][0]).toBeCloseTo(3.28, 12);
-    expect(rates[1][1]).toBeCloseTo(3.2795016, 6); // 3274625 / (3994052 / 4)
+    expect(rates[1][1]).toBeCloseTo(3.2812334, 6); // 3274625 / (3991944 / 4)
     expect(rates[2]).toEqual([0, 0]);
     expect(served[0]?.extras.feeRange[3]).toBe(0.20228310502283106);
+  });
+
+  // Block 955609 with the numbers Bitcoin Core's getblockstats gives for it. For a stale block the node is not asked.
+  test('a stale block gets the averages the node would give it, without its coinbase', async () => {
+    const tx = (weight: number, fee: number): any => ({ weight, vsize: weight / 4, fee, vin: [{}], vout: [{ value: 1 }] });
+    const block = { id: hashOf(955_609), height: 955_609, stale: true, weight: 8_810, size: 2_000, timestamp: 1 } as any;
+    expect(await blocks.$getBlockStats(block, [tx(7_728, 0), tx(758, 14_189)])).toMatchObject({ totalfee: 14_189, total_weight: 758, avgfee: 14_189, avgfeerate: 74 });
+    expect(await blocks.$getBlockStats(block, [tx(7_728, 0)])).toMatchObject({ totalfee: 0, total_weight: 0, avgfee: 0, avgfeerate: 0 });
   });
 
   test('recomputed effective rates are stored with their decimals', async () => {
@@ -129,7 +138,7 @@ describe('fee rates of a stored block (integration, live MariaDB)', () => {
       expect(await all()).toEqual(before);
 
       await mine(HEIGHT, WEIGHT, FEES, Array(10).fill(0.25));
-      expect((await storedRates()).at(-1)).toEqual([HEIGHT, 0.25, FEES / (WEIGHT / 4)]);
+      expect((await storedRates()).at(-1)).toEqual([HEIGHT, 0.25, FEES / (PAYING_WEIGHT / 4)]);
     });
 
     test('changes the table in one statement, and a second run changes nothing', async () => {
@@ -143,7 +152,7 @@ describe('fee rates of a stored block (integration, live MariaDB)', () => {
       await DB.query(`UPDATE state SET number = ${BEFORE_FEE_DECIMALS} WHERE name = 'ordpool_schema_version'`);
       await migrate();
       expect(await columnTypes()).toEqual(['avg_fee_rate double unsigned NO 0', 'median_fee double unsigned NO 0']);
-      expect(await storedRates()).toEqual([[HEIGHT, 0.25, FEES / (WEIGHT / 4)]]);
+      expect(await storedRates()).toEqual([[HEIGHT, 0.25, FEES / (PAYING_WEIGHT / 4)]]);
     });
   });
 });

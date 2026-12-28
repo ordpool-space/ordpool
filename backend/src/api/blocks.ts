@@ -326,7 +326,7 @@ class Blocks {
       extras.avgFee = stats.avgfee;
       // HACK -- Ordpool: with its decimals, Bitcoin Core answers whole sat/vB
       // extras.avgFeeRate = stats.avgfeerate;
-      extras.avgFeeRate = averageFeeRate(stats.totalfee, block.weight);
+      extras.avgFeeRate = averageFeeRate(stats.totalfee, stats.total_weight);
       extras.utxoSetChange = stats.utxo_increase;
       extras.avgTxSize = Math.round(stats.total_size / stats.txs * 100) * 0.01;
       extras.totalInputs = stats.ins;
@@ -465,8 +465,12 @@ class Blocks {
     const sortedByVsize = [...transactions].sort((a, b) => a.vsize - b.vsize);
     const sortedByFeerate = [...transactions].sort((a, b) => (a.fee / a.weight) - (b.fee / b.weight));
     const sortedFeerates = sortedByFeerate.map(tx => (tx.fee / (tx.weight / 4)));
-    const avgfee = totalFee / transactions.length;
-    const avgfeerate = totalFee / (block.weight / 4);
+    // HACK -- Ordpool: the coinbase pays no fee, Bitcoin Core leaves it out of both averages and of total_weight
+    // const avgfee = totalFee / transactions.length;
+    // const avgfeerate = totalFee / (block.weight / 4);
+    const total_weight = transactions.slice(1).reduce((acc, tx) => acc + tx.weight, 0);
+    const avgfee = transactions.length > 1 ? Math.floor(totalFee / (transactions.length - 1)) : 0;
+    const avgfeerate = Math.floor(averageFeeRate(totalFee, total_weight));
     const avgtxsize = totalVsize / transactions.length;
     const medianfee = sortedByFee[Math.floor(transactions.length / 2)].fee;
     const mediantime = block.timestamp;
@@ -486,7 +490,7 @@ class Blocks {
     const time = block.timestamp;
     const total_out = transactions.reduce((acc, tx) => acc + tx.vout.reduce((acc, vout) => acc + vout.value, 0), 0);
     const total_size = block.size;
-    const total_weight = block.weight;
+    // const total_weight = block.weight; // HACK -- Ordpool: see avgfee
     const totalfee = totalFee;
     const txs = transactions.length;
     const utxo_increase = 0;

@@ -30,7 +30,7 @@ describe('programs started by hand (integration, built, own process)', () => {
     'detect-arc4-missed-stamps': [1, 'Usage: START='],
     'detect-pre-first-inscription-height': [1, 'Usage: START='],
     'recalculate-blocks': [2, 'MODE is neither'],
-    'recalculate-fee-rates': [2, 'MODE is neither dry-run nor write: undefined'],
+    'recalculate-fee-rates': [2, 'MODE is neither compare nor dry-run nor write: undefined'],
     'recalculate-nonstandard': [2, 'MODE is neither dry-run nor write: undefined'],
     'recalculate-static-flags': [2, 'MODE is neither compare nor dry-run nor write: undefined'],
   };
@@ -85,12 +85,38 @@ describe('programs started by hand (integration, built, own process)', () => {
     // One minute, half a day away from now, so the run never meets its own daily pause.
     const hour = String((new Date().getUTCHours() + 12) % 24).padStart(2, '0');
 
-    const { code, out, err } = start('recalculate-fee-rates', {
-      MODE: 'dry-run', START: String(height), END: String(height), PAUSE_MS: '0', PAUSE_FROM: `${hour}:00`, PAUSE_TO: `${hour}:01`,
+    const asked: unknown[] = [];
+    const bitcoind = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => body += chunk).on('end', () => {
+        const { id, method, params } = JSON.parse(body);
+        asked.push([method, params]);
+        res.setHeader('Content-Type', 'application/json').end(JSON.stringify({ id, error: null, result: { avgfeerate: 0, total_weight: 3_991_944, totalfee: 552_566 } }));
+      });
     });
-    expect({ code, err }).toEqual({ code: 0, err: '' });
-    expect(out).toContain(`fee rates: block ${height} ${hash}: median 0 -> 0.25, average 0 -> ${552_566 / (3_994_052 / 4)}`);
-    expect(out).toContain('fee rates: complete, 1 of 1 blocks');
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'bitcoind-'));
+    try {
+      await new Promise<void>((resolve) => bitcoind.listen(0, '127.0.0.1', resolve));
+      const config = JSON.parse(fs.readFileSync(path.join(build, 'config.json'), 'utf8'));
+      Object.assign(config.CORE_RPC, { HOST: '127.0.0.1', PORT: (bitcoind.address() as AddressInfo).port });
+      fs.writeFileSync(path.join(folder, 'config.json'), JSON.stringify(config));
+      // Not spawnSync: the node answers from this process.
+      const child = spawn(process.execPath, [`${TASKS}/recalculate-fee-rates.js`], { cwd: build, timeout: 60_000, env: {
+        PATH: process.env.PATH, MEMPOOL_CONFIG_FILE: path.join(folder, 'config.json'), MODE: 'dry-run', RATES: 'median-and-average',
+        START: String(height), END: String(height), PAUSE_MS: '0', PAUSE_FROM: `${hour}:00`, PAUSE_TO: `${hour}:01`,
+      } });
+      let [out, err] = ['', ''];
+      child.stdout.on('data', (chunk) => out += chunk);
+      child.stderr.on('data', (chunk) => err += chunk);
+      const code = await new Promise((resolve) => child.on('close', resolve));
+      expect({ code, err }).toEqual({ code: 0, err: '' });
+      expect(out).toContain(`fee rates: block ${height} ${hash}: median 0 -> 0.25, average 0 -> ${552_566 / (3_991_944 / 4)}`);
+      expect(out).toContain('fee rates: complete, 1 of 1 blocks');
+      expect(asked).toEqual([['getblockstats', [hash, ['avgfeerate', 'total_weight', 'totalfee']]]]);
+    } finally {
+      await new Promise((resolve) => bitcoind.close(resolve));
+      fs.rmSync(folder, { recursive: true, force: true });
+    }
   }, 90_000);
 
   // As in production: esplora is rbitcoin on a unix socket, and its /readyz says when it may be asked.

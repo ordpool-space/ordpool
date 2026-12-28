@@ -20,15 +20,21 @@ export const summaryOf = (transactions: [txid: string, flags: number][]): string
   JSON.stringify(transactions.map(([txid, flags]) => ({ txid, fee: 1000, vsize: 82, value: 1000, rate: 12.195, flags: `${flags}`, time: 1 })));
 
 /**
- * Runs a program of the built backend that changes marks over one stored block,
- * in a database of its own: the running backend never sees that block.
+ * Runs a program of the built backend that changes stored blocks over one of
+ * them, in a database of its own: the running backend never sees that block.
+ * `columns` are further values of its row in `blocks`, `read` is what of the
+ * database comes back as `stored`.
  */
-export function runOverBlock(program: string, block: { height: number; hash: string; summary: string }, settings: Record<string, string | undefined>): { status: number | null; stdout: string; stderr: string; stored: string[][] } {
+export function runOverBlock(
+  program: string, block: { height: number; hash: string; summary: string; columns?: Record<string, number> }, settings: Record<string, string | undefined>,
+  read = 'SELECT transactions, version FROM blocks_summaries',
+): { status: number | null; stdout: string; stderr: string; stored: string[][] } {
+  const columns = Object.entries(block.columns ?? {});
   const database = `${program.replace(/-/g, '_')}_e2e`;
   sql(`CREATE OR REPLACE DATABASE ${database}; GRANT ALL ON ${database}.* TO 'mempool'@'%';
     CREATE TABLE ${database}.blocks LIKE mempool.blocks; CREATE TABLE ${database}.blocks_summaries LIKE mempool.blocks_summaries;
     SET SESSION sql_mode = '';
-    INSERT INTO ${database}.blocks (height, hash, fee_span, stale) VALUES (${block.height}, '${block.hash}', '[]', 0);
+    INSERT INTO ${database}.blocks (height, hash, fee_span, stale${columns.map(([name]) => `, ${name}`).join('')}) VALUES (${block.height}, '${block.hash}', '[]', 0${columns.map(([, value]) => `, ${value}`).join('')});
     INSERT INTO ${database}.blocks_summaries (height, id, transactions, version) VALUES (${block.height}, '${block.hash}', '${block.summary}', 6)`);
 
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'marks-e2e-'));
@@ -45,7 +51,7 @@ export function runOverBlock(program: string, block: { height: number; hash: str
         START: `${block.height}`, END: `${block.height}`, PAUSE_MS: '0', PAUSE_FROM: `${hour}:00`, PAUSE_TO: `${hour}:01`, MIN_FREE_GB: '0', DISK_PATH: '/', ...settings,
       },
     });
-    return { status, stdout, stderr, stored: sql(`SELECT transactions, version FROM ${database}.blocks_summaries`) };
+    return { status, stdout, stderr, stored: sql(`USE ${database}; ${read}`) };
   } finally {
     fs.rmSync(folder, { recursive: true, force: true });
     sql(`DROP DATABASE ${database}`);

@@ -1,16 +1,17 @@
 import { isRounded, readFeeRateOptions } from './recalculate-fee-rates';
 
-const ENV = { MODE: 'dry-run', START: '970000', END: '981000', PAUSE_MS: '50', PAUSE_FROM: '03:20', PAUSE_TO: '04:30' };
+const ENV = { MODE: 'dry-run', RATES: 'average', START: '970000', END: '981000', PAUSE_MS: '50', PAUSE_FROM: '03:20', PAUSE_TO: '04:30' };
 
 describe('the settings of a fee rate run', () => {
   it('reads them all', () => {
-    expect(readFeeRateOptions(ENV)).toEqual({ write: false, start: 970000, end: 981000, pauseMs: 50, dailyPause: { from: '03:20', to: '04:30' } });
-    expect(readFeeRateOptions({ ...ENV, MODE: 'write' }).write).toBe(true);
+    expect(readFeeRateOptions(ENV)).toEqual({ mode: 'dry-run', rates: 'average', start: 970000, end: 981000, pauseMs: 50, dailyPause: { from: '03:20', to: '04:30' } });
+    expect(readFeeRateOptions({ ...ENV, MODE: 'write', RATES: 'median-and-average' })).toMatchObject({ mode: 'write', rates: 'median-and-average' });
+    expect(readFeeRateOptions({ ...ENV, MODE: 'compare', RATES: undefined })).toMatchObject({ mode: 'compare', rates: null });
   });
   it.each(Object.keys(ENV))('refuses to run without %s', (name) => {
     expect(() => readFeeRateOptions({ ...ENV, [name]: undefined })).toThrow(new RegExp(name));
   });
-  it.each([[{ MODE: 'yes' }, /MODE/], [{ START: '-1' }, /START/], [{ START: '981001' }, /above END/], [{ PAUSE_TO: '24:00' }, /PAUSE_TO/], [{ PAUSE_TO: '03:20' }, /both/]])(
+  it.each([[{ MODE: 'yes' }, /MODE/], [{ RATES: 'median' }, /RATES is neither/], [{ MODE: 'compare' }, /RATES is for dry-run and write/], [{ START: '-1' }, /START/], [{ START: '981001' }, /above END/], [{ PAUSE_TO: '24:00' }, /PAUSE_TO/], [{ PAUSE_TO: '03:20' }, /both/]])(
     'refuses %j', (wrong, message) => {
       expect(() => readFeeRateOptions({ ...ENV, ...wrong })).toThrow(message);
     });
