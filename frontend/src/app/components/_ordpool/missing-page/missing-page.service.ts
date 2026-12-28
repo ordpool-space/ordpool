@@ -39,10 +39,20 @@ export class MissingPageService {
     this.missing.set(null);
   }
 
+  /**
+   * Opens the page with a full load, not with the router: a tab that was open
+   * during a deploy knows only file names that are gone for good, and the new
+   * index.html brings the new ones. A reload works for an address with a
+   * fragment too, where assigning the same address loads nothing.
+   */
   tryAgain(): void {
     const url = this.missing();
-    if (url !== null) {
-      this.router.navigateByUrl(url);
+    if (url === null) {
+      return;
     }
+    if (this.location.path(true) !== url) {
+      this.location.go(url);
+    }
+    window.location.reload();
   }
 }
