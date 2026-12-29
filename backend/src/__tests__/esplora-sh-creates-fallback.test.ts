@@ -182,16 +182,17 @@ describe('electrs proxy: rbitcoin max-sh-creates refusal', () => {
   // answers up to 5000 rows by itself (ordpool-electrs src/config.rs,
   // --rest-default-max-address-summary-txs), so it gets the request without `limit`.
   // It reads the cursor from the path alone (src/rest.rs, `last_seen_txid`).
+  // rbitcoin gets the first of the parts (address-summary-parts.ts).
   test.each([
-    ['/address/' + ADDRESS + '/txs/summary?limit=5000', '/address/' + ADDRESS + '/txs/summary'],
-    ['/address/' + ADDRESS + '/txs/summary?limit=5000&after_txid=' + 'a'.repeat(64), '/address/' + ADDRESS + '/txs/summary/' + 'a'.repeat(64)],
-    ['/address/' + ADDRESS + '/txs/summary/' + 'a'.repeat(64) + '?limit=5000', '/address/' + ADDRESS + '/txs/summary/' + 'a'.repeat(64)],
-    ['/scripthash/' + 'b'.repeat(64) + '/txs/summary?limit=5000', '/scripthash/' + 'b'.repeat(64) + '/txs/summary'],
-  ])('%s refused by the socket is answered by electrs, which sees no limit', async (route, atElectrs) => {
+    ['/address/' + ADDRESS + '/txs/summary?limit=5000', '/address/' + ADDRESS + '/txs/summary?limit=1000', '/address/' + ADDRESS + '/txs/summary'],
+    ['/address/' + ADDRESS + '/txs/summary?limit=5000&after_txid=' + 'a'.repeat(64), '/address/' + ADDRESS + '/txs/summary?limit=1000&after_txid=' + 'a'.repeat(64), '/address/' + ADDRESS + '/txs/summary/' + 'a'.repeat(64)],
+    ['/address/' + ADDRESS + '/txs/summary/' + 'a'.repeat(64) + '?limit=5000', '/address/' + ADDRESS + '/txs/summary/' + 'a'.repeat(64) + '?limit=5000', '/address/' + ADDRESS + '/txs/summary/' + 'a'.repeat(64)],
+    ['/scripthash/' + 'b'.repeat(64) + '/txs/summary?limit=5000', '/scripthash/' + 'b'.repeat(64) + '/txs/summary?limit=1000', '/scripthash/' + 'b'.repeat(64) + '/txs/summary'],
+  ])('%s refused by the socket is answered by electrs, which sees no limit', async (route, atRbitcoin, atElectrs) => {
     const s = await stack({ status: 503, body: PAGE_BUDGET }, { status: 200, body: ELECTRS_BODY });
     try {
       expect(await viaProxy(s.electrsUrl, s.socketPath, route)).toEqual({ status: 200, body: ELECTRS_BODY });
-      expect(s.rbitcoin).toEqual([{ url: route }]);
+      expect(s.rbitcoin).toEqual([{ url: atRbitcoin }]);
       expect(s.electrs).toEqual([{ url: atElectrs }]);
     } finally { await s.stop(); }
   });

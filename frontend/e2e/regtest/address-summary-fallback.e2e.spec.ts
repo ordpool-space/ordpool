@@ -1,8 +1,8 @@
 /**
  * @test-kind e2e
  * Real:   the ordpool backend built from this checkout, the slot's rbitcoin and electrs (SDK consumer-environment, profile electrs) on the same regtest chain, an address with 5002 transactions: four payments and 4998 block rewards
- * Faked:  rbitcoin's refusal of a very large history (503, its own words), which its limits on regtest do not produce for this address. A server on the socket gives that one answer and passes everything else on to rbitcoin
- * Proves: the balance history the address page asks for (`/txs/summary?limit=5000`) comes from electrs when rbitcoin refuses it. Its first page is 5000 rows long although electrs never sees the `limit`, the cursor (`after_txid`) gets the rest, and both pages together are the history bitcoind has, no row twice and none missing, also where the page ends in the middle of a block. A smaller `limit` and a cursor that is no txid keep rbitcoin's refusal
+ * Faked:  rbitcoin's refusal of a very large history (503, its own words), which its limits on regtest do not produce for this address. A server on the socket gives that one answer where the test asks for it and passes everything else on to rbitcoin
+ * Proves: the balance history the address page asks for (`/txs/summary?limit=5000`) is read from rbitcoin in five parts of 1000 rows, one after the other, and is the history bitcoind has. It comes from electrs when rbitcoin refuses it, in the first part or in a later one. Its first page is 5000 rows long although electrs never sees the `limit`, the cursor (`after_txid`) gets the rest, and both pages together are the history bitcoind has, no row twice and none missing, also where the page ends in the middle of a block. A smaller `limit` and a cursor that is no txid keep rbitcoin's refusal
  */
 import { test, expect } from '@playwright/test';
 import { ChildProcess, spawn } from 'node:child_process';
@@ -26,6 +26,8 @@ const REFUSAL = 'scripthash spend index: page read budget exceeded';
 
 /** The rows both servers give at most, `limit=5000` or not. */
 const PAGE = 5000;
+/** The rows of one part (backend `address-summary-parts.ts`). */
+const PART = 1000;
 /** Together with two of the three payments of one block they fill a page: the page ends inside that block. */
 const REWARDS = PAGE - 2;
 
@@ -72,15 +74,18 @@ async function bothSynced(): Promise<void> {
   await waitForEsploraBlock({ esploraUrl: ELECTRS, height, blockHash: rpc('getblockhash', String(height)), timeoutMs: 30_000 });
 }
 
-/** rbitcoin as the backend sees it, with `/txs/summary` refused. `refused` holds the queries it refused. */
-function refusingRbitcoin(): { server: http.Server; refused: string[] } {
-  const refused: string[] = [];
+/** rbitcoin as the backend sees it. `summaries` holds the `/txs/summary` requests it got, `isRefused` says which of them it refuses. */
+function rbitcoinOnSocket(): { server: http.Server; summaries: string[]; refuse: (isRefused: (url: string) => boolean) => void } {
+  const summaries: string[] = [];
+  let isRefused = (_url: string): boolean => false;
   const server = http.createServer((req, res) => {
     const url = req.url ?? '';
     if (/^\/address\/[^/]+\/txs\/summary/.test(url)) {
-      refused.push(url);
-      res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8' }).end(REFUSAL);
-      return;
+      summaries.push(url);
+      if (isRefused(url)) {
+        res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8' }).end(REFUSAL);
+        return;
+      }
     }
     const upstream = http.request({ host: '127.0.0.1', port: RBITCOIN_PORT, path: url, method: req.method, headers: req.headers }, (answer) => {
       res.writeHead(answer.statusCode ?? 502, answer.headers);
@@ -89,7 +94,7 @@ function refusingRbitcoin(): { server: http.Server; refused: string[] } {
     upstream.on('error', (e) => res.destroy(e));
     req.pipe(upstream);
   });
-  return { server, refused };
+  return { server, summaries, refuse: (which) => { isRefused = which; } };
 }
 
 /** A TCP port nobody listens on. */
@@ -101,7 +106,7 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-test('a balance history rbitcoin refuses comes from electrs, page by page', async () => {
+test('a balance history is read from rbitcoin in parts, and comes from electrs when rbitcoin refuses it', async () => {
   const address = btc.p2tr(schnorr.getPublicKey(schnorr.utils.randomPrivateKey()), undefined, toScureNetwork(Network.Regtest), true).address;
   if (!address) { throw new Error('no address for the key'); }
   const hashes: string[] = [];
@@ -124,7 +129,7 @@ test('a balance history rbitcoin refuses comes from electrs, page by page', asyn
   expect(difference(await rows(`${ELECTRS}/address/${address}/txs/summary?${cursor}`), first)).toBeNull();
 
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'summary-'));
-  const { server, refused } = refusingRbitcoin();
+  const { server, summaries, refuse } = rbitcoinOnSocket();
   let backend: ChildProcess | null = null;
   try {
     const socketPath = path.join(folder, 'esplora.sock');
@@ -157,6 +162,23 @@ test('a balance history rbitcoin refuses comes from electrs, page by page', asyn
     }).toBe(200);
 
     const summary = `/address/${address}/txs/summary`;
+    // Five parts of rbitcoin are its own page of 5000 rows, and the history bitcoind has.
+    expect(difference(await rows(`${api}${summary}?limit=${PAGE}`), first)).toBeNull();
+    const parts = [0, 1, 2, 3, 4].map((n) => `${summary}?limit=${PART}${n ? `&after_txid=${first[n * PART - 1].txid}` : ''}`);
+    expect(summaries).toEqual(parts);
+    // The rows after it are fewer than one part.
+    expect(difference(await rows(`${api}${summary}?limit=${PAGE}&${cursor}`), second)).toBeNull();
+    expect(summaries.splice(0).slice(parts.length)).toEqual([`${summary}?limit=${PART}&${cursor}`]);
+    // Refused in the fourth part: no row of the first three is used.
+    refuse((url) => url === parts[3]);
+    expect(difference(await rows(`${api}${summary}?limit=${PAGE}`), first)).toBeNull();
+    expect(summaries.splice(0)).toEqual(parts.slice(0, 4));
+    expect(log.match(/answered by electrs \(proxy\)/g)?.length).toBe(1);
+    // A cursor rbitcoin does not know is its 422, not a short history.
+    const unknown = await fetch(`${api}${summary}?limit=${PAGE}&after_txid=${'0'.repeat(63)}1`);
+    expect([unknown.status, summaries.splice(0).length], await unknown.text()).toEqual([422, 1]);
+
+    refuse(() => true);
     // rbitcoin itself, not refusing, pages the same way: a reader may get one page from each.
     for (const server of [api, RBITCOIN]) {
       expect(difference(await rows(`${server}${summary}?limit=${PAGE}`), first), server).toBeNull();
@@ -171,7 +193,7 @@ test('a balance history rbitcoin refuses comes from electrs, page by page', asyn
       const res = await fetch(`${api}${summary}?${query}`);
       expect([query, res.status, await res.text()]).toEqual([query, 503, REFUSAL]);
     }
-    expect(refused).toEqual([`limit=${PAGE}`, `limit=${PAGE}&${cursor}`, ...kept].map((query) => `${summary}?${query}`));
+    expect(summaries).toEqual([`limit=${PART}`, `limit=${PART}&${cursor}`, ...kept].map((query) => `${summary}?${query}`));
   } finally {
     if (backend && backend.exitCode === null) {
       const gone = new Promise((r) => backend?.once('exit', r));
