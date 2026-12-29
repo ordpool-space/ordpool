@@ -35,15 +35,15 @@ for (const form of FORMS) {
     const box = page.locator('app-asset-consent');
     const check = page.getByTestId(`${form.name}-consent-check-0`);
     const button = page.getByTestId(form.button);
-    await expect(box).toContainText(INSCRIBED_COIN_INSCRIPTION);
-    await expect(box).not.toContainText(SECOND_INSCRIPTION);
+    // The statements shorten an id; the links beside them carry the full one.
+    const named = (): Promise<string[]> => box.getByTestId(`${form.name}-consent-0`).locator('[data-testid="asset-list"] li a').evaluateAll((links) => links.map((a) => (a as HTMLAnchorElement).title).sort());
+    await expect.poll(named).toEqual([INSCRIBED_COIN_INSCRIPTION]);
     await check.check();
     await expect(button).toBeEnabled();
 
     changed = true;
     await button.click();
-    await expect(box).toContainText(SECOND_INSCRIPTION);
-    await expect(box).toContainText(INSCRIBED_COIN_INSCRIPTION);
+    await expect.poll(named).toEqual([SECOND_INSCRIPTION, INSCRIBED_COIN_INSCRIPTION].sort());
     await expect(check).not.toBeChecked();
     await expect(button).toBeDisabled();
     await expect(box.getByTestId(`${form.name}-consent-lead`)).toHaveText(WHY);

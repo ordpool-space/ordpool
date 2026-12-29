@@ -60,7 +60,7 @@ const CAT_ON_LANDING_SAT_REFUSAL = 'The coin paying for this mint carries a cat 
 const UNCHECKED_FEE_STATEMENT = 'I know that the contents of this coin could not be checked, and whatever is on it goes to the miner as fee, where it is lost.';
 /** The SDK's userMessage and statement for a funding coin whose scan named an inscription but whose read could not say on which sat (ordpool-sdk 2a9bbf1, `funding-sat-position-unknown`). */
 const positionUnknownLead = (id: string): string => `The coin paying for this mint carries Inscription ${shortenIdentifier(id)}, but on which of its sats could not be checked. Confirm it below to use this coin.`;
-const positionUnknownStatement = (id: string): string => `I know that this coin carries Inscription ${id}, but not on which of its sats, so the new cat may go onto it, and it goes to the miner as fee, where it is lost.`;
+const positionUnknownStatement = (id: string): string => `I know that this coin carries Inscription ${shortenIdentifier(id)}, but not on which of its sats, so the new cat may go onto it, and it goes to the miner as fee, where it is lost.`;
 const ONE_ADDRESS_LINE = 'Your wallet keeps bitcoin and assets at one address.';
 const INSCRIPTION_LINE = `Inscription ${shortenIdentifier(INSCRIPTION_ID)}`;
 /** A rune on a coin, and its line as the notice shows it: the captured balance (runeOutputFixture, 1000.00 `@`) under this name. */
@@ -224,7 +224,8 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       (q('[data-testid="utxo-row"][data-bucket="assets"] [data-testid="utxo-row-pick"]') as HTMLInputElement).click();
       await settle(() => fixture.detectChanges(), () => component.consentRequests().length > 0);
       const statements = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="mint-consent-statement"]')).map((e) => textOf(e));
-      expect(statements).toEqual([`I know that Inscription ${OTHER_ID} goes to the miner as fee and is lost.`]);
+      expect(statements).toEqual([`I know that Inscription ${shortenIdentifier(OTHER_ID)} goes to the miner as fee and is lost.`]);
+      expect(q('[data-testid="mint-consent-0"] [data-testid="asset-list"] li a')?.getAttribute('title')).toBe(OTHER_ID);
       expect((q('[data-testid="mint-consent-check-0"]') as HTMLInputElement).checked).toBe(false);
       expect(q('[data-testid="mint-consent-check-1"]')).toBeNull();
       expect(mintButton().disabled).toBe(true);
@@ -380,7 +381,8 @@ describe('Cat21MintComponent funding causes (real ordpool-sdk)', () => {
       // The scan named the inscription, but with runes unread the read cannot say which sat it is on, so the SDK asks before this coin pays.
       await settle(() => fixture.detectChanges(), () => component.consentRequests().length === 1);
       expect(textOf(q('[data-testid="mint-consent-lead"]'))).toBe(positionUnknownLead(INCOMPLETE_INSCRIPTION));
-      expect(textOf(q('[data-testid="mint-consent-0"] [data-testid="mint-consent-statement"]'))).toBe(positionUnknownStatement(INCOMPLETE_INSCRIPTION));
+      // The runes were not read, so a second statement under the same tick says that the named inscription may not be all.
+      expect(Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="mint-consent-0"] [data-testid="mint-consent-statement"]')).map((e) => textOf(e))).toEqual([positionUnknownStatement(INCOMPLETE_INSCRIPTION), UNCHECKED_FEE_STATEMENT]);
       expect(q('[data-testid="funding-asset-notice"]')).toBeNull();
       expect(mintButton().disabled).toBe(true);
       (q('[data-testid="mint-consent-check-0"]') as HTMLInputElement).click();

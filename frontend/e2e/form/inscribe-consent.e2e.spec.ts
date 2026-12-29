@@ -21,8 +21,9 @@ import { visit, textFile, INSCRIBED_COIN_INSCRIPTION } from './form-harness';
  *   want of another, carries no "Recommended" or "Best fit", and its row
  *   carries the SDK's refusal as its mark.
  * - An inscription on the paying coin's last sat, which the fee takes: one
- *   box whose statement names the full inscription id, kept inside the
- *   column at 390 px, Mint and Inscribe waiting for the tick.
+ *   box whose statement names the shortened inscription id, the full one in the
+ *   list beside it, kept inside the column at 390 px, Mint and Inscribe
+ *   waiting for the tick.
  */
 const SHOTS = path.resolve(__dirname, '../../test-results/inscribe-consent');
 /** The rare-inscribed coin opens on rareSatOutputFixture's sat, the first sat of block 2016 (ord rarity "rare"), which the SDK names beside the inscription. */
@@ -163,7 +164,7 @@ for (const width of [1280, 390]) {
     { name: 'mint', path: '/cat21-mint', prefix: 'mint', button: 'mint-cat-button', paying: 'this mint', prepare: async (_page: Page) => undefined },
     { name: 'inscribe', path: '/inscribe', prefix: 'inscribe', button: 'inscribe-btn', paying: 'this inscription', prepare: async (page: Page) => page.getByTestId('inscribe-file-input').setInputFiles(textFile('paid-by-a-coin-whose-last-sat-is-inscribed.txt')) },
   ]) {
-    test(`an inscription the fee takes, ${form.name}: one box naming the full id, inside the column (${width})`, async ({ page }) => {
+    test(`an inscription the fee takes, ${form.name}: one box naming the id, the full one beside it, inside the column (${width})`, async ({ page }) => {
       await page.setViewportSize({ width, height: 1000 });
       await visit(page, form.path, { wallet: true, coins: 'inscribed-fee' });
       await form.prepare(page);
@@ -171,12 +172,18 @@ for (const width of [1280, 390]) {
         `The coin paying for ${form.paying} carries Inscription ${shortenIdentifier(INSCRIBED_COIN_INSCRIPTION)}, which leaves your wallet with this transaction. Confirm it below to use this coin.`,
       );
       const statement = page.getByTestId(`${form.prefix}-consent-statement`);
-      const expected = keepNumbersOnOneLine(`I know that Inscription ${INSCRIBED_COIN_INSCRIPTION} goes to the miner as fee and is lost.`);
+      const expected = keepNumbersOnOneLine(`I know that Inscription ${shortenIdentifier(INSCRIBED_COIN_INSCRIPTION)} goes to the miner as fee and is lost.`);
       await expect(statement).toHaveText([expected]);
       expect(await statement.evaluateAll((els) => els.map((e) => (e.textContent ?? '').trim()))).toEqual([expected]);
       await expect(page.getByTestId(`${form.prefix}-consent-check-0`)).not.toBeChecked();
       await expect(page.getByTestId(form.button)).toBeDisabled();
       await expectInsideColumn(statement);
+      const list = page.getByTestId(`${form.prefix}-consent-0`).getByTestId('asset-list');
+      await list.locator('summary').click();
+      await expect(list.getByRole('link')).toBeVisible();
+      await expect(list.getByRole('link')).toHaveAttribute('title', INSCRIBED_COIN_INSCRIPTION);
+      await expectInsideColumn(list);
+      await expect(page.getByTestId(`${form.prefix}-consent-check-0`)).not.toBeChecked();
       await page.locator('[data-form-section="action"]').screenshot({ path: `${SHOTS}/${width}-09-${form.name}-inscription-to-fee.png` });
     });
   }

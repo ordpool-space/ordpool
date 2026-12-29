@@ -1,7 +1,7 @@
 import { ChangeDetectorRef, SimpleChange } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { CommonModule } from '@angular/common';
-import { AssetConsent, assetConsentRequest, AssetConsentRequest, namedAssetLines, NamedAsset, Network, ToldSentence } from 'ordpool-sdk';
+import { AssetConsent, assetConsentRequest, AssetConsentRequest, namedAssetLines, NamedAsset, Network, shortenIdentifier, ToldSentence } from 'ordpool-sdk';
 import { AssetCountsComponent, AssetListComponent } from '../asset-list/asset-list.component';
 import { AssetConsentComponent } from './asset-consent.component';
 
@@ -113,9 +113,17 @@ describe('AssetConsentComponent', () => {
   });
 
   it('a statement that names everything has no list', () => {
-    show([request([[inscription(1), fee]])]);
+    show([request([[rareSat(1), fee]])]);
     expect(all('[data-testid="consent-consent-statement"]')).toHaveLength(1);
     expect(all('[data-testid="asset-list"]')).toHaveLength(0);
+  });
+
+  it('a statement with a shortened inscription id has the full one beside it: in the tooltip, and behind a link for a phone', () => {
+    show([request([[inscription(1), fee]])]);
+    const statement = el().querySelector('[data-testid="consent-consent-statement"]') as HTMLElement;
+    expect(flat(statement)).toBe(`I know that Inscription ${shortenIdentifier(inscriptionId(1))} goes to the miner as fee and is lost.`);
+    const links = all('li a', statement.nextElementSibling as HTMLElement);
+    expect(links.map((a) => [a.title, a.getAttribute('href')])).toEqual([[inscriptionId(1), namedAssetLines([inscription(1)])[0].href]]);
   });
 
   it('the information lines and the lead carry the lists of their counts', () => {

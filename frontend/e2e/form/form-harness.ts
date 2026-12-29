@@ -124,6 +124,8 @@ export interface Visit {
   rate?: boolean | 'high';
   /** While it holds, both ords take a coin's `/output` read and never answer it. */
   isIndexSilent?: () => boolean;
+  /** The one index that answers a coin's `/output` read with 503, while the other one answers: the coin is read in part. */
+  failingIndex?: 'ord' | 'cat21-ord';
   /** While it holds, the inscribed coin carries `SECOND_INSCRIPTION` too, on the same sat as the first. */
   hasSecondInscription?: () => boolean;
 }
@@ -175,7 +177,7 @@ function manyRareSatsOutputFixture(): ReturnType<typeof rareSatOutputFixture> {
   return { ord: { ...fx.ord, sat_ranges: MANY_RARE_RANGES }, cat21Ord: { ...fx.cat21Ord, sat_ranges: MANY_RARE_RANGES } } as ReturnType<typeof rareSatOutputFixture>;
 }
 
-export async function visit(page: Page, path: string, { wallet, coins = 'clean', rate = true, isIndexSilent = () => false, hasSecondInscription = () => false }: Visit): Promise<void> {
+export async function visit(page: Page, path: string, { wallet, coins = 'clean', rate = true, isIndexSilent = () => false, failingIndex, hasSecondInscription = () => false }: Visit): Promise<void> {
   const connected = wallet === 'one-address' ? ONE_ADDRESS : LEATHER;
   if (wallet) {
     await page.addInitScript((w) => { localStorage.setItem('LAST_CONNECTED_WALLET', w); }, JSON.stringify(connected));
@@ -199,6 +201,7 @@ export async function visit(page: Page, path: string, { wallet, coins = 'clean',
   await page.route(/^https:\/\/ord\.(ordpool|cat21)\.space\/output\//, (r) => {
     if (isIndexSilent()) { return; }
     const url = r.request().url();
+    if (failingIndex === (url.includes('ord.cat21.space') ? 'cat21-ord' : 'ord')) { return r.fulfill({ status: 503, body: 'busy' }); }
     const outpoint = url.split('/output/')[1];
     const fx = outpoint.startsWith('a55e') ? inscribedOutputFixture(INSCRIPTION_ID) : outpoint.startsWith('b0b0') ? runeOutputFixture(LONG_RUNE_NAME) : outpoint.startsWith('a1a1') ? rareInscribedOutputFixture()
       : outpoint.startsWith('d00d') ? notIndexedOutputFixture() : outpoint.startsWith('ca7c') ? catOutputFixture()
