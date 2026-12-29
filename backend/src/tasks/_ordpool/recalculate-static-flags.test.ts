@@ -1,3 +1,4 @@
+import transactionUtils from '../../api/transaction-utils';
 import { TransactionFlags as F } from '../../mempool.interfaces';
 import { deviationsOf, STATIC_FLAGS } from './flag-reasons';
 import { editFlags } from './mark-run';
@@ -15,16 +16,22 @@ const RANGE = { START: '767505', END: '980655', PAUSE_MS: '50', PAUSE_FROM: '03:
 const COMPARE = { MODE: 'compare', SAMPLE: '200', ...RANGE };
 const DRY = { MODE: 'dry-run', BITS: 'nonstandard,coinjoin', CONTROL: '930286,980222', ...RANGE };
 const WRITE = { MODE: 'write', BITS: 'nonstandard', FLAG_LOG: '/tmp/log.ndjson', ...RANGE };
-const read = (env: object): unknown => readStaticFlagOptions(env as NodeJS.ProcessEnv);
+/** `file` is what stands in HEIGHTS_FILE. */
+const read = (env: object, file?: string): unknown => readStaticFlagOptions(env as NodeJS.ProcessEnv, (path) => {
+  if (path !== '/tmp/heights.txt' || file === undefined) { throw new Error(`${path} is not there`); }
+  return file;
+});
 
 describe('the settings of a run over the static flags', () => {
   const both = { start: 767505, end: 980655, pauseMs: 50, dailyPause: { from: '03:20', to: '04:30' }, minFreeBytes: 100e9, diskPath: '/' };
   it('reads them all', () => {
-    expect(read(COMPARE)).toEqual({ ...both, write: false, bits: null, sample: 200, source: 'esplora', control: [], flagLog: null });
+    expect(read(COMPARE)).toEqual({ ...both, write: false, bits: null, sample: 200, source: 'esplora', heights: null, control: [], flagLog: null });
     expect(read({ ...COMPARE, SOURCE: 'bitcoind' })).toMatchObject({ bits: null, source: 'bitcoind' });
-    expect(read({ ...COMPARE, SAMPLE: 'all' })).toEqual({ ...both, write: false, bits: null, sample: null, source: 'esplora', control: [], flagLog: null });
-    expect(read(DRY)).toEqual({ ...both, write: false, bits: ['nonstandard', 'coinjoin'], sample: null, source: 'esplora', control: [930286, 980222], flagLog: null });
-    expect(read(WRITE)).toEqual({ ...both, write: true, bits: ['nonstandard'], sample: null, source: 'esplora', control: [], flagLog: '/tmp/log.ndjson' });
+    expect(read({ ...COMPARE, SAMPLE: 'all' })).toEqual({ ...both, write: false, bits: null, sample: null, source: 'esplora', heights: null, control: [], flagLog: null });
+    expect(read(DRY)).toEqual({ ...both, write: false, bits: ['nonstandard', 'coinjoin'], sample: null, source: 'esplora', heights: null, control: [930286, 980222], flagLog: null });
+    expect(read(WRITE)).toEqual({ ...both, write: true, bits: ['nonstandard'], sample: null, source: 'esplora', heights: null, control: [], flagLog: '/tmp/log.ndjson' });
+    expect(read({ ...DRY, SOURCE: 'bitcoind' })).toMatchObject({ write: false, source: 'bitcoind' });
+    expect(read({ ...WRITE, SOURCE: 'bitcoind' })).toMatchObject({ write: true, source: 'bitcoind' });
   });
   it.each([COMPARE, DRY, WRITE].flatMap((env) => Object.keys(env).map((name) => [env.MODE, name, env] as const)))('refuses %s without %s', (_mode, name, env) => {
     expect(() => read({ ...env, [name]: undefined })).toThrow(new RegExp(name));
@@ -32,11 +39,30 @@ describe('the settings of a run over the static flags', () => {
   it.each<[object, object, RegExp]>([
     [COMPARE, { BITS: 'nonstandard' }, /BITS has no meaning/], [COMPARE, { FLAG_LOG: '/tmp/log' }, /FLAG_LOG has no meaning/], [COMPARE, { CONTROL: '930286' }, /CONTROL has no meaning/],
     [COMPARE, { SAMPLE: '1' }, /SAMPLE 1 is not between 2/], [COMPARE, { SAMPLE: '213152' }, /not between 2 and the 213151 heights/], [COMPARE, { START: '980656' }, /above END/],
-    [COMPARE, { SOURCE: 'electrs' }, /SOURCE is none of esplora bitcoind: electrs/], [DRY, { SOURCE: 'bitcoind' }, /SOURCE belongs to MODE=compare/], [WRITE, { SOURCE: 'bitcoind' }, /SOURCE belongs to MODE=compare/],
+    [COMPARE, { SOURCE: 'electrs' }, /SOURCE is none of esplora bitcoind: electrs/], [DRY, { SOURCE: 'electrs' }, /SOURCE is none of/], [WRITE, { SOURCE: 'electrs' }, /SOURCE is none of/],
+    [COMPARE, { HEIGHTS_FILE: '/tmp/heights.txt' }, /HEIGHTS_FILE has no meaning/], [WRITE, { HEIGHTS_FILE: '/tmp/none.txt' }, /none.txt is not there/],
     [DRY, { SAMPLE: '200' }, /SAMPLE belongs to MODE=compare/], [DRY, { BITS: 'nonstandard,cpfp_parent' }, /BITS names cpfp_parent/], [DRY, { BITS: 'ordpool_cat21' }, /BITS names ordpool_cat21/],
     [DRY, { FLAG_LOG: '/tmp/log' }, /keeps no log/], [WRITE, { CONTROL: '930286' }, /CONTROL belongs to a dry run/],
   ])('refuses %j with %j', (env, wrong, message) => {
     expect(() => read({ ...env, ...wrong })).toThrow(message);
+  });
+
+  describe.each([DRY, WRITE])('HEIGHTS_FILE with %j', (env) => {
+    const heights = (file: string): unknown => (read({ ...env, HEIGHTS_FILE: '/tmp/heights.txt' }, file) as { heights: unknown }).heights;
+    it.each([['980222\n930286\n767505\n980655\n'], ['980222\n930286\n767505\n980655']])('takes %j, both ends of the range included', (file) => {
+      expect(heights(file)).toEqual(new Set([767505, 930286, 980222, 980655]));
+    });
+    it.each<[string, RegExp]>([
+      ['', /line 1 of HEIGHTS_FILE is not a height: ""/], ['930286\n\n980222\n', /line 2 of HEIGHTS_FILE is not a height: ""/], ['930286\n980222\n\n', /line 3 of HEIGHTS_FILE is not a height: ""/],
+      ['930286\r\n980222\r\n', /line 1 .* not a height: "930286\\r"/], ['930286\n980222 \n', /line 2 .* not a height/], ['930286,980222\n', /line 1 .* not a height/], ['930286\n-980222\n', /line 2 .* not a height/], ['930286\n9.8e5\n', /line 2 .* not a height/],
+      ['930286\n980222\n930286\n', /line 3 of HEIGHTS_FILE names 930286 a second time/], ['930286\n980222\n0930286\n', /names 930286 a second time/],
+      ['930286\n980222\n767504\n', /line 3 of HEIGHTS_FILE names 767504, outside START and END/], ['980656\n', /line 1 of HEIGHTS_FILE names 980656, outside/],
+    ])('refuses %j', (file, message) => {
+      expect(() => heights(file)).toThrow(message);
+    });
+  });
+  it('refuses a height of CONTROL that HEIGHTS_FILE does not name', () => {
+    expect(() => read({ ...DRY, HEIGHTS_FILE: '/tmp/heights.txt' }, '930286\n')).toThrow('CONTROL names 980222, which HEIGHTS_FILE does not');
   });
 });
 
@@ -172,6 +198,20 @@ describe('deviationsOf', () => {
     // Too heavy under every rule there was, so the missing mark is not explained by its version.
     const heavy = changed(tx, { version: 0, weight: 400_001 });
     expect(deviationsOf(computed(heavy, height) & ~F.nonstandard, heavy, height)).toEqual([{ flag: 'nonstandard', stored: false, reason: null }]);
+  });
+
+  // rbitcoin leaves the text of an inner script above 10,000 bytes out of its answer, bitcoind's transactions always have one.
+  it.each<[string, any, number]>([
+    ['synthetic: witness limits', changed(withInput({ witness: ['ab'.repeat(10_001)] }, { scriptpubkey: `0020${'11'.repeat(32)}`, scriptpubkey_type: 'v0_p2wsh' }), { weight: 10_500 }), 980_222],
+    ['op_success', policy.opSuccess, 758_737],
+    ['synthetic: an inscription of more than 10,000 bytes', withInput({ witness: ['11'.repeat(64), `0063${`4d0802${'22'.repeat(520)}`.repeat(20)}68`, `c0${'33'.repeat(32)}`] }, { scriptpubkey: `5120${'11'.repeat(32)}`, scriptpubkey_type: 'v1_p2tr' }), 980_222],
+  ])('the text of the inner script decides nothing: %s', (_name, tx, height) => {
+    const [bare, full] = [structuredClone(tx), structuredClone(tx)];
+    for (const vin of bare.vin) { delete vin.inner_witnessscript_asm; }
+    for (const vin of full.vin) { transactionUtils.addInnerScriptsToVin(vin); }
+    expect(full.vin.some((vin: any) => vin.inner_witnessscript_asm)).toBe(true);
+    expect(computed(bare, height) & (F.nonstandard | F.inscription)).not.toBe(0n);
+    expect(computed(bare, height)).toBe(computed(full, height));
   });
 
   it('says nothing about flags of the surroundings and of the parser', () => {

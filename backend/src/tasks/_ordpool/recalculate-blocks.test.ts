@@ -42,6 +42,13 @@ describe('the settings of a recalculation', () => {
     expect(() => read({ KIND, MODE, FLAG_LOG: '/logs/x' })).toThrow('keeps no log');
   });
 
+  test('the way back takes heights below the first inscription, the other kinds do not', () => {
+    const early = { START: '0', END: '2', FLAG_LOG: '/logs/x' };
+    expect(read({ ...early, KIND: 'flags-undo' }).heights).toEqual([0, 1, 2]);
+    expect(() => read({ ...early, KIND: 'flags', MODE: 'write' })).toThrow('Height 0 is below the first height');
+    expect(() => read({ ...early, FLAG_LOG: undefined })).toThrow('Height 0 is below the first height');
+  });
+
   test('neither range nor list is refused, as is a list with anything but heights', () => {
     expect(() => read({ START: undefined, END: undefined })).toThrow('Neither a range nor a list');
     expect(() => read({ HEIGHTS_FILE: 'x' }, '900000\n856501,')).toThrow('HEIGHTS_FILE');

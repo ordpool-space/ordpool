@@ -18,7 +18,9 @@
  *                 rolls it back; write commits it
  *   KIND          statistics | flags, never both in one run; flags-undo takes back
  *                 what a run of flags wrote
- *   START, END    a range of heights, both ends included
+ *   START, END    a range of heights, both ends included. Only flags-undo takes
+ *                 heights below the first inscription: recalculate-static-flags.js
+ *                 logs blocks of every height
  *   HEIGHTS_FILE  heights, one per line; a height that is also in the range is
  *                 computed once and counts as one of the list
  *   PAUSE_MS      pause after every block
@@ -85,7 +87,7 @@ export function readOptions(env: NodeJS.ProcessEnv, readFile: (path: string) => 
   }
   const heights = [...new Set([...listed, ...range])].sort((a, b) => a - b);
   if (!heights.length) { throw new Error('Neither a range nor a list of heights'); }
-  if (heights[0] < firstHeight) { throw new Error(`Height ${heights[0]} is below the first height with statistics, ${firstHeight}`); }
+  if (env.KIND !== 'flags-undo' && heights[0] < firstHeight) { throw new Error(`Height ${heights[0]} is below the first height with statistics, ${firstHeight}`); }
 
   return {
     kind: env.KIND,

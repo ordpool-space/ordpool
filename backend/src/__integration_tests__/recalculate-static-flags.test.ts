@@ -34,7 +34,7 @@ const textOf = (rows: Row[]): string => JSON.stringify(rows.map(([tx, flags], i)
 /** The run against MariaDB: what it compares, what it changes, what it leaves alone, and the way back. */
 describe('recalculate-static-flags (integration, live MariaDB)', () => {
   const LOGS = fs.mkdtempSync(path.join(os.tmpdir(), 'static-flags-'));
-  const OPTIONS: StaticFlagOptions = { bits: ['nonstandard'], sample: null, source: 'esplora', write: true, start: HEIGHT, end: HEIGHT, control: [], pauseMs: 0, dailyPause: DAILY_PAUSE, minFreeBytes: 0, diskPath: '/', flagLog: null };
+  const OPTIONS: StaticFlagOptions = { bits: ['nonstandard'], sample: null, source: 'esplora', heights: null, write: true, start: HEIGHT, end: HEIGHT, control: [], pauseMs: 0, dailyPause: DAILY_PAUSE, minFreeBytes: 0, diskPath: '/', flagLog: null };
   const COMPARE = { bits: null, write: false };
   let logs = 0;
   let poolId: number;
@@ -228,6 +228,32 @@ describe('recalculate-static-flags (integration, live MariaDB)', () => {
     test.each([['dry run', { write: false, control: [HEIGHT] }], ['write run', {}]])('a %s ends before it reads a block', async (_name, options) => {
       expect((await run({ ...options, ...RANGE })).failed).toBe(`no block is stored at 6 heights, the first is ${HEIGHT - 1}`);
       expect(read).toEqual([]);
+    });
+
+    test('HEIGHTS_FILE: only its heights are visited, corrected and logged, and a gap elsewhere does not matter', async () => {
+      await DB.query('UPDATE blocks_summaries SET transactions = ?', [textOf([[ORDINARY, ORDINARY_FLAGS | F.coinjoin]])]);
+      for (const i of [11, 12, 14]) { await store(HEIGHT + i, [[ANCHOR, ANCHOR_FLAGS]]); }
+      const [before, file] = [await rows(), newLog()];
+      const listed = { start: HEIGHT - 1, end: HEIGHT + 15, heights: new Set([HEIGHT + 14, HEIGHT + 11]) };
+      expect(await run({ ...listed, write: false, control: [HEIGHT + 14] })).toMatchObject({ result: 'complete', counts: { changedRows: 2 } });
+      expect(await rows()).toEqual(before);
+
+      read = [];
+      const counts = { ...NONE, transactions: 2, changedRows: 2, deviations: { [ANCHOR_REASON]: at(2, HEIGHT + 11, HEIGHT + 14) } };
+      expect(await run({ ...listed, flagLog: file })).toEqual({ result: 'complete', counts });
+      expect(read).toEqual([11, 14].map((i) => hashOf(HEIGHT + i)));
+      expect(lines).toContainEqual(expect.stringMatching(/^write, heights .*, 2 blocks, blocks_summaries, only the heights of HEIGHTS_FILE, transactions from esplora/));
+      const corrected = textOf([[ANCHOR, ANCHOR_FLAGS & ~F.nonstandard]]);
+      expect(await rows()).toEqual(before.map((row) => [11, 14].map((i) => hashOf(HEIGHT + i)).includes(row.id) ? { ...row, transactions: corrected } : row));
+      expect(fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l).height)).toEqual([HEIGHT + 11, HEIGHT + 14]);
+    });
+
+    test.each([['dry run', { write: false, control: [HEIGHT] }], ['write run', {}]])('HEIGHTS_FILE: a %s ends before it reads a block when no block is stored at one of its heights', async (_name, options) => {
+      await DB.query('UPDATE blocks SET stale = 1 WHERE height = ?', [HEIGHT + 8]);
+      const before = await rows();
+      expect((await run({ ...options, ...RANGE, heights: new Set([HEIGHT, HEIGHT + 3, HEIGHT + 8]) })).failed).toBe(`no block is stored at 2 heights, the first is ${HEIGHT + 3}`);
+      expect(read).toEqual([]);
+      expect(await rows()).toEqual(before);
     });
   });
 

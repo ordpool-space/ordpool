@@ -117,6 +117,8 @@ export abstract class MarkRun extends LockedRun {
   protected abstract visit(height: number, hash: string): Promise<boolean | null>;
   /** The blocks the run goes through, out of the stored ones of the range. */
   protected choose(blocks: StoredBlock[]): StoredBlock[] { return blocks; }
+  /** The only heights of the range the run looks at; null: all of them. */
+  protected wanted(): ReadonlySet<number> | null { return null; }
   /** What else the first line of the log says about the run. */
   protected details(): string { return ''; }
   /** What makes the run fail once every block is done; null: nothing. */
@@ -168,17 +170,19 @@ export abstract class MarkRun extends LockedRun {
   }
 
   /**
-   * The blocks of the best chain in the range, from below. The backend stores
+   * The blocks of the best chain at the wanted heights of the range, from below. The backend stores
    * every block from the first inscription on, and an older one when a visitor
    * asks for it. A run that only reads goes on without the others and says how
    * many they are; a run that changes something ends.
    */
   private async selectBlocks(): Promise<{ blocks: StoredBlock[]; gaps: string }> {
     const { start, end } = this.options;
-    const rows = await this.query<RowDataPacket[]>('SELECT height, hash FROM blocks WHERE stale = 0 AND height BETWEEN ? AND ? ORDER BY height', [start, end]);
+    const wanted = this.wanted();
+    const isWanted = (height: number): boolean => wanted === null || wanted.has(height);
+    const rows = (await this.query<RowDataPacket[]>('SELECT height, hash FROM blocks WHERE stale = 0 AND height BETWEEN ? AND ? ORDER BY height', [start, end])).filter((row) => isWanted(row.height));
     const found = new Set(rows.map((row) => row.height));
     const missing: number[] = [];
-    for (let height = start; height <= end; height++) { if (!found.has(height)) { missing.push(height); } }
+    for (let height = start; height <= end; height++) { if (isWanted(height) && !found.has(height)) { missing.push(height); } }
     if (missing.length && (this.changes || !rows.length)) { throw new Error(`no block is stored at ${missing.length} heights, the first is ${missing[0]}`); }
     return {
       blocks: this.choose(rows as unknown as StoredBlock[]),

@@ -123,7 +123,7 @@ describe('programs started by hand (integration, built, own process)', () => {
     }
   }, 90_000);
 
-  test('recalculate-static-flags with SOURCE=bitcoind asks bitcoind for one block after the other, and the esplora server for nothing', async () => {
+  test('recalculate-static-flags with SOURCE=bitcoind asks bitcoind for one block after the other, and the esplora server for nothing; HEIGHTS_FILE and the way back', async () => {
     const { block } = require('../__tests__/api/test-data/core-block-every-script.json');
     const heights = [981_701, 981_702, 981_703];
     const hashes = heights.map((height) => height.toString(16).padStart(64, '0'));
@@ -147,6 +147,7 @@ describe('programs started by hand (integration, built, own process)', () => {
         const answer = (result: object): unknown => res.setHeader('Content-Type', 'application/json').end(JSON.stringify({ id, error: null, result }));
         // backend-info asks for the version once when it is loaded.
         if (method === 'getnetworkinfo') { versions++; answer({ version: 300200, subversion: '/Satoshi:30.2.0/' }); return; }
+        if (method === 'getblockchaininfo') { answer({ bestblockhash: hashes[2], blocks: heights[2] }); return; }
         asked.push([method, params]);
         most = Math.max(most, ++open);
         setTimeout(() => { open--; answer(block); }, 50);
@@ -163,22 +164,54 @@ describe('programs started by hand (integration, built, own process)', () => {
       Object.assign(config.ESPLORA, { REST_API_URL: `http://127.0.0.1:${esploraPort}`, READYZ_URL: `http://127.0.0.1:${esploraPort}/readyz` });
       fs.writeFileSync(path.join(folder, 'config.json'), JSON.stringify(config));
       const hour = String((new Date().getUTCHours() + 12) % 24).padStart(2, '0');
-      const child = spawn(process.execPath, [`${TASKS}/recalculate-static-flags.js`], { cwd: build, timeout: 60_000, env: {
-        PATH: process.env.PATH, MEMPOOL_CONFIG_FILE: path.join(folder, 'config.json'), MODE: 'compare', SAMPLE: 'all', SOURCE: 'bitcoind',
-        START: `${heights[0]}`, END: `${heights[2]}`, PAUSE_MS: '0', PAUSE_FROM: `${hour}:00`, PAUSE_TO: `${hour}:01`, MIN_FREE_GB: '0', DISK_PATH: '/',
-      } });
-      let said = '';
-      child.stdout.on('data', (chunk) => said += chunk);
-      child.stderr.on('data', (chunk) => said += chunk);
-      const code = await new Promise((resolve) => child.on('close', resolve));
+      const run = async (program: string, settings: Record<string, string>): Promise<{ code: unknown; said: string }> => {
+        const child = spawn(process.execPath, [`${TASKS}/${program}.js`], { cwd: build, timeout: 60_000, env: {
+          PATH: process.env.PATH, MEMPOOL_CONFIG_FILE: path.join(folder, 'config.json'), PAUSE_MS: '0', PAUSE_FROM: `${hour}:00`, PAUSE_TO: `${hour}:01`, MIN_FREE_GB: '0', DISK_PATH: '/', ...settings,
+        } });
+        let said = '';
+        child.stdout.on('data', (chunk) => said += chunk);
+        child.stderr.on('data', (chunk) => said += chunk);
+        return { code: await new Promise((resolve) => child.on('close', resolve)), said };
+      };
+      const { code, said } = await run('recalculate-static-flags', { MODE: 'compare', SAMPLE: 'all', SOURCE: 'bitcoind', START: `${heights[0]}`, END: `${heights[2]}` });
       expect(said).toContain('3 blocks, blocks_summaries, transactions from bitcoind, pause');
       expect(said).toContain(`complete, 3 of 3 blocks, the last one ${heights[2]}, {"transactions":${3 * txs.length},"changedRows":0,"unchangedRows":3,`);
       expect({ code, asked, most, versions, esploraRequests }).toEqual({ code: 0, versions: 1, asked: hashes.map((hash) => ['getblock', [hash, 3]]), most: 1, esploraRequests: 0 });
+
+      // A block below the first inscription, stored without its neighbours, whose third transaction lacks the mark "non-standard".
+      const early = 400_000;
+      const hash = early.toString(16).padStart(64, '0');
+      const summaryAt = (missing: bigint): string => JSON.stringify(txs.map((tx, i) => ({
+        txid: tx.txid, fee: 1, vsize: 80, value: 256, rate: 0.0125, flags: `${Common.setStaticFlags(transactionUtils.extendMempoolTransaction(tx), 0n, early) & ~(i === 2 ? missing : 0n)}`, time: 1,
+      })));
+      await insertTestBlock({ height: early, hash, poolId, weight: 3_994_052, tx_count: txs.length, blockTimestamp: new Date('2016-02-25T00:00:00Z') });
+      await DB.query('INSERT INTO blocks_summaries (height, id, transactions, version) VALUES (?, ?, ?, 6)', [early, hash, summaryAt(TransactionFlags.nonstandard)]);
+      await DB.query('INSERT INTO ordpool_stats_skipped (hash, height, last_error) VALUES (?, ?, ?)', [hashes[2], heights[2], 'test']);
+      const textOfEarly = async (): Promise<string> => ((await DB.query('SELECT transactions FROM blocks_summaries WHERE id = ?', [hash]))[0] as { transactions: string }[])[0].transactions;
+      const [list, log] = ['heights.txt', 'flags.ndjson'].map((name) => path.join(folder, name));
+      const range = { START: '0', END: `${heights[2]}` };
+      fs.writeFileSync(list, `${early}\n`);
+      asked.length = 0;
+      const written = await run('recalculate-static-flags', { MODE: 'write', BITS: 'nonstandard', SOURCE: 'bitcoind', HEIGHTS_FILE: list, FLAG_LOG: log, ...range });
+      expect(written).toEqual({ code: 0, said: expect.stringContaining(`complete, 1 of 1 blocks, the last one ${early}`) });
+      expect({ asked, esploraRequests }).toEqual({ asked: [['getblock', [hash, 3]]], esploraRequests: 0 });
+      expect(summaryAt(0n)).not.toBe(summaryAt(TransactionFlags.nonstandard));
+      expect(await textOfEarly()).toBe(summaryAt(0n));
+      const back = await run('recalculate-blocks', { MODE: 'write', KIND: 'flags-undo', FLAG_LOG: log, ...range });
+      expect(back).toEqual({ code: 0, said: expect.stringContaining('1 restored, 0 skipped') });
+      expect(await textOfEarly()).toBe(summaryAt(TransactionFlags.nonstandard));
+
+      // What HEIGHTS_FILE holds is read before anything else.
+      fs.writeFileSync(list, `${early}\n${early}\n`);
+      const refused = await run('recalculate-static-flags', { MODE: 'write', BITS: 'nonstandard', HEIGHTS_FILE: list, FLAG_LOG: `${log}2`, ...range });
+      expect(refused).toEqual({ code: 2, said: expect.stringMatching(/^line 2 of HEIGHTS_FILE names 400000 a second time\nUsage: /) });
+      expect(fs.existsSync(`${log}2`)).toBe(false);
     } finally {
+      await DB.query('DELETE FROM ordpool_stats_skipped WHERE hash = ?', [hashes[2]]);
       await Promise.all([bitcoind, esplora].map((server) => new Promise((resolve) => server.close(resolve))));
       fs.rmSync(folder, { recursive: true, force: true });
     }
-  }, 90_000);
+  }, 180_000);
 
   // As in production: esplora is rbitcoin on a unix socket, and its /readyz says when it may be asked.
   test.each([

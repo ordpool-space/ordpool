@@ -14,6 +14,7 @@
  *     node tasks/_ordpool/recalculate-static-flags.js
  *   MODE=dry-run BITS=nonstandard,coinjoin START=767505 END=981000 CONTROL=971000 ...
  *   MODE=write BITS=nonstandard,coinjoin START=767505 END=981000 FLAG_LOG=path ...
+ *   MODE=write BITS=nonstandard,coinjoin START=0 END=981000 HEIGHTS_FILE=path SOURCE=bitcoind FLAG_LOG=path ...
  *
  *   MODE          compare only reads and takes no lock, so it may go on beside a
  *                 run that writes; dry-run computes, writes and compares inside a
@@ -23,15 +24,22 @@
  *                 last included
  *   SOURCE        who gives the transactions of a block: "esplora", as without
  *                 this setting, or "bitcoind", which is asked for one block
- *                 after the other. Only for compare, refused otherwise
+ *                 after the other
  *   BITS          required for dry-run and write, refused for compare: the flags
  *                 to correct, by the names below. Every other flag is compared
  *                 and counted, and stays as it is stored
  *   START, END    a range of heights, both ends included. compare leaves out a
  *                 height without a stored block and names their number at the
  *                 end; dry-run and write end at once when there is one
+ *   HEIGHTS_FILE  for dry-run and write, refused for compare: a file with one
+ *                 height per line, in any order. The run visits these heights
+ *                 only and judges each block anew, and ends at once when no block
+ *                 is stored at one of them; what is stored at the others does not
+ *                 matter. A line that is no height, a height that stands there
+ *                 twice and one outside START and END are refused
  *   CONTROL       required for a dry run, refused otherwise: heights that are known
- *                 to hold a wrong flag of BITS. The run fails when it finds none in one
+ *                 to hold a wrong flag of BITS, with HEIGHTS_FILE out of that file.
+ *                 The run fails when it finds none in one
  *   PAUSE_MS      pause after every block
  *   PAUSE_FROM, PAUSE_TO
  *                 a time of day, Berlin time, in which no block is started; it
@@ -73,6 +81,7 @@
 // First, because esplora-api and common import each other: loaded from this end, Common is there when esplora-api reads it.
 import { BlockSource, BLOCK_SOURCES, nodeSources } from './node-sources';
 
+import * as fs from 'fs';
 import { RowDataPacket } from 'mysql2/typings/mysql';
 import { solveScript } from 'ordpool-parser';
 
@@ -85,7 +94,7 @@ import { deviationsOf, StaticFlag, STATIC_FLAGS } from './flag-reasons';
 import { readWhole, startManually } from './manual-run';
 import { FlagEdit, isReadable, MarkOptions, MarkRun, MarkSources, readMarkOptions, readRunOptions, StoredBlock, StoredTransaction } from './mark-run';
 
-const USAGE = 'MODE=compare|dry-run|write [SAMPLE=all|n] [SOURCE=esplora|bitcoind] [BITS=name,name] START=n END=n [CONTROL=n,n] [FLAG_LOG=path] PAUSE_MS=n PAUSE_FROM=hh:mm PAUSE_TO=hh:mm MIN_FREE_GB=n DISK_PATH=path node tasks/_ordpool/recalculate-static-flags.js';
+const USAGE = 'MODE=compare|dry-run|write [SAMPLE=all|n] [SOURCE=esplora|bitcoind] [BITS=name,name] START=n END=n [HEIGHTS_FILE=path] [CONTROL=n,n] [FLAG_LOG=path] PAUSE_MS=n PAUSE_FROM=hh:mm PAUSE_TO=hh:mm MIN_FREE_GB=n DISK_PATH=path node tasks/_ordpool/recalculate-static-flags.js';
 
 export interface StaticFlagOptions extends MarkOptions {
   /** The flags to correct; null: the run only reads. */
@@ -93,6 +102,8 @@ export interface StaticFlagOptions extends MarkOptions {
   /** How many blocks of the range; null: all of them. */
   sample: number | null;
   source: BlockSource;
+  /** The only heights the run visits, out of HEIGHTS_FILE; null: every one of the range. */
+  heights: ReadonlySet<number> | null;
 }
 
 export interface StaticFlagSources extends MarkSources {
@@ -121,30 +132,51 @@ export interface StaticFlagCounts {
   deviations: Record<string, DeviationCount>;
 }
 
-/** Every setting is required in its mode and none is defaulted. */
-export function readStaticFlagOptions(env: NodeJS.ProcessEnv): StaticFlagOptions {
+function readSource(env: NodeJS.ProcessEnv): BlockSource {
+  const source = BLOCK_SOURCES.find((known) => known === (env.SOURCE ?? 'esplora'));
+  if (!source) { throw new Error(`SOURCE is none of ${BLOCK_SOURCES.join(' ')}: ${env.SOURCE}`); }
+  return source;
+}
+
+/** The heights of a file, one per line, the last one with or without a line break. */
+function readHeights(text: string, start: number, end: number): Set<number> {
+  const heights = new Set<number>();
+  for (const [i, line] of text.replace(/\n$/, '').split('\n').entries()) {
+    const refuse = (why: string): never => { throw new Error(`line ${i + 1} of HEIGHTS_FILE ${why}`); };
+    if (!/^\d+$/.test(line)) { refuse(`is not a height: ${JSON.stringify(line)}`); }
+    const height = Number(line);
+    if (height < start || height > end) { refuse(`names ${height}, outside START and END`); }
+    if (heights.has(height)) { refuse(`names ${height} a second time`); }
+    heights.add(height);
+  }
+  return heights;
+}
+
+/** Every setting is required in its mode and none is defaulted, except that without SOURCE it is esplora and without HEIGHTS_FILE the whole range. */
+export function readStaticFlagOptions(env: NodeJS.ProcessEnv, readFile: (path: string) => string): StaticFlagOptions {
+  const source = readSource(env);
   if (env.MODE === 'compare') {
-    for (const name of ['BITS', 'CONTROL', 'FLAG_LOG']) {
+    for (const name of ['BITS', 'CONTROL', 'FLAG_LOG', 'HEIGHTS_FILE']) {
       if (env[name] !== undefined) { throw new Error(`MODE=compare changes nothing, ${name} has no meaning`); }
     }
     const options = readRunOptions(env);
     const sample = env.SAMPLE === 'all' ? null : readWhole(env, 'SAMPLE');
     if (sample !== null && (sample < 2 || sample > options.end - options.start + 1)) { throw new Error(`SAMPLE ${sample} is not between 2 and the ${options.end - options.start + 1} heights of the range`); }
-    const source = BLOCK_SOURCES.find((known) => known === (env.SOURCE ?? 'esplora'));
-    if (!source) { throw new Error(`SOURCE is none of ${BLOCK_SOURCES.join(' ')}: ${env.SOURCE}`); }
-    return { ...options, write: false, control: [], flagLog: null, bits: null, sample, source };
+    return { ...options, write: false, control: [], flagLog: null, bits: null, sample, source, heights: null };
   }
   if (env.MODE !== 'dry-run' && env.MODE !== 'write') { throw new Error(`MODE is neither compare nor dry-run nor write: ${env.MODE}`); }
-  for (const name of ['SAMPLE', 'SOURCE']) {
-    if (env[name] !== undefined) { throw new Error(`${name} belongs to MODE=compare`); }
-  }
+  if (env.SAMPLE !== undefined) { throw new Error('SAMPLE belongs to MODE=compare'); }
   if (!env.BITS) { throw new Error('BITS is missing'); }
   const bits = env.BITS.split(',').map((name) => {
     const flag = STATIC_FLAGS.find((known) => known === name);
     if (!flag) { throw new Error(`BITS names ${name}, which is none of ${STATIC_FLAGS.join(' ')}`); }
     return flag;
   });
-  return { ...readMarkOptions(env), bits, sample: null, source: 'esplora' };
+  const options = readMarkOptions(env);
+  const heights = env.HEIGHTS_FILE === undefined ? null : readHeights(readFile(env.HEIGHTS_FILE), options.start, options.end);
+  const unlisted = options.control.filter((height) => heights !== null && !heights.has(height));
+  if (unlisted.length) { throw new Error(`CONTROL names ${unlisted.join(' ')}, which HEIGHTS_FILE does not`); }
+  return { ...options, bits, sample: null, source, heights };
 }
 
 /** Whole numbers spread evenly over a range, both ends included. */
@@ -172,7 +204,9 @@ export class StaticFlagRun extends MarkRun {
     return `${JSON.stringify(this.counts)}, ${spent}`;
   }
 
-  protected details(): string { return `, transactions from ${this.options.source}`; }
+  protected details(): string { return `${this.options.heights ? ', only the heights of HEIGHTS_FILE' : ''}, transactions from ${this.options.source}`; }
+
+  protected wanted(): ReadonlySet<number> | null { return this.options.heights; }
 
   protected choose(blocks: StoredBlock[]): StoredBlock[] {
     const { sample } = this.options;
@@ -258,7 +292,7 @@ if (require.main === module) {
     name: 'static flags',
     usage: USAGE,
     prepare: async () => {
-      const options = readStaticFlagOptions(process.env);
+      const options = readStaticFlagOptions(process.env, (path) => fs.readFileSync(path, 'utf8'));
       return { options, flagLog: options.flagLog === null ? null : await FlagLogWriter.open(options.flagLog) };
     },
     run: ({ options, flagLog }, stop, log) => new StaticFlagRun(options, { ...nodeSources(options.source), flagLog, log }, stop).run(),
