@@ -28,11 +28,12 @@ on:
 permissions:
   contents: read
 
-# Don't pile up runs if one is still in flight. A manual trigger cancels any
-# queued run so the operator sees their own fast, and a new push supersedes
-# the run for the commit it replaces.
+# One run at a time for each trigger on a branch: a new push supersedes the run
+# for the commit it replaces. The trigger is part of the name because GitHub
+# starts a scheduled run whenever it has room, so it can arrive beside a push
+# run, whose result a deploy waits for.
 concurrency:
-  group: ordpool-e2e-${{ github.ref }}
+  group: ordpool-e2e-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 # Harden installs against transient registry blips like ECONNRESET: retry more
