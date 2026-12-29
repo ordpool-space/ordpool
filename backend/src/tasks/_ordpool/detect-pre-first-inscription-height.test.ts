@@ -29,7 +29,7 @@ describe('x15 scan: scan over a height range', () => {
   function verboseBlock(height: number, witness: string[]): any {
     const vin = [{ txid: '00'.repeat(32), vout: 0, txinwitness: witness, sequence: 4294967293 }];
     const vout = [{ value: 0.00000546, n: 0, scriptPubKey: { hex: '5120' + '33'.repeat(32), type: 'witness_v1_taproot' } }];
-    return { hash: height.toString(16).padStart(64, '0'), height, time: 1650000000, tx: [{ txid: height.toString(16).padStart(64, 'a'), vin, vout }] };
+    return { hash: height.toString(16).padStart(64, '0'), height, time: 1650000000, tx: [{ txid: height.toString(16).padStart(64, 'a'), fee: 0.00001, vin, vout }] };
   }
 
   it('reads every block once, pauses between blocks, and prints one result line', async () => {

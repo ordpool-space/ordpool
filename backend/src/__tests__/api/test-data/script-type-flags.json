@@ -1,0 +1,205 @@
+{
+  "source": "The flags of one transaction per script of ESPLORA_SCRIPT_TYPE_CASES (ordpool-parser), as decimal numbers: `created` has the script as its output, `spent` spends it. SYNTHETIC transactions. The backend and the website each compute them with their own code and compare them with this file.",
+  "flags": {
+    "empty script": {
+      "created": "4138",
+      "spent": "4138"
+    },
+    "OP_RETURN alone": {
+      "created": "16781322",
+      "spent": "4106"
+    },
+    "OP_RETURN with one push": {
+      "created": "16781322",
+      "spent": "4106"
+    },
+    "OP_RETURN with OP_NOP, which is no push": {
+      "created": "16781354",
+      "spent": "4138"
+    },
+    "OP_RETURN with a push that runs past the end": {
+      "created": "16781354",
+      "spent": "4138"
+    },
+    "pubkey, uncompressed": {
+      "created": "33558794",
+      "spent": "4362"
+    },
+    "pubkey, compressed": {
+      "created": "33558794",
+      "spent": "4362"
+    },
+    "pubkey, hybrid": {
+      "created": "33558794",
+      "spent": "4362"
+    },
+    "33 bytes with header 04": {
+      "created": "33558826",
+      "spent": "4394"
+    },
+    "33 bytes with header 20": {
+      "created": "33558826",
+      "spent": "4394"
+    },
+    "65 bytes with header 02": {
+      "created": "33558826",
+      "spent": "4394"
+    },
+    "32 bytes": {
+      "created": "4138",
+      "spent": "4138"
+    },
+    "pubkey with OP_CHECKSIGVERIFY": {
+      "created": "4138",
+      "spent": "4138"
+    },
+    "pubkeyhash": {
+      "created": "5130",
+      "spent": "5130"
+    },
+    "scripthash": {
+      "created": "6154",
+      "spent": "6154"
+    },
+    "scripthash with a 21 byte hash": {
+      "created": "4138",
+      "spent": "4138"
+    },
+    "1 of 1": {
+      "created": "33559050",
+      "spent": "4618"
+    },
+    "1 of 2": {
+      "created": "33559050",
+      "spent": "4618"
+    },
+    "2 of 3": {
+      "created": "33559050",
+      "spent": "4618"
+    },
+    "15 of 15": {
+      "created": "33559082",
+      "spent": "4618"
+    },
+    "1 of 15": {
+      "created": "33559082",
+      "spent": "4618"
+    },
+    "1 of 16": {
+      "created": "33559082",
+      "spent": "4618"
+    },
+    "1 of 17": {
+      "created": "33559082",
+      "spent": "4618"
+    },
+    "1 of 20": {
+      "created": "33559082",
+      "spent": "4618"
+    },
+    "1 of 21": {
+      "created": "4138",
+      "spent": "4138"
+    },
+    "1 of 2, second key with header 20": {
+      "created": "4138",
+      "spent": "4138"
+    },
+    "1 of 3, no key with a valid header": {
+      "created": "4138",
+      "spent": "4138"
+    },
+    "2 of 1": {
+      "created": "4138",
+      "spent": "4138"
+    },
+    "0 of 1": {
+      "created": "4138",
+      "spent": "4138"
+    },
+    "1 of 3 with only 2 keys": {
+      "created": "4138",
+      "spent": "4138"
+    },
+    "anchor": {
+      "created": "4106",
+      "spent": "4106"
+    },
+    "anchor program under version 2": {
+      "created": "4106",
+      "spent": "4138"
+    },
+    "version 1 with 2 other bytes": {
+      "created": "4106",
+      "spent": "4138"
+    },
+    "witness v0, 20 bytes": {
+      "created": "4106",
+      "spent": "4106"
+    },
+    "witness v0, 32 bytes": {
+      "created": "12298",
+      "spent": "12298"
+    },
+    "witness v0, 21 bytes": {
+      "created": "4138",
+      "spent": "4138"
+    },
+    "witness v1, 32 bytes": {
+      "created": "20490",
+      "spent": "20490"
+    },
+    "witness v1, 33 bytes": {
+      "created": "4106",
+      "spent": "4138"
+    },
+    "witness v2, 32 bytes": {
+      "created": "4106",
+      "spent": "4138"
+    },
+    "witness v16, 40 bytes": {
+      "created": "4106",
+      "spent": "4138"
+    },
+    "witness v16 that ends in ae": {
+      "created": "4106",
+      "spent": "4138"
+    },
+    "witness program of 41 bytes": {
+      "created": "4138",
+      "spent": "4138"
+    },
+    "OP_1": {
+      "created": "4138",
+      "spent": "4138"
+    },
+    "starts with OP_RESERVED": {
+      "created": "4138",
+      "spent": "4138"
+    },
+    "starts with OP_VER": {
+      "created": "4138",
+      "spent": "4138"
+    },
+    "starts with OP_VERIF": {
+      "created": "4138",
+      "spent": "4138"
+    },
+    "starts with OP_CAT": {
+      "created": "4138",
+      "spent": "4138"
+    },
+    "starts with OP_RESERVED1": {
+      "created": "4138",
+      "spent": "4138"
+    },
+    "starts with 0xba": {
+      "created": "4138",
+      "spent": "4138"
+    },
+    "starts with 0xff": {
+      "created": "4138",
+      "spent": "4138"
+    }
+  }
+}

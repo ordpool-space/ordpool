@@ -23,6 +23,7 @@ import transactionRepository from '../../repositories/TransactionRepository';
 import rbfCache from '../rbf-cache';
 import { calculateMempoolTxCpfp } from '../cpfp';
 import { handleError } from '../../utils/api';
+import { convertCoreOutput } from 'ordpool-parser'; // HACK -- Ordpool
 import poolsUpdater from '../../tasks/pools-updater';
 import chainTips from '../chain-tips';
 import { coreVisitorSlot, esploraVisitorSlot } from '../_ordpool/esplora-proxy-limits'; // HACK -- Ordpool
@@ -1333,6 +1334,7 @@ class BitcoinRoutes {
           try {
             const rawPrevout = await bitcoinClient.getTxOut(outpoint.txid, outpoint.vout, false);
             if (rawPrevout) {
+              /* HACK -- Ordpool: the output as every other route gives it
               prevout = {
                 value: Math.round(rawPrevout.value * 100000000),
                 scriptpubkey: rawPrevout.scriptPubKey.hex,
@@ -1340,6 +1342,8 @@ class BitcoinRoutes {
                 scriptpubkey_type: transactionUtils.translateScriptPubKeyType(rawPrevout.scriptPubKey.type),
                 scriptpubkey_address: rawPrevout.scriptPubKey && rawPrevout.scriptPubKey.address ? rawPrevout.scriptPubKey.address : '',
               };
+              */
+              prevout = convertCoreOutput(rawPrevout);
               unconfirmed = false;
             }
           } catch (e) {

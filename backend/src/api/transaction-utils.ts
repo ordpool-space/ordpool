@@ -471,6 +471,7 @@ class TransactionUtils {
     return { prioritized, deprioritized };
   }
 
+  /* HACK -- Ordpool: the type of a script comes from the script, getEsploraScriptType of ordpool-parser
   // Copied from https://github.com/mempool/mempool/blob/14e49126c3ca8416a8d7ad134a95c5e090324d69/backend/src/api/bitcoin/bitcoin-api.ts#L324
   public translateScriptPubKeyType(outputType: string): string {
     const map = {
@@ -492,6 +493,7 @@ class TransactionUtils {
       return 'unknown';
     }
   }
+  */
 
 }
 

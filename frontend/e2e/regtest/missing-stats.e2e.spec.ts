@@ -1,10 +1,10 @@
 /**
  * @test-kind e2e
- * Real:   ordpool-missing-stats.ts of the backend built from this checkout, run against the slot's bitcoind, rbitcoin and MariaDB (SDK consumer-environment); a block bitcoind mines with an inscription that is also a cat, a rune mint and a rune etching with its commitment, and a block with an output of every type
+ * Real:   ordpool-missing-stats.ts and node-sources.ts of the backend built from this checkout, run against the slot's bitcoind, rbitcoin and MariaDB (SDK consumer-environment); a block bitcoind mines with an inscription that is also a cat, a rune mint and a rune etching with its commitment, and a block with an output of every type
  * Faked:  the height the block is stored at, because the backend looks for missing stats from the first mainnet inscription on
- * Proves: a block without stats gets them from rbitcoin; with no esplora server the first attempt fails, the log names the change to Bitcoin Core and the next attempt reads from there; both sources give the same rows in every stats table
+ * Proves: a block without stats gets them from rbitcoin; with no esplora server the first attempt fails, the log names the change to Bitcoin Core and the next attempt reads from there; both sources give the same rows in every stats table, and the same transactions with the same type name for every script
  */
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -73,6 +73,24 @@ function mineArtifacts(): { hash: string; txids: Record<Artifact, string> } {
   return { hash, txids: Object.fromEntries(kinds.map((kind, i) => [kind, txids[i]])) as Record<Artifact, string> };
 }
 
+/** Runs a few lines with the modules of the built backend, whose config `change` may change, and gives what they print. Warnings go to stderr. */
+function inBackend(program: string, change: (config: { DATABASE: Record<string, unknown>; ESPLORA: Record<string, unknown> }) => void = () => undefined): string {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'both-sources-'));
+  try {
+    const config = JSON.parse(fs.readFileSync(path.join(BACKEND, 'broadcast-log-e2e.config.json'), 'utf8'));
+    change(config);
+    fs.writeFileSync(path.join(folder, 'config.json'), JSON.stringify(config));
+    const { status, stdout, stderr } = spawnSync(process.execPath, ['-e', program], {
+      cwd: path.join(BACKEND, 'dist'), encoding: 'utf8', timeout: 60_000, maxBuffer: 64 * 1024 * 1024,
+      env: { PATH: process.env.PATH, MEMPOOL_CONFIG_FILE: path.join(folder, 'config.json') },
+    });
+    expect(status, stderr).toBe(0);
+    return stdout + stderr;
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+}
+
 type Rows = Record<string, string[][]>;
 
 /**
@@ -87,23 +105,16 @@ function catchUp(hash: string, esplora?: string): { log: string; rows: Rows } {
     ${['blocks', ...tables].map((name) => `CREATE TABLE ${DATABASE}.${name} LIKE mempool.${name};`).join('\n')}
     SET SESSION sql_mode = '';
     INSERT INTO ${DATABASE}.blocks (height, hash, fee_span, stale, tx_count, blockTimestamp) VALUES (${HEIGHT}, '${hash}', '[]', 0, ${nTx}, NOW())`);
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'missing-stats-'));
   try {
-    const config = JSON.parse(fs.readFileSync(path.join(BACKEND, 'broadcast-log-e2e.config.json'), 'utf8'));
-    config.DATABASE.DATABASE = DATABASE;
-    if (esplora) { config.ESPLORA.REST_API_URL = esplora; }
-    fs.writeFileSync(path.join(folder, 'config.json'), JSON.stringify(config));
-    const program = `
+    const log = inBackend(`
       const missingStats = require('./api/ordpool-missing-stats').default;
       const attempt = () => missingStats.processMissingStats(1).catch((e) => { console.log(e.message); });
-      attempt().then((done) => done || attempt()).then(() => process.exit(0));`;
-    const log = execFileSync(process.execPath, ['-e', program], {
-      cwd: path.join(BACKEND, 'dist'), encoding: 'utf8', timeout: 60_000,
-      env: { PATH: process.env.PATH, MEMPOOL_CONFIG_FILE: path.join(folder, 'config.json') },
+      attempt().then((done) => done || attempt()).then(() => process.exit(0));`, (config) => {
+      config.DATABASE.DATABASE = DATABASE;
+      if (esplora) { config.ESPLORA.REST_API_URL = esplora; }
     });
     return { log, rows: Object.fromEntries(tables.map((name) => [name, sql(`SELECT * FROM ${DATABASE}.${name}`)])) };
   } finally {
-    fs.rmSync(folder, { recursive: true, force: true });
     sql(`DROP DATABASE ${DATABASE}`);
   }
 }
@@ -140,4 +151,31 @@ test('rbitcoin and Bitcoin Core give the same stats for outputs of every type', 
   const { hash } = mineEveryScript({ rpc, wallet: WALLET });
   await waitForEsploraSync((JSON.parse(rpc('getblockheader', hash)) as { height: number }).height);
   sameFromBoth(hash);
+});
+
+interface Output { scriptpubkey: string; scriptpubkey_type: string }
+interface Read { txid: string; fee: number; size: number; weight: number; version: number; locktime: number; status: object; vin: { prevout: Output | null }[]; vout: Output[] }
+
+/** The transactions of a block as the backend holds them, read from one of its two sources. */
+function readFrom(source: 'esplora' | 'bitcoind', hash: string): Read[] {
+  const printed = inBackend(`
+    require('./tasks/_ordpool/node-sources').nodeSources('${source}').readBlockTransactions('${hash}')
+      .then((txs) => { process.stdout.write('\\nTXS ' + JSON.stringify(txs) + '\\n', () => process.exit(0)); });`);
+  const [line] = printed.split('\n').filter((l) => l.startsWith('TXS '));
+  return JSON.parse(line.slice(4));
+}
+
+test('rbitcoin and Bitcoin Core give the same transactions, with the same type name for every script', async () => {
+  const { hash } = mineEveryScript({ rpc, wallet: WALLET });
+  await waitForEsploraSync((JSON.parse(rpc('getblockheader', hash)) as { height: number }).height);
+  const [rbitcoin, core] = [readFrom('esplora', hash), readFrom('bitcoind', hash)];
+
+  // The names on their own first: a wrong one that changes no flag would show nowhere else.
+  const names = (txs: Read[]): string[][] => txs.flatMap((tx) => [...tx.vin.map((vin) => vin.prevout), ...tx.vout].flatMap((out) => out ? [[tx.txid, out.scriptpubkey, out.scriptpubkey_type]] : []));
+  expect(names(core)).toEqual(names(rbitcoin));
+  expect([...new Set(names(rbitcoin).map(([, , type]) => type))].sort())
+    .toEqual(['anchor', 'empty', 'multisig', 'op_return', 'p2pk', 'p2sh', 'unknown', 'v0_p2wpkh', 'v0_p2wsh', 'v1_p2tr']);
+
+  const fields = (txs: Read[]): object[] => txs.map(({ txid, fee, size, weight, version, locktime, status, vin, vout }) => ({ txid, fee, size, weight, version, locktime, status, vin, vout }));
+  expect(fields(core)).toEqual(fields(rbitcoin));
 });

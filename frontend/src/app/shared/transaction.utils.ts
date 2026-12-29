@@ -6,7 +6,7 @@ import { StateService } from '@app/services/state.service';
 import { hash, Hash } from '@app/shared/sha256';
 import { AddressType, AddressTypeInfo, detectAddressType } from '@app/shared/address-utils';
 import * as secp256k1 from '@noble/secp256k1';
-import { DigitalArtifactAnalyserService, getRedeemScript, hasOpSuccess, isPushOnly, isWitnessStandard, solveScript, OrdpoolTransactionFlags, ordpoolFlagsShownAt } from 'ordpool-parser';
+import { DigitalArtifactAnalyserService, getEsploraScriptType, getRedeemScript, hasOpSuccess, isPushOnly, isWitnessStandard, solveScript, OrdpoolTransactionFlags, ordpoolFlagsShownAt } from 'ordpool-parser';
 // HACK -- Ordpool: client-side resolver for the indexer-derived ordpool_ots
 // bit; see ORDPOOL-FLAGS-ARCHITECTURE.md §4.
 import type { OtsKnowledgeService } from '@app/services/ordinals/ots-knowledge.service';
@@ -1414,7 +1414,10 @@ function fromBuffer(buffer: Uint8Array, network: string, inputs?: PsbtKeyValueMa
     scriptpubkey = uint8ArrayToHexString(scriptpubkeyArray);
     const scriptpubkey_asm = convertScriptSigAsm(scriptpubkey);
     const toAddress = scriptPubKeyToAddress(scriptpubkey, network);
+    /* HACK -- Ordpool: the type name the esplora server gives the script
     const scriptpubkey_type = toAddress.type;
+    */
+    const scriptpubkey_type = getEsploraScriptType(scriptpubkey);
     const scriptpubkey_address = toAddress?.address;
     tx.vout.push({ value, scriptpubkey, scriptpubkey_asm, scriptpubkey_type, scriptpubkey_address });
   }
@@ -1461,7 +1464,10 @@ function fromBuffer(buffer: Uint8Array, network: string, inputs?: PsbtKeyValueMa
         scriptpubkey = uint8ArrayToHexString(scriptpubkeyArray);
         const scriptpubkey_asm = convertScriptSigAsm(scriptpubkey);
         const toAddress = scriptPubKeyToAddress(scriptpubkey, network);
+        /* HACK -- Ordpool: the type name the esplora server gives the script
         const scriptpubkey_type = toAddress.type;
+        */
+        const scriptpubkey_type = getEsploraScriptType(scriptpubkey);
         const scriptpubkey_address = toAddress?.address;
         vin.prevout = { value, scriptpubkey, scriptpubkey_asm, scriptpubkey_type, scriptpubkey_address };
       }

@@ -1,6 +1,7 @@
 import { AbstractBitcoinApi } from './bitcoin-api-abstract-factory';
 import { IBitcoinApi, SubmitPackageResult, TestMempoolAcceptResult } from './bitcoin-api.interface';
 import { IEsploraApi } from './esplora-api.interface';
+import { addInnerScripts, convertCoreOutput, convertCoreTransaction } from 'ordpool-parser'; // HACK -- Ordpool
 import blocks from '../blocks';
 import mempool from '../mempool';
 import { TransactionExtended } from '../../mempool.interfaces';
@@ -332,6 +333,9 @@ class BitcoinApi implements AbstractBitcoinApi {
 
   /** @asyncUnsafe */
   protected async $convertTransaction(transaction: IBitcoinApi.Transaction, addPrevout: boolean, lazyPrevouts = false, allowMissingPrevouts = false): Promise<IEsploraApi.Transaction> {
+    /* HACK -- Ordpool: ordpool-parser converts, so a transaction reads the same whichever node gave it: the type
+       name of a script is the one rbitcoin gives, and an input of a coinbase names no output. The height belongs to
+       the block Core names, the backend's own height can be behind Core's or ahead of it.
     let esploraTransaction: IEsploraApi.Transaction = {
       txid: transaction.txid,
       version: transaction.version,
@@ -364,14 +368,21 @@ class BitcoinApi implements AbstractBitcoinApi {
     if (transaction.confirmations) {
       esploraTransaction.status = {
         confirmed: true,
-        /* HACK -- Ordpool: the height belongs to the block Core names. The backend's own height can be behind Core's or ahead of it.
         block_height: blocks.getCurrentBlockHeight() - transaction.confirmations + 1,
-        */
-        block_height: await this.$getHeightOf(transaction.blockhash),
         block_hash: transaction.blockhash,
         block_time: transaction.blocktime,
       };
     }
+    */
+    const converted = convertCoreTransaction(transaction, transaction.confirmations ? {
+      confirmed: true,
+      block_height: await this.$getHeightOf(transaction.blockhash),
+      block_hash: transaction.blockhash,
+      block_time: transaction.blocktime,
+    } : { confirmed: false });
+    // why: the interface calls the inner scripts mandatory, and no esplora server sends them where there are none.
+    // A fee that Core does not tell is 0 until the outputs the transaction spends, or its mempool entry, give it below.
+    let esploraTransaction = { ...converted, fee: converted.fee ?? 0 } as IEsploraApi.Transaction;
 
     if (esploraTransaction.vin[0].is_coinbase) {
       return esploraTransaction;
@@ -392,6 +403,7 @@ class BitcoinApi implements AbstractBitcoinApi {
     return esploraTransaction;
   }
 
+  /* HACK -- Ordpool: convertCoreOutput of ordpool-parser
   private convertVout(vout: Omit<IBitcoinApi.Vout, 'n'>): IEsploraApi.Vout {
     return {
       value: Math.round(vout.value * 100000000),
@@ -423,6 +435,7 @@ class BitcoinApi implements AbstractBitcoinApi {
       return 'unknown';
     }
   }
+  */
 
   /** @asyncUnsafe */
   private async $appendMempoolFeeData(transaction: IEsploraApi.Transaction): Promise<IEsploraApi.Transaction> {
@@ -445,16 +458,16 @@ class BitcoinApi implements AbstractBitcoinApi {
   /** @asyncUnsafe */
   protected async $addPrevouts(transaction: TransactionExtended): Promise<TransactionExtended> {
     let addedPrevouts = false;
-    for (const vin of transaction.vin) {
+    for (const [i, vin] of transaction.vin.entries()) { // HACK -- Ordpool: with the index, the input is replaced below
       if (vin.prevout) {
         continue;
       }
       /* HACK -- Ordpool: only the output is needed, not the height and the fee of the transaction that created it
       const innerTx = await this.$getRawTransaction(vin.txid, false, false);
       vin.prevout = innerTx.vout[vin.vout];
-      */
-      vin.prevout = await this.$getOutput(vin.txid, vin.vout);
       transactionUtils.addInnerScriptsToVin(vin);
+      */
+      transaction.vin[i] = addInnerScripts({ ...vin, prevout: await this.$getOutput(vin.txid, vin.vout) }) as IEsploraApi.Vin;
       addedPrevouts = true;
     }
     if (addedPrevouts) {
@@ -484,7 +497,7 @@ class BitcoinApi implements AbstractBitcoinApi {
    */
   private async $getOutput(txid: string, index: number): Promise<IEsploraApi.Vout> {
     const { vout }: IBitcoinApi.Transaction = await this.bitcoindClient.getRawTransaction(txid, true);
-    return this.convertVout(vout[index]);
+    return convertCoreOutput(vout[index]);
   }
 
   /**
@@ -524,10 +537,11 @@ class BitcoinApi implements AbstractBitcoinApi {
       }
       /* HACK -- Ordpool: only the output is needed, not the height and the fee of the transaction that created it
       const prevout = transaction.vin[i].prevout ?? (await this.$getRawTransaction(transaction.vin[i].txid, false, false)).vout[transaction.vin[i].vout];
-      */
-      const prevout = transaction.vin[i].prevout ?? await this.$getOutput(transaction.vin[i].txid, transaction.vin[i].vout);
       transaction.vin[i].prevout = prevout;
       transactionUtils.addInnerScriptsToVin(transaction.vin[i]);
+      */
+      const prevout = transaction.vin[i].prevout ?? await this.$getOutput(transaction.vin[i].txid, transaction.vin[i].vout);
+      transaction.vin[i] = addInnerScripts({ ...transaction.vin[i], prevout }) as IEsploraApi.Vin;
       totalIn += prevout.value;
     }
     if (lazyPrevouts && transaction.vin.length > 12) {

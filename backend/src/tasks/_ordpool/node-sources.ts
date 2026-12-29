@@ -23,35 +23,11 @@ async function waitForServer(): Promise<void> {
   if (gate && !gate.isReady()) { throw new Error(`the esplora server is not ready: ${gate.why()}`); }
 }
 
-/**
- * The type name the esplora server gives a script that Bitcoin Core calls
- * "nonstandard" (rbitcoin, classify_script in crates/rbitcoin-esplora/src/script_fields.rs).
- * It looks at fewer things than Core's Solver: at the first byte of an OP_RETURN,
- * not at what follows, and at the length of a public key, not at its first byte.
- */
-function nameNonStandard(script: string): string {
-  if (script === '') { return 'empty'; }
-  if (script.startsWith('6a')) { return 'op_return'; }
-  return /^(21.{66}|41.{130})ac$/.test(script) ? 'p2pk' : 'unknown';
-}
-
-/**
- * The transactions of a block from bitcoind, in one call that holds the outputs
- * they spend (`getblock` with verbosity 3). The scripts have the type names of
- * the esplora server, so every rule reads the same from both.
- */
-async function readBlockFromCore(hash: string): Promise<IEsploraApi.Transaction[]> {
-  const txs = await bitcoinCoreApi.$getTxsForBlock(hash);
-  for (const out of txs.flatMap((tx) => [...tx.vin.map((vin) => vin.prevout), ...tx.vout])) {
-    if (out?.scriptpubkey_type === 'nonstandard') { out.scriptpubkey_type = nameNonStandard(out.scriptpubkey); }
-  }
-  return txs;
-}
-
 /** What a program that compares or changes stored flags reads from the node and the machine it runs on. */
 export const nodeSources = (blocks: BlockSource = 'esplora'): NodeSources => ({
   readTransactions: async (txids) => { await waitForServer(); return bitcoinApi.$getRawTransactions(txids); },
-  readBlockTransactions: blocks === 'bitcoind' ? readBlockFromCore : async (hash) => { await waitForServer(); return bitcoinApi.$getTxsForBlock(hash); },
+  // bitcoind gives a block with the outputs it spends in one call (`getblock` with verbosity 3).
+  readBlockTransactions: blocks === 'bitcoind' ? (hash) => bitcoinCoreApi.$getTxsForBlock(hash) : async (hash) => { await waitForServer(); return bitcoinApi.$getTxsForBlock(hash); },
   freeBytes: async (place) => { const { bavail, bsize } = await fs.promises.statfs(place); return bavail * bsize; },
   now: () => new Date(),
 });

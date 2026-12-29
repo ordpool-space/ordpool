@@ -94,7 +94,7 @@ export namespace IBitcoinApi {
     pegin_witness?: string[];        //  (string) Elements peg-in witness
     coinbase?: string;
     is_pegin?: boolean;              //  (boolean) Elements peg-in
-    prevout?: Omit<Vout, 'n'>;
+    prevout?: Omit<Vout, 'n'> & { generated: boolean; height: number }; // HACK -- Ordpool: both are in Core's answer, and ordpool-parser's type names them
   }
 
   export interface Vout {

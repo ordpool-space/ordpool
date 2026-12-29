@@ -36,6 +36,10 @@ describe('a block from bitcoind', () => {
     const early = structuredClone(block);
     delete early.tx.find((tx) => tx.txid === spends['multisig in p2wsh']).vin[0].txinwitness;
     getBlock.mockResolvedValue(early);
-    expect((await read()).get(spends['multisig in p2wsh'])?.vin[0]).toMatchObject({ witness: [], inner_witnessscript_asm: '' });
+    // Like the esplora server: a field without a value is left out.
+    expect((await read()).get(spends['multisig in p2wsh'])?.vin[0]).toEqual({
+      txid: expect.stringMatching(/^[0-9a-f]{64}$/), vout: expect.any(Number), is_coinbase: false, scriptsig: '', scriptsig_asm: '', sequence: 4294967295,
+      prevout: expect.objectContaining({ scriptpubkey_type: 'v0_p2wsh' }),
+    });
   });
 });
