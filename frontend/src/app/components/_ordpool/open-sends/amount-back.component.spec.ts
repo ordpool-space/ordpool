@@ -3,7 +3,7 @@ import { Component, Input, Output, EventEmitter, Pipe, PipeTransform } from '@an
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormsModule } from '@angular/forms';
 import { provideRouter, RouterModule } from '@angular/router';
-import { AMOUNT_BACK_SENT, AmountBackPreview, Cat21Service, CatUtxoContent, COST_LINE_LABELS, GET_AMOUNT_BACK, LEDGER_LABELS, OPEN_INSCRIBE_AMOUNT_LEFT, OPEN_INSCRIBE_REPLACED, UtxoContentScanner } from 'ordpool-sdk';
+import { amountBackToLine, AMOUNT_BACK_SENT, AmountBackPreview, Cat21Service, CatUtxoContent, COST_LINE_LABELS, GET_AMOUNT_BACK, LEDGER_LABELS, OPEN_INSCRIBE_AMOUNT_LEFT, OPEN_INSCRIBE_REPLACED, UtxoContentScanner } from 'ordpool-sdk';
 import { BehaviorSubject, of, ReplaySubject } from 'rxjs';
 import { bitcoinNetwork } from '../../../services/ordinals/sdk-tokens';
 import { StateService } from '../../../services/state.service';
@@ -136,6 +136,10 @@ describe('"Get the amount back"', () => {
     expect(texts('amount-back-amount')[0]).toContain('$');
     expect(texts('amount-back-fee')[0]).toMatch(new RegExp(`^${view.feeSats} sats \\(\\$`));
     expect(all('amount-back-address')[0].title).toBe(PAYMENT_ADDRESS);
+    // Shortened as the SDK gives it, and the link leads to the full address without a pointer.
+    const to = amountBackToLine(PAYMENT_ADDRESS);
+    expect([texts('amount-back-to'), texts('amount-back-address')]).toEqual([[to.label], [to.short]]);
+    expect(all('amount-back-address')[0].getAttribute('href')).toBe(`/address/${PAYMENT_ADDRESS}`);
     // Amount, fee, address: cubes tells it in the same order.
     expect([...(fixture.nativeElement as HTMLElement).querySelectorAll('.amount-back dt')].map((e) => e.textContent)).toEqual([COST_LINE_LABELS.receive, LEDGER_LABELS.networkFee, 'To']);
     expect(sent).toEqual([]);

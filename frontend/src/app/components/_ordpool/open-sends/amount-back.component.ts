@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, input, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
-import { AmountBackError, AmountBackPreview, AssetConsent, consentGiven, COST_LINE_LABELS, feeRateInputError, GET_AMOUNT_BACK, LEDGER_LABELS, OpenSend, parseFeeRateInput, shortenIdentifier } from 'ordpool-sdk';
+import { AmountBackError, AmountBackPreview, amountBackToLine, AssetConsent, consentGiven, COST_LINE_LABELS, feeRateInputError, GET_AMOUNT_BACK, LEDGER_LABELS, OpenSend, parseFeeRateInput } from 'ordpool-sdk';
 import { defer, EMPTY, expand, map, Observable, switchMap, take, timer } from 'rxjs';
 import { StateService } from '../../../services/state.service';
 import { moneyOf } from '../calm-form';
@@ -40,7 +40,7 @@ export class AmountBackComponent {
   readonly button = GET_AMOUNT_BACK;
   readonly youReceive = COST_LINE_LABELS.receive;
   readonly networkFee = LEDGER_LABELS.networkFee;
-  readonly short = (id: string): string => shortenIdentifier(id);
+  readonly to = amountBackToLine;
   readonly money = (sats: number): string => moneyOf(this.rate(), sats);
 
   /** The fee field's text as typed. */

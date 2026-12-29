@@ -2,7 +2,7 @@ import { CommonModule } from '@angular/common';
 import { Component, Pipe, PipeTransform } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, RouterModule } from '@angular/router';
-import { Cat21Service, KEEP_FIRST_FEE, Network, ONLY_COPY_QUESTION, OPEN_SEND_SENT, OpenSends, shortenIdentifier, UtxoContentScanner } from 'ordpool-sdk';
+import { amountBackTransactionLine, Cat21Service, KEEP_FIRST_FEE, Network, ONLY_COPY_QUESTION, OPEN_SEND_SENT, OpenSends, shortenIdentifier, UtxoContentScanner } from 'ordpool-sdk';
 import { bitcoinNetwork } from '../../../services/ordinals/sdk-tokens';
 import { WalletHistoryService } from '../wallet-history/wallet-history.service';
 import { OpenSendsListComponent } from './open-sends-list.component';
@@ -60,6 +60,10 @@ describe('OpenSendsListComponent', () => {
   const texts = (id: string): string[] => all(id).map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim());
   const click = async (id: string): Promise<void> => { all(id)[0].click(); await Promise.resolve(); await Promise.resolve(); fixture.detectChanges(); };
 
+  /** The transaction as the SDK tells it: its label, the short form, the full value. */
+  const line = amountBackTransactionLine('c'.repeat(64));
+  const facts = (): string => ((fixture.nativeElement as HTMLElement).querySelector('.open-send-facts')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+
   it('is not there without an entry', () => {
     expect((fixture.nativeElement as HTMLElement).textContent?.trim()).toBe('');
   });
@@ -72,6 +76,8 @@ describe('OpenSendsListComponent', () => {
     expect(all('open-send-address')[0].getAttribute('href')).toBe(`/address/${PAYER}`);
     expect(all('open-send-txid')[0].title).toBe('c'.repeat(64));
     expect(all('open-send-txid')[0].hasAttribute('href')).toBe(false);
+    expect(facts()).toContain(`${line.label} ${line.short} Copy`);
+    expect(all('open-send-copy-txid')[0].getAttribute('aria-label')).toBe(`Copy ${line.full}`);
     expect(all('open-send-fee-warning')).toHaveLength(0);
     await click('open-send-copy-txid');
     expect(writeText.mock.calls).toEqual([['c'.repeat(64)]]);
@@ -89,6 +95,8 @@ describe('OpenSendsListComponent', () => {
     service.sends.add(mint({ state: 'sent' }));
     expect(texts('open-send-sentence')).toEqual([OPEN_SEND_SENT]);
     expect(all('open-send-txid')[0].getAttribute('href')).toBe(`/tx/${'c'.repeat(64)}`);
+    expect(all('open-send-txid')[0].title).toBe(line.full);
+    expect(facts()).toMatch(new RegExp(`${line.label} ${line.short}$`));
   });
 
   it('goes when it is closed, and only that one', async () => {

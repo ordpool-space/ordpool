@@ -17,8 +17,10 @@
           <dd><span data-testid="amount-back-amount">{{ money(view.amountSats) }}</span></dd>
           <dt>{{ networkFee }}</dt>
           <dd data-testid="amount-back-fee">{{ money(view.feeSats) }}</dd>
-          <dt>To</dt>
-          <dd><a class="amount-back-address" data-testid="amount-back-address" [routerLink]="['/address/' | relativeUrl, view.address]" [title]="view.address">{{ short(view.address) }}</a></dd>
+          <ng-container *ngIf="to(view.address) as line">
+            <dt data-testid="amount-back-to">{{ line.label }}</dt>
+            <dd><a class="amount-back-address" data-testid="amount-back-address" [routerLink]="['/address/' | relativeUrl, line.full]" [title]="line.full">{{ line.short }}</a></dd>
+          </ng-container>
         </dl>
         <app-asset-consent *ngIf="view.assetConsentRequest as request" [requests]="[request]" [testIdPrefix]="'amount-back-' + entry().id" (consentsChange)="setConsents($event)"></app-asset-consent>
       </ng-template>

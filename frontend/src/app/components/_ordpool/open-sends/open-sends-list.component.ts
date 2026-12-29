@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
-import { LEDGER_LABELS, ONLY_COPY_QUESTION, OpenSend, shortenIdentifier } from 'ordpool-sdk';
+import { amountBackTransactionLine, LEDGER_LABELS, ONLY_COPY_QUESTION, OpenSend, shortenIdentifier } from 'ordpool-sdk';
 import { CopyText } from '../copy-text';
 import { WalletHistoryService } from '../wallet-history/wallet-history.service';
 import { OpenSendsService } from './open-sends.service';
@@ -19,6 +19,7 @@ export class OpenSendsListComponent {
   readonly question = ONLY_COPY_QUESTION;
   readonly paidFrom = LEDGER_LABELS.paidFrom;
   readonly short = (id: string): string => shortenIdentifier(id);
+  readonly transaction = amountBackTransactionLine;
 
   /** The entry whose only copy would be lost by closing it; the person is asked first. */
   readonly asking = signal<string | null>(null);

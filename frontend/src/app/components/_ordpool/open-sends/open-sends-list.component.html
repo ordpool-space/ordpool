@@ -4,8 +4,8 @@
   <p class="open-send-facts">
     <span *ngIf="e.sendingAddress as address">{{ paidFrom }} <a class="open-send-id" data-testid="open-send-address" [routerLink]="['/address/' | relativeUrl, address]" [title]="address">{{ short(address) }}</a></span>&ngsp;
     <!-- Only a transaction the network has gets a link: any other id would lead to an empty page. -->
-    <span *ngIf="e.txid as txid">Transaction <a *ngIf="e.state === 'sent'; else idOnly" class="open-send-id" data-testid="open-send-txid" [routerLink]="['/tx/' | relativeUrl, txid]" [title]="txid">{{ short(txid) }}</a>
-      <ng-template #idOnly><span class="open-send-id" data-testid="open-send-txid" [title]="txid">{{ short(txid) }}</span>&ngsp;<button type="button" class="open-send-link" data-testid="open-send-copy-txid" [attr.aria-label]="'Copy ' + txid" (click)="clip.copy(txid)">{{ clip.copied() === txid ? 'Copied' : 'Copy' }}</button></ng-template>
+    <span *ngIf="e.txid as txid">{{ transaction(txid).label }} <a *ngIf="e.state === 'sent'; else idOnly" class="open-send-id" data-testid="open-send-txid" [routerLink]="['/tx/' | relativeUrl, txid]" [title]="txid">{{ transaction(txid).short }}</a>
+      <ng-template #idOnly><span class="open-send-id" data-testid="open-send-txid" [title]="txid">{{ transaction(txid).short }}</span>&ngsp;<button type="button" class="open-send-link" data-testid="open-send-copy-txid" [attr.aria-label]="'Copy ' + txid" (click)="clip.copy(txid)">{{ clip.copied() === txid ? 'Copied' : 'Copy' }}</button></ng-template>
     </span>
   </p>
   <p *ngIf="clip.notCopied() !== null && clip.notCopied() === e.txid" role="alert" data-testid="open-send-copy-failed">Copying did not work. Select the text here and copy it yourself. <code>{{ e.txid }}</code></p>
