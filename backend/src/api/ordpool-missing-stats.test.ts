@@ -1,12 +1,13 @@
 import { convertVerboseBlockToSimplePlus, DigitalArtifactAnalyserService } from 'ordpool-parser';
+import bitcoinApi from './bitcoin/bitcoin-api-factory';
 import bitcoinClient from './bitcoin/bitcoin-client';
 import OrdpoolMissingStats from './ordpool-missing-stats';
-import Blocks from './blocks';
+import logger from '../logger';
 import OrdpoolBlocksRepository from '../repositories/OrdpoolBlocksRepository';
 import OrdpoolSkippedBlocksRepository from '../repositories/OrdpoolSkippedBlocksRepository';
 
 jest.mock('./bitcoin/bitcoin-client');
-jest.mock('./blocks');
+jest.mock('./bitcoin/bitcoin-api-factory', () => ({ __esModule: true, default: { $getTxsForBlock: jest.fn() } }));
 jest.mock('ordpool-parser');
 jest.mock('../repositories/OrdpoolBlocksRepository');
 jest.mock('../repositories/OrdpoolSkippedBlocksRepository');
@@ -27,17 +28,18 @@ describe('OrdpoolMissingStats', () => {
     (OrdpoolMissingStats as any).lastSuccessAt = null;
   });
 
-  it('should process a batch using Bitcoin RPC', async () => {
-    const blocks = [{ id: 'id', height: 1000, timestamp: 123 }];
+  it('should process a batch from the esplora server, the source of every new block', async () => {
+    const blocks = [{ id: 'id', height: 1000, timestamp: 123, txCount: 1 }];
     (OrdpoolBlocksRepository.getBlocksWithoutOrdpoolStatsInRange as jest.Mock).mockResolvedValue(blocks);
-    (bitcoinClient.getBlock as jest.Mock).mockResolvedValue('verbose-block');
-    (convertVerboseBlockToSimplePlus as jest.Mock).mockReturnValue([{ txid: 'a' }]);
+    (bitcoinApi.$getTxsForBlock as jest.Mock).mockResolvedValue([{ txid: 'a' }]);
     (DigitalArtifactAnalyserService.analyseTransactions as jest.Mock).mockResolvedValue({});
 
     const result = await OrdpoolMissingStats.processMissingStats(1);
 
     expect(result).toBe(true);
-    expect(bitcoinClient.getBlock).toHaveBeenCalledTimes(1);
+    expect((bitcoinApi.$getTxsForBlock as jest.Mock).mock.calls).toEqual([['id']]);
+    expect((DigitalArtifactAnalyserService.analyseTransactions as jest.Mock).mock.calls).toEqual([[[{ txid: 'a' }]]]);
+    expect(bitcoinClient.getBlock).not.toHaveBeenCalled();
     expect(OrdpoolBlocksRepository.saveBlockOrdpoolStatsInDatabase).toHaveBeenCalledWith({
       id: 'id',
       height: 1000,
@@ -47,18 +49,18 @@ describe('OrdpoolMissingStats', () => {
 
   it('should respect batch size', async () => {
     const blocks = [
-      { id: 'id1', height: 1000, timestamp: 123 },
-      { id: 'id2', height: 1001, timestamp: 124 },
+      { id: 'id1', height: 1000, timestamp: 123, txCount: 1 },
+      { id: 'id2', height: 1001, timestamp: 124, txCount: 1 },
     ];
     (OrdpoolBlocksRepository.getBlocksWithoutOrdpoolStatsInRange as jest.Mock).mockResolvedValue(blocks);
-    (bitcoinClient.getBlock as jest.Mock).mockResolvedValue('verbose-block');
-    (convertVerboseBlockToSimplePlus as jest.Mock).mockReturnValue([{ txid: 'a' }]);
+    (bitcoinApi.$getTxsForBlock as jest.Mock).mockResolvedValue([{ txid: 'a' }]);
     (DigitalArtifactAnalyserService.analyseTransactions as jest.Mock).mockResolvedValue({});
 
     const result = await OrdpoolMissingStats.processMissingStats(2);
 
     expect(result).toBe(true);
-    expect(bitcoinClient.getBlock).toHaveBeenCalledTimes(2);
+    expect((OrdpoolBlocksRepository.getBlocksWithoutOrdpoolStatsInRange as jest.Mock).mock.calls[0][1]).toBe(2);
+    expect((bitcoinApi.$getTxsForBlock as jest.Mock).mock.calls).toEqual([['id1'], ['id2']]);
     expect(OrdpoolBlocksRepository.saveBlockOrdpoolStatsInDatabase).toHaveBeenCalledTimes(2);
   });
 
@@ -74,34 +76,36 @@ describe('OrdpoolMissingStats', () => {
     expect(result).toBe(false);
   });
 
-  it('engages esplora fallback on RPC failure and throws when whole batch failed', async () => {
+  it.each([
+    ['does not answer', () => Promise.reject(new Error('down')), 'down'],
+    ['answers with fewer transactions than the block has', () => Promise.resolve([{ txid: 'a' }]), 'the esplora server gave 1 of 2 transactions'],
+  ])('saves nothing, throws and turns to Bitcoin Core when the esplora server %s', async (_, answer, reason) => {
     // Single-block batch where the only block fails: nothing got processed,
     // so the batch escalates to a thrown error so the indexer can cool down.
-    const blocks = [{ id: 'id', height: 1000, timestamp: 123 }];
+    const blocks = [{ id: 'id', height: 1000, timestamp: 123, txCount: 2 }];
     (OrdpoolBlocksRepository.getBlocksWithoutOrdpoolStatsInRange as jest.Mock).mockResolvedValue(blocks);
-    (bitcoinClient.getBlock as jest.Mock).mockRejectedValue(new Error('RPC Error'));
-
-    await expect(OrdpoolMissingStats.processMissingStats(1)).rejects.toThrow(/All 1 blocks in batch failed/);
-    expect(OrdpoolMissingStats.fallbackUntil).not.toBeNull();
-  });
-
-  it('should use esplora when fallback is active', async () => {
-    OrdpoolMissingStats.fallbackUntil = Date.now() + 10000;
-    const blocks = [{ id: 'id', height: 1000, timestamp: 123 }];
-    (OrdpoolBlocksRepository.getBlocksWithoutOrdpoolStatsInRange as jest.Mock).mockResolvedValue(blocks);
-    (Blocks['$getTransactionsExtended'] as jest.Mock).mockResolvedValue([{ txid: 'a' }]);
+    (bitcoinApi.$getTxsForBlock as jest.Mock).mockImplementation(answer);
     (DigitalArtifactAnalyserService.analyseTransactions as jest.Mock).mockResolvedValue({});
 
-    const result = await OrdpoolMissingStats.processMissingStats(1);
+    await expect(OrdpoolMissingStats.processMissingStats(1)).rejects.toThrow(/All 1 blocks in batch failed/);
+    expect(OrdpoolBlocksRepository.saveBlockOrdpoolStatsInDatabase).not.toHaveBeenCalled();
+    // The change of source is in the log, with its reason.
+    expect((logger.warn as jest.Mock).mock.calls.map(([line]) => line)).toEqual([
+      `Missing Stats: block #1000 failed (attempt 1/3): ${reason}`,
+      'Missing Stats: reading blocks from Bitcoin Core instead of the esplora server for the next 5 minutes',
+    ]);
 
-    expect(result).toBe(true);
-    expect(bitcoinClient.getBlock).not.toHaveBeenCalled();
-    expect(Blocks['$getTransactionsExtended']).toHaveBeenCalledTimes(1);
+    (bitcoinClient.getBlock as jest.Mock).mockResolvedValue('verbose-block');
+    (convertVerboseBlockToSimplePlus as jest.Mock).mockReturnValue([{ txid: 'a' }, { txid: 'b' }]);
+    expect(await OrdpoolMissingStats.processMissingStats(1)).toBe(true);
+    expect((bitcoinClient.getBlock as jest.Mock).mock.calls).toEqual([['id', 2]]);
+    expect(logger.info).toHaveBeenCalledWith(expect.stringMatching(/^Missing Stats: Block #1000 \| 2 txs \| Bitcoin Core: /), 'Ordpool');
+    expect((DigitalArtifactAnalyserService.analyseTransactions as jest.Mock).mock.calls).toEqual([[[{ txid: 'a' }, { txid: 'b' }]]]);
   });
 
-  it('should switch back to Bitcoin RPC when fallback expired', async () => {
-    OrdpoolMissingStats.fallbackUntil = Date.now() - 1000;
-    const blocks = [{ id: 'id', height: 1000, timestamp: 123 }];
+  it('should read from Bitcoin Core while the fallback is active', async () => {
+    OrdpoolMissingStats.fallbackUntil = Date.now() + 10000;
+    const blocks = [{ id: 'id', height: 1000, timestamp: 123, txCount: 1 }];
     (OrdpoolBlocksRepository.getBlocksWithoutOrdpoolStatsInRange as jest.Mock).mockResolvedValue(blocks);
     (bitcoinClient.getBlock as jest.Mock).mockResolvedValue('verbose-block');
     (convertVerboseBlockToSimplePlus as jest.Mock).mockReturnValue([{ txid: 'a' }]);
@@ -110,7 +114,22 @@ describe('OrdpoolMissingStats', () => {
     const result = await OrdpoolMissingStats.processMissingStats(1);
 
     expect(result).toBe(true);
+    expect(bitcoinApi.$getTxsForBlock).not.toHaveBeenCalled();
     expect(bitcoinClient.getBlock).toHaveBeenCalledTimes(1);
+  });
+
+  it('should switch back to the esplora server when the fallback expired', async () => {
+    OrdpoolMissingStats.fallbackUntil = Date.now() - 1000;
+    const blocks = [{ id: 'id', height: 1000, timestamp: 123, txCount: 1 }];
+    (OrdpoolBlocksRepository.getBlocksWithoutOrdpoolStatsInRange as jest.Mock).mockResolvedValue(blocks);
+    (bitcoinApi.$getTxsForBlock as jest.Mock).mockResolvedValue([{ txid: 'a' }]);
+    (DigitalArtifactAnalyserService.analyseTransactions as jest.Mock).mockResolvedValue({});
+
+    const result = await OrdpoolMissingStats.processMissingStats(1);
+
+    expect(result).toBe(true);
+    expect(bitcoinApi.$getTxsForBlock).toHaveBeenCalledTimes(1);
+    expect(bitcoinClient.getBlock).not.toHaveBeenCalled();
     expect(OrdpoolMissingStats.fallbackUntil).toBeNull();
   });
 });
@@ -132,6 +151,13 @@ describe('OrdpoolMissingStats', () => {
  *     catastrophic conditions like a DB outage.
  */
 describe('OrdpoolMissingStats — poison-block tracking', () => {
+  /** After a failure the next attempts read from Bitcoin Core, so both sources give the same block. */
+  const everySourceGives = (transactions: { txid: string }[]): void => {
+    (bitcoinApi.$getTxsForBlock as jest.Mock).mockResolvedValue(transactions);
+    (bitcoinClient.getBlock as jest.Mock).mockResolvedValue('verbose-block');
+    (convertVerboseBlockToSimplePlus as jest.Mock).mockReturnValue(transactions);
+  };
+
   beforeEach(() => {
     jest.resetAllMocks();
     OrdpoolMissingStats.fallbackUntil = null;
@@ -141,10 +167,9 @@ describe('OrdpoolMissingStats — poison-block tracking', () => {
   });
 
   it('upserts to ordpool_stats_skipped after K consecutive failures on the same height', async () => {
-    const blocks = [{ id: 'poison-id', height: 869599, timestamp: 999 }];
+    const blocks = [{ id: 'poison-id', height: 869599, timestamp: 999, txCount: 1 }];
     (OrdpoolBlocksRepository.getBlocksWithoutOrdpoolStatsInRange as jest.Mock).mockResolvedValue(blocks);
-    (bitcoinClient.getBlock as jest.Mock).mockResolvedValue('verbose-block');
-    (convertVerboseBlockToSimplePlus as jest.Mock).mockReturnValue([{ txid: 'corrupt-tx' }]);
+    everySourceGives([{ txid: 'corrupt-tx' }]);
     (DigitalArtifactAnalyserService.analyseTransactions as jest.Mock).mockRejectedValue(
       new Error('Corrupted Huffman code histogram'),
     );
@@ -171,13 +196,12 @@ describe('OrdpoolMissingStats — poison-block tracking', () => {
 
   it('a single bad block does NOT take down the rest of the batch', async () => {
     const blocks = [
-      { id: 'good1', height: 1000, timestamp: 100 },
-      { id: 'poison', height: 1001, timestamp: 101 },
-      { id: 'good2', height: 1002, timestamp: 102 },
+      { id: 'good1', height: 1000, timestamp: 100, txCount: 1 },
+      { id: 'poison', height: 1001, timestamp: 101, txCount: 1 },
+      { id: 'good2', height: 1002, timestamp: 102, txCount: 1 },
     ];
     (OrdpoolBlocksRepository.getBlocksWithoutOrdpoolStatsInRange as jest.Mock).mockResolvedValue(blocks);
-    (bitcoinClient.getBlock as jest.Mock).mockResolvedValue('verbose-block');
-    (convertVerboseBlockToSimplePlus as jest.Mock).mockReturnValue([{ txid: 'a' }]);
+    everySourceGives([{ txid: 'a' }]);
 
     // Parser fails ONLY on the poison block; the other two succeed.
     let call = 0;
@@ -199,10 +223,9 @@ describe('OrdpoolMissingStats — poison-block tracking', () => {
   });
 
   it('lastSuccessAt advances on every per-block success and stays put on failure', async () => {
-    const blocks = [{ id: 'good', height: 2000, timestamp: 200 }];
+    const blocks = [{ id: 'good', height: 2000, timestamp: 200, txCount: 1 }];
     (OrdpoolBlocksRepository.getBlocksWithoutOrdpoolStatsInRange as jest.Mock).mockResolvedValue(blocks);
-    (bitcoinClient.getBlock as jest.Mock).mockResolvedValue('verbose-block');
-    (convertVerboseBlockToSimplePlus as jest.Mock).mockReturnValue([{ txid: 'a' }]);
+    everySourceGives([{ txid: 'a' }]);
     (DigitalArtifactAnalyserService.analyseTransactions as jest.Mock).mockResolvedValue({});
 
     expect(OrdpoolMissingStats.getLastSuccessAt()).toBeNull();
@@ -219,7 +242,7 @@ describe('OrdpoolMissingStats — poison-block tracking', () => {
     // Now run a failing batch — lastSuccessAt must NOT advance.
     const tsBeforeFail = ts!.getTime();
     (OrdpoolBlocksRepository.getBlocksWithoutOrdpoolStatsInRange as jest.Mock).mockResolvedValue([
-      { id: 'bad', height: 2001, timestamp: 201 },
+      { id: 'bad', height: 2001, timestamp: 201, txCount: 1 },
     ]);
     (DigitalArtifactAnalyserService.analyseTransactions as jest.Mock).mockRejectedValue(new Error('boom'));
 
@@ -228,10 +251,9 @@ describe('OrdpoolMissingStats — poison-block tracking', () => {
   });
 
   it('successful processing of a height clears its per-block failure counter', async () => {
-    const blocks = [{ id: 'flaky', height: 3000, timestamp: 300 }];
+    const blocks = [{ id: 'flaky', height: 3000, timestamp: 300, txCount: 1 }];
     (OrdpoolBlocksRepository.getBlocksWithoutOrdpoolStatsInRange as jest.Mock).mockResolvedValue(blocks);
-    (bitcoinClient.getBlock as jest.Mock).mockResolvedValue('verbose-block');
-    (convertVerboseBlockToSimplePlus as jest.Mock).mockReturnValue([{ txid: 'a' }]);
+    everySourceGives([{ txid: 'a' }]);
 
     // First call: parser throws (transient). Second call: succeeds.
     (DigitalArtifactAnalyserService.analyseTransactions as jest.Mock)

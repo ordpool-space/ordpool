@@ -1069,6 +1069,7 @@ class OrdpoolBlocksRepository {
       id: string;
       height: number;
       timestamp: number;
+      txCount: number;
     }[]
   > {
     const [rows] = await DB.query(
@@ -1076,7 +1077,8 @@ class OrdpoolBlocksRepository {
       SELECT
         hash,
         height,
-        UNIX_TIMESTAMP(blockTimestamp) AS timestamp
+        UNIX_TIMESTAMP(blockTimestamp) AS timestamp,
+        tx_count
       FROM blocks
       WHERE height >= ?
         AND stale = 0
@@ -1095,7 +1097,8 @@ class OrdpoolBlocksRepository {
     return rows.map((row: any) => ({
       id: row.hash,
       height: row.height,
-      timestamp: row.timestamp
+      timestamp: row.timestamp,
+      txCount: row.tx_count,
     }));
   }
 

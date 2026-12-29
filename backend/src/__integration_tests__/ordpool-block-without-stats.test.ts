@@ -9,6 +9,10 @@ jest.mock('../api/bitcoin/bitcoin-api-factory', () => {
     $getBlockHeightTip: async () => mockChain.tip,
     $getBlockHash: async (height: number) => mockChain.best.get(height),
     $getBlock: async (hash: string) => mockChain.blocks.get(hash),
+    $getTxsForBlock: async (hash: string) => [{
+      txid: 'aa'.repeat(32), fee: 0, vin: [{ is_coinbase: true, txid: '00'.repeat(32), vout: 4294967295, scriptsig: '00', witness: [] }], vout: [],
+      status: { confirmed: true, block_hash: hash, block_height: mockChain.blocks.get(hash).height },
+    }],
   };
   return { __esModule: true, default: api, bitcoinCoreApi: api };
 });
@@ -173,7 +177,7 @@ describe('a block is stored even when its stats are not (integration, live Maria
     expect(await storedBlocks()).toEqual([hashOf(BASE), hashOf(REFUSED), hashOf(REFUSED + 1)]);
     expect(await storedStats()).toEqual([hashOf(BASE), hashOf(REFUSED + 1)]);
     const open = await OrdpoolBlocksRepository.getBlocksWithoutOrdpoolStatsInRange(BASE, 10);
-    expect(open.map((b) => b.id)).toEqual([hashOf(REFUSED)]);
+    expect(open.map((b) => [b.id, b.txCount])).toEqual([[hashOf(REFUSED), mockChain.blocks.get(hashOf(REFUSED)).tx_count]]);
   });
 
   test('the retry stores the stats as soon as they are accepted', async () => {

@@ -9,6 +9,8 @@ name: E2E (regtest broadcast log)
 # and recalculate-static-flags.e2e.spec.ts start the programs of those names from
 # the same build against the same rbitcoin and MariaDB,
 # recalculate-fee-rates.e2e.spec.ts does so against bitcoind and MariaDB.
+# missing-stats.e2e.spec.ts has the same build catch up on the stats of a block,
+# once from rbitcoin and once from bitcoind.
 # frontend/e2e/regtest/address-summary-fallback.e2e.spec.ts starts the backend
 # once more with electrs as the fallback behind rbitcoin. No browser, no wallet
 # extension.
@@ -26,6 +28,8 @@ on:
       - 'backend/src/api/bitcoin/esplora-api.ts'
       - 'backend/src/api/common.ts'
       - 'backend/src/api/blocks.ts'
+      - 'backend/src/api/ordpool-missing-stats.ts'
+      - 'backend/src/repositories/OrdpoolBlocksRepository.ts'
       - 'backend/src/api/_ordpool/average-fee-rate.ts'
       - 'backend/src/tasks/_ordpool/**'
       - 'backend/package.json'
@@ -34,6 +38,7 @@ on:
       - 'frontend/e2e/regtest/recalculate-nonstandard.e2e.spec.ts'
       - 'frontend/e2e/regtest/recalculate-static-flags.e2e.spec.ts'
       - 'frontend/e2e/regtest/recalculate-fee-rates.e2e.spec.ts'
+      - 'frontend/e2e/regtest/missing-stats.e2e.spec.ts'
       - 'frontend/e2e/regtest/stored-marks.ts'
       - 'frontend/e2e/regtest/every-script-block.ts'
       - 'frontend/e2e/regtest/address-summary-fallback.e2e.spec.ts'
@@ -175,7 +180,7 @@ jobs:
       - name: Run the broadcast log and the programs over stored blocks
         working-directory: frontend
         run: |
-          npx playwright test e2e/regtest/broadcast-log.e2e.spec.ts e2e/regtest/recalculate-nonstandard.e2e.spec.ts e2e/regtest/recalculate-static-flags.e2e.spec.ts e2e/regtest/recalculate-fee-rates.e2e.spec.ts \
+          npx playwright test e2e/regtest/broadcast-log.e2e.spec.ts e2e/regtest/recalculate-nonstandard.e2e.spec.ts e2e/regtest/recalculate-static-flags.e2e.spec.ts e2e/regtest/recalculate-fee-rates.e2e.spec.ts e2e/regtest/missing-stats.e2e.spec.ts \
             --config=playwright.regtest.config.ts \
             --output=test-results/broadcast-log
 
