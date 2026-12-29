@@ -288,7 +288,7 @@ test.describe('mempool 3D pointer and filter', () => {
   test('resting on an HTML inscription\'s cube opens its live page on it, and leaving closes it', async ({ page }) => {
     // Mainnet transaction, captured from api.ordpool.space on 2026-12-28; its preview page is made up.
     const full = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../src/app/components/_ordpool/cube-world/fixtures/tx-html-inscription.json'), 'utf8'));
-    const html: Tx = { txid: full.txid, fee: full.fee, vsize: 5455.75, value: 1330, rate: 1.2008797653945, flags: '2883438457584107530' };
+    const html: Tx = { txid: full.txid, fee: full.fee, vsize: 5455.75, value: 1330, rate: 1.2008797653958945, flags: '2883438457584107530' };
     const asked: string[] = [];
     await page.route('**/preview/**', (route) => {
       asked.push(new URL(route.request().url()).pathname);
@@ -319,7 +319,7 @@ test.describe('mempool 3D pointer and filter', () => {
   for (const [width, height] of [[1280, 900], [390, 844]] as const) {
     test(`a transaction our server does not hand out: the hover says so, asks nobody else, and the next hover shows it (${width} px)`, async ({ page }) => {
       const full = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../src/app/components/_ordpool/cube-world/fixtures/tx-html-inscription.json'), 'utf8'));
-      const html: Tx = { txid: full.txid, fee: full.fee, vsize: 5455.75, value: 1330, rate: 1.2008797653945, flags: '2883438457584107530' };
+      const html: Tx = { txid: full.txid, fee: full.fee, vsize: 5455.75, value: 1330, rate: 1.2008797653958945, flags: '2883438457584107530' };
       let isDown = true;
       const answers: number[] = [];
       const foreign: string[] = [];

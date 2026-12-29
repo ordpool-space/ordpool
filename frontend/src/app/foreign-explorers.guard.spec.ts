@@ -2,14 +2,14 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 /**
- * Transactions come from our own backend. blockstream.info and blockchain.info
- * would learn which transaction a visitor looks at, and nobody here can check
- * their answers. So no source of the website names either host: not the app,
- * not its environments, not the served files, not the dev proxies.
+ * Transactions come from our own backend. A foreign explorer would learn which
+ * transaction a visitor looks at, and nobody here can check its answers. So no
+ * source of the website names one of these hosts: not the app, not its
+ * environments, not the served files, not the dev proxies.
  */
 
 const FRONTEND = join(__dirname, '..', '..');
-const FOREIGN = /\b(blockstream|blockchain)\.info\b/i;
+const FOREIGN = /\b(blockstream\.info|blockchain\.info|blockchair\.com)\b/i;
 
 /** Sources under `dir`, specs excluded: this one has to name the hosts. */
 function sourcesUnder(dir: string): string[] {
@@ -39,7 +39,7 @@ describe('the website asks no foreign explorer', () => {
     ]));
   });
 
-  it('no source names blockstream.info or blockchain.info', () => {
+  it('no source names blockstream.info, blockchain.info or blockchair.com', () => {
     const naming = sources.filter((p) => FOREIGN.test(readFileSync(p, 'utf8'))).map((p) => relative(FRONTEND, p));
     expect(naming).toEqual([]);
   });
