@@ -60,9 +60,10 @@ describe('ElectrsApiService paging calls', () => {
 
 /**
  * The history summary (balance chart, balance and transaction widgets) always
- * asks for 5000 rows, whatever the paging flag says: rbitcoin answers 25 rows
- * without `limit`, electrs answers its summary length (5000) and ignores
- * `limit`, so the chart covers the same history on either upstream. 5000 is
+ * asks for 5000 rows, whatever the paging flag says: the backend reads a
+ * history in parts only when it is asked for with exactly this limit
+ * (address-summary-parts.ts), and electrs answers its summary length (5000)
+ * and ignores `limit`, so the chart covers the same history on either upstream. 5000 is
  * the proxy's MAX_SUMMARY_LIMIT, which the proxy passes on to rbitcoin and
  * drops for electrs (electrs-proxy-middleware.ts, electrsQuery).
  */
@@ -83,4 +84,11 @@ describe('ElectrsApiService history summary', () => {
       ]);
     });
   }
+
+  it('limit=5000 on the script-hash page, which has the hash and no script', async () => {
+    const { service, seen } = setup();
+    const scriptHash = await calcScriptHash$(script);
+    await firstValueFrom(service.getScriptHashSummaryByHash$(scriptHash));
+    expect(seen).toEqual([`/api/scripthash/${scriptHash}/txs/summary?limit=5000`]);
+  });
 });

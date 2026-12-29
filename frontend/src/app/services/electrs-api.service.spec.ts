@@ -9,7 +9,7 @@ import { Utxo } from '@interfaces/electrs.interface';
  * confirmation: once `confirmed: true`, once still unconfirmed (observed on
  * regtest 2026-09-12, documented on the SDK's `dedupeUtxosByOutpoint`). The
  * address page sums and renders this list, so a duplicate shows a doubled
- * balance. These specs pin that both electrs UTXO readers return one row per
+ * balance. These specs pin that every electrs UTXO reader returns one row per
  * outpoint, and that a different vout of the same txid is NOT merged.
  */
 const TXID = 'a1'.repeat(32);
@@ -62,6 +62,16 @@ describe('ElectrsApiService UTXO readers dedupe by outpoint', () => {
     const utxos = await firstValueFrom(service.getScriptHashUtxos$('21' + '02'.repeat(33) + 'ac'));
 
     expect(get).toHaveBeenCalledWith(expect.stringMatching(/\/api\/scripthash\/[0-9a-f]{64}\/utxo$/));
+    expect(utxos).toEqual([CONFIRMED, SIBLING_VOUT]);
+  });
+
+  it('getScriptHashUtxosByHash$ returns one row per outpoint and keeps a sibling vout', async () => {
+    const { service, get } = makeService([CONFIRMED, SAME_OUTPOINT_UNCONFIRMED, SIBLING_VOUT]);
+    const hash = 'c3'.repeat(32);
+
+    const utxos = await firstValueFrom(service.getScriptHashUtxosByHash$(hash));
+
+    expect(get).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`/api/scripthash/${hash}/utxo$`)));
     expect(utxos).toEqual([CONFIRMED, SIBLING_VOUT]);
   });
 });

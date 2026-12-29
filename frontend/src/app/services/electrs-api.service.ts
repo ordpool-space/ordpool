@@ -54,7 +54,8 @@ export class ElectrsApiService {
 
   // HACK -- Ordpool: rows of the history summary (balance chart, balance and
   // transaction widgets), always asked for explicitly, never left to an
-  // upstream's default: rbitcoin answers 25 rows without `limit`. 5000 is the
+  // upstream's default: the backend reads a history in parts only when it is
+  // asked for with exactly this limit (address-summary-parts.ts). 5000 is the
   // proxy's MAX_SUMMARY_LIMIT (backend esplora-proxy-limits.ts) and electrs'
   // summary length; the proxy passes it to rbitcoin and drops it for electrs
   // (electrsQuery), so the chart covers the same history on either upstream.
@@ -309,7 +310,7 @@ export class ElectrsApiService {
   }
 
   getScriptHashSummaryByHash$(scriptHash: string): Observable<AddressTxSummary[]> {
-    return this.httpClient.get<AddressTxSummary[]>(this.apiBaseUrl + this.apiBasePath + '/api/scripthash/' + scriptHash + '/txs/summary');
+    return this.httpClient.get<AddressTxSummary[]>(this.apiBaseUrl + this.apiBasePath + '/api/scripthash/' + scriptHash + '/txs/summary', { params: this.summaryLimit(new HttpParams()) }); // HACK -- Ordpool
   }
 
   getAddressUtxos$(address: string): Observable<Utxo[]> {
@@ -326,7 +327,8 @@ export class ElectrsApiService {
   }
 
   getScriptHashUtxosByHash$(scriptHash: string): Observable<Utxo[]> {
-    return this.httpClient.get<Utxo[]>(this.apiBaseUrl + this.apiBasePath + '/api/scripthash/' + scriptHash + '/utxo');
+    // HACK -- Ordpool UTXO dedupe: same electrs endpoint shape, same duplicate-outpoint quirk
+    return this.httpClient.get<Utxo[]>(this.apiBaseUrl + this.apiBasePath + '/api/scripthash/' + scriptHash + '/utxo').pipe(map((utxos) => dedupeUtxosByOutpoint(utxos)));
   }
 
   getScriptHashesSummary$(scripts: string[],  txid?: string): Observable<AddressTxSummary[]> {
