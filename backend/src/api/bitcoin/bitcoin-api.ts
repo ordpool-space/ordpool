@@ -8,9 +8,14 @@ import transactionUtils from '../transaction-utils';
 import { Common } from '../common';
 import indexer from '../../indexer';
 
+/** HACK -- Ordpool: how many block heights are kept, a bound for a backend that runs for months. */
+const MAX_KNOWN_HEIGHTS = 10_000;
+
 class BitcoinApi implements AbstractBitcoinApi {
   private rawMempoolCache: IBitcoinApi.RawMempool | null = null;
   protected bitcoindClient: any;
+  // HACK -- Ordpool: the height of a block never changes, so Core is asked once for it.
+  private blockHeights = new Map<string, number>();
 
   constructor(bitcoinClient: any) {
     this.bitcoindClient = bitcoinClient;
@@ -359,7 +364,10 @@ class BitcoinApi implements AbstractBitcoinApi {
     if (transaction.confirmations) {
       esploraTransaction.status = {
         confirmed: true,
+        /* HACK -- Ordpool: the height belongs to the block Core names. The backend's own height can be behind Core's or ahead of it.
         block_height: blocks.getCurrentBlockHeight() - transaction.confirmations + 1,
+        */
+        block_height: await this.$getHeightOf(transaction.blockhash),
         block_hash: transaction.blockhash,
         block_time: transaction.blocktime,
       };
@@ -441,8 +449,11 @@ class BitcoinApi implements AbstractBitcoinApi {
       if (vin.prevout) {
         continue;
       }
+      /* HACK -- Ordpool: only the output is needed, not the height and the fee of the transaction that created it
       const innerTx = await this.$getRawTransaction(vin.txid, false, false);
       vin.prevout = innerTx.vout[vin.vout];
+      */
+      vin.prevout = await this.$getOutput(vin.txid, vin.vout);
       transactionUtils.addInnerScriptsToVin(vin);
       addedPrevouts = true;
     }
@@ -461,9 +472,32 @@ class BitcoinApi implements AbstractBitcoinApi {
         .then((block: IBitcoinApi.Block) => {
           return this.$convertTransaction(Object.assign(block.tx[0], {
             confirmations: blocks.getCurrentBlockHeight() + 1,
+            blockhash: hash, // HACK -- Ordpool: names the block its height comes from
             blocktime: block.time }), false);
         })
     );
+  }
+
+  /**
+   * HACK -- Ordpool: one output of a transaction Bitcoin Core knows, spent or not.
+   * @asyncUnsafe
+   */
+  private async $getOutput(txid: string, index: number): Promise<IEsploraApi.Vout> {
+    const { vout }: IBitcoinApi.Transaction = await this.bitcoindClient.getRawTransaction(txid, true);
+    return this.convertVout(vout[index]);
+  }
+
+  /**
+   * HACK -- Ordpool: the height of a block Bitcoin Core knows.
+   * @asyncUnsafe
+   */
+  private async $getHeightOf(blockHash: string): Promise<number> {
+    const known = this.blockHeights.get(blockHash);
+    if (known !== undefined) { return known; }
+    const { height } = await this.bitcoindClient.getBlockHeader(blockHash, true);
+    if (this.blockHeights.size >= MAX_KNOWN_HEIGHTS) { this.blockHeights.clear(); }
+    this.blockHeights.set(blockHash, height);
+    return height;
   }
 
   private $getMempoolEntry(txid: string): Promise<IBitcoinApi.MempoolEntry> {
@@ -488,7 +522,10 @@ class BitcoinApi implements AbstractBitcoinApi {
         transaction.vin[i].lazy = true;
         continue;
       }
+      /* HACK -- Ordpool: only the output is needed, not the height and the fee of the transaction that created it
       const prevout = transaction.vin[i].prevout ?? (await this.$getRawTransaction(transaction.vin[i].txid, false, false)).vout[transaction.vin[i].vout];
+      */
+      const prevout = transaction.vin[i].prevout ?? await this.$getOutput(transaction.vin[i].txid, transaction.vin[i].vout);
       transaction.vin[i].prevout = prevout;
       transactionUtils.addInnerScriptsToVin(transaction.vin[i]);
       totalIn += prevout.value;

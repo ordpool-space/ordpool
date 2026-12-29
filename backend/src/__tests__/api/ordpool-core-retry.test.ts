@@ -3,7 +3,7 @@ jest.mock('../../config', () => {
   return { __esModule: true, default: { ...real, MEMPOOL: { ...real.MEMPOOL, BACKEND: 'esplora' } } };
 });
 jest.mock('../../api/mempool', () => ({ __esModule: true, default: { getMempool: () => ({}) } }));
-jest.mock('../../api/bitcoin/bitcoin-client', () => ({ __esModule: true, default: { getRawTransaction: jest.fn() } }));
+jest.mock('../../api/bitcoin/bitcoin-client', () => ({ __esModule: true, default: { getRawTransaction: jest.fn(), getBlockHeader: jest.fn() } }));
 
 import config from '../../config';
 import bitcoinApi from '../../api/bitcoin/bitcoin-api-factory';
@@ -38,6 +38,7 @@ function core(txid: string): unknown {
 describe('a transaction electrs does not answer is complete when it comes from Core', () => {
   beforeEach(() => {
     (bitcoinClient.getRawTransaction as unknown as jest.Mock).mockReset().mockImplementation(async (txid: string) => core(txid));
+    (bitcoinClient.getBlockHeader as unknown as jest.Mock).mockReset().mockImplementation(async (hash: string) => ({ hash, height: TXS.find((t) => t.status.block_hash === hash)?.status.block_height }));
     config.MEMPOOL.BACKEND = 'esplora';
   });
   afterEach(() => jest.restoreAllMocks());
@@ -59,6 +60,7 @@ describe('a transaction electrs does not answer is complete when it comes from C
       expect(electrs.fee).toBeGreaterThan(0);
       expect(retried.vin.map((v) => v.prevout)).toEqual(electrs.vin.map((v) => v.prevout));
       expect(retried.fee).toBe(electrs.fee);
+      expect(retried.status).toEqual(electrs.status);
       expect(retried.feePerVsize).toBe(electrs.feePerVsize);
       expect(retried.vin[0].inner_witnessscript_asm || '').toBe(electrs.vin[0].inner_witnessscript_asm || '');
       expect(retried.vin[0].inner_redeemscript_asm || '').toBe(electrs.vin[0].inner_redeemscript_asm || '');
