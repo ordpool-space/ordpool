@@ -33,11 +33,9 @@ import { AnalyticsService } from '@app/services/analytics.service';
 import { DatePipe } from '@angular/common';
 import { HttpRetryInterceptor } from '@app/services/http-retry.interceptor';
 import { DigitalArtifactsFetcherService } from '@app/services/ordinals/digital-artifacts-fetcher.service';
-import { BlockchainApiService } from '@app/services/ordinals/blockchain-api.service';
 import { Cat21ApiService, Cat21SdkConfig, Cat21Service, UtxoContentScanner, WalletService, Network } from 'ordpool-sdk';
 import { cat21Config, bitcoinNetwork, contentScanFor } from '@app/services/ordinals/sdk-tokens';
 import { environment } from '@environments/environment';
-import { BlockstreamApiService } from '@app/services/ordinals/blockstream-api.service';
 import { MissingPageComponent } from '@components/_ordpool/missing-page/missing-page.component';
 import { MissingPageService } from '@components/_ordpool/missing-page/missing-page.service';
 
@@ -68,7 +66,6 @@ const providers = [
   { provide: HTTP_INTERCEPTORS, useClass: HttpCacheInterceptor, multi: true },
   { provide: ZONE_SERVICE, useClass: ZoneService },
   DigitalArtifactsFetcherService,
-  BlockchainApiService,
   // HACK -- Ordpool: bridge the SDK's framework-agnostic tokens to
   // the frontend's mempool-flavoured StorageService and to the Angular
   // environment. The Cat21Service / WalletService / Cat21ApiService
@@ -95,7 +92,6 @@ const providers = [
   { provide: Cat21ApiService, useFactory: () => new Cat21ApiService(inject(cat21Config)) },
   { provide: UtxoContentScanner, useFactory: () => new UtxoContentScanner(inject(cat21Config)) },
   { provide: WalletService, useFactory: () => new WalletService({ storage: inject(StorageService), network: inject(bitcoinNetwork) }) },
-  BlockstreamApiService,
   { provide: Cat21Service, useFactory: () => new Cat21Service(inject(cat21Config), inject(bitcoinNetwork)) },
   // HACK -- HttpRetryInterceptor
   { provide: HTTP_INTERCEPTORS, useClass: HttpRetryInterceptor, multi: true },

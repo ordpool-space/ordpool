@@ -157,7 +157,6 @@ frontend/src/app/lightning/group/group.component.ts|this.nodes$ = this.lightning
 frontend/src/app/previews.routing.module.ts|/* HACK -- Ordpool: the wallet page needs mempool.space's wallet service and the multi-address Esplora join, neither of which we serve.|upstream line kept as a HACK comment; the active line uses our own value
 frontend/src/app/services/enterprise.service.ts|exclusiveHostName = '.mempool.space';|runs only on *.mempool.space hosts; on ordpool.space the hostname matches no case
 frontend/src/app/services/enterprise.service.ts|window.location.href = 'https://mempool.space' + window.location.pathname;|runs only on *.mempool.space hosts; on ordpool.space the hostname matches no case
-frontend/src/app/services/ordinals/blockchain-api.service.ts|Mempool.space Transaction format:|comment naming a data format
 frontend/src/app/services/services-api.ordpool.spec.ts|* ordpool.space never calls mempool.space (HQ CLAUDE.md, "Never call|test asserting that no mempool.space address is configured
 frontend/src/app/services/services-api.ordpool.spec.ts|* mempool.space from shipping code"). mempool's services backend (accounts,|test asserting that no mempool.space address is configured
 frontend/src/app/services/services-api.ordpool.spec.ts|it('names no mempool.space services API', () => {|test asserting that no mempool.space address is configured

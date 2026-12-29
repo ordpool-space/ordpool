@@ -1,10 +1,8 @@
 import { inject, Injectable } from '@angular/core';
 import { DigitalArtifact, DigitalArtifactsParserService, DigitalArtifactType } from 'ordpool-parser';
-import { catchError, map, merge, Observable, of, Subject, tap, throwError, timeout } from 'rxjs';
+import { map, Observable, of, tap } from 'rxjs';
 import { Transaction } from 'src/app/interfaces/electrs.interface';
 
-import { BlockchainApiService } from './blockchain-api.service';
-import { BlockstreamApiService } from './blockstream-api.service';
 import { WalletService } from 'ordpool-sdk';
 import { ElectrsApiService } from '../electrs-api.service';
 
@@ -21,8 +19,6 @@ export class DigitalArtifactsFetcherService {
 
   walletService = inject(WalletService);
   electrsApiService = inject(ElectrsApiService);
-  blockstreamApiService = inject(BlockstreamApiService);
-  blockchainApiService = inject(BlockchainApiService);
 
   /**
    * Cache for the fetched inscriptions.
@@ -84,21 +80,14 @@ export class DigitalArtifactsFetcherService {
   }
 
   /**
-   * Fetches a single transaction by ID. Order:
-   *
-   * 1. Our own backend (api.ordpool.space → electrs → bitcoind on happysrv)
-   * 2. fallback: blockstream.info
-   * 3. fallback: blockchain.info (warning: has no testnet support)
-   * ... or gives up.
+   * Fetches a single transaction by ID from our own backend, and only from
+   * there: which transaction a visitor looks at is nobody else's business, and
+   * only our own answers can be checked. Its error reaches the caller as it is.
    *
    * @param txid The transaction ID.
    * @returns Observable of the transaction data.
    */
   fetchTransaction(txid: string): Observable<Transaction> {
-    return this.electrsApiService.getTransaction$(txid).pipe(
-      catchError(() => this.blockstreamApiService.getTransaction$(txid)),
-      catchError(() => this.blockchainApiService.fetchSingleTransaction(txid)),
-      catchError(() => throwError(() => new Error(`Failed to fetch the transaction ${txid} from all possible services.`)))
-    );
+    return this.electrsApiService.getTransaction$(txid);
   }
 }

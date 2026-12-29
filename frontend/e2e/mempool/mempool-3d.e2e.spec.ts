@@ -288,7 +288,7 @@ test.describe('mempool 3D pointer and filter', () => {
   test('resting on an HTML inscription\'s cube opens its live page on it, and leaving closes it', async ({ page }) => {
     // Mainnet transaction, captured from api.ordpool.space on 2026-12-28; its preview page is made up.
     const full = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../src/app/components/_ordpool/cube-world/fixtures/tx-html-inscription.json'), 'utf8'));
-    const html: Tx = { txid: full.txid, fee: full.fee, vsize: 5455.75, value: 1330, rate: 1.2008797653958945, flags: '2883438457584107530' };
+    const html: Tx = { txid: full.txid, fee: full.fee, vsize: 5455.75, value: 1330, rate: 1.2008797653945, flags: '2883438457584107530' };
     const asked: string[] = [];
     await page.route('**/preview/**', (route) => {
       asked.push(new URL(route.request().url()).pathname);
@@ -315,6 +315,51 @@ test.describe('mempool 3D pointer and filter', () => {
     await expect.poll(async () => (await faces())?.pages).toEqual([]);
     await expect(page.locator('.cube-pages iframe')).toHaveCount(0);
   });
+
+  for (const [width, height] of [[1280, 900], [390, 844]] as const) {
+    test(`a transaction our server does not hand out: the hover says so, asks nobody else, and the next hover shows it (${width} px)`, async ({ page }) => {
+      const full = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../src/app/components/_ordpool/cube-world/fixtures/tx-html-inscription.json'), 'utf8'));
+      const html: Tx = { txid: full.txid, fee: full.fee, vsize: 5455.75, value: 1330, rate: 1.2008797653945, flags: '2883438457584107530' };
+      let isDown = true;
+      const answers: number[] = [];
+      const foreign: string[] = [];
+      page.on('request', (r) => {
+        const { protocol, hostname, href } = new URL(r.url());
+        if (/^https?:$/.test(protocol) && !['127.0.0.1', 'localhost'].includes(hostname)) { foreign.push(href); }
+      });
+      await page.route('**/preview/**', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body style="margin:0;background:#00f000"></body>' }));
+      await page.route(`**/api/tx/${full.txid}`, (route) => {
+        answers.push(isDown ? 500 : 200);
+        return isDown ? route.fulfill({ status: 500, body: 'down' }) : route.fulfill({ json: full });
+      });
+      await page.setViewportSize({ width, height });
+      await mount(page, [html, ...big]);
+      await settled(page);
+      const tip = page.locator('app-block-overview-tooltip');
+      const hover = async () => {
+        const p = await point(page, html.txid);
+        if (!p) { throw new Error('the cube is not on the screen'); }
+        await page.mouse.move(p.x, p.y);
+      };
+
+      await hover();
+      await expect(tip.getByText('Error while loading.')).toBeVisible();
+      await expect(tip.getByText('Loading...')).toHaveCount(0);
+      await expect(tip.locator('app-digital-artifact-viewer')).toHaveCount(0);
+      await page.screenshot({ path: `test-results/hover-error-${width}.png` });
+      expect(foreign).toEqual([]);
+      expect(answers).toEqual([500]);
+
+      await page.mouse.move(2, 2);
+      await expect(tip.getByText('Error while loading.')).toBeHidden();
+      isDown = false;
+      await hover();
+      await expect(tip.locator('app-digital-artifact-viewer')).toBeVisible();
+      await expect(tip.getByText('Error while loading.')).toHaveCount(0);
+      expect(answers).toEqual([500, 200]);
+      expect(foreign).toEqual([]);
+    });
+  }
 
   test('resting on an image inscription\'s cube draws the image on it and opens no page on the cube', async ({ page }) => {
     const full = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../src/app/components/_ordpool/cube-world/fixtures/tx-inscription-with-runestone.json'), 'utf8'));
