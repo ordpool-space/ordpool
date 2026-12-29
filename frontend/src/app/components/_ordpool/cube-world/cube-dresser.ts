@@ -33,8 +33,8 @@ export interface DressedWorld {
   group: InstanceType<Three['Group']>;
   canvas: HTMLCanvasElement;
   camera: InstanceType<Three['PerspectiveCamera']>;
-  /** Every cube's drawn box at `now`. */
-  boxes(now: number): ReadonlyMap<string, CubeBoxNow>;
+  /** Every cube's drawn box where it comes to rest: for a cube in motion, the place it is heading for. */
+  restingBoxes(): ReadonlyMap<string, CubeBoxNow>;
   /** Cube `id`'s drawn box at `now`, or null. */
   boxOf(id: string, now: number): CubeBoxNow | null;
   /** Puts images on cubes: each id's rect in the atlas; a cube left out shows its colour. */
@@ -143,7 +143,7 @@ export class CubeDresser {
       this.eye.copy(camera.position).sub(group.position);
       camera.getWorldDirection(this.dir);
       const pointed = this.pointed?.rested ? this.pointed.id : null;
-      this.faces.update(this.world.boxes(now), { eye: this.eye, dir: this.dir, fov: camera.fov, aspect: camera.aspect }, pointed);
+      this.faces.update(this.world.restingBoxes(), (id) => this.world.boxOf(id, now), { eye: this.eye, dir: this.dir, fov: camera.fov, aspect: camera.aspect }, pointed);
       // An image or a text is drawn on the face itself: from afar only a page needs its frame.
       const page = pointed !== null && this.faces.needsPage(pointed) ? pointed : null;
       this.frames.set(chooseFrames(this.faces.prominent, (id) => this.faces.pageOf(id), this.eye.z, this.frames.open, this.pages, page));

@@ -276,11 +276,11 @@ export class CubeField {
     return drawnBox(poseAt(track, now));
   }
 
-  /** Every cube's drawn box at `now`, the ones on their way out excluded. */
-  boxesAt(now: number): Map<string, CubeBoxNow> {
+  /** Every cube's drawn box where it comes to rest, the ones on their way out excluded. */
+  restingBoxes(): Map<string, CubeBoxNow> {
     const out = new Map<string, CubeBoxNow>();
     for (const [id, track] of this.tracks) {
-      if (track.kind !== 'leave') out.set(id, drawnBox(poseAt(track, now)));
+      if (track.kind !== 'leave') out.set(id, drawnBox(track.to));
     }
     return out;
   }

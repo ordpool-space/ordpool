@@ -25,7 +25,8 @@ describe('a rate that arrives after the cube was drawn', () => {
       url: () => 'https://ordpool.space/tx/x', detail: () => new Promise(() => undefined), font: 'sans-serif', changed,
     };
     const faces = new CubeFaces(THREE, host, { minShare: 0.01, max: 4, detailMax: 0, px: 16 });
-    faces.update(new Map([['a', { x: -0.5, y: 0, z: -4, edge: 1 }]]), { eye: { x: 0, y: 1, z: 0 }, dir: { x: 0, y: 0, z: -1 }, fov: 60, aspect: 1 });
+    const box = { x: -0.5, y: 0, z: -4, edge: 1 };
+    faces.update(new Map([['a', box]]), () => box, { eye: { x: 0, y: 1, z: 0 }, dir: { x: 0, y: 0, z: -1 }, fov: 60, aspect: 1 });
     expect(painted).toEqual([[null, undefined, null]]);
     changed.mockClear();
     rate = '$0.45';

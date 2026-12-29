@@ -361,6 +361,40 @@ test.describe('mempool 3D pointer and filter', () => {
     });
   }
 
+  test('a cube too small to be dressed where it lands stays plain on its whole way down', async ({ page }) => {
+    // In the overview this cube spans a little less than dresses a cube, but enough to keep faces it already has.
+    const small: Tx[] = Array.from({ length: 72 }, (_, i) => ({ txid: txid(i + 1), fee: 2000 * (79 - i), vsize: 2000, value: 0 }));
+    const large: Tx = { txid: txid(73), fee: 7000, vsize: 7000, value: 1330, rate: 1, flags: '0' };
+    // The clock moves 5 ms with every frame, however fast the machine draws: the cubes to dress are chosen at the same, closely spaced points of the fall on every run.
+    await page.addInitScript(() => {
+      let clock = performance.now();
+      performance.now = () => clock;
+      const w = window as unknown as Win & { __dressed: string[]; __seenFalling: number };
+      w.__dressed = [];
+      w.__seenFalling = 0;
+      const look = () => {
+        clock += 5;
+        const h = w.__mempool3d;
+        if (h?.layout) {
+          for (const c of h.faces.cubes) if (!w.__dressed.includes(c.id)) w.__dressed.push(c.id);
+          if (h.moving) w.__seenFalling++;
+        }
+        requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    });
+    await mount(page, [large, ...small]);
+    await settled(page);
+    // The last choice of cubes comes a few frames after they rest.
+    await page.evaluate(() => new Promise<void>((done) => { let n = 30; const f = () => (n-- ? requestAnimationFrame(f) : done()); f(); }));
+    const seen = await page.evaluate(() => {
+      const w = window as unknown as { __dressed: string[]; __seenFalling: number };
+      return { dressed: w.__dressed, falling: w.__seenFalling };
+    });
+    expect(seen.falling, 'the fall was not watched').toBeGreaterThan(0);
+    expect(seen.dressed).toEqual([]);
+  });
+
   test('resting on an image inscription\'s cube draws the image on it and opens no page on the cube', async ({ page }) => {
     const full = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../src/app/components/_ordpool/cube-world/fixtures/tx-inscription-with-runestone.json'), 'utf8'));
     const image: Tx = { txid: full.txid, fee: 12500, vsize: 5000, value: 1092, rate: 10, flags: '75519745047646068745' };

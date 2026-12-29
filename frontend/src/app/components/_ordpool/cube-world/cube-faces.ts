@@ -222,12 +222,28 @@ export class CubeFaces {
 
   /**
    * Chooses the cubes to dress from `view` and dresses or undresses them.
-   * `boxes` is every cube's drawn box now, `pointed` the cube the reader
-   * points at: it is dressed and loaded in full whatever its size.
+   * `boxes` is where every cube stands once it rests, `boxOf` where one is
+   * drawn now, `pointed` the cube the reader points at: it is dressed and
+   * loaded in full whatever its size.
+   *
+   * A cube is judged by where it comes to rest: on its way down it passes
+   * near the camera, and dressed there it would keep its faces, or not,
+   * depending on whether a choice fell into that moment. A dressed cube that
+   * glides out of reach keeps its faces while it still fills enough of the view.
    */
-  update(boxes: ReadonlyMap<string, CubeBoxNow>, view: FaceView, pointed: string | null = null): void {
+  update(boxes: ReadonlyMap<string, CubeBoxNow>, boxOf: (id: string) => CubeBoxNow | null, view: FaceView, pointed: string | null = null): void {
     if (this.disposed) return;
-    const ranked = prominentCubes(boxes, view, this.reach.minShare, new Set(this.dressed.keys()), pointed)
+    const { minShare } = this.reach;
+    const dressed = new Set(this.dressed.keys());
+    const resting = prominentCubes(boxes, view, minShare, dressed, pointed);
+    const chosen = new Set(resting.map((c) => c.id));
+    const leaving = new Map<string, CubeBoxNow>();
+    for (const id of dressed) {
+      const box = chosen.has(id) || !boxes.has(id) ? null : boxOf(id);
+      if (box) leaving.set(id, box);
+    }
+    const ranked = [...resting, ...prominentCubes(leaving, view, minShare, dressed)]
+      .map((c) => ({ ...c, box: boxOf(c.id) ?? c.box }))
       .filter((c) => this.host.tx(c.id) !== null)
       .slice(0, this.reach.max);
     this.ranked = ranked;

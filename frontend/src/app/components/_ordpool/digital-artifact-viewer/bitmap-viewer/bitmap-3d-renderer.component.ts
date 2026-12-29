@@ -361,7 +361,7 @@ export class Bitmap3dRendererComponent implements AfterViewInit, OnDestroy {
       group: container,
       canvas: stage.renderer.domElement,
       camera,
-      boxes: () => boxes,
+      restingBoxes: () => boxes,
       boxOf: (id) => boxes.get(id) ?? null,
       setImages: (rects) => {
         writeImageRects(imageAttr, cubeIds, rects);

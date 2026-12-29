@@ -382,7 +382,7 @@ export class Mempool3dComponent implements AfterViewInit, OnDestroy {
       group: field.group,
       canvas: stage.renderer.domElement,
       camera,
-      boxes: (now) => field.boxesAt(now),
+      restingBoxes: () => field.restingBoxes(),
       boxOf: (id, now) => field.boxOf(id, now),
       setImages: (rects) => field.setImages(rects),
     }, faceHost);
