@@ -2,13 +2,15 @@ import { test, expect, Page } from '@playwright/test';
 import * as path from 'node:path';
 import { base64, hex } from '@scure/base';
 import * as btc from '@scure/btc-signer';
-import { FEE_RAISED_KEEP_PAGE, KEEP_FIRST_FEE, ONLY_COPY_QUESTION, OPEN_INSCRIBE_REMADE, OPEN_SEND_REPLACED, OPEN_SEND_SENT, REPEAT_INSCRIBE } from 'ordpool-sdk';
-import { disconnect, LEATHER, textFile, visit } from './form-harness';
+import { AMOUNT_BACK_SENT, FEE_RAISED_KEEP_PAGE, GET_AMOUNT_BACK, KEEP_FIRST_FEE, ONLY_COPY_QUESTION, OPEN_INSCRIBE_AMOUNT_LEFT, OPEN_INSCRIBE_REMADE, OPEN_INSCRIBE_REPLACED, OPEN_SEND_REPLACED, OPEN_SEND_SENT, REPEAT_INSCRIBE } from 'ordpool-sdk';
+import { cleanOutputFixture, inscribedAt0CoinAnswers, inscribedOutputFixture } from 'ordpool-sdk/testing';
+import { AMOUNT_LEFT, esploraOf, impossibleInscribe, outputOf } from '../../src/app/components/_ordpool/open-sends/amount-left.fixture';
+import { disconnect, INSCRIBED_COIN_INSCRIPTION, LEATHER, textFile, visit } from './form-harness';
 
 /**
  * Real:   /cat21-mint and /inscribe on `ng serve -c ordpool-e2e`, the SDK's orchestrators, its list of open sends and its Leather signer; the transactions are really signed
  * Faked:  the network answers (form-harness), and a node that takes a transaction without a readable answer
- * Proves: what may have been sent stays on every page until the person closes it, whatever happens to the form and the wallet; the same file again needs a tick, also once the node has the first one; a reload does not offer the spent coin; a full browser storage stops nothing for good; the only copy of a second transaction can be copied, with a wallet outside the browser too
+ * Proves: what may have been sent stays on every page until the person closes it, whatever happens to the form and the wallet; the same file again needs a tick, also once the node has the first one; a reload does not offer the spent coin; a full browser storage stops nothing for good; the only copy of a second transaction can be copied, with a wallet outside the browser too; the amount of an inscription that became impossible comes back by one click on a page opened later, never while its coin cannot be read, and never past an asset nobody confirmed
  */
 const SHOTS = path.resolve(__dirname, '../../test-results/open-sends');
 /** The private key behind the harness wallet's payment address. */
@@ -449,7 +451,7 @@ test('the first transaction gets a higher fee twice, and the second time the new
   await look(page, 'raised-twice-2-after-a-reload');
 });
 
-test('a second transaction that was only in the page is no longer guarded once a new one is out for it', async ({ page }) => {
+test('a new second transaction is out for one that was only in the page: closing asks until the browser has stored the new pair', async ({ page }) => {
   const node = await silentNode(page);
   await fullStorage(page, true);
   await page.clock.install();
@@ -467,6 +469,16 @@ test('a second transaction that was only in the page is no longer guarded once a
   await page.clock.runFor(16_000);
   await expect.poll(() => node.sent.map((tx) => hex.encode(tx.getInput(0).txid ?? new Uint8Array()))).toEqual([raised.id]);
   await expect(page.getByTestId('inscribe-reveal-unsaved')).toHaveCount(0);
+  // The key of the new pair is only here, and the fee can be raised once more.
+  const asking = page.waitForEvent('dialog');
+  await page.close({ runBeforeUnload: true });
+  const dialog = await asking;
+  expect(dialog.type()).toBe('beforeunload');
+  await dialog.dismiss();
+  await setStorageFull(page, false);
+  await expect.poll(async () => { await page.clock.runFor(15_000); return page.evaluate(() => localStorage.getItem('ordpool-wallet-history-mainnet') ?? ''); }).toContain(raised.id);
+  // The page hears of it at the end of the round, once the node has answered.
+  await expect.poll(async () => { await page.clock.runFor(1_000); return page.evaluate(() => !dispatchEvent(new Event('beforeunload', { cancelable: true }))); }).toBe(false);
   let asked = false;
   page.on('dialog', (d) => { asked = true; void d.accept(); });
   await page.reload();
@@ -530,4 +542,142 @@ test('the only copy: closing asks first, copying offers the exact transaction, a
   await closed;
   expect(asked).toBe(false);
   expect(node.sent).toEqual([]);
+});
+
+/** What the coin of the amount carries, as our two ord instances tell it. */
+type OnTheAmount = 'nothing' | 'unreadable' | 'inscription-in-front' | 'inscription-at-the-end';
+
+/** A page opened later, nobody connected: the browser kept an inscription that became impossible, and the amount set aside for it is still there. */
+async function openedLater(page: Page, path: string, on: OnTheAmount = 'nothing', amount = AMOUNT_LEFT, sentence = OPEN_INSCRIBE_AMOUNT_LEFT) {
+  const { entry, coinOfTheAmount, ...impossible } = impossibleInscribe(0, amount);
+  const [known, sent] = [new Set<string>(), [] as string[]];
+  const world = { on, known, sent, refusal: null as string | null };
+  await visit(page, path, { wallet: false });
+  const esplora = esploraOf({ entry, coinOfTheAmount, ...impossible }, known);
+  await page.route(/\/api(\/tx\/[0-9a-f]{64}(\/hex|\/status|\/outspend\/\d+)?|\/blocks\/tip\/height)$/, (r) => r.fulfill(esplora(r.request().url().split('/api')[1])));
+  await page.route(/\/api\/tx$/, (r) => {
+    const raw = r.request().postData() ?? '';
+    if (world.refusal !== null) { return r.fulfill({ status: 400, body: world.refusal }); }
+    sent.push(raw);
+    known.add(read(raw).id);
+    return r.fulfill({ body: read(raw).id });
+  });
+  await page.route(new RegExp(`^https://ord\\.(ordpool|cat21)\\.space/output/${coinOfTheAmount}`), async (r) => {
+    if (world.on === 'unreadable') { return r.fulfill({ status: 503, body: 'busy' }); }
+    const { ord, cat21Ord } = world.on === 'nothing' ? cleanOutputFixture() : inscribedOutputFixture(INSCRIBED_COIN_INSCRIPTION);
+    const start = cleanOutputFixture().ord.sat_ranges[0][0];
+    return r.fulfill({ json: { ...(r.request().url().includes('cat21') ? cat21Ord : ord), value: amount, sat_ranges: [[start, start + amount]], address: LEATHER.paymentAddress } });
+  });
+  await page.route(/^https:\/\/ord\.ordpool\.space\/inscription\//, (r) => r.fulfill({ json: {
+    ...Object.values(inscribedAt0CoinAnswers().ordInscriptions)[0], id: INSCRIBED_COIN_INSCRIPTION, address: LEATHER.paymentAddress, value: AMOUNT_LEFT,
+    satpoint: `${coinOfTheAmount}:${world.on === 'inscription-at-the-end' ? AMOUNT_LEFT - 1 : 0}`,
+  } }));
+  await page.evaluate((e) => localStorage.setItem('ordpool-wallet-history-mainnet', JSON.stringify([e])), entry);
+  await page.reload();
+  await expect(page.getByTestId('open-send-sentence')).toHaveText(sentence);
+  return world;
+}
+
+test('get the amount back: offered on every page without a wallet, sent by one click, and known after a reload', async ({ page }) => {
+  const world = await openedLater(page, '/cat21-mint');
+  const button = page.getByTestId('amount-back-button');
+  await expect(button).toHaveText(GET_AMOUNT_BACK);
+  await expect(button).toBeEnabled();
+  await expect(page.getByTestId('amount-back-address')).toHaveAttribute('title', LEATHER.paymentAddress as string);
+  await expect(page.getByTestId('amount-back-fee-rate')).toHaveValue('12.34');
+  await look(page, 'amount-1-offered');
+
+  // One place tells it on the page with the list of past inscriptions too.
+  await goTo(page, '/inscribe');
+  await expect(page.getByTestId('inscribe-file-input')).toBeAttached();
+  await expect(page.getByText(OPEN_INSCRIBE_AMOUNT_LEFT)).toHaveCount(1);
+  await expect(page.getByTestId('history-card')).toHaveCount(0);
+
+  await page.getByTestId('amount-back').getByTestId('fee-tile').first().click();
+  await expect(page.getByTestId('amount-back-fee-rate')).toHaveValue('0.12');
+  await expect(button).toBeEnabled();
+  const shown = (await page.getByTestId('amount-back-amount').innerText()).split('sats')[0].replace(/\D/g, '');
+  await look(page, 'amount-2-another-fee');
+  expect(world.sent).toEqual([]);
+  await button.click();
+  await expect(page.getByTestId('open-send-sentence')).toHaveText(AMOUNT_BACK_SENT);
+  expect(world.sent.map(outputOf)).toEqual([{ address: LEATHER.paymentAddress, sats: Number(shown) }]);
+  await expect(page.getByTestId('open-send-txid')).toHaveAttribute('href', `/tx/${read(world.sent[0]).id}`);
+  await expect(page.getByTestId('amount-back')).toHaveCount(0);
+  await look(page, 'amount-3-sent');
+
+  await page.reload();
+  await expect(page.getByTestId('open-send-sentence')).toHaveText(AMOUNT_BACK_SENT);
+  await expect(page.getByText(AMOUNT_BACK_SENT)).toHaveCount(1);
+  expect(world.sent).toHaveLength(1);
+});
+
+test('get the amount back: a coin that cannot be read is not sent, and is read again by itself', async ({ page }) => {
+  await page.clock.install();
+  const world = await openedLater(page, '/cat21-mint', 'unreadable');
+  await page.clock.runFor(1_000);
+  await expect(page.getByTestId('amount-back-blocked')).toBeVisible();
+  await expect(page.getByTestId('amount-back-button')).toBeDisabled();
+  await look(page, 'amount-4-unreadable');
+  world.on = 'nothing';
+  await page.clock.runFor(16_000);
+  await expect(page.getByTestId('amount-back-blocked')).toHaveCount(0);
+  await expect(page.getByTestId('amount-back-button')).toBeEnabled();
+});
+
+test('get the amount back: a fee that is too high says so, and a lower fee rate brings the amount back', async ({ page }) => {
+  const world = await openedLater(page, '/cat21-mint');
+  const [button, blocked] = [page.getByTestId('amount-back-button'), page.getByTestId('amount-back-blocked')];
+  await expect(button).toBeEnabled();
+  await page.getByTestId('amount-back-fee-rate').fill('200');
+  await expect(blocked).toContainText('fee');
+  await expect(button).toBeDisabled();
+  await expect(page.getByTestId('amount-back-amount')).toHaveCount(0);
+  await look(page, 'amount-7-fee-too-high');
+  await page.getByTestId('amount-back-fee-rate').fill('2');
+  await expect(blocked).toHaveCount(0);
+  await expect(page.getByTestId('amount-back-amount')).toBeVisible();
+  await expect(button).toBeEnabled();
+  expect(world.sent).toEqual([]);
+});
+
+test('get the amount back: an amount too small at every fee rate is not offered', async ({ page }) => {
+  const world = await openedLater(page, '/cat21-mint', 'nothing', 300, OPEN_INSCRIBE_REPLACED);
+  const [button, blocked] = [page.getByTestId('amount-back-button'), page.getByTestId('amount-back-blocked')];
+  await expect(blocked).toContainText('too small');
+  await expect(button).toBeDisabled();
+  await look(page, 'amount-8-too-small');
+  await page.getByTestId('amount-back-fee-rate').fill('0.1');
+  await expect(blocked).toContainText('too small');
+  await expect(button).toBeDisabled();
+  expect(world.sent).toEqual([]);
+});
+
+test('get the amount back: an inscription in front goes with it to the ordinals address, unasked', async ({ page }) => {
+  const world = await openedLater(page, '/cat21-mint', 'inscription-in-front');
+  await expect(page.getByTestId('amount-back-address')).toHaveAttribute('title', LEATHER.ordinalsAddress as string);
+  await expect(page.getByTestId('amount-back').getByRole('checkbox')).toHaveCount(0);
+  await page.getByTestId('amount-back-button').click();
+  await expect(page.getByTestId('open-send-sentence')).toHaveText(AMOUNT_BACK_SENT);
+  expect(world.sent.map((raw) => outputOf(raw).address)).toEqual([LEATHER.ordinalsAddress]);
+});
+
+test('get the amount back: an inscription the miner would get is named and needs a tick; a refusal is told and loses nothing', async ({ page }) => {
+  const world = await openedLater(page, '/cat21-mint', 'inscription-at-the-end');
+  const [button, tick] = [page.getByTestId('amount-back-button'), page.getByTestId('amount-back').getByRole('checkbox')];
+  await expect(tick).not.toBeChecked();
+  await expect(button).toBeDisabled();
+  await look(page, 'amount-5-asks');
+  await tick.check();
+  world.refusal = 'sendrawtransaction RPC error: {"code":-26,"message":"min relay fee not met, 10 < 111"}';
+  await button.click();
+  await expect(page.getByTestId('amount-back-failure')).toBeVisible();
+  await expect(page.getByTestId('open-send-sentence')).toHaveText(OPEN_INSCRIBE_AMOUNT_LEFT);
+  await look(page, 'amount-6-refused');
+  expect(world.sent).toEqual([]);
+  world.refusal = null;
+  await expect(button).toBeEnabled();
+  await button.click();
+  await expect(page.getByTestId('open-send-sentence')).toHaveText(AMOUNT_BACK_SENT);
+  expect(world.sent).toHaveLength(1);
 });

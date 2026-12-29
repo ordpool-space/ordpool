@@ -13,7 +13,7 @@ import { CommonModule } from '@angular/common';
 import { provideRouter, RouterModule } from '@angular/router';
 import { hex, utf8 } from '@scure/base';
 import { Transaction } from '@scure/btc-signer';
-import { Cat21Service, CatMintHistoryEntry, DISCARD_EXPORT_CONFIRMATION, historySentence, InscribeHistoryEntry, KEEP_FIRST_FEE, Network, readWalletHistory, WalletHistoryEntry, WalletHistoryStorage, WalletInfo } from 'ordpool-sdk';
+import { Cat21Service, CatMintHistoryEntry, DISCARD_EXPORT_CONFIRMATION, historySentence, InscribeHistoryEntry, KEEP_FIRST_FEE, Network, readWalletHistory, WalletHistoryEntry, WalletHistoryStorage, WalletInfo, OpenSend, OpenSends, UtxoContentScanner } from 'ordpool-sdk';
 import { ElectrsApiService } from '../../../services/electrs-api.service';
 import { OrdApiService } from '../../../services/ordinals/ord-api.service';
 import { bitcoinNetwork, cat21Config } from '../../../services/ordinals/sdk-tokens';
@@ -116,7 +116,7 @@ describe('WalletHistoryListComponent', () => {
       providers: [
         provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
         { provide: bitcoinNetwork, useValue: 'regtest' }, { provide: cat21Config, useValue: { cat21OrdApiUrl: CAT21_ORD } },
-        { provide: Cat21Service, useValue: { mempoolApiUrl: NODE } },
+        { provide: Cat21Service, useValue: { mempoolApiUrl: NODE } }, { provide: UtxoContentScanner, useValue: {} },
         { provide: ElectrsApiService, useValue: electrs }, { provide: OrdApiService, useValue: ord },
       ],
     });
@@ -225,6 +225,45 @@ describe('WalletHistoryListComponent', () => {
     expect(open.shown()).toEqual([]);
     f.destroy();
     expect(open.shown()).toHaveLength(1);
+  });
+
+  it('an amount to get back is told where its button is, not a second time on a card, also once it is on its way', async () => {
+    const [waits, back] = [inscribeEntry(1, { status: 'commit-missing', amountWaits: true }), txOf(coin(9))];
+    store(waits);
+    const f = await show('inscribe', null, false);
+    const open = TestBed.inject(OpenSendsService);
+    const told = (over: Partial<OpenSend>): OpenSend => ({ id: 'a', txid: waits.commit.txid, amountBack: 'offered', replacedTxids: [], second: null, ...over }) as unknown as OpenSend;
+    let tell: Parameters<OpenSends['subscribe']>[0] = () => undefined;
+    jest.spyOn(OpenSends.prototype, 'subscribe').mockImplementationOnce((listener) => { tell = listener; return () => undefined; });
+    const own = TestBed.runInInjectionContext(() => new OpenSendsService());
+    const again = jest.spyOn(TestBed.inject(WalletHistoryService), 'lookAgain').mockImplementation(() => undefined);
+    // Closed there, the card is the one place left.
+    expect(all(f, 'history-card')).toHaveLength(1);
+    expect(all(f, 'history-action')).toHaveLength(0);
+    tell([told({})]);
+    expect([...own.tellsAmountOf()]).toEqual([waits.commit.txid]);
+    expect(again).toHaveBeenCalledTimes(1);
+    tell([told({})]);
+    expect(again).toHaveBeenCalledTimes(1);
+    // The way back has another id than the entry, whose browser storage may have been too full to name it.
+    tell([told({ txid: back.txid, amountBack: 'sent' })]);
+    expect([...own.tellsAmountOf()].sort()).toEqual([back.txid, waits.commit.txid].sort());
+    expect(again).toHaveBeenCalledTimes(2);
+    tell([]);
+    expect([...own.tellsAmountOf()]).toEqual([]);
+
+    open.list.set([told({})]);
+    f.detectChanges();
+    expect(all(f, 'history-card')).toHaveLength(0);
+    // After a reload only the stored entry connects the two.
+    store({ ...waits, amountWaits: undefined, amountBack: back });
+    await TestBed.inject(WalletHistoryService).reload();
+    open.list.set([]);
+    f.detectChanges();
+    expect(all(f, 'history-card')).toHaveLength(1);
+    open.list.set([told({ txid: back.txid, amountBack: 'sent' })]);
+    f.detectChanges();
+    expect(all(f, 'history-card')).toHaveLength(0);
   });
 
   it('a card of a transaction this page did not send gives no advice about its fee', async () => {

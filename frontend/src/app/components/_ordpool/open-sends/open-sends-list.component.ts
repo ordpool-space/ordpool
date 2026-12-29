@@ -34,7 +34,7 @@ export class OpenSendsListComponent {
     this.asking.set(null);
   }
 
-  /** A copied transaction is no longer only on this page, so the browser stops asking before it closes. */
+  /** The copy has no key of the amount, so the browser asks before it closes the page as long as the SDK needs it (`isPageNeeded`). */
   copySecond(second: { txid: string }, hex: string): void {
     this.clip.copy(hex, () => this.history.noteCopied(second.txid));
   }

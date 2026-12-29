@@ -221,7 +221,7 @@ test('a pair the browser cannot save is not sent, and the page says why', async 
   expect(node.resent).toEqual([]);
 });
 
-test('a second transaction that is only in the page: every page says so, closing asks, until it is copied', async ({ page }) => {
+test('a second transaction that is only in the page: every page says so, and closing asks, also once it is copied, until the person gives it up', async ({ page }) => {
   await commitOnlyNode(page);
   let signed: string[] = [];
   // The coin is spent and the node does not know by whom (Core's reason for it), so the commit may be out.
@@ -259,6 +259,14 @@ test('a second transaction that is only in the page: every page says so, closing
   await notice.getByTestId('open-send-copy-second').click();
   await expect(notice.getByTestId('open-send-copy-second')).toHaveText('Copied');
   expect(await page.evaluate(() => (window as unknown as { copiedText?: string }).copiedText)).toBe(signed[1]);
+
+  // The copy has no key for the amount set aside, so the page is still needed.
+  const askedAfterCopying = page.waitForEvent('dialog');
+  await page.close({ runBeforeUnload: true });
+  await (await askedAfterCopying).dismiss();
+  await notice.getByTestId('open-send-close').click();
+  await notice.getByTestId('open-send-close-anyway').click();
+  await expect(notice).toHaveCount(0);
 
   let askedAgain = false;
   page.on('dialog', (d) => { askedAgain = true; void d.accept(); });

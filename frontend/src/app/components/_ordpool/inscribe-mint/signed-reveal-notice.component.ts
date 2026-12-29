@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, inject, OnInit } from '@angular/core';
 import { Router } from '@angular/router';
+import { OpenSendsService } from '../open-sends/open-sends.service';
 import { WalletHistoryService } from '../wallet-history/wallet-history.service';
 
 /**
@@ -23,6 +24,7 @@ import { WalletHistoryService } from '../wallet-history/wallet-history.service';
 })
 export class SignedRevealNoticeComponent implements OnInit {
   readonly history = inject(WalletHistoryService);
+  private readonly openSends = inject(OpenSendsService);
   private router = inject(Router);
 
   onInscribe(): boolean {
@@ -31,5 +33,6 @@ export class SignedRevealNoticeComponent implements OnInit {
 
   ngOnInit(): void {
     this.history.start().catch((err: unknown) => console.error('[inscribe] unfinished inscriptions could not be checked:', err));
+    this.openSends.start().catch((err: unknown) => console.error('[open sends] what an earlier page left open could not be taken over:', err));
   }
 }

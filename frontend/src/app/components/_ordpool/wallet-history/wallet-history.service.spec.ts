@@ -2,7 +2,7 @@
  * @test-kind unit
  * Real:   WalletHistoryService with the SDK's history, transport and decisions; commit and reveal are real transactions, their ids computed from the bytes
  * Faked:  the node (fetch), with our electrs' answers for a known and an unknown transaction (api.ordpool.space, captured 2026-12-22)
- * Proves: a signed pair is in the browser's storage before anything is sent and stays there until its reveal confirms; nothing is sent when it cannot be stored; the next page load sends a missing reveal; an open pair under the earlier key is found, sent and moved once confirmed; what cannot be read stays stored; the one-time key is never written
+ * Proves: a signed pair is in the browser's storage before anything is sent and stays there until its reveal confirms; nothing is sent when it cannot be stored; the next page load sends a missing reveal; an open pair under the earlier key is found, sent and moved once confirmed; what cannot be read stays stored; the one-time key is in the storage with its pair, and in nothing a page shows, offers to copy or logs
  */
 import { TestBed } from '@angular/core/testing';
 import { hex } from '@scure/base';
@@ -14,7 +14,7 @@ import { CONFIRMED_WATCH_EVERY_MS, NOT_CHECKED_AFTER_MS, RECHECK_AFTER_MS, WATCH
 const NODE = 'http://node.test.invalid';
 const KEY = 'ordpool-wallet-history-regtest';
 const EARLIER = 'ordpool-signed-reveals-regtest';
-const EPHEMERAL = new Uint8Array(32).fill(7);
+const ONE_TIME_KEY = '07'.repeat(32);
 
 /** A real commit and the reveal that spends it; `n` makes the pair unique. */
 function pairOf(n: number): SignedCommitAndReveal {
@@ -29,7 +29,7 @@ function pairOf(n: number): SignedCommitAndReveal {
   return {
     commitHex: commit.hex, commitTxId: commit.txid, revealHex: reveal.hex, revealTxId: reveal.txid,
     commitAddress: 'bcrt1pcommit',
-    inscriptionCount: 1, recipients: ['bcrt1precipient'], payer: 'bcrt1qpayer', walletType: KnownOrdinalWalletType.leather,
+    inscriptionCount: 1, recipients: ['bcrt1precipient'], payer: 'bcrt1qpayer', ordinalsAddress: 'bcrt1pordinals', oneTimeKey: ONE_TIME_KEY, walletType: KnownOrdinalWalletType.leather,
   };
 }
 
@@ -129,15 +129,19 @@ describe('WalletHistoryService: the signed reveal is kept until it confirms', ()
     localStorage.clear();
   });
 
-  it('is stored before anything is sent, without the one-time key, and a page that opens later sends it', async () => {
+  it('is stored before anything is sent, with the one-time key, which no page gets to see, and a page that opens later sends it', async () => {
     const node = stubNode();
-    // The pair does not carry the one-time key; one that came along anyway would not be stored either.
-    const pair = Object.assign(pairOf(1), { ephemeral: { privKey: hex.encode(EPHEMERAL) } });
-    expect(await send(load(), pair)).toBeInstanceOf(InscribeRevealPendingError);
+    const pair = pairOf(1);
+    const failure = await send(load(), pair);
+    expect(failure).toBeInstanceOf(InscribeRevealPendingError);
     expect(JSON.parse(node.storedAtSend ?? '[]').map((r: { commit: unknown; reveal: unknown }) => [r.commit, r.reveal])).toEqual([[
       { txid: pair.commitTxId, hex: pair.commitHex }, { txid: pair.revealTxId, hex: pair.revealHex },
     ]]);
-    expect(localStorage.getItem(KEY)).not.toContain(hex.encode(EPHEMERAL));
+    // With it the amount can still be fetched when the inscription becomes impossible.
+    expect(JSON.parse(node.storedAtSend ?? '[]').map((r: { oneTimeKey: unknown }) => r.oneTimeKey)).toEqual([ONE_TIME_KEY]);
+    expect(stored().map((r) => r.oneTimeKey)).toEqual([ONE_TIME_KEY]);
+    const { message, userMessage } = failure as InscribeRevealPendingError & { userMessage?: string };
+    expect(`${message} ${userMessage} ${JSON.stringify(failure)}`).not.toContain(ONE_TIME_KEY);
 
     // The page is gone. The network has the commit, not the reveal.
     node.where.set(pair.commitTxId, 'mempool');
@@ -147,6 +151,7 @@ describe('WalletHistoryService: the signed reveal is kept until it confirms', ()
     expect(await next.sendMissing()).toBe(true);
     expect(node.sent).toEqual([pair.revealHex]);
     expect(next.stranded()).toEqual([]);
+    expect(next.entries().map((e) => 'oneTimeKey' in e)).toEqual([false]);
     // In the mempool is not confirmed: the pair stays.
     expect(revealsStored()).toEqual([pair.revealTxId]);
     expect(logged).not.toHaveBeenCalled();

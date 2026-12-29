@@ -2,7 +2,7 @@ import { CommonModule } from '@angular/common';
 import { Component, Pipe, PipeTransform } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, RouterModule } from '@angular/router';
-import { Cat21Service, KEEP_FIRST_FEE, Network, ONLY_COPY_QUESTION, OPEN_SEND_SENT, OpenSends, shortenIdentifier } from 'ordpool-sdk';
+import { Cat21Service, KEEP_FIRST_FEE, Network, ONLY_COPY_QUESTION, OPEN_SEND_SENT, OpenSends, shortenIdentifier, UtxoContentScanner } from 'ordpool-sdk';
 import { bitcoinNetwork } from '../../../services/ordinals/sdk-tokens';
 import { WalletHistoryService } from '../wallet-history/wallet-history.service';
 import { OpenSendsListComponent } from './open-sends-list.component';
@@ -47,7 +47,7 @@ describe('OpenSendsListComponent', () => {
     TestBed.configureTestingModule({
       declarations: [OpenSendsListComponent, RelativeUrlStub, EmptyPage],
       imports: [CommonModule, RouterModule],
-      providers: [provideRouter([{ path: '**', component: EmptyPage }]), { provide: bitcoinNetwork, useValue: 'mainnet' }, { provide: Cat21Service, useValue: { mempoolApiUrl: 'http://node.test.invalid' } }],
+      providers: [provideRouter([{ path: '**', component: EmptyPage }]), { provide: bitcoinNetwork, useValue: 'mainnet' }, { provide: Cat21Service, useValue: { mempoolApiUrl: 'http://node.test.invalid' } }, { provide: UtxoContentScanner, useValue: {} }],
     });
     service = TestBed.inject(OpenSendsService);
     history = TestBed.inject(WalletHistoryService);
@@ -187,12 +187,13 @@ describe('OpenSendsListComponent', () => {
     const leaving = (): boolean => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; };
     beforeEach(() => { service.sends.add(inscribe({ isStored: false })); });
 
-    it('is copied whole, and then the browser lets the page go', async () => {
+    it('is copied whole, and the browser still asks: the key of the amount is not in the copy', async () => {
       expect(leaving()).toBe(true);
       await click('open-send-copy-second');
       expect(writeText.mock.calls).toEqual([[HEX]]);
       expect(texts('open-send-copy-second')).toEqual(['Copied']);
-      expect(leaving()).toBe(false);
+      expect(history.onlyHere()).toEqual([]);
+      expect(leaving()).toBe(true);
     });
 
     it('is there to select when the clipboard refuses, and still counts as the only one', async () => {
@@ -216,12 +217,29 @@ describe('OpenSendsListComponent', () => {
       expect(leaving()).toBe(false);
     });
 
-    it('is nobody\'s concern any more once the pair is out', () => {
+    it('is no only copy any more once the browser has stored it, while nobody knows yet what became of the pair', async () => {
+      let tell: Parameters<OpenSends['subscribe']>[0] = () => undefined;
+      const subscribe = jest.spyOn(OpenSends.prototype, 'subscribe').mockImplementation((listener) => { tell = listener; return () => undefined; });
+      TestBed.runInInjectionContext(() => new OpenSendsService());
+      subscribe.mockRestore();
+      const [entry] = service.list();
+      tell([entry]);
+      history.stranded.set([{ commitTxId: COMMIT, revealTxId: REVEAL, revealHex: HEX }]);
+      history.held.set(new Set([REVEAL]));
+      expect(history.unsaved().map((r) => r.txid)).toEqual([REVEAL]);
+      tell([{ ...entry, second: { txid: REVEAL, onlyCopy: null } }]);
+      expect(history.unsaved()).toEqual([]);
+      expect(leaving()).toBe(false);
+      // It is still to be sent, and its notice stays.
+      expect(history.stranded()).toHaveLength(1);
+    });
+
+    it('needs no copying any more once the pair is out, and the page is still needed until a block has it', () => {
       service.sends.add(inscribe({ state: 'sent', isStored: false }));
       expect(texts('open-send-sentence')).toEqual([OPEN_SEND_SENT]);
       expect(all('open-send-copy-second')).toHaveLength(0);
       expect(history.unsaved()).toEqual([]);
-      expect(leaving()).toBe(false);
+      expect(leaving()).toBe(true);
     });
   });
 });

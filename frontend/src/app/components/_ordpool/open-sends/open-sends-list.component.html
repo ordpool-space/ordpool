@@ -9,6 +9,7 @@
     </span>
   </p>
   <p *ngIf="clip.notCopied() !== null && clip.notCopied() === e.txid" role="alert" data-testid="open-send-copy-failed">Copying did not work. Select the text here and copy it yourself. <code>{{ e.txid }}</code></p>
+  <app-amount-back *ngIf="e.amountBack === 'offered'" [entry]="e"></app-amount-back>
   <ng-container *ngIf="e.second as second">
     <ng-container *ngIf="second.onlyCopy as hex">
       <button type="button" class="btn btn-warning" data-testid="open-send-copy-second" (click)="copySecond(second, hex)">{{ history.copied().has(second.txid) ? 'Copied' : 'Copy the second transaction' }}</button>

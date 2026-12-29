@@ -1,0 +1,16 @@
+// The form kit's tokens (calm-form.scss): this stands outside a form's column.
+.amount-back {
+  --mint-gap-inner: 0.5rem;
+  --mint-size-body: 1rem;
+  --mint-size-small: 0.875rem;
+  --mint-indent: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: var(--mint-gap-inner);
+  margin-bottom: var(--mint-gap-inner);
+
+  p { margin: 0; }
+  .btn-primary { align-self: flex-start; }
+}
+
+.amount-back-address { white-space: nowrap; }

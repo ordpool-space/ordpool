@@ -193,6 +193,7 @@ import { Cat21MintComponent } from '@components/_ordpool/cat21-mint/cat21-mint.c
 import { PsbtExportPromptComponent } from '@components/_ordpool/psbt-export-prompt/psbt-export-prompt.component';
 import { InscribeMintComponent } from '@components/_ordpool/inscribe-mint/inscribe-mint.component';
 import { WalletHistoryListComponent } from '@components/_ordpool/wallet-history/wallet-history-list.component';
+import { AmountBackComponent } from '@components/_ordpool/open-sends/amount-back.component';
 import { OpenSendsListComponent } from '@components/_ordpool/open-sends/open-sends-list.component';
 import { WalletAskComponent } from '@components/_ordpool/wallet-ask/wallet-ask.component';
 import { SignedRevealNoticeComponent } from '@components/_ordpool/inscribe-mint/signed-reveal-notice.component';
@@ -381,6 +382,7 @@ import { ColouredCodeComponent } from '@components/_ordpool/digital-artifact-vie
     WalletHistoryListComponent,
     WalletAskComponent,
     OpenSendsListComponent,
+    AmountBackComponent,
     SignedRevealNoticeComponent,
     AssetConsentComponent,
     AssetCountsComponent,

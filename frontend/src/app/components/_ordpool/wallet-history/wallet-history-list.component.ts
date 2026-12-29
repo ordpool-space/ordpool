@@ -188,8 +188,15 @@ export class WalletHistoryListComponent {
     return entry.status === 'confirmed' ? 'confirmed' : this.history.findings()[historyEntryTxid(entry)] ?? FINDING_OF_STATUS[entry.status];
   }
 
-  /** The box says more about it than "Not checked", as long as no lookup has an answer. */
+  /**
+   * The box says more about it than "Not checked", as long as no lookup has an
+   * answer. An amount to get back has its button in the list of open sends.
+   */
   private isSpokenFor(entry: WalletHistoryEntry): boolean {
+    if (entry.kind === 'inscribe' && (entry.amountWaits || entry.amountBack)) {
+      const told = this.openSends.tellsAmountOf();
+      if (told.has(entry.commit.txid) || (entry.amountBack && told.has(entry.amountBack.txid))) { return true; }
+    }
     return historyEntryTxid(entry) === this.boxed() && this.findingOf(entry) === 'unavailable';
   }
 

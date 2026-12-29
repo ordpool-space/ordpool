@@ -7,7 +7,7 @@
 import { TestBed } from '@angular/core/testing';
 import { hex } from '@scure/base';
 import { Transaction } from '@scure/btc-signer';
-import { Cat21Service, Network, WalletHistoryEntry } from 'ordpool-sdk';
+import { Cat21Service, Network, WalletHistoryEntry, UtxoContentScanner } from 'ordpool-sdk';
 import { bitcoinNetwork } from '../../../services/ordinals/sdk-tokens';
 import { WalletHistoryService } from '../wallet-history/wallet-history.service';
 import { OpenSendsService } from './open-sends.service';
@@ -66,11 +66,11 @@ describe('OpenSendsService beside the wallet history', () => {
   function openPage(...kept: Inscribe[]): void {
     localStorage.setItem('ordpool-wallet-history-regtest', JSON.stringify(kept));
     kept.forEach((k) => known.add(k.commit.txid));
-    TestBed.configureTestingModule({ providers: [{ provide: bitcoinNetwork, useValue: Network.Regtest }, { provide: Cat21Service, useValue: { mempoolApiUrl: NODE } }] });
+    TestBed.configureTestingModule({ providers: [{ provide: bitcoinNetwork, useValue: Network.Regtest }, { provide: Cat21Service, useValue: { mempoolApiUrl: NODE } }, { provide: UtxoContentScanner, useValue: {} }] });
     history = TestBed.inject(WalletHistoryService);
     open = TestBed.inject(OpenSendsService);
   }
-  const adopt = (): Promise<void> => open.sends.adopt(history.stores, Network.Regtest);
+  const adopt = (): Promise<void> => open.start();
 
   beforeEach(() => {
     localStorage.clear();

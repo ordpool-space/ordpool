@@ -1,0 +1,32 @@
+<div class="amount-back" data-testid="amount-back">
+  <fieldset class="mint-lock" [disabled]="isSending()">
+    <app-ordpool-fees-box-clickable [fieldText]="feeText()" (feeClicked)="setFeeText($event.toString())" class="d-block"></app-ordpool-fees-box-clickable>
+    <div class="input-group">
+      <span class="input-group-text">Fee rate</span>
+      <input type="text" inputmode="decimal" class="form-control" aria-label="Fee rate" data-testid="amount-back-fee-rate"
+        [ngModel]="feeText()" [ngModelOptions]="{ standalone: true }"
+        (ngModelChange)="setFeeText($event)" (focus)="feeSeed.focus()" (blur)="feeSeed.blur()">
+      <span class="input-group-text">sat/vB</span>
+    </div>
+    <div class="feedback-error" role="alert" *ngIf="feeError() as message" data-testid="amount-back-fee-error">{{ message }}</div>
+    <ng-container *ngIf="preview() as view">
+      <p *ngIf="view.blocked !== null; else known" data-testid="amount-back-blocked">{{ view.blocked }}</p>
+      <ng-template #known>
+        <dl class="mint-breakdown" *ngIf="view.blocked === null">
+          <dt>{{ youReceive }}</dt>
+          <dd><span data-testid="amount-back-amount">{{ money(view.amountSats) }}</span></dd>
+          <dt>{{ networkFee }}</dt>
+          <dd data-testid="amount-back-fee">{{ money(view.feeSats) }}</dd>
+          <dt>To</dt>
+          <dd><a class="amount-back-address" data-testid="amount-back-address" [routerLink]="['/address/' | relativeUrl, view.address]" [title]="view.address">{{ short(view.address) }}</a></dd>
+        </dl>
+        <app-asset-consent *ngIf="view.assetConsentRequest as request" [requests]="[request]" [testIdPrefix]="'amount-back-' + entry().id" (consentsChange)="setConsents($event)"></app-asset-consent>
+      </ng-template>
+    </ng-container>
+    <p *ngIf="shownFailure() as message" class="mint-danger" role="alert" data-testid="amount-back-failure">{{ message }}</p>
+    <button type="button" class="btn btn-primary" data-testid="amount-back-button" [disabled]="!canSend()" (click)="getBack()">
+      <i *ngIf="isChecking() || isSending()" class="spinner-border spinner-border-sm text-light" aria-hidden="true"></i>
+      {{ button }}
+    </button>
+  </fieldset>
+</div>

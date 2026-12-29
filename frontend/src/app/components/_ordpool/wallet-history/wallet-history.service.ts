@@ -93,6 +93,14 @@ export class WalletHistoryService {
   /** Unsaved and not copied either: they are gone when the page closes. */
   readonly onlyHere = computed(() => this.unsaved().filter((r) => !this.copied().has(r.txid)));
 
+  /**
+   * Whether an inscribe or a mint of this page still needs it: the signed
+   * second transaction, or the key of the amount set aside for it, is nowhere
+   * else. A copied transaction does not end that, the key is not in the copy.
+   * `OpenSendsService` sets it.
+   */
+  readonly isPageNeeded = signal(false);
+
   /** The reveals this browser holds, by txid: closing the page does not lose them. */
   readonly held = signal<ReadonlySet<string>>(new Set());
 
@@ -109,9 +117,9 @@ export class WalletHistoryService {
   readonly fileNames = signal<Readonly<Record<string, string>>>({});
 
   constructor() {
-    // The browser asks before it closes or reloads a page that holds the only copy of a reveal.
+    // The browser asks before it closes or reloads a page that holds what is nowhere else.
     const ask = (event: BeforeUnloadEvent): void => {
-      if (this.onlyHere().length || this.stranded().some((s) => !this.held().has(s.revealTxId))) {
+      if (this.isPageNeeded() || this.onlyHere().length || this.stranded().some((s) => !this.held().has(s.revealTxId))) {
         event.preventDefault();
         // Older Chromium asks only when this is set.
         event.returnValue = true;
@@ -231,6 +239,11 @@ export class WalletHistoryService {
   /** The browser has no copy of this reveal, so the page offers it to the person. */
   offerToCopy(reveal: SignedReveal): void {
     this.unsaved.update((list) => [reveal, ...list.filter((r) => r.txid !== reveal.txid)]);
+  }
+
+  /** The browser holds this reveal by now, so nobody has to copy it. */
+  isStored(revealTxId: string): void {
+    this.unsaved.update((list) => (list.some((r) => r.txid === revealTxId) ? list.filter((r) => r.txid !== revealTxId) : list));
   }
 
   /** The clipboard took this reveal. */

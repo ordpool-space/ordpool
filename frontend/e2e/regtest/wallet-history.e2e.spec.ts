@@ -2,11 +2,14 @@
  * @test-kind e2e
  * Real:   the frontend built with `ng build` (environment.ts patched to localhost URLs, Network.Regtest) and served statically, bitcoind + rbitcoin (SDK consumer-environment), cat21-ord, ord-stock, no extension: a watch-only tpub from makeWatchOnlyTestAccount (ordpool-sdk), its PSBT signed outside the browser with that account's key
  * Faked:  in the mint test the answer to the first send, so the node never hears of the mint; ordpool-backend and the cat21-indexer backend: the SDK's e2e/regtest/fees-esplora-stub.mjs stands in for both (/api/* proxied to rbitcoin)
- * Proves: "Your past mints": a mint that got lost on its way is "Not found" after a reload, with the wallet still connected and without one, a click on "Send again" sends exactly the kept transaction, and once in a block it is "Confirmed" with the number cat21-ord gives it, which the page asks with the one Accept header ord.cat21.space answers; "Your past inscriptions": an exported inscribe outlives a reload without a wallet, "Keep it" keeps it, the commit sent from elsewhere makes the page send the reveal by itself, and once in a block it is "Confirmed" with the number and block stock ord gives it
+ * Proves: "Your past mints": a mint that got lost on its way is "Not found" after a reload, with the wallet still connected and without one, a click on "Send again" sends exactly the kept transaction, and once in a block it is "Confirmed" with the number cat21-ord gives it, which the page asks with the one Accept header ord.cat21.space answers; "Your past inscriptions": an exported inscribe outlives a reload without a wallet, "Keep it" keeps it, the commit sent from elsewhere makes the page send the reveal by itself, and once in a block it is "Confirmed" with the number and block stock ord gives it; "Get the amount back": another transaction took the coin of an exported inscribe and set aside too little, a page opened later without a wallet sends that amount to the address that paid, for the fee it named, and the browser forgets the one-time key once that is six blocks deep, not before
  */
 import { test, expect, BrowserContext, Locator, Page } from '@playwright/test';
 import * as path from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { base64 } from '@scure/base';
+import * as btc from '@scure/btc-signer';
+import { AMOUNT_BACK_SENT, GET_AMOUNT_BACK, OPEN_INSCRIBE_AMOUNT_LEFT } from 'ordpool-sdk';
 import {
   fundCommonSats, getTx, installContextErrorGuard, launchOfflineContext, makeWatchOnlyTestAccount, mineBlocks, regtestServiceUrls, rpc,
   waitForEsploraSync, waitForOrdStockSync, waitForOrdSync, waitForTxConfirmed, waitForUtxoAt,
@@ -197,4 +200,76 @@ test('an exported inscribe outlives the page, and its reveal follows a commit se
   await expect(tile(page, 'confirmed').getByTestId('history-txid')).toHaveAttribute('href', new RegExp(`/tx/${revealTxId}$`));
   await shots(page, 'inscribe-confirmed');
   expect(new Set(notFound)).toEqual(new Set([`/api/tx/${commitTxId}`, `/api/tx/${revealTxId}`]));
+});
+
+/** The same coin to the same places, with `less` sats fewer in the first output, which the inscription would have been made from. No cat: `nLockTime` is 0. */
+function payingLess(unsigned: string, less: bigint): string {
+  const from = btc.Transaction.fromPSBT(base64.decode(unsigned));
+  const tx = new btc.Transaction();
+  for (let i = 0; i < from.inputsLength; i++) { tx.addInput(from.getInput(i)); }
+  for (let i = 0; i < from.outputsLength; i++) {
+    const { script, amount } = from.getOutput(i);
+    if (!script || amount === undefined) { throw new Error('an output without a script or an amount'); }
+    tx.addOutput({ script, amount: i === 0 ? amount - less : amount });
+  }
+  return base64.encode(tx.toPSBT());
+}
+
+test('an inscribe whose coin another transaction took: a page opened later, without a wallet, gets the amount back', async () => {
+  const { page, account, notFound } = await openFunded('/inscribe');
+  await page.getByTestId('inscribe-file-input').setInputFiles(FIXTURE_PATH);
+  await page.getByTestId('inscribe-fee-rate').fill('5');
+  await page.getByTestId('inscribe-fee-rate').press('Tab');
+  await expect(page.getByTestId('inscribe-btn')).toBeEnabled();
+  await page.getByTestId('inscribe-btn').click();
+  const unsigned = page.getByTestId('psbt-export-unsigned');
+  await expect(unsigned).toBeVisible();
+  const signed = account.signExportedPsbt(payingLess((await unsigned.inputValue()).trim(), BigInt(100)));
+  errorGuard.expectBrowserError(/Failed to load resource: the server responded with a status of 404/, 'the lookups of the pair the node never had');
+  const storedKeys = () => page.evaluate(() => (JSON.parse(localStorage.getItem('ordpool-wallet-history-regtest') ?? '[]') as { oneTimeKey?: string }[]).map((e) => e.oneTimeKey?.length));
+  expect(await storedKeys()).toEqual([64]);
+  const pair = await page.evaluate(() => (JSON.parse(localStorage.getItem('ordpool-wallet-history-regtest') ?? '[]') as { commit: { txid: string }; reveal: { txid: string } }[]).flatMap((e) => [e.commit.txid, e.reveal.txid]));
+
+  const { hex, complete } = JSON.parse(rpc('finalizepsbt', signed)) as { hex: string; complete: boolean };
+  expect(complete).toBe(true);
+  const other = rpc('sendrawtransaction', hex).trim();
+  await mineAndIndex(other);
+  await page.reload();
+  await disconnectWallet(page);
+  await page.goto(`${regtestServiceUrls().app}/cat21-mint`, { waitUntil: 'domcontentloaded' });
+
+  await expect(page.getByTestId('open-send-sentence')).toHaveText(OPEN_INSCRIBE_AMOUNT_LEFT);
+  await page.getByTestId('amount-back-fee-rate').fill('1');
+  const button = page.getByTestId('amount-back-button');
+  await expect(button).toHaveText(GET_AMOUNT_BACK);
+  await expect(button).toBeEnabled();
+  await expect(page.getByTestId('amount-back-address')).toHaveAttribute('title', account.addressAt(0));
+  const satsIn = async (id: string) => Number((await page.getByTestId(id).innerText()).split('sats')[0].replace(/\D/g, ''));
+  const [amount, fee] = [await satsIn('amount-back-amount'), await satsIn('amount-back-fee')];
+  const { vout } = JSON.parse(rpc('getrawtransaction', other, 'true')) as { vout: { value: number }[] };
+  expect(amount + fee).toBe(Math.round(vout[0].value * 1e8));
+  await page.getByTestId('open-send').screenshot({ path: path.join(RESULTS_DIR, 'wallet-history-amount-offered-1280.png') });
+  await button.click();
+  await expect(page.getByTestId('open-send-sentence')).toHaveText(AMOUNT_BACK_SENT);
+
+  const back = (await page.getByTestId('open-send-txid').getAttribute('title')) ?? '';
+  const entry = JSON.parse(rpc('getmempoolentry', back)) as { vsize: number; fees: { base: number } };
+  expect(Math.round(entry.fees.base * 1e8)).toBe(fee);
+  expect(fee).toBe(entry.vsize);
+  await mineAndIndex(back);
+  expect(await waitForUtxoAt(account.addressAt(0), amount)).toMatchObject({ txid: back, vout: 0 });
+
+  // In a block it needs nobody any more, so only the list of past ones tells it. Up to six blocks it can still be undone, so the key stays.
+  await waitForEsploraSync(mineBlocks(4));
+  await page.goto(`${regtestServiceUrls().app}/inscribe`, { waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('history-card')).toHaveAttribute('data-txid', pair[0]);
+  await expect(page.getByTestId('open-send')).toHaveCount(0);
+  await shots(page, 'amount-in-a-block');
+  expect(await storedKeys()).toEqual([64]);
+  await waitForEsploraSync(mineBlocks(1));
+  await page.reload();
+  await expect.poll(storedKeys).toEqual([]);
+  await expect(page.getByTestId('history-card')).toHaveCount(0);
+  // The pair of the inscribe is all the node was asked for in vain.
+  expect(notFound.filter((p) => !pair.some((txid) => p.startsWith(`/api/tx/${txid}`)))).toEqual([]);
 });
