@@ -69,6 +69,15 @@ th, td {
   }
 }
 
+// HACK -- Ordpool: "21.00000000 BTC" and "($2,100,000.00)" each stay whole; where a cell is too narrow for both, they stand on two lines.
+.amount-with-fiat {
+  white-space: normal;
+
+  .money {
+    white-space: nowrap;
+  }
+}
+
 .badge.badge-accelerated {
   background-color: #653b9c;
   box-shadow: #ad7de57f 0px 0px 12px -2px;

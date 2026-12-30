@@ -13,6 +13,7 @@ import { ChangeDetectorRef, NgZone, NO_ERRORS_SCHEMA } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { BehaviorSubject, Observable, of, throwError } from 'rxjs';
 
+import type { Price } from '../../services/price.service';
 import { DigitalArtifactsFetcherService } from '@app/services/ordinals/digital-artifacts-fetcher.service';
 import { BlockOverviewTooltipComponent } from './block-overview-tooltip.component';
 import { StateService } from '@app/services/state.service';
@@ -230,18 +231,20 @@ describe('BlockOverviewTooltipComponent docked in the walk\'s panel', () => {
 
 /** Rendered, because the unit stands in the template: the box beside the cursor in 2D and 3D, and the walk's panel. */
 describe('BlockOverviewTooltipComponent amount and fee', () => {
-  function shown(mode: 'btc' | 'sats' | 'fiat', value: number, fee: number) {
+  function shown(mode: 'btc' | 'sats' | 'fiat', value: number, fee: number, { usd = null, blockConversion }: { usd?: number | null; blockConversion?: Price } = {}) {
     const viewAmountMode$ = new BehaviorSubject(mode);
+    const conversions$ = new BehaviorSubject(usd === null ? null : { time: Math.floor(Date.now() / 1000), USD: usd });
     TestBed.configureTestingModule({
       declarations: [BlockOverviewTooltipComponent, RelativeUrlPipe, ShortenStringPipe, VbytesPipe, WuBytesPipe],
       schemas: [NO_ERRORS_SCHEMA],
       providers: [
         { provide: DigitalArtifactsFetcherService, useValue: { fetchArtifacts: () => of([]) } },
-        { provide: StateService, useValue: { network: '', env: { ROOT_NETWORK: '', BASE_MODULE: 'ordpool' }, viewAmountMode$ } },
+        { provide: StateService, useValue: { network: '', env: { ROOT_NETWORK: '', BASE_MODULE: 'ordpool' }, viewAmountMode$, conversions$, fiatCurrency$: of('USD') } },
       ],
     });
     const fixture = TestBed.createComponent(BlockOverviewTooltipComponent);
     fixture.componentRef.setInput('tx', { txid: 'ab'.repeat(32), fee, vsize: 100, value, rate: fee / 100, flags: '0' });
+    fixture.componentRef.setInput('blockConversion', blockConversion);
     const read = () => {
       fixture.detectChanges();
       return ['tooltip-amount', 'tooltip-fee'].map((id) => (fixture.nativeElement.querySelector(`[data-testid="${id}"]`).textContent as string).trim());
@@ -267,5 +270,18 @@ describe('BlockOverviewTooltipComponent amount and fee', () => {
 
   it('show nothing for a number that is no amount, instead of stopping the page', () => {
     expect(shown('btc', 0.5, 546).read()).toEqual(['', '546\u00a0sats']);
+  });
+
+  it('carry their value in dollars in parentheses, whichever unit is chosen', () => {
+    for (const mode of ['btc', 'fiat'] as const) {
+      expect(shown(mode, 999_999, 1_000_000, { usd: 100_000 }).read()).toEqual([`${SMALL} ($1,000.00)`, `${LARGE} ($1,000.00)`]);
+      TestBed.resetTestingModule();
+    }
+    expect(shown('sats', 1_000_000, 546, { usd: 100_000 }).read()).toEqual(['1\u00a0000\u00a0000\u00a0sats ($1,000.00)', '546\u00a0sats ($0.55)']);
+  });
+
+  it('take the price the block had where the page brings one, not the live rate', () => {
+    const blockConversion = { price: { USD: 50_000 }, exchangeRates: {} } as unknown as Price;
+    expect(shown('btc', 1_000_000, 546, { usd: 100_000, blockConversion }).read()).toEqual([`${LARGE} ($500.00)`, '546\u00a0sats ($0.27)']);
   });
 });

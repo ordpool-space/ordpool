@@ -45,14 +45,14 @@
         <!-- HACK -- Ordpool: the SDK decides between sats and BTC, see amountParts
         <td class="value"><app-amount [blockConversion]="blockConversion" [satoshis]="value" [noFiat]="true" [unitStyle]="{color: '#ffffff66'}"></app-amount></td>
         -->
-        <td class="value" data-testid="tooltip-amount"><ng-container *ngTemplateOutlet="amount; context: { $implicit: value }"></ng-container></td>
+        <td class="value amount-with-fiat" data-testid="tooltip-amount"><ng-container *ngTemplateOutlet="amount; context: { $implicit: value }"></ng-container></td>
       </tr>
       <tr>
         <td class="label" i18n="transaction.fee|Transaction fee">Fee</td>
         <!-- HACK -- Ordpool: the SDK decides between sats and BTC, see amountParts
         <td class="value">{{ fee | number }} <span class="symbol" [style.color]="'#ffffff66'" i18n="shared.sats">sats</span> &nbsp; <span class="fiat"><app-fiat [blockConversion]="blockConversion" [value]="fee"></app-fiat></span>
         -->
-        <td class="value" data-testid="tooltip-fee"><ng-container *ngTemplateOutlet="amount; context: { $implicit: fee }"></ng-container> &nbsp; <span class="fiat"><app-fiat [blockConversion]="blockConversion" [value]="fee"></app-fiat></span></td>
+        <td class="value amount-with-fiat" data-testid="tooltip-fee"><ng-container *ngTemplateOutlet="amount; context: { $implicit: fee }"></ng-container></td>
       </tr>
       <tr>
         <td class="label" i18n="transaction.fee-rate|Transaction fee rate">Fee rate</td>
@@ -166,9 +166,10 @@
   </table>
 </div>
 
-<!-- HACK -- Ordpool: one amount, its unit dimmed as mempool dims it -->
+<!-- HACK -- Ordpool: one amount with its fiat half, its unit dimmed as mempool dims it. A line breaks between the halves, never inside one. -->
 <ng-template #amount let-sats>
   @if (amountParts(sats, viewAmountMode$ | async); as shown) {
-    {{ shown.amount }}&nbsp;<span class="symbol" [style.color]="'#ffffff66'">{{ shown.unit }}</span>
+    <span class="money">{{ shown.amount }}&nbsp;<span class="symbol" [style.color]="'#ffffff66'">{{ shown.unit }}</span></span>
+    @if (fiatHalf(sats, liveRate$ | async, currency$ | async); as fiat) {&ngsp;<span class="money fiat green-color">({{ fiat }})</span>}
   }
 </ng-template>

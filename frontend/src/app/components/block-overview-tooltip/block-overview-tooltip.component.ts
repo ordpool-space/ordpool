@@ -9,6 +9,8 @@ import { Block } from '@interfaces/electrs.interface.js';
 import { DigitalArtifact, DigitalArtifactAnalyserService, OrdpoolTransactionFlags, ordpoolFlagsShownAt } from 'ordpool-parser';
 import { StateService } from '@app/services/state.service'; // HACK -- Ordpool flag windows
 import { formatSats, isSatAmount, satAmountParts, SatAmountParts } from 'ordpool-sdk'; // HACK -- Ordpool: sats when small, BTC when large
+import { FiatRate, blockRate, fiatRate$ } from '../_ordpool/fiat-available'; // HACK -- Ordpool: the live rate
+import { fiatOf } from '../_ordpool/calm-form'; // HACK -- Ordpool: the live rate
 import { Observable, catchError, of, startWith, switchMap, timer } from 'rxjs';
 import { DigitalArtifactsFetcherService } from '@app/services/ordinals/digital-artifacts-fetcher.service';
 import { computeTooltipPosition } from './block-overview-tooltip.position';
@@ -45,6 +47,8 @@ export class BlockOverviewTooltipComponent implements OnChanges, AfterViewInit, 
   digitalArtifacts$: Observable<DigitalArtifact[]> = of(null);
   // HACK -- Ordpool: the unit the reader picked with a click on an amount
   viewAmountMode$ = this.stateService.viewAmountMode$;
+  liveRate$ = fiatRate$(this.stateService);
+  currency$ = this.stateService.fiatCurrency$;
 
   txid = '';
   // HACK -- Ordpool coinbase placeholder: the tooltip shows the place reserved for the coinbase
@@ -247,6 +251,15 @@ export class BlockOverviewTooltipComponent implements OnChanges, AfterViewInit, 
   amountParts(sats: number, mode: 'btc' | 'sats' | 'fiat' | null): SatAmountParts | null {
     if (!isSatAmount(sats)) { return null; }
     return mode === 'sats' ? { amount: formatSats(sats), unit: 'sats' } : satAmountParts(sats);
+  }
+
+  /**
+   * HACK -- Ordpool: the fiat half of an amount, at the rate mempool's own rows
+   * use: the block's price where one is given, else the live rate. Null without
+   * a rate, then the amount stands alone.
+   */
+  fiatHalf(sats: number, live: FiatRate | null, currency: string | null): string | null {
+    return fiatOf(this.blockConversion ? blockRate(this.blockConversion, currency ?? 'USD') : live, sats);
   }
 
   getTooltipLeftPosition(): string {

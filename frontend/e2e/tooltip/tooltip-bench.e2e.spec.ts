@@ -90,7 +90,14 @@ function collectErrors(page: Page): string[] {
   return errors;
 }
 
+/** A high rate, so the dollar values take their widest realistic width. */
+const USD = 250_000;
+
 async function openBench(page: Page): Promise<void> {
+  await page.routeWebSocket('**/api/v1/ws', (ws) => {
+    ws.onMessage(() => undefined);
+    ws.send(JSON.stringify({ loadingIndicators: {}, conversions: { time: Math.floor(Date.now() / 1000), USD } }));
+  });
   await serveInscriptionAssets(page);
   await serveInscriptionContent(page);
   await page.goto('/dev/tooltip-bench');
@@ -98,6 +105,35 @@ async function openBench(page: Page): Promise<void> {
   // Every rune and delegate fact has arrived: no loader left except the loading state's own.
   await expect(page.locator('section.case:not([data-testid="bench-case-state-loading"]) .skeleton-loader')).toHaveCount(0);
   await expect(page.getByTestId('bench-case-state-loading')).toContainText('Loading');
+}
+
+for (const width of [360, 1440]) {
+  test(`the largest amounts and their dollar values each stay whole and inside their cell (${width} px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await openBench(page);
+    const panel = page.getByTestId('bench-case-huge-numbers');
+    await expect(panel.getByTestId('tooltip-amount')).toHaveText('20\u00a0999\u00a0999.99990000\u00a0BTC ($5,249,999,999,975.00)');
+    await expect(panel.getByTestId('tooltip-fee')).toHaveText('0.99999999\u00a0BTC ($250,000.00)');
+    for (const cell of ['tooltip-amount', 'tooltip-fee']) {
+      const halves = await panel.getByTestId(cell).evaluate((td) => {
+        const room = td.getBoundingClientRect();
+        return Array.from(td.querySelectorAll('.money')).map((half) => {
+          const range = document.createRange();
+          range.selectNodeContents(half);
+          const boxes = Array.from(range.getClientRects());
+          return {
+            lines: new Set(boxes.map((b) => Math.round(b.bottom / 8))).size,
+            past: Math.max(...boxes.map((b) => Math.max(b.right - room.right, room.left - b.left))),
+          };
+        });
+      });
+      expect(halves.length, cell).toBe(2);
+      for (const half of halves) {
+        expect(half.lines, `${cell}: one line`).toBe(1);
+        expect(half.past, `${cell}: inside its cell`).toBeLessThanOrEqual(TOLERANCE);
+      }
+    }
+  });
 }
 
 for (const vp of VIEWPORTS) {
