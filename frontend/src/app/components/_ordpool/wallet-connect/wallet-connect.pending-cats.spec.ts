@@ -156,6 +156,29 @@ describe('the waiting cats in the wallet menu', () => {
     component.modalRef?.dismiss();
   });
 
+  it.each([
+    ['funds', 1, 'Auto-picked: the highest-funded address.'],
+    ['default', 0, 'Auto-picked: receive address #0 (no funds detected in the scanned window).'],
+  ])('the auto-picked note (%s) stands only while the address the scan picked is chosen', (paymentReason, picked, note) => {
+    const address = (index: number) => ({ address: `bc1qaddress${index}`, publicKeyHex: '', path: `0/${index}`, chain: 0, index });
+    const component = fixture.componentInstance;
+    (WalletConnectComponent as unknown as { connectModalOpen: boolean }).connectModalOpen = false;
+    component.open();
+    component.xpubMode = true;
+    component.xpubPaymentIndex = picked;
+    component.xpubScanResult = {
+      scanned: [0, 1].map((index) => ({ address: address(index), probe: {} })),
+      ordinals: address(0), payment: address(picked), ordinalsReason: 'default', paymentReason,
+    } as unknown as typeof component.xpubScanResult;
+    const notes = (): string[] => { fixture.detectChanges(); component.modalRef?.update({}); return Array.from(document.querySelectorAll('[data-testid="xpub-auto-picked"]'), (e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim()); };
+    expect(notes()).toEqual([note]);
+    component.xpubPaymentIndex = 1 - picked;
+    expect(notes()).toEqual([]);
+    component.xpubPaymentIndex = picked;
+    expect(notes()).toEqual([note]);
+    component.modalRef?.dismiss();
+  });
+
   it('a waiting mint shows its shortened txid, with the whole one behind it', () => {
     answer({ mints: [MINT], complete: true });
     const id = document.querySelector('[data-testid="pending-cat-txid"]');

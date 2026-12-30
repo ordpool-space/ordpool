@@ -5,7 +5,8 @@ import { visit } from './form-harness';
 /**
  * Connecting by public key: the balance of the chosen funding address stands
  * below the field with its dollar value, whole at phone width, where the
- * closed field cuts its own line off.
+ * closed field cuts its own line off. The note about the automatic pick stands
+ * only while that pick is chosen.
  */
 
 /** The account key of BIP 84's published test vector, and its first two receive addresses. */
@@ -41,6 +42,7 @@ for (const width of [360, 390, 1280]) {
 
     const field = page.getByLabel('Funding address (pays the mint)');
     const balance = page.getByTestId('xpub-funding-balance');
+    const note = page.getByTestId('xpub-auto-picked');
     const isWhole = () => balance.evaluate((el) => {
       const dialog = (el.closest('.modal-content') as HTMLElement).getBoundingClientRect();
       const range = document.createRange();
@@ -50,9 +52,14 @@ for (const width of [360, 390, 1280]) {
     });
     await expect(balance).toHaveText('0.01000000\u00a0BTC ($900.00)');
     expect(await isWhole()).toBe(true);
+    await expect(note).toHaveText('Auto-picked: the highest-funded address.');
 
     await field.selectOption({ index: 0 });
     await expect(balance).toHaveText('40\u00a0000\u00a0sats ($36.00)');
     expect(await isWhole()).toBe(true);
+    // The scan picked the other address: its note goes with the choice and comes back with it.
+    await expect(note).toHaveCount(0);
+    await field.selectOption({ index: 1 });
+    await expect(note).toHaveText('Auto-picked: the highest-funded address.');
   });
 }
