@@ -14,8 +14,7 @@ const ALONE: Record<string, Record<string, string>> = {
   },
   'block-layout-article/block-layout-demo.component.html': {
     's.tx.fee / s.tx.vsize': 'a fee rate',
-    's.tx.value': 'an invented example, nobody pays it',
-    'btc(s.tx.value)': 'an invented example, nobody pays it',
+    'sat(s.tx.value)': 'an invented example, nobody pays it',
   },
   'cat21-mint/cat21-mint.component.html': {
     'cfeeRate.value': 'a fee rate',
@@ -34,8 +33,9 @@ const ALONE: Record<string, Record<string, string>> = {
 const WRITTEN_IN_CODE: Record<string, Record<string, string>> = {
   'cat21-mint/cat21-mint.component.ts': { 'readonly sat = formatSatAmount;': 'what the template calls, which is checked above' },
   'inscribe-mint/inscribe-mint.component.ts': { 'readonly sat = formatSatAmount;': 'what the template calls, which is checked above' },
+  'block-layout-article/block-layout-demo.component.ts': { 'readonly sat = formatSatAmount;': 'what the template calls, which is checked above' },
   'cube-world/cube-face-content.ts': {
-    'return `${s} BTC`;': 'the value of a cube, whose row carries its fiat half',
+    'if (isSatAmount(tx.value)) rows.push({ label: \'Value\', value: formatSatAmount(tx.value), fiat: fiat(tx.value) });': 'carries its fiat half',
     'if (isSatAmount(tx.fee)) rows.push({ label: \'Fee\', value: formatSatAmount(tx.fee), fiat: fiat(tx.fee) });': 'carries its fiat half',
   },
   'digital-artifact-viewer/counterparty-viewer/counterparty-viewer.component.ts': {
@@ -79,7 +79,7 @@ function aloneIn(template: string): string[] {
 /** The lines of code that write an amount with its unit. */
 function writtenIn(code: string): string[] {
   return code.split('\n').map((l) => l.trim())
-    .filter((l) => !/^(\/\/|\*|\/\*|import )/.test(l) && /\}\s*(sats|BTC)\b|['"`]\s*(sats|BTC)\b|\bformat(SatAmount|BitcoinAmount)\b/.test(l));
+    .filter((l) => !/^(\/\/|\*|\/\*|import )/.test(l) && /\}\s*(sats|BTC)\b|['"`]\s*(sats|BTC)\b|\bformat(SatAmount|InSats|BitcoinAmount)\b|\bsatAmountParts\b/.test(l));
 }
 
 /** What was found and is not listed, and what is listed and was not found. */
@@ -113,6 +113,10 @@ describe('a sat amount has its fiat half beside it', () => {
     ['app-amount alone', '<app-amount [satoshis]="fees.mints"></app-amount>', ['fees.mints']],
   ])('finds %s', (_, template, alone) => {
     expect(aloneIn(template)).toEqual(alone);
+  });
+
+  it.each(['formatSatAmount(fee)', 'formatInSats(limit)', 'satAmountParts(fee).amount', '`${n} sats`'])('finds an amount written in code by %s', (code) => {
+    expect(writtenIn(`const shown = ${code};`)).toEqual([`const shown = ${code};`]);
   });
 
   it.each([

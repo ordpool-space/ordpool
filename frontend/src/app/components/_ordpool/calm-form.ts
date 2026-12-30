@@ -162,8 +162,9 @@ export function noticeFor(pick: FundingNoticePick | null, status: FundingNoticeO
 }
 
 /**
- * A sat amount with its fiat half in parentheses, "3 000 sats ($1.95)", and
- * sats alone without a rate: for an amount inside a sentence.
+ * An amount with its fiat half in parentheses, "3 000 sats ($1.95)" or
+ * "0.05000000 BTC ($3,250.00)", and alone without a rate: for an amount inside
+ * a sentence. The SDK decides between sats and bitcoin.
  */
 export function moneyOf(rate: FiatRate | null, sats: number): string {
   return formatSatsWithFiat(sats, rate?.rate ?? null, { currency: rate?.currency ?? 'USD' });

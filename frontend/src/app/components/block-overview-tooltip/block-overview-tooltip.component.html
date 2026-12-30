@@ -42,11 +42,17 @@
       </tr>
       <tr>
         <td class="label" i18n="dashboard.latest-transactions.amount">Amount</td>
+        <!-- HACK -- Ordpool: the SDK decides between sats and BTC, see amountParts
         <td class="value"><app-amount [blockConversion]="blockConversion" [satoshis]="value" [noFiat]="true" [unitStyle]="{color: '#ffffff66'}"></app-amount></td>
+        -->
+        <td class="value" data-testid="tooltip-amount"><ng-container *ngTemplateOutlet="amount; context: { $implicit: value }"></ng-container></td>
       </tr>
       <tr>
         <td class="label" i18n="transaction.fee|Transaction fee">Fee</td>
+        <!-- HACK -- Ordpool: the SDK decides between sats and BTC, see amountParts
         <td class="value">{{ fee | number }} <span class="symbol" [style.color]="'#ffffff66'" i18n="shared.sats">sats</span> &nbsp; <span class="fiat"><app-fiat [blockConversion]="blockConversion" [value]="fee"></app-fiat></span>
+        -->
+        <td class="value" data-testid="tooltip-fee"><ng-container *ngTemplateOutlet="amount; context: { $implicit: fee }"></ng-container> &nbsp; <span class="fiat"><app-fiat [blockConversion]="blockConversion" [value]="fee"></app-fiat></span></td>
       </tr>
       <tr>
         <td class="label" i18n="transaction.fee-rate|Transaction fee rate">Fee rate</td>
@@ -159,3 +165,10 @@
     </tbody>
   </table>
 </div>
+
+<!-- HACK -- Ordpool: one amount, its unit dimmed as mempool dims it -->
+<ng-template #amount let-sats>
+  @if (amountParts(sats, viewAmountMode$ | async); as shown) {
+    {{ shown.amount }}&nbsp;<span class="symbol" [style.color]="'#ffffff66'">{{ shown.unit }}</span>
+  }
+</ng-template>

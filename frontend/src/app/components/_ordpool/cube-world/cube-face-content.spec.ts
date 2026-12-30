@@ -1,5 +1,5 @@
 import { DigitalArtifactsParserService, DigitalArtifactType, OrdpoolTransactionFlags } from 'ordpool-parser';
-import { artifactsShownAt, btc, coinbaseMessage, newspaperCitation, factRows, flowSides, mayCarryArtifact, pickArtifact, protocolsOf } from './cube-face-content';
+import { artifactsShownAt, coinbaseMessage, newspaperCitation, factRows, flowSides, mayCarryArtifact, pickArtifact, protocolsOf } from './cube-face-content';
 const inscriptionWithRunestone = require('./fixtures/tx-inscription-with-runestone.json');
 const genesisCat = require('./fixtures/tx-genesis-cat.json');
 const labitbu = require('./fixtures/tx-labitbu.json');
@@ -59,10 +59,15 @@ describe('cube face content', () => {
     expect(pickArtifact([{ type: T.Counterparty }], 900_000, '')?.type).toBe(T.Counterparty);
   });
 
-  it('writes sats as BTC without trailing zeros', () => {
-    expect(btc(1_250_000)).toBe('0.0125 BTC');
-    expect(btc(300_000_000)).toBe('3 BTC');
-    expect(btc(1)).toBe('0.00000001 BTC');
+  it.each([
+    [1_250_000, '0.01250000\u00a0BTC'],
+    [300_000_000, '3.00000000\u00a0BTC'],
+    [1, '1\u00a0sats'],
+    [999_999, '999\u00a0999\u00a0sats'],
+    [1_000_000, '0.01000000\u00a0BTC'],
+  ])('writes a value and a fee of %s sats in sats when small, in BTC with eight decimals from 0.01 BTC on', (sats, shown) => {
+    const rows = factRows({ txid: 'x', fee: sats, vsize: 1, value: sats, flags: 0n }, 980_455, '', () => null);
+    expect(rows.map((r) => [r.label, r.value])).toEqual([['Fee', shown], ['Size', '1\u00a0vB'], ['Value', shown]]);
   });
 
   it('lists fee, size, value and the protocols on the facts face', () => {
@@ -70,14 +75,14 @@ describe('cube face content', () => {
     expect(rows).toEqual([
       { label: 'Fee', value: '14\u00a0125\u00a0sats', fiat: null },
       { label: 'Size', value: '2\u00a0242\u00a0vB' },
-      { label: 'Value', value: '414 BTC', fiat: null },
+      { label: 'Value', value: '414.00000000\u00a0BTC', fiat: null },
       { label: 'Carries', value: 'Inscription, Rune' },
     ]);
   });
 
   it('gives fee and value their fiat half when there is a rate, and the size none', () => {
     const rows = factRows({ txid: 'x', fee: 14_125, vsize: 2_242, value: 41_400_000_000, flags: 0n }, 980_455, '', (sats) => `$${sats / 100}`);
-    expect(rows.map((r) => [r.value, r.fiat])).toEqual([['14\u00a0125\u00a0sats', '$141.25'], ['2\u00a0242\u00a0vB', undefined], ['414 BTC', '$414000000']]);
+    expect(rows.map((r) => [r.value, r.fiat])).toEqual([['14\u00a0125\u00a0sats', '$141.25'], ['2\u00a0242\u00a0vB', undefined], ['414.00000000\u00a0BTC', '$414000000']]);
   });
 
   it.each([[8_669.25, '8\u00a0669\u00a0vB'], [9_526.5, '9\u00a0527\u00a0vB'], [140.75, '141\u00a0vB']])('writes a size of %s as a whole number', (vsize, shown) => {

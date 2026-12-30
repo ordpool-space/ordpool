@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, signal } from '@angular/core';
+import { formatSatAmount } from 'ordpool-sdk';
 import { BlockLayoutKind } from '@components/_ordpool/block-layout/block-layout';
 import { SegmentedOption, SegmentedSwitchComponent } from '@components/_ordpool/segmented-switch/segmented-switch.component';
 import { OrdpoolCountPipe } from '@components/_ordpool/formats.pipe';
@@ -76,7 +77,5 @@ export class BlockLayoutDemoComponent {
     this.placed.update((n) => (n >= this.total() ? 1 : n + 1));
   }
 
-  btc(sats: number): number {
-    return sats / 100_000_000;
-  }
+  readonly sat = formatSatAmount;
 }

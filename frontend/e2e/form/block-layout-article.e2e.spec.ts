@@ -32,7 +32,7 @@ test('the demo plays to the end, and works from the keyboard', async ({ page }) 
   expect(await edge(7)).toBeGreaterThan(5 * await edge(11));
 });
 
-for (const width of [1280, 390, 320]) {
+for (const width of [1280, 390, 375, 360, 320]) {
   test(`every table fits its column at ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await visit(page, '/block-layout', { wallet: false });

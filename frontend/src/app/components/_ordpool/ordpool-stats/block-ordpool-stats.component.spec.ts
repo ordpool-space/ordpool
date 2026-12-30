@@ -117,7 +117,7 @@ describe('the fee sums', () => {
   const now = Math.floor(Date.now() / 1000);
   const blockPrice = (EUR: number, USD: number, USDEUR: number): Price => ({ price: { EUR, USD }, exchangeRates: { USDEUR } } as unknown as Price);
   const shownIn = (root: HTMLElement): string[] => Array.from(root.querySelectorAll('[data-testid="ordpool-mint-fees"]')).map((e) => (e.textContent ?? '').replace(/\u00a0/g, ' '));
-  const SATS = ['1 000 sats', '21 257 sats', '1 430 sats', '0 sats', '1 234 567 sats', '1 sats'];
+  const SATS = ['1 000 sats', '21 257 sats', '1 430 sats', '0 sats', '0.01234567 BTC', '1 sats'];
   const AT_45K = ['€0.45', '€9.57', '€0.64', '€0.00', '€555.56', '<€0.01'];
   const AT_30K = ['€0.30', '€6.38', '€0.43', '€0.00', '€370.37', '<€0.01'];
   const AT_29K7 = ['€0.30', '€6.31', '€0.42', '€0.00', '€366.67', '<€0.01'];

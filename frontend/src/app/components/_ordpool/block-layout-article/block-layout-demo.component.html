@@ -28,7 +28,7 @@
   <div class="table-responsive list">
     <table class="table table-borderless table-dark">
       <thead>
-        <tr><th class="text-end">No.</th><th>Transaction</th><th class="text-end">Size <span class="unit">vB</span></th><th class="text-end">Fee rate <span class="unit">sat/vB</span></th><th class="text-end">Moves <span class="unit">BTC</span></th></tr>
+        <tr><th class="text-end">No.</th><th>Transaction</th><th class="text-end">Size <span class="unit">vB</span></th><th class="text-end">Fee rate <span class="unit">sat/vB</span></th><th class="text-end">Moves</th></tr>
       </thead>
       <tbody>
         @for (s of drawing().squares; track s.tx.txid) {
@@ -44,11 +44,7 @@
               }
             </td>
             <td class="text-end">
-              @if (s.tx.value < 1000) {
-                {{ s.tx.value }} <span class="unit">sats</span>
-              } @else {
-                {{ btc(s.tx.value) }}
-              }
+              {{ sat(s.tx.value) }}
             </td>
           </tr>
         }

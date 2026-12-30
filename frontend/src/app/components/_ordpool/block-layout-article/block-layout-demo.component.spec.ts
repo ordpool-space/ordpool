@@ -41,12 +41,12 @@ describe('BlockLayoutDemoComponent', () => {
     expect(squares()).toBe(15);
   });
 
-  it('writes sizes as counts, and rates and values without needless decimals', () => {
+  it('writes sizes as counts, rates without needless decimals, and values in sats when small, in BTC when large', () => {
     const { root } = render();
     const row = (n: number) => [...root.querySelectorAll(`[data-testid="demo-row-${n}"] td`)].map((td) => (td.textContent as string).trim());
-    expect(row(1)).toEqual(['1', 'Coinbase', '320', '-', '3.15']);
-    expect(row(10)).toEqual(['10', 'Cat mint', '150', '10', '0.0008']);
-    expect(row(11)).toEqual(['11', 'Inscription', '5\u00a0000', '8', '546 sats']);
+    expect(row(1)).toEqual(['1', 'Coinbase', '320', '-', '3.15000000\u00a0BTC']);
+    expect(row(10)).toEqual(['10', 'Cat mint', '150', '10', '80\u00a0000\u00a0sats']);
+    expect(row(11)).toEqual(['11', 'Inscription', '5\u00a0000', '8', '546\u00a0sats']);
   });
 
   it('plays from the first square to the last, then offers Play again', () => {

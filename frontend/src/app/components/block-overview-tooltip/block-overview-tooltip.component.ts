@@ -8,6 +8,7 @@ import { Filter, FilterMode, TransactionFlags, toFilters } from '@app/shared/fil
 import { Block } from '@interfaces/electrs.interface.js';
 import { DigitalArtifact, DigitalArtifactAnalyserService, OrdpoolTransactionFlags, ordpoolFlagsShownAt } from 'ordpool-parser';
 import { StateService } from '@app/services/state.service'; // HACK -- Ordpool flag windows
+import { formatSats, isSatAmount, satAmountParts, SatAmountParts } from 'ordpool-sdk'; // HACK -- Ordpool: sats when small, BTC when large
 import { Observable, catchError, of, startWith, switchMap, timer } from 'rxjs';
 import { DigitalArtifactsFetcherService } from '@app/services/ordinals/digital-artifacts-fetcher.service';
 import { computeTooltipPosition } from './block-overview-tooltip.position';
@@ -42,6 +43,8 @@ export class BlockOverviewTooltipComponent implements OnChanges, AfterViewInit, 
   private digitalArtifactsFetcher = inject(DigitalArtifactsFetcherService);
   private stateService = inject(StateService); // HACK -- Ordpool flag windows
   digitalArtifacts$: Observable<DigitalArtifact[]> = of(null);
+  // HACK -- Ordpool: the unit the reader picked with a click on an amount
+  viewAmountMode$ = this.stateService.viewAmountMode$;
 
   txid = '';
   // HACK -- Ordpool coinbase placeholder: the tooltip shows the place reserved for the coinbase
@@ -233,6 +236,17 @@ export class BlockOverviewTooltipComponent implements OnChanges, AfterViewInit, 
     this.tooltipMaxWidth = placed.maxWidth;
     this.tooltipMaxHeight = placed.maxHeight;
     this.cd.markForCheck();
+  }
+
+  /**
+   * HACK -- Ordpool: an amount as the family writes it, in sats when small and
+   * in bitcoin from the SDK's threshold on. A reader who picked sats gets sats
+   * at any size. Null for a number that is no amount, which the formatters
+   * refuse with an error.
+   */
+  amountParts(sats: number, mode: 'btc' | 'sats' | 'fiat' | null): SatAmountParts | null {
+    if (!isSatAmount(sats)) { return null; }
+    return mode === 'sats' ? { amount: formatSats(sats), unit: 'sats' } : satAmountParts(sats);
   }
 
   getTooltipLeftPosition(): string {

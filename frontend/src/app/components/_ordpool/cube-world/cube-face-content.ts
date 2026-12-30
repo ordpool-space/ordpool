@@ -114,12 +114,6 @@ export function feeRateOf(tx: FaceTx): number {
   return tx.rate ?? (tx.vsize > 0 ? tx.fee / tx.vsize : 0);
 }
 
-/** Sats as BTC with eight decimals, trailing zeros dropped (0.0125 BTC, 3 BTC). */
-export function btc(sats: number): string {
-  const s = (sats / 1e8).toFixed(8).replace(/0+$/, '').replace(/\.$/, '');
-  return `${s} BTC`;
-}
-
 /** One row of a facts face: a label and its value. */
 export interface FactRow {
   label: string;
@@ -136,7 +130,7 @@ export function factRows(tx: FaceTx, height: number | null | undefined, network:
   // The formatters throw on anything but a whole amount, and an error here would stop the drawing of every cube.
   if (isSatAmount(tx.fee)) rows.push({ label: 'Fee', value: formatSatAmount(tx.fee), fiat: fiat(tx.fee) });
   if (isSatAmount(vsize)) rows.push({ label: 'Size', value: `${formatSats(vsize)}\u00a0vB` });
-  if (isSatAmount(tx.value)) rows.push({ label: 'Value', value: btc(tx.value), fiat: fiat(tx.value) });
+  if (isSatAmount(tx.value)) rows.push({ label: 'Value', value: formatSatAmount(tx.value), fiat: fiat(tx.value) });
   const protocols = protocolsOf(tx.flags, height, network);
   if (protocols.length) rows.push({ label: 'Carries', value: protocols.join(', ') });
   return rows;

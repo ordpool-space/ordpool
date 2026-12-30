@@ -9,13 +9,17 @@ jest.mock('@app/services/ordinals/digital-artifacts-fetcher.service', () => ({
   },
 }));
 
-import { ChangeDetectorRef, NgZone } from '@angular/core';
+import { ChangeDetectorRef, NgZone, NO_ERRORS_SCHEMA } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { Observable, of, throwError } from 'rxjs';
+import { BehaviorSubject, Observable, of, throwError } from 'rxjs';
 
 import { DigitalArtifactsFetcherService } from '@app/services/ordinals/digital-artifacts-fetcher.service';
 import { BlockOverviewTooltipComponent } from './block-overview-tooltip.component';
 import { StateService } from '@app/services/state.service';
+import { RelativeUrlPipe } from '@app/shared/pipes/relative-url/relative-url.pipe';
+import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
+import { VbytesPipe } from '@app/shared/pipes/bytes-pipe/vbytes.pipe';
+import { WuBytesPipe } from '@app/shared/pipes/bytes-pipe/wubytes.pipe';
 import { OrdpoolTransactionFlags } from 'ordpool-parser';
 import { coinbasePlaceholder } from '@components/_ordpool/block-layout/coinbase-placeholder';
 
@@ -221,5 +225,47 @@ describe('BlockOverviewTooltipComponent docked in the walk\'s panel', () => {
     const { asked, show } = create(false);
     show('aa');
     expect(asked).toEqual(['aa'.repeat(32)]);
+  });
+});
+
+/** Rendered, because the unit stands in the template: the box beside the cursor in 2D and 3D, and the walk's panel. */
+describe('BlockOverviewTooltipComponent amount and fee', () => {
+  function shown(mode: 'btc' | 'sats' | 'fiat', value: number, fee: number) {
+    const viewAmountMode$ = new BehaviorSubject(mode);
+    TestBed.configureTestingModule({
+      declarations: [BlockOverviewTooltipComponent, RelativeUrlPipe, ShortenStringPipe, VbytesPipe, WuBytesPipe],
+      schemas: [NO_ERRORS_SCHEMA],
+      providers: [
+        { provide: DigitalArtifactsFetcherService, useValue: { fetchArtifacts: () => of([]) } },
+        { provide: StateService, useValue: { network: '', env: { ROOT_NETWORK: '', BASE_MODULE: 'ordpool' }, viewAmountMode$ } },
+      ],
+    });
+    const fixture = TestBed.createComponent(BlockOverviewTooltipComponent);
+    fixture.componentRef.setInput('tx', { txid: 'ab'.repeat(32), fee, vsize: 100, value, rate: fee / 100, flags: '0' });
+    const read = () => {
+      fixture.detectChanges();
+      return ['tooltip-amount', 'tooltip-fee'].map((id) => (fixture.nativeElement.querySelector(`[data-testid="${id}"]`).textContent as string).trim());
+    };
+    return { read, viewAmountMode$ };
+  }
+
+  const SMALL = '999\u00a0999\u00a0sats';
+  const LARGE = '0.01000000\u00a0BTC';
+
+  it.each(['btc', 'fiat'] as const)('stand in sats below 0.01 BTC and in BTC from there on, with the reader\'s choice at %s', (mode) => {
+    expect(shown(mode, 999_999, 1_000_000).read()).toEqual([SMALL, LARGE]);
+    TestBed.resetTestingModule();
+    expect(shown(mode, 1_000_000, 999_999).read()).toEqual([LARGE, SMALL]);
+  });
+
+  it('stand in sats at any size for a reader who picked sats, and follow the choice while open', () => {
+    const { read, viewAmountMode$ } = shown('sats', 41_400_000_000, 1_000_000);
+    expect(read()).toEqual(['41\u00a0400\u00a0000\u00a0000\u00a0sats', '1\u00a0000\u00a0000\u00a0sats']);
+    viewAmountMode$.next('btc');
+    expect(read()).toEqual(['414.00000000\u00a0BTC', LARGE]);
+  });
+
+  it('show nothing for a number that is no amount, instead of stopping the page', () => {
+    expect(shown('btc', 0.5, 546).read()).toEqual(['', '546\u00a0sats']);
   });
 });

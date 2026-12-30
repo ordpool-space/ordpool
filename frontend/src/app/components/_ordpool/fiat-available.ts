@@ -1,4 +1,5 @@
 import { Observable, catchError, combineLatest, concat, map, of, switchMap, timer } from 'rxjs';
+import { currentRate } from 'ordpool-sdk';
 import type { Price, PriceService } from '../../services/price.service';
 import { StateService } from '../../services/state.service';
 
@@ -8,26 +9,23 @@ export interface FiatRate {
   rate: number;
 }
 
-/** A rate older than this counts as none (HQ FAMILY_UX.md, "Money is"). */
-const MAX_RATE_AGE_MS = 3 * 3_600_000;
-
 /** The public test networks: their coins are worth nothing. Regtest is not among them, so its tests run mainnet's code. */
 const WORTHLESS_NETWORKS = ['testnet', 'testnet4', 'signet'];
 
 /**
  * The live rate for the selected fiat currency from mempool's websocket feed,
- * or null while there is none: no price, no time on it, too old, or a test
- * network. An open page loses the rate the moment it gets too old. An amount
- * without a rate shows sats alone; `app-fiat` would render 0.
+ * or null while there is none: on a test network, or when the SDK's
+ * `currentRate` finds none to trust (no price, no time on it, too old). An open
+ * page loses the rate the moment it gets too old. An amount without a rate
+ * stands alone; `app-fiat` would render 0.
  */
 export function fiatRate$(state: StateService): Observable<FiatRate | null> {
   return combineLatest([state.conversions$, state.fiatCurrency$]).pipe(
     switchMap(([conversions, currency]) => {
-      const rate = conversions?.[currency];
-      // The feed's `time` is in seconds. Without one the age is unknown.
-      const msLeft = (conversions?.time ?? 0) * 1000 + MAX_RATE_AGE_MS - Date.now();
-      if (!(rate > 0) || msLeft < 0 || WORTHLESS_NETWORKS.includes(state.network)) return of(null);
-      return concat(of({ currency, rate }), timer(msLeft + 1).pipe(map(() => null)));
+      const now = Date.now();
+      const current = WORTHLESS_NETWORKS.includes(state.network) ? null : currentRate(conversions, currency, now);
+      if (!current) return of(null);
+      return concat(of({ currency, rate: current.rate }), timer(current.countsUntil - now + 1).pipe(map(() => null)));
     }),
   );
 }
@@ -55,7 +53,7 @@ export function hasBlockPrices(state: StateService): boolean {
 /**
  * The rate mempool's own rows use for a transaction in the block of `blockTime`
  * (seconds), so one amount never shows two fiat values on a page. A price that cannot be loaded is no rate: the
- * amounts stand in sats alone.
+ * amounts stand alone.
  */
 export function minedRate$(state: StateService, prices: PriceService, blockTime: number): Observable<FiatRate | null> {
   if (!hasBlockPrices(state)) { return fiatRate$(state); }

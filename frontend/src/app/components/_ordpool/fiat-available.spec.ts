@@ -38,6 +38,15 @@ describe('fiatRate$', () => {
     expect(seen).toEqual([null]);
   });
 
+  it.each([
+    ['exactly three hours old', NOW - 3 * HOUR],
+    ['ahead of a clock that runs an hour behind', NOW + HOUR],
+  ])('still counts when it is %s', (_, readAt) => {
+    const { conversions$, seen } = setup();
+    conversions$.next({ time: seconds(readAt), USD: 50_000 });
+    expect(seen).toEqual([{ currency: 'USD', rate: 50_000 }]);
+  });
+
   it('turns null on an open page once the rate is more than three hours old, and comes back with a new one', () => {
     const { conversions$, seen } = setup();
     conversions$.next({ time: seconds(NOW), USD: 50_000 });

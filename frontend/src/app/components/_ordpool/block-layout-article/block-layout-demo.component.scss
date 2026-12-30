@@ -61,9 +61,21 @@
   .picture { max-width: 420px; width: 100%; margin: 0 auto; }
 }
 
+// "800.00000000 BTC" never breaks, so on a phone everything else gives way: the
+// heads wrap, the outer cells touch the edge, the narrowest screens get smaller type.
 @media (max-width: 575px) {
   :host { padding: 0.75rem; }
   .list th, .list td { padding: 0.2rem 0.25rem; }
+  .list th { white-space: normal; }
   .list table { font-size: 12px; }
   .list td:nth-child(2) { white-space: normal; }
+  .list th:first-child, .list td:first-child { padding-left: 0; }
+  .list th:last-child, .list td:last-child { padding-right: 0; }
+}
+
+@media (max-width: 389px) {
+  .list th, .list td { padding-left: 0.15rem; padding-right: 0.15rem; }
+  .list table { font-size: 11px; }
+  // Apart from the fee rate, or "20" and "800.00000000 BTC" read as one number.
+  .list td:last-child { padding-left: 0.5rem; }
 }

@@ -38,6 +38,19 @@ describe('coin card fee line and the chosen fiat currency', () => {
   });
 });
 
+describe('where an amount changes from sats to bitcoin', () => {
+  const usd = { currency: 'USD', rate: 100_000 };
+
+  it.each([
+    [999_999, '999\u00a0999\u00a0sats', '($1,000.00)'],
+    [1_000_000, '0.01000000\u00a0BTC', '($1,000.00)'],
+  ])('%s sats read the same in a sentence and on a coin card', (sats, amount, value) => {
+    const coin = { ...row, paymentOutput: { ...row.paymentOutput, value: sats } };
+    expect([moneyOf(usd, sats), coinCardOf(coin, snap, fee, () => null, usd).amountLabel]).toEqual([`${amount} ${value}`, `${amount}\u00a0${value}`]);
+    expect([moneyOf(null, sats), coinCardOf(coin, snap, fee, () => null, null).amountLabel]).toEqual([amount, amount]);
+  });
+});
+
 describe('the reason a coin cannot be picked', () => {
   const refused = { ...row, available: false };
   const refusal = { ...fee, finalFeeSats: null, vsize: null, unavailableReason: 'It holds 700\u00a0sats, too few.', unavailableReasonParts: ['It holds ', { sats: 700 }, ', too few.'] } as Parameters<typeof coinCardOf>[2];
