@@ -45,6 +45,28 @@
     box-shadow: none;
     pointer-events: all;
 
+    // The first row spans both columns, so the columns state their widths themselves.
+    col.label {
+      width: 30%;
+    }
+
+    col.value {
+      width: 70%;
+    }
+
+    // The gap is fixed and the id gives way, whatever the reader's font and scrollbar take.
+    .id-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 20px;
+      // `app-truncate` lays the whole id over itself, unseen: it must not make the panel scroll sideways.
+      overflow: hidden;
+
+      app-truncate {
+        min-width: 0;
+      }
+    }
+
     // A look at the content, not a page to use: a touch on it scrolls the panel.
     ::ng-deep iframe {
       pointer-events: none;

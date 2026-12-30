@@ -239,6 +239,51 @@ test.describe('mempool 3D walk', () => {
     await expect(panel).toHaveCount(0);
     expect(errors).toEqual([]);
   });
+
+  test('in a narrow window with a mouse, the panel keeps the transaction id clear of its label', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await countPointerLockRequests(page);
+    const errors = await mount(page, mempoolSet(200));
+    await settled(page);
+    await page.getByTestId('mempool3d-walk-toggle').click();
+    await page.waitForFunction(() => (window as unknown as Win).__mempool3d?.state === 'walk', undefined, { polling: 100 });
+    expect(await page.evaluate((id) => (window as unknown as Win).__mempool3d?.standAt(id), txid(1))).toBe(true);
+    const panel = page.getByTestId('walk-panel');
+    await expect(panel).toHaveAttribute('data-txid', txid(1));
+    expect((await panel.boundingBox())?.width, 'the panel at its narrowest').toBe(240);
+    const row = panel.getByTestId('tooltip-id-row');
+    await expect(row.getByRole('link')).toHaveAttribute('href', `/tx/${txid(1)}`);
+    const look = () => row.evaluate((el) => {
+      const box = (node: Element) => {
+        const text = document.createRange();
+        text.selectNodeContents(node);
+        return text.getBoundingClientRect();
+      };
+      const [label, link, first, last] = [el.firstElementChild, el.querySelector('a'), el.querySelector('.first'), el.querySelector('.last-four')];
+      if (!label || !link || !first || !last) throw new Error('the row has no label or no id');
+      const room = el.getBoundingClientRect();
+      const content = el.closest('[data-testid="walk-panel-content"]');
+      return {
+        gap: link.getBoundingClientRect().left - box(label).right,
+        past: Math.max(box(last).right - room.right, room.left - box(label).left),
+        beginning: first.getBoundingClientRect().width,
+        end: last.textContent,
+        sideways: content ? content.scrollWidth - content.clientWidth : null,
+      };
+    });
+    // A wider font and a scrollbar that takes its 15px from the panel, as on Windows.
+    for (const css of ['.id-row { letter-spacing: normal }', '.id-row { letter-spacing: 1px }', '.block-overview-tooltip.docked { padding-right: 30px }']) {
+      const style = await page.addStyleTag({ content: css });
+      const { gap, past, beginning, end, sideways } = await look();
+      expect(gap, `the gap with "${css}"`).toBeGreaterThanOrEqual(19);
+      expect(past, `inside the row with "${css}"`).toBeLessThanOrEqual(1);
+      expect(beginning, `the id's beginning shows with "${css}"`).toBeGreaterThan(10);
+      expect(end).toBe('00000001');
+      expect(sideways, `nothing scrolls sideways with "${css}"`).toBe(0);
+      await style.evaluate((el) => (el as Element).remove());
+    }
+    expect(errors).toEqual([]);
+  });
 });
 
 test.describe('mempool 3D with reduced motion', () => {

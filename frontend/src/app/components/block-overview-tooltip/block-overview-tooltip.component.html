@@ -13,8 +13,19 @@
   <!-- HACK -- Ordpool coinbase placeholder -->
   <p *ngIf="coinbasePlaceholder" class="coinbase-placeholder-note" data-testid="coinbase-placeholder-note" i18n="mempool-block.coinbase-placeholder">This place is kept for the block's coinbase transaction. Its size is the latest block's coinbase; its miner and outputs are known once the block is mined.</p>
   <table class="table-fixed" *ngIf="!coinbasePlaceholder">
+    <!-- HACK -- Ordpool 3D view: START the walk's panel can be 240px wide, so there the id takes the room its label leaves. -->
+    <colgroup *ngIf="docked"><col class="label"><col class="value"></colgroup>
     <tbody>
-      <tr>
+      <tr *ngIf="docked">
+        <td colspan="2">
+          <div class="id-row" data-testid="tooltip-id-row">
+            <span i18n="shared.transaction">Transaction</span>
+            <app-truncate [text]="txid" [lastChars]="8" [maxWidth]="130" textAlign="end" [link]="['/tx/' | relativeUrl, txid]"></app-truncate>
+          </div>
+        </td>
+      </tr>
+      <tr *ngIf="!docked">
+      <!-- HACK -- Ordpool 3D view: END -->
         <td class="label" i18n="shared.transaction">Transaction</td>
         <td class="value">
           <a [routerLink]="['/tx/' | relativeUrl, txid]">{{ txid | shortenString : 16}}</a>
