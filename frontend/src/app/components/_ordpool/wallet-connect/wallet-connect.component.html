@@ -142,6 +142,8 @@
            #{{ s.address.index }}, {{ s.address.address | ordpoolShortId }}, {{ money(fiatRate$ | async, s.probe.fundedSats || 0) }}{{ s.probe.hasCat ? ', cat' : '' }}
          </option>
        </select>
+       <!-- A closed select cuts its line off on a narrow phone; the balance of the chosen address stands whole below it. -->
+       <div *ngIf="scan.scanned[xpubPaymentIndex] as chosen" class="small mt-1" data-testid="xpub-funding-balance">{{ money(fiatRate$ | async, chosen.probe.fundedSats || 0) }}</div>
        <div class="small text-muted mt-1">
          Auto-picked: {{ scan.paymentReason === 'funds' ? 'the highest-funded address' : 'receive address #0 (no funds detected in the scanned window)' }}.
        </div>

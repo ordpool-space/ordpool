@@ -134,6 +134,28 @@ describe('the waiting cats in the wallet menu', () => {
     component.modalRef?.dismiss();
   });
 
+  it('the balance of the chosen funding address stands below the field and follows the choice', () => {
+    const address = (index: number) => ({ address: `bc1qaddress${index}`, publicKeyHex: '', path: `0/${index}`, chain: 0, index });
+    const component = fixture.componentInstance;
+    (WalletConnectComponent as unknown as { connectModalOpen: boolean }).connectModalOpen = false;
+    component.open();
+    component.xpubMode = true;
+    component.xpubPaymentIndex = 1;
+    component.xpubScanResult = {
+      scanned: [{ address: address(0), probe: { funded: true, fundedSats: 21_000 } }, { address: address(1), probe: { funded: true, fundedSats: 1_000_000 } }, { address: address(2), probe: {} }],
+      ordinals: address(0), payment: address(1), ordinalsReason: 'default', paymentReason: 'funds',
+    } as unknown as typeof component.xpubScanResult;
+    const balance = (): string[] => { fixture.detectChanges(); component.modalRef?.update({}); return Array.from(document.querySelectorAll('[data-testid="xpub-funding-balance"]'), (e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim()); };
+    expect(balance()).toEqual(['0.01000000 BTC']);
+    conversions$.next({ time: Math.floor(Date.now() / 1000), USD: 50_000 });
+    expect(balance()).toEqual(['0.01000000 BTC ($500.00)']);
+    component.xpubPaymentIndex = 0;
+    expect(balance()).toEqual(['21 000 sats ($10.50)']);
+    component.xpubPaymentIndex = 2;
+    expect(balance()).toEqual(['0 sats ($0.00)']);
+    component.modalRef?.dismiss();
+  });
+
   it('a waiting mint shows its shortened txid, with the whole one behind it', () => {
     answer({ mints: [MINT], complete: true });
     const id = document.querySelector('[data-testid="pending-cat-txid"]');
