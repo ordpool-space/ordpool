@@ -12,8 +12,10 @@ name: E2E (regtest broadcast log)
 # missing-stats.e2e.spec.ts has the same build catch up on the stats of a block,
 # once from rbitcoin and once from bitcoind.
 # frontend/e2e/regtest/address-summary-fallback.e2e.spec.ts starts the backend
-# once more with electrs as the fallback behind rbitcoin. No browser, no wallet
-# extension.
+# once more with electrs as the fallback behind rbitcoin.
+# frontend/e2e/regtest/address-paging-rbitcoin.e2e.spec.ts serves the built
+# frontend in front of such a backend and pages through an address in the
+# browser. No wallet extension.
 
 on:
   workflow_dispatch:
@@ -42,6 +44,10 @@ on:
       - 'frontend/e2e/regtest/stored-marks.ts'
       - 'frontend/e2e/regtest/every-script-block.ts'
       - 'frontend/e2e/regtest/address-summary-fallback.e2e.spec.ts'
+      - 'frontend/e2e/regtest/address-paging-rbitcoin.e2e.spec.ts'
+      - 'frontend/e2e/paging/paging-harness.ts'
+      - 'frontend/src/app/components/_ordpool/address-paging/**'
+      - 'frontend/src/app/components/address/**'
       - 'frontend/playwright.regtest.config.ts'
       - 'frontend/e2e/tsconfig.json'
       - 'frontend/package-lock.json'
@@ -183,6 +189,29 @@ jobs:
           npx playwright test e2e/regtest/broadcast-log.e2e.spec.ts e2e/regtest/recalculate-nonstandard.e2e.spec.ts e2e/regtest/recalculate-static-flags.e2e.spec.ts e2e/regtest/recalculate-fee-rates.e2e.spec.ts e2e/regtest/missing-stats.e2e.spec.ts \
             --config=playwright.regtest.config.ts \
             --output=test-results/broadcast-log
+
+      - name: Generate ordpool config
+        working-directory: frontend
+        run: npm run config:defaults:ordpool
+
+      - name: Build the frontend
+        working-directory: frontend
+        run: |
+          npm run ng -- build --output-path ../dist-regtest
+          index=$(find "$GITHUB_WORKSPACE/dist-regtest" -name index.html | awk '{ print length, $0 }' | sort -n | head -1 | cut -d' ' -f2-)
+          test -f "$index"
+          echo "BROWSER_DIR=$(dirname "$index")" >> "$GITHUB_ENV"
+
+      - name: Install Playwright Chromium (with system deps)
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Run the address paging spec
+        working-directory: frontend
+        run: |
+          npx playwright test e2e/regtest/address-paging-rbitcoin.e2e.spec.ts \
+            --config=playwright.regtest.config.ts \
+            --output=test-results/address-paging
 
       # Last, in its own step: it mines so many blocks that the regtest subsidy
       # ends (halving every 150 blocks) and the block times run ahead of the clock.
