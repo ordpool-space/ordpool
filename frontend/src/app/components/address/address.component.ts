@@ -694,9 +694,10 @@ export class AddressComponent implements OnInit, OnDestroy {
     return !this.pagingActive || isNewestPage(this.pagingState);
   }
 
-  /** HACK -- Ordpool: a row moves only where the newest rows stand; any other page keeps the server's order. */
+  /** HACK -- Ordpool: a row moves only where the newest rows stand; any other page keeps the server's order. Its unspent coins take the same status. */
   private setRowStatus(row: Transaction, status: Transaction['status']): void {
     row.status = status;
+    this.confirmTransaction(row);
     if (this.showsNewest) {
       this.sortTransactions();
     } else {

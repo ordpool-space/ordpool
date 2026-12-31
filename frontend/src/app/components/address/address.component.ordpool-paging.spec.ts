@@ -576,6 +576,21 @@ describe('AddressComponent history paging', () => {
           component.ngOnDestroy();
         });
 
+        it('the unspent coins of such a row take its new status, the others keep theirs', () => {
+          const pays = (row: any) => ({ ...row, vout: [{ value: 1, scriptpubkey_address: 'other' }, { value: 5000, scriptpubkey_address: ADDRESS }] });
+          const { component, electrs, blocks$ } = setup({ paging: true, chain: () => of([pays(inBlock(2, 'c', 1001)), pays(inBlock(3, 'c', 1001)), pays(inBlock(4, 'a', 1000))]) });
+          component.ngOnInit();
+          component.utxos = [2, 3, 4].map((n) => ({ txid: id(n), vout: 1, value: 5000, status: inBlock(n, n === 4 ? 'a' : 'c', n === 4 ? 1000 : 1001).status }));
+          const before = component.utxos;
+          electrs.getTransaction$.mockImplementation((txid: string) => of(txid === id(2) ? inBlock(2, 'd', 1001) : unconfirmed(3)));
+          chainSwitch(blocks$);
+          jest.advanceTimersByTime(6000);
+          expect(component.utxos.map((u) => [u.txid, u.status.confirmed, u.status.block_hash])).toEqual([[id(2), true, 'd'], [id(3), false, undefined], [id(4), true, 'a']]);
+          // The chart of the coins draws again only for a new list.
+          expect(component.utxos).not.toBe(before);
+          component.ngOnDestroy();
+        });
+
         it('a late 404 does not remove the row of a page loaded meanwhile', () => {
           const { component, electrs, blocks$, queryParamMap } = setup({ paging: true, chain: () => of([inBlock(1, 'c', 1001)]) });
           component.ngOnInit();
