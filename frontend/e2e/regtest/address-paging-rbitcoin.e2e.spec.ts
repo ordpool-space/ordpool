@@ -2,7 +2,7 @@
  * @test-kind e2e
  * Real:   the built frontend, the ordpool backend built from this checkout and reading rbitcoin over a Unix socket, the slot's rbitcoin and bitcoind (SDK consumer-environment), an address with 64 confirmed and 3 unconfirmed transactions
  * Faked:  nothing. The socket the backend opens is handed on to the port under which the container publishes rbitcoin's own socket; a small server puts the built files and the backend on one origin, as production does
- * Proves: every page of an address and of its scripthash, in both orders, by offset and by cursor, is the history bitcoind has, transaction for transaction, also where a page ends inside a block; the unspent coins and the balance are bitcoind's; the address page shows exactly these rows on every page it links to
+ * Proves: every page of an address and of its scripthash, in both orders, by offset and by cursor, is the history bitcoind has, transaction for transaction, also where a page ends inside a block; the unspent coins and the balance are bitcoind's; the address page shows exactly these rows on every page it links to; after a chain switch the open address page and the open scripthash page show balance and rows as the new chain has them, without a reload
  */
 import { test, expect, Page } from '@playwright/test';
 import { ChildProcess, spawn } from 'node:child_process';
@@ -270,3 +270,46 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 900 
     });
   });
 }
+
+// Last: it mines the waiting transactions, so the history above is no longer the address's.
+test('a chain switch: the open pages follow balance and rows without a reload', async ({ page, context }) => {
+  const script = rpcJson<{ scriptPubKey: string }>('validateaddress', address).scriptPubKey;
+  const scripthash = createHash('sha256').update(Buffer.from(script, 'hex')).digest('hex');
+  await context.route((url) => url.hostname !== '127.0.0.1', (route) => route.abort());
+  const confirmedBalance = async () => {
+    const { chain_stats: s } = await get<Record<string, { funded_txo_sum: number; spent_txo_sum: number }>>(`/address/${address}`);
+    return s.funded_txo_sum - s.spent_txo_sum;
+  };
+  const byScript = await context.newPage();
+  await page.goto(`${origin}/address/${address}`);
+  await byScript.goto(`${origin}/scripthash/${scripthash}`);
+  /** Both pages: the confirmed balance, how many rows carry the badge of a waiting transaction, and that none of the three is there twice or missing. */
+  const show = async (sum: number, waiting: number) => {
+    for (const [name, p] of [['address', page], ['scripthash', byScript]] as const) {
+      await expect(p.locator('tr', { hasText: 'Confirmed balance' }), name).toContainText((sum / 1e8).toFixed(8));
+      await expect.poll(async () => (await shownTxids(p)).filter((t) => unconfirmed.includes(t)).sort(), name).toEqual([...unconfirmed].sort());
+      await expect(p.locator('app-transactions-list app-confirmations').getByText('Unconfirmed', { exact: true }), name).toHaveCount(waiting);
+    }
+  };
+  const before = await confirmedBalance();
+  await show(before, unconfirmed.length);
+
+  const taken = mineBlocks(1);
+  await waitForEsploraSync(taken);
+  const after = coinsOfBitcoind().reduce((sum, c) => sum + c.value, 0);
+  expect(after).not.toBe(before);
+  await show(after, 0);
+
+  // Two empty blocks in place of the one that took the three: they wait again.
+  rpc('invalidateblock', rpc('getblockhash', String(taken)));
+  const miner = rpc(WALLET, 'getnewaddress');
+  for (let i = 0; i < 2; i++) { rpc('generateblock', miner, '[]'); }
+  await waitForEsploraSync(taken + 1);
+  expect(rpcJson<string[]>('getrawmempool').sort()).toEqual(expect.arrayContaining([...unconfirmed].sort()));
+  await show(before, unconfirmed.length);
+  expect(await confirmedBalance()).toBe(before);
+
+  await waitForEsploraSync(mineBlocks(1));
+  await show(after, 0);
+  await byScript.close();
+});

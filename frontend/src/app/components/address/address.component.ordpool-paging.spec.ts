@@ -38,6 +38,7 @@ function setup({ paging, query = {}, chain = () => of(descPage(1, 25)), mempool 
   address = JSON.parse(JSON.stringify(address));
   const electrs = {
     getAddress$: jest.fn(() => of(address)),
+    getTransaction$: jest.fn(),
     getPubKeyAddress$: jest.fn(() => of(address)),
     getAddressTransactions$: jest.fn(history),
     getScriptHashTransactions$: jest.fn(history),
@@ -55,6 +56,7 @@ function setup({ paging, query = {}, chain = () => of(descPage(1, 25)), mempool 
   const mempoolRemovedTransactions$ = new Subject<any>();
   const blockTransactions$ = new Subject<any>();
   const blocks$ = new Subject<any>();
+  const multiScriptPubkeyTransactions$ = new Subject<any>();
   const state = {
     network: '',
     env: { OFFICIAL_MEMPOOL_SPACE: false, ORDPOOL_ADDRESS_PAGING: paging, ITEMS_PER_PAGE: itemsPerPage },
@@ -66,7 +68,7 @@ function setup({ paging, query = {}, chain = () => of(descPage(1, 25)), mempool 
     blockTransactions$,
     blocks$,
     accelerations$: NEVER,
-    multiScriptPubkeyTransactions$: NEVER,
+    multiScriptPubkeyTransactions$,
   };
   const ws = { want: jest.fn(), startTrackAddress: jest.fn(), stopTrackingAddress: jest.fn(), startTrackScriptPubkeys: jest.fn(), stopTrackingScriptPubkeys: jest.fn(), ensureTrackAccelerations: jest.fn(), stopTrackAccelerations: jest.fn() };
   const seo = { setTitle: jest.fn(), setDescription: jest.fn(), logSoft404: jest.fn() };
@@ -78,7 +80,7 @@ function setup({ paging, query = {}, chain = () => of(descPage(1, 25)), mempool 
     api as any, seo as any, new UntypedFormBuilder(),
     { nativeElement: document.createElement('div') } as any, { runOutsideAngular: (fn: () => unknown) => fn(), run: (fn: () => unknown) => fn() } as any,
   );
-  return { component, electrs, paramMap: route.paramMap, queryParamMap, mempoolTransactions$, mempoolRemovedTransactions$, blockTransactions$, blocks$, api };
+  return { component, electrs, paramMap: route.paramMap, queryParamMap, mempoolTransactions$, mempoolRemovedTransactions$, blockTransactions$, blocks$, multiScriptPubkeyTransactions$, api };
 }
 
 const txids = (c: AddressComponent) => c.transactions?.map((t) => t.txid);
@@ -515,6 +517,104 @@ describe('AddressComponent history paging', () => {
         component.ngOnDestroy();
       });
 
+      describe('rows of a block that leaves the chain', () => {
+        const inBlock = (n: number, block_hash: string, height: number) => ({ ...confirmed(n, height), status: { ...confirmed(n, height).status, block_hash } });
+        const history = () => of([inBlock(1, 'c', 1001), inBlock(2, 'c', 1001), inBlock(3, 'c', 1001), inBlock(4, 'a', 1000)]);
+        const chainSwitch = (blocks$: Subject<any>) => {
+          blocks$.next([{ height: 1001, id: 'c' }, { height: 1000, id: 'a' }]);
+          blocks$.next([{ height: 1002, id: 'e' }, { height: 1001, id: 'd' }, { height: 1000, id: 'a' }]);
+        };
+        const shown = (c: AddressComponent) => c.transactions.map((t) => [t.txid, t.status.confirmed, t.status.block_hash]);
+
+        it.each([['with pages', true], ['without pages', false]])('%s: each is asked for and shows where its transaction is now', (_name, paging) => {
+          const { component, electrs, blocks$ } = setup({ paging, chain: history, history });
+          component.ngOnInit();
+          const answers: Record<string, any> = {
+            [id(1)]: throwError(() => new HttpErrorResponse({ status: 404 })), // gone for good
+            [id(2)]: of(inBlock(2, 'e', 1002)),
+            [id(3)]: of(unconfirmed(3)),
+          };
+          electrs.getTransaction$.mockImplementation((txid: string) => answers[txid]);
+          chainSwitch(blocks$);
+          expect(electrs.getTransaction$).not.toHaveBeenCalled();
+          jest.advanceTimersByTime(6000);
+          expect(electrs.getTransaction$.mock.calls.map((c) => c[0])).toEqual([id(1), id(2), id(3)]);
+          // A 404 counts only when it holds: the server may not have the waiting transactions back yet.
+          expect(shown(component)).toEqual([[id(3), false, undefined], [id(2), true, 'e'], [id(1), true, 'c'], [id(4), true, 'a']]);
+          jest.advanceTimersByTime(3_600_000);
+          expect(shown(component)).toEqual([[id(3), false, undefined], [id(2), true, 'e'], [id(4), true, 'a']]);
+          component.ngOnDestroy();
+        });
+
+        it('a new tip on another predecessor replaces the known block, once', () => {
+          const { component, electrs, blocks$ } = setup({ paging: true, chain: () => of([inBlock(3, 'c', 1001), inBlock(4, 'a', 1000)]) });
+          component.ngOnInit();
+          electrs.getTransaction$.mockReturnValue(of(unconfirmed(3)));
+          const known = [{ height: 1001, id: 'c', previousblockhash: 'a' }, { height: 1000, id: 'a', previousblockhash: 'z' }];
+          blocks$.next(known);
+          // The list still holds 'c'; the new tip says that 'd' stands there.
+          const tip = { height: 1002, id: 'e', previousblockhash: 'd' };
+          blocks$.next([tip, ...known]);
+          jest.advanceTimersByTime(6000);
+          expect(shown(component)).toEqual([[id(3), false, undefined], [id(4), true, 'a']]);
+          expect(electrs.getAddress$).toHaveBeenCalledTimes(2);
+          blocks$.next([{ height: 1003, id: 'f', previousblockhash: 'e' }, tip, ...known]);
+          jest.advanceTimersByTime(6000);
+          expect(electrs.getTransaction$).toHaveBeenCalledTimes(1);
+          expect(electrs.getAddress$).toHaveBeenCalledTimes(2);
+          component.ngOnDestroy();
+        });
+
+        it('oldest first: the order of the server stays', () => {
+          const asc = () => of([inBlock(4, 'a', 1000), inBlock(3, 'c', 1001), inBlock(2, 'c', 1001)]);
+          const { component, electrs, blocks$ } = setup({ paging: true, query: { order: 'asc' }, chain: asc });
+          component.ngOnInit();
+          electrs.getTransaction$.mockImplementation((txid: string) => of(txid === id(3) ? unconfirmed(3) : inBlock(2, 'd', 1001)));
+          chainSwitch(blocks$);
+          jest.advanceTimersByTime(6000);
+          expect(shown(component)).toEqual([[id(4), true, 'a'], [id(3), false, undefined], [id(2), true, 'd']]);
+          component.ngOnDestroy();
+        });
+
+        it('a late 404 does not remove the row of a page loaded meanwhile', () => {
+          const { component, electrs, blocks$, queryParamMap } = setup({ paging: true, chain: () => of([inBlock(1, 'c', 1001)]) });
+          component.ngOnInit();
+          electrs.getTransaction$.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 404 })));
+          chainSwitch(blocks$);
+          jest.advanceTimersByTime(6000);
+          expect(electrs.getTransaction$).toHaveBeenCalledTimes(1);
+          electrs.getAddressChainTransactions$.mockImplementation(() => of([inBlock(1, 'e', 1002)]));
+          queryParamMap.next(convertToParamMap({}));
+          jest.advanceTimersByTime(3_600_000);
+          expect(electrs.getTransaction$).toHaveBeenCalledTimes(6);
+          expect(shown(component)).toEqual([[id(1), true, 'e']]);
+          component.ngOnDestroy();
+        });
+
+        it('a question without an answer leaves the row; a page left meanwhile takes no answer', () => {
+          const log = jest.spyOn(console, 'log').mockImplementation();
+          const one = () => of([inBlock(1, 'c', 1001)]);
+          const { component, electrs, blocks$, queryParamMap } = setup({ paging: true, chain: one });
+          component.ngOnInit();
+          electrs.getTransaction$.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 503 })));
+          chainSwitch(blocks$);
+          jest.advanceTimersByTime(3_600_000);
+          expect(shown(component)).toEqual([[id(1), true, 'c']]);
+          expect(log).toHaveBeenCalledTimes(1);
+          log.mockRestore();
+
+          const pending = new Subject<any>();
+          electrs.getTransaction$.mockReturnValue(pending);
+          blocks$.next([{ height: 1001, id: 'c' }]);
+          blocks$.next([{ height: 1001, id: 'f' }]);
+          jest.advanceTimersByTime(6000);
+          queryParamMap.next(convertToParamMap({ page: '2' }));
+          pending.next(unconfirmed(1));
+          expect(shown(component)).toEqual([[id(1), true, 'c']]);
+          component.ngOnDestroy();
+        });
+      });
+
       it('a row whose transaction sits in another block after a chain switch takes that block', () => {
         const inBlock = (block_hash: string, height: number) => ({ ...confirmed(1, height), status: { ...confirmed(1, height).status, block_hash } });
         const { component, blockTransactions$ } = setup({ paging: true, chain: () => of([inBlock('a', 1000)]) });
@@ -522,6 +622,48 @@ describe('AddressComponent history paging', () => {
         blockTransactions$.next(inBlock('b', 1001));
         expect(component.transactions).toHaveLength(1);
         expect(component.transactions[0].status).toEqual(inBlock('b', 1001).status);
+        component.ngOnDestroy();
+      });
+    });
+
+    describe('pages without page numbers count no transaction twice either', () => {
+      beforeEach(() => jest.useFakeTimers());
+      afterEach(() => jest.useRealTimers());
+      const HASH = 'ab'.repeat(32);
+      const SCRIPT = '0014' + '22'.repeat(20);
+      const totals = (c: AddressComponent) => [c.mempoolStats.tx_count, c.chainStats.tx_count];
+      const history = () => of([unconfirmed(777), confirmed(901, 1000), confirmed(900, 999)]);
+      const mempool_stats = { ...EMPTY_STATS, tx_count: 1 };
+
+      it.each([
+        ['the list without pages', { paging: false }, { ...ADDRESS_ANSWER, mempool_stats }, 'getAddress$'],
+        ['a script hash', { paging: true, path: 'scripthash/:id' }, { ...ADDRESS_ANSWER, mempool_stats, address: HASH, is_scripthash: true }, 'getScriptHashAddress$'],
+      ] as const)('%s', (_name, options, address, question) => {
+        const { component, electrs, blockTransactions$, multiScriptPubkeyTransactions$ } = setup({ ...options, address, history });
+        component.ngOnInit();
+        // A script hash page hears of its transactions by the script it found in its history.
+        if ('is_scripthash' in address) { component.scriptOutput = { scriptpubkey: SCRIPT } as any; }
+        const block = (...confirmedTxs: any[]) => 'is_scripthash' in address
+          ? multiScriptPubkeyTransactions$.next({ [SCRIPT]: { confirmed: confirmedTxs } })
+          : confirmedTxs.forEach((tx) => blockTransactions$.next(tx));
+        const asked = electrs[question];
+        expect(totals(component)).toEqual([1, 2]);
+
+        block(confirmed(900, 999), confirmed(901, 1000)); // its own rows
+        block(confirmed(5, 998)); // one below the loaded rows
+        expect(totals(component)).toEqual([1, 2]);
+        expect(txids(component)).toEqual([id(777), id(901), id(900)]);
+
+        asked.mockReturnValue(of({ ...address, mempool_stats: EMPTY_STATS, chain_stats: { ...STATS, tx_count: 9 } }));
+        block(confirmed(777, 1001), confirmed(902, 1001)); // the waiting row and a new one
+        expect(totals(component)).toEqual([0, 3]);
+        expect(txids(component).sort()).toEqual([id(777), id(902), id(901), id(900)].sort());
+        jest.advanceTimersByTime(6000);
+        expect(asked).toHaveBeenCalledTimes(2);
+        expect(asked).toHaveBeenLastCalledWith(address.address, expect.anything());
+        expect(totals(component)).toEqual([0, 9]);
+        expect(component.chainStats.scriptHash).toBe('is_scripthash' in address ? HASH : undefined);
+        expect(component.newTransactionsAvailable).toBe(false);
         component.ngOnDestroy();
       });
     });

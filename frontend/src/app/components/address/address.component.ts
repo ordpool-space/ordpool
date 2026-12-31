@@ -9,7 +9,7 @@ import { StateService } from '@app/services/state.service';
 import { AudioService } from '@app/services/audio.service';
 import { ApiService } from '@app/services/api.service';
 import { of, merge, Subscription, Observable, forkJoin, combineLatest, Subject } from 'rxjs';
-import { EMPTY, audit, defer, retry, timer } from 'rxjs'; // HACK -- Ordpool: address paging
+import { EMPTY, audit, defer, from, mergeMap, retry, timer } from 'rxjs'; // HACK -- Ordpool: address paging
 import { ownRetry } from '@app/services/http-retry.interceptor'; // HACK -- Ordpool
 import { backoffDelayMs } from '@app/shared/ordpool-backoff'; // HACK -- Ordpool
 import { SeoService } from '@app/services/seo.service';
@@ -31,6 +31,8 @@ const TOTALS_WAIT_MS = 6_000;
 const TOTALS_RETRIES = 5;
 const TOTALS_RETRY_BASE_MS = 30_000;
 const TOTALS_RETRY_MAX_MS = 240_000;
+// HACK -- Ordpool: rows of a replaced block asked for at the same time
+const ROWS_ASKED_AT_ONCE = 4;
 
 // HACK -- Ordpool: the result of loading one page of the history
 type PageOutcome = { rows: Transaction[]; mempool: Transaction[] } | { problem: PagingProblem };
@@ -254,11 +256,12 @@ export class AddressComponent implements OnInit, OnDestroy {
   private historyShown = false;
   /** With paging: a page of this address began with a transaction of the last 30 days. */
   private recentActivity = false;
-  /** With paging: the height of the newest confirmed row the page was loaded with; -1 without one. */
+  /** The height of the newest confirmed row the page was loaded with; -1 without one. */
   private pageTopHeight = -1;
-  /** With paging: a block named a transaction of this address, so the totals are asked for again (handleBlockTx). */
+  /** A block named a transaction of this address, so the totals are asked for again (handleBlockTx). */
   private totalsRefresh$ = new Subject<void>();
   private totalsSubscription: Subscription;
+  private replacedBlocksSubscription: Subscription;
   pagingProblem: PagingProblem | null = null;
   newTransactionsAvailable = false;
   /** The loaded address; null while another address loads. */
@@ -328,40 +331,55 @@ export class AddressComponent implements OnInit, OnDestroy {
           }),
         )),
       ).subscribe((outcome) => this.applyPage(outcome));
-
-      // One question for all transactions of a block, and of the blocks a
-      // restarted backend names again. The wait is half random: every open page
-      // hears of the same block, or of the same restart, at the same moment.
-      this.totalsSubscription = merge(this.totalsRefresh$, this.replacedBlocks$()).pipe(
-        audit(() => timer(backoffDelayMs(0, TOTALS_WAIT_MS, TOTALS_WAIT_MS))),
-        switchMap(() => {
-          const address = this.address;
-          if (!address) {
-            return EMPTY;
-          }
-          return defer(() => address.is_pubkey
-            ? this.electrsApiService.getPubKeyAddress$(this.addressString, ownRetry())
-            : this.electrsApiService.getAddress$(this.addressString, ownRetry())
-          ).pipe(
-            // Whatever the refusal (429 and 503 included), nobody but this page
-            // knows that its totals wait: it asks again, with growing waits, and
-            // stops when the visitor has gone to another address.
-            retry({
-              count: TOTALS_RETRIES,
-              delay: (_error, attempt) => this.address === address
-                ? timer(backoffDelayMs(attempt - 1, TOTALS_RETRY_BASE_MS, TOTALS_RETRY_MAX_MS))
-                : EMPTY,
-            }),
-            filter(() => this.address === address),
-            catchError((err) => {
-              // The totals stay as shown; the next block with a transaction of this address asks again.
-              console.log(err);
-              return EMPTY;
-            }),
-          );
-        }),
-      ).subscribe((fresh) => this.applyTotals(fresh));
     }
+
+    // HACK -- Ordpool: one question for all transactions of a block, and of the
+    // blocks a restarted backend names again. The wait is half random: every
+    // open page hears of the same block, or of the same restart, at the same moment.
+    this.totalsSubscription = this.totalsRefresh$.pipe(
+      audit(() => timer(backoffDelayMs(0, TOTALS_WAIT_MS, TOTALS_WAIT_MS))),
+      switchMap(() => !this.address ? EMPTY : this.askAgain((address) => address.is_scripthash
+        ? this.electrsApiService.getScriptHashAddress$(this.addressString, ownRetry())
+        : address.is_pubkey
+        ? this.electrsApiService.getPubKeyAddress$(this.addressString, ownRetry())
+        : this.electrsApiService.getAddress$(this.addressString, ownRetry())
+      ).pipe(
+        catchError((err) => {
+          // The totals stay as shown; the next block with a transaction of this address asks again.
+          console.log(err);
+          return EMPTY;
+        }),
+      )),
+    ).subscribe((fresh) => this.applyTotals(fresh));
+
+    // HACK -- Ordpool: blocks have left the chain. The backend names no
+    // transactions for that, so the page asks: for its totals, and for each of
+    // its rows from such a block.
+    this.replacedBlocksSubscription = this.replacedBlocks$().pipe(
+      tap(() => this.totalsRefresh$.next()),
+      mergeMap((gone) => timer(backoffDelayMs(0, TOTALS_WAIT_MS, TOTALS_WAIT_MS)).pipe(
+        switchMap(() => from((this.transactions ?? []).filter((row) => gone.has(row.status.block_hash)))),
+      )),
+      mergeMap((row) => this.askAgain(() => this.electrsApiService.getTransaction$(row.txid, ownRetry())).pipe(
+        map((tx) => ({ row, status: tx.status })),
+        catchError((err) => {
+          if (err?.status === 404) {
+            return of({ row, status: null }); // neither in a block nor waiting
+          }
+          console.log(err);
+          return EMPTY;
+        }),
+      ), ROWS_ASKED_AT_ONCE),
+    ).subscribe(({ row, status }) => {
+      if (!this.transactions?.includes(row)) {
+        return;
+      }
+      if (status) {
+        this.setRowStatus(row, status);
+      } else {
+        this.removeTransaction(row);
+      }
+    });
 
     // HACK -- Ordpool: the load also re-runs on reload$ ("Try again"); upstream: this.route.paramMap
     this.mainSubscription = combineLatest([this.route.paramMap, this.reload$.pipe(startWith(undefined))])
@@ -547,6 +565,7 @@ export class AddressComponent implements OnInit, OnDestroy {
         }
         this.transactions = this.tempTransactions;
         this.sortTransactions();
+        this.pageTopHeight = this.transactions.find((tx) => tx.status.confirmed)?.status.block_height ?? -1; // HACK -- Ordpool
         if (this.transactions.length === (this.mempoolStats.tx_count + this.chainStats.tx_count)) {
           this.fullyLoaded = true;
         }
@@ -648,37 +667,90 @@ export class AddressComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * HACK -- Ordpool: with paging, a block's transaction that this page does not
-   * have as waiting. It counts nothing here; a row appears only on the newest
-   * page and only from a block above the ones the page was loaded with.
+   * HACK -- Ordpool: a block's transaction that this page does not have as
+   * waiting. It counts nothing here; a row appears only at the newest end of the
+   * history and only from a block above the ones the page was loaded with.
    */
   private handleBlockTxNotWaiting(transaction: Transaction, row: Transaction | undefined): void {
     if (row) {
       if (row.status.block_hash !== transaction.status.block_hash) {
-        // another block holds it after a chain switch
-        row.status = transaction.status;
-        this.transactions = this.transactions.slice();
-        this.updateBlockGroups();
+        this.setRowStatus(row, transaction.status); // another block holds it after a chain switch
       }
       return;
     }
-    if (this.transactions && isNewestPage(this.pagingState) && transaction.status.block_height > this.pageTopHeight
+    if (this.address.is_scripthash) {
+      this.syncScriptOutput([transaction]);
+    }
+    if (this.transactions && this.showsNewest && transaction.status.block_height > this.pageTopHeight
       && this.addTransaction(transaction, false)) {
       this.audioService.playSound('magic');
       this.processTransactionsInputs([transaction], true);
+      this.updateBlockGroups();
     }
   }
 
-  /** HACK -- Ordpool: emits when a height this page knows holds another block, so blocks have left the chain. */
-  private replacedBlocks$(): Observable<void> {
+  /** HACK -- Ordpool: the newest transactions are on the page: without paging always, with paging on the first page newest first. */
+  private get showsNewest(): boolean {
+    return !this.pagingActive || isNewestPage(this.pagingState);
+  }
+
+  /** HACK -- Ordpool: a row moves only where the newest rows stand; any other page keeps the server's order. */
+  private setRowStatus(row: Transaction, status: Transaction['status']): void {
+    row.status = status;
+    if (this.showsNewest) {
+      this.sortTransactions();
+    } else {
+      this.transactions = this.transactions.slice();
+      this.updateBlockGroups();
+    }
+  }
+
+  /**
+   * HACK -- Ordpool: a question in the background about the address shown.
+   * Whatever the refusal (429 and 503 included), nobody but this page knows that
+   * something on it waits for the answer: it asks again, with growing waits. When
+   * the visitor has gone to another address it stops, and a late answer is dropped.
+   */
+  private askAgain<T>(question: (address: Address) => Observable<T>): Observable<T> {
+    const address = this.address;
+    return defer(() => question(address)).pipe(
+      retry({
+        count: TOTALS_RETRIES,
+        delay: (_error, attempt) => this.address === address
+          ? timer(backoffDelayMs(attempt - 1, TOTALS_RETRY_BASE_MS, TOTALS_RETRY_MAX_MS))
+          : EMPTY,
+      }),
+      filter(() => this.address === address),
+    );
+  }
+
+  /**
+   * HACK -- Ordpool: emits the hashes of the blocks that have left the chain.
+   * Which block a height holds is what the block above names as its predecessor;
+   * for the tip it is the tip itself. A backend with a block index sends its
+   * whole list again after a chain switch, one without only the new tip.
+   */
+  private replacedBlocks$(): Observable<Set<string>> {
     const known = new Map<number, string>();
     return this.stateService.blocks$.pipe(
-      filter((blocks) => {
-        const replaced = blocks.some((block) => known.has(block.height) && known.get(block.height) !== block.id);
-        blocks.forEach((block) => known.set(block.height, block.id));
-        return replaced;
+      map((blocks) => {
+        const chain = new Map(blocks.map((block) => [block.height, block.id]));
+        for (const block of blocks) {
+          if (block.previousblockhash) {
+            chain.set(block.height - 1, block.previousblockhash);
+          }
+        }
+        const gone = new Set<string>();
+        for (const [height, hash] of chain) {
+          const before = known.get(height);
+          if (before && before !== hash) {
+            gone.add(before);
+          }
+          known.set(height, hash);
+        }
+        return gone;
       }),
-      map(() => undefined),
+      filter((gone) => gone.size > 0),
     );
   }
 
@@ -693,13 +765,11 @@ export class AddressComponent implements OnInit, OnDestroy {
     // again. Only a transaction this page has as waiting moves at once; any
     // other may be in the loaded totals already. The server has the last word
     // on both: its totals follow a few seconds later.
-    if (this.pagingActive) {
-      this.totalsRefresh$.next();
-      const row = this.transactions?.find((t) => t.txid === transaction.txid);
-      if (!counted && (!row || row.status.confirmed)) {
-        this.handleBlockTxNotWaiting(transaction, row);
-        return;
-      }
+    this.totalsRefresh$.next();
+    const row = this.transactions?.find((t) => t.txid === transaction.txid);
+    if (!counted && (!row || row.status.confirmed)) {
+      this.handleBlockTxNotWaiting(transaction, row);
+      return;
     }
     if (this.address.is_scripthash) {
       this.syncScriptOutput([transaction]);
@@ -1151,22 +1221,21 @@ export class AddressComponent implements OnInit, OnDestroy {
    * the balance chart loads its history again when that object changes.
    */
   private applyTotals(fresh: Address): void {
-    if (fresh.chain_stats.tx_count > this.chainStats.tx_count && !isNewestPage(this.pagingState)) {
+    if (fresh.chain_stats.tx_count > this.chainStats.tx_count && !this.showsNewest) {
       this.newTransactionsAvailable = true;
     }
-    this.chainStats = new AddressStats(fresh.chain_stats, this.chainStats.address, this.chainStats.scriptpubkey);
-    this.mempoolStats = new AddressStats(fresh.mempool_stats, this.mempoolStats.address, this.mempoolStats.scriptpubkey);
+    this.updateChainStats(fresh);
   }
 
-  updateChainStats(): void {
+  updateChainStats(totals: Address = this.address): void { // HACK -- Ordpool: totals
     const scriptpubkey = this.address.is_scripthash
       ? this.scriptOutput?.scriptpubkey
       : this.address.is_pubkey
       ? (this.address.address.length === 66 ? '21' : '41') + this.address.address + 'ac'
       : undefined;
     const hash = this.address.is_scripthash ? this.address.address : undefined;
-    this.chainStats = new AddressStats(this.address.chain_stats, this.address.address, scriptpubkey, hash);
-    this.mempoolStats = new AddressStats(this.address.mempool_stats, this.address.address, scriptpubkey, hash);
+    this.chainStats = new AddressStats(totals.chain_stats, this.address.address, scriptpubkey, hash);
+    this.mempoolStats = new AddressStats(totals.mempool_stats, this.address.address, scriptpubkey, hash);
   }
 
   get pqbFundedCount(): number {
@@ -1416,7 +1485,8 @@ export class AddressComponent implements OnInit, OnDestroy {
     cancelAnimationFrame(this.scrollSpyFrame);
     this.mainSubscription.unsubscribe();
     this.pagingSubscription?.unsubscribe(); // HACK -- Ordpool: address paging
-    this.totalsSubscription?.unsubscribe(); // HACK -- Ordpool: address paging
+    this.totalsSubscription.unsubscribe(); // HACK -- Ordpool
+    this.replacedBlocksSubscription.unsubscribe(); // HACK -- Ordpool
     this.mempoolTxSubscription.unsubscribe();
     this.mempoolRemovedTxSubscription.unsubscribe();
     this.blockTxSubscription.unsubscribe();

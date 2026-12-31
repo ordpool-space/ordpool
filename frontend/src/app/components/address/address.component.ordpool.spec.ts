@@ -35,6 +35,7 @@ function setup(transactions: () => any) {
     mempoolTransactions$: NEVER,
     mempoolRemovedTransactions$: NEVER,
     blockTransactions$: NEVER,
+    blocks$: NEVER,
     accelerations$: NEVER,
     multiScriptPubkeyTransactions$: NEVER,
   };

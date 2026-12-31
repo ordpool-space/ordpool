@@ -62,6 +62,8 @@ describe('opting out of the interceptor retry', () => {
     ['getHistoricalPoolsHashrate$', (c) => api.getHistoricalPoolsHashrate$('1y', c)],
     ['getPaymentStatus$', (c) => services.getPaymentStatus$('o', c)],
     ['getAddress$', (c) => electrs.getAddress$('a', c)],
+    ['getScriptHashAddress$', (c) => electrs.getScriptHashAddress$('s', c)],
+    ['getTransaction$', (c) => electrs.getTransaction$('t', c)],
   ];
 
   it.each(calls)('%s is sent once on 504 with ownRetry(), three times without', (_name, call) => {
@@ -87,6 +89,8 @@ describe('callers with their own retry pass ownRetry()', () => {
     ['components/hashrates-chart-pools/hashrate-chart-pools.component.ts', /getHistoricalPoolsHashrate\$\(timespan, ownRetry\(\)\)/],
     ['components/bitcoin-invoice/bitcoin-invoice.component.ts', /getPaymentStatus\$\(this\.invoice\.btcpayInvoiceId, ownRetry\(\)\)/],
     ['components/address/address.component.ts', /getAddress\$\(this\.addressString, ownRetry\(\)\)/],
+    ['components/address/address.component.ts', /getScriptHashAddress\$\(this\.addressString, ownRetry\(\)\)/],
+    ['components/address/address.component.ts', /getTransaction\$\(row\.txid, ownRetry\(\)\)/],
     ['components/address/address.component.ts', /getPubKeyAddress\$\(this\.addressString, ownRetry\(\)\)/],
   ];
 

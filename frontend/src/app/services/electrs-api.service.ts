@@ -111,8 +111,9 @@ export class ElectrsApiService {
     return this.httpClient.get<BlockExtended[]>(this.apiBaseUrl + this.apiBasePath + '/api/blocks/' + (height || ''));
   }
 
-  getTransaction$(txId: string): Observable<Transaction> {
-    return this.httpClient.get<Transaction>(this.apiBaseUrl + this.apiBasePath + '/api/tx/' + txId);
+  // HACK -- Ordpool: context = ownRetry() for a caller that retries itself (http-retry.interceptor.ts)
+  getTransaction$(txId: string, context?: HttpContext): Observable<Transaction> {
+    return this.httpClient.get<Transaction>(this.apiBaseUrl + this.apiBasePath + '/api/tx/' + txId, { context });
   }
 
   getTransactionHex$(txId: string): Observable<string> {
@@ -175,8 +176,9 @@ export class ElectrsApiService {
     );
   }
 
-  getScriptHashAddress$(scriptHash: string): Observable<Address> {
-    return this.httpClient.get<ScriptHash>(this.apiBaseUrl + this.apiBasePath + '/api/scripthash/' + scriptHash).pipe(
+  // HACK -- Ordpool: context = ownRetry() for a caller that retries itself (http-retry.interceptor.ts)
+  getScriptHashAddress$(scriptHash: string, context?: HttpContext): Observable<Address> {
+    return this.httpClient.get<ScriptHash>(this.apiBaseUrl + this.apiBasePath + '/api/scripthash/' + scriptHash, { context }).pipe(
       switchMap((scripthash: ScriptHash) => {
         return of({
           ...scripthash,
