@@ -54,6 +54,7 @@ function setup({ paging, query = {}, chain = () => of(descPage(1, 25)), mempool 
   const mempoolTransactions$ = new Subject<any>();
   const mempoolRemovedTransactions$ = new Subject<any>();
   const blockTransactions$ = new Subject<any>();
+  const blocks$ = new Subject<any>();
   const state = {
     network: '',
     env: { OFFICIAL_MEMPOOL_SPACE: false, ORDPOOL_ADDRESS_PAGING: paging, ITEMS_PER_PAGE: itemsPerPage },
@@ -63,6 +64,7 @@ function setup({ paging, query = {}, chain = () => of(descPage(1, 25)), mempool 
     mempoolTransactions$,
     mempoolRemovedTransactions$,
     blockTransactions$,
+    blocks$,
     accelerations$: NEVER,
     multiScriptPubkeyTransactions$: NEVER,
   };
@@ -76,7 +78,7 @@ function setup({ paging, query = {}, chain = () => of(descPage(1, 25)), mempool 
     api as any, seo as any, new UntypedFormBuilder(),
     { nativeElement: document.createElement('div') } as any, { runOutsideAngular: (fn: () => unknown) => fn(), run: (fn: () => unknown) => fn() } as any,
   );
-  return { component, electrs, paramMap: route.paramMap, queryParamMap, mempoolTransactions$, mempoolRemovedTransactions$, blockTransactions$, api };
+  return { component, electrs, paramMap: route.paramMap, queryParamMap, mempoolTransactions$, mempoolRemovedTransactions$, blockTransactions$, blocks$, api };
 }
 
 const txids = (c: AddressComponent) => c.transactions?.map((t) => t.txid);
@@ -347,6 +349,181 @@ describe('AddressComponent history paging', () => {
       blockTransactions$.next(confirmed(777, 1001));
       expect([component.mempoolStats.tx_count, component.chainStats.tx_count]).toEqual([1, 3]);
       component.ngOnDestroy();
+    });
+
+    describe('a block names a transaction the page does not have as waiting', () => {
+      beforeEach(() => jest.useFakeTimers());
+      afterEach(() => jest.useRealTimers());
+      const totals = (c: AddressComponent) => [c.mempoolStats.tx_count, c.chainStats.tx_count];
+      const counting = (tx_count: number) => ({ ...ADDRESS_ANSWER, chain_stats: { ...STATS, tx_count } });
+      // The address of the history in e2e/paging/paging-harness.ts.
+      const OTHER = 'bc1qj2uv8ft04sfpmhxll0y9kqhmnmmgzqu2zplyzu';
+
+      it('one of its own confirmed rows: no second count, the order stays, the server is asked once', () => {
+        const asc = [confirmed(3, 10), confirmed(2, 11), confirmed(1, 12)];
+        const { component, electrs, blockTransactions$ } = setup({ paging: true, query: { order: 'asc' }, chain: () => of(asc) });
+        component.ngOnInit();
+        const rows = txids(component);
+        blockTransactions$.next(confirmed(2, 11));
+        blockTransactions$.next(confirmed(1, 12));
+        expect(totals(component)).toEqual([0, 2]);
+        expect(txids(component)).toEqual(rows);
+        jest.advanceTimersByTime(6000);
+        expect(electrs.getAddress$).toHaveBeenCalledTimes(2);
+        expect(totals(component)).toEqual([0, 2]);
+        expect(component.newTransactionsAvailable).toBe(false);
+        component.ngOnDestroy();
+      });
+
+      it('an older one of another page: no row, no second count', () => {
+        const { component, blockTransactions$ } = setup({ paging: true });
+        component.ngOnInit();
+        const rows = txids(component);
+        blockTransactions$.next(confirmed(999, 1000)); // the height of the page's newest row
+        jest.advanceTimersByTime(6000);
+        expect(txids(component)).toEqual(rows);
+        expect(totals(component)).toEqual([0, 2]);
+        component.ngOnDestroy();
+      });
+
+      it('a new one: its row on the newest page, the totals of the server, the chart untouched', () => {
+        const { component, electrs, blockTransactions$ } = setup({ paging: true });
+        component.ngOnInit();
+        const chartInput = component.address.chain_stats;
+        electrs.getAddress$.mockReturnValue(of({ ...ADDRESS_ANSWER, chain_stats: { ...STATS, tx_count: 4, funded_txo_sum: 9000 } }));
+        blockTransactions$.next(confirmed(998, 1001));
+        blockTransactions$.next(confirmed(999, 1001));
+        expect(txids(component).slice(0, 3).sort()).toEqual([id(1), id(998), id(999)].sort());
+        jest.advanceTimersByTime(6000);
+        expect(totals(component)).toEqual([0, 4]);
+        expect(component.chainStats.funded_txo_sum).toBe(9000);
+        expect(component.address.chain_stats).toBe(chartInput);
+        component.ngOnDestroy();
+      });
+
+      it('a new one on any other page is announced once the server counts it', () => {
+        const { component, electrs, blockTransactions$ } = setup({ paging: true, query: { page: '2' } });
+        component.ngOnInit();
+        electrs.getAddress$.mockReturnValue(of({ ...ADDRESS_ANSWER, chain_stats: { ...STATS, tx_count: 3 } }));
+        blockTransactions$.next(confirmed(999, 1001));
+        expect(component.newTransactionsAvailable).toBe(false);
+        jest.advanceTimersByTime(6000);
+        expect(component.newTransactionsAvailable).toBe(true);
+        expect(totals(component)).toEqual([0, 3]);
+        component.ngOnDestroy();
+      });
+
+      it('a refused question keeps the totals and is asked again by itself', () => {
+        const { component, electrs, blockTransactions$ } = setup({ paging: true });
+        component.ngOnInit();
+        electrs.getAddress$
+          .mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 429 })))
+          .mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 0 })))
+          .mockReturnValue(of(counting(3)));
+        blockTransactions$.next(confirmed(999, 1001));
+        jest.advanceTimersByTime(6000);
+        expect(electrs.getAddress$).toHaveBeenCalledTimes(2);
+        expect(totals(component)).toEqual([0, 2]);
+        jest.advanceTimersByTime(30_000);
+        expect(electrs.getAddress$).toHaveBeenCalledTimes(3);
+        expect(totals(component)).toEqual([0, 2]);
+        jest.advanceTimersByTime(60_000);
+        expect(totals(component)).toEqual([0, 3]);
+        component.ngOnDestroy();
+      });
+
+      it('gives up after five repeats, with the totals as shown; the next block asks again', () => {
+        const log = jest.spyOn(console, 'log').mockImplementation();
+        const { component, electrs, blockTransactions$ } = setup({ paging: true });
+        component.ngOnInit();
+        electrs.getAddress$.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 503 })));
+        blockTransactions$.next(confirmed(999, 1001));
+        jest.advanceTimersByTime(3_600_000);
+        expect(electrs.getAddress$).toHaveBeenCalledTimes(1 + 1 + 5);
+        expect(log).toHaveBeenCalledTimes(1);
+        expect(totals(component)).toEqual([0, 2]);
+        electrs.getAddress$.mockReturnValue(of(counting(4)));
+        blockTransactions$.next(confirmed(998, 1002));
+        jest.advanceTimersByTime(6000);
+        expect(totals(component)).toEqual([0, 4]);
+        log.mockRestore();
+        component.ngOnDestroy();
+      });
+
+      it('another address: a late answer counts for nothing, and a refused question is not repeated', () => {
+        const other = { ...counting(7), address: OTHER };
+        for (const late of ['answer', 'refusal']) {
+          const pending = new Subject<any>();
+          const { component, electrs, paramMap, blockTransactions$ } = setup({ paging: true });
+          component.ngOnInit();
+          electrs.getAddress$.mockReturnValueOnce(pending);
+          blockTransactions$.next(confirmed(999, 1001));
+          jest.advanceTimersByTime(6000);
+          expect(electrs.getAddress$).toHaveBeenCalledTimes(2);
+          electrs.getAddress$.mockReturnValue(of(other));
+          paramMap.next(convertToParamMap({ id: OTHER }));
+          expect(totals(component)).toEqual([0, 7]);
+          if (late === 'answer') { pending.next(counting(3)); } else { pending.error(new HttpErrorResponse({ status: 429 })); }
+          jest.advanceTimersByTime(3_600_000);
+          expect(totals(component)).toEqual([0, 7]);
+          expect(electrs.getAddress$).toHaveBeenCalledTimes(3);
+          component.ngOnDestroy();
+        }
+      });
+
+      it('open pages do not all ask at the same moment', () => {
+        const askedAfter = (random: number) => {
+          const spy = jest.spyOn(Math, 'random').mockReturnValue(random);
+          const { component, electrs, blockTransactions$ } = setup({ paging: true });
+          component.ngOnInit();
+          blockTransactions$.next(confirmed(999, 1001));
+          let ms = 0;
+          while (electrs.getAddress$.mock.calls.length < 2 && ms < 10_000) { jest.advanceTimersByTime(100); ms += 100; }
+          component.ngOnDestroy();
+          spy.mockRestore();
+          return ms;
+        };
+        expect([0, 0.5, 1].map(askedAfter)).toEqual([3000, 4500, 6000]);
+      });
+
+      it('a waiting row that a block takes moves at once, and the server has the last word', () => {
+        const { component, electrs, blockTransactions$ } = setup({
+          paging: true, mempool: () => of([unconfirmed(777)]),
+          address: { ...ADDRESS_ANSWER, mempool_stats: { ...EMPTY_STATS, tx_count: 1 } },
+        });
+        component.ngOnInit();
+        electrs.getAddress$.mockReturnValue(of(counting(5)));
+        blockTransactions$.next(confirmed(777, 1001));
+        expect(totals(component)).toEqual([0, 3]);
+        jest.advanceTimersByTime(6000);
+        expect(totals(component)).toEqual([0, 5]);
+        component.ngOnDestroy();
+      });
+
+      it('a block that leaves the chain: the totals are asked for again; known and new blocks ask nothing', () => {
+        const { component, electrs, blocks$ } = setup({ paging: true });
+        component.ngOnInit();
+        electrs.getAddress$.mockReturnValue(of(counting(1)));
+        blocks$.next([{ height: 1000, id: 'a' }, { height: 999, id: 'b' }]);
+        blocks$.next([{ height: 1001, id: 'c' }, { height: 1000, id: 'a' }, { height: 999, id: 'b' }]);
+        jest.advanceTimersByTime(6000);
+        expect(electrs.getAddress$).toHaveBeenCalledTimes(1);
+        blocks$.next([{ height: 1001, id: 'd' }, { height: 1000, id: 'a' }]);
+        jest.advanceTimersByTime(6000);
+        expect(electrs.getAddress$).toHaveBeenCalledTimes(2);
+        expect(totals(component)).toEqual([0, 1]);
+        component.ngOnDestroy();
+      });
+
+      it('a row whose transaction sits in another block after a chain switch takes that block', () => {
+        const inBlock = (block_hash: string, height: number) => ({ ...confirmed(1, height), status: { ...confirmed(1, height).status, block_hash } });
+        const { component, blockTransactions$ } = setup({ paging: true, chain: () => of([inBlock('a', 1000)]) });
+        component.ngOnInit();
+        blockTransactions$.next(inBlock('b', 1001));
+        expect(component.transactions).toHaveLength(1);
+        expect(component.transactions[0].status).toEqual(inBlock('b', 1001).status);
+        component.ngOnDestroy();
+      });
     });
 
     it('a script hash page loads the history by its hash, without pages', () => {

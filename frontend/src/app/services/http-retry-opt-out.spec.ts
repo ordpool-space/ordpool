@@ -5,6 +5,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { NEVER, Observable, Subject } from 'rxjs';
 import { ApiService } from './api.service';
+import { ElectrsApiService } from './electrs-api.service';
 import { HttpRetryInterceptor, ownRetry } from './http-retry.interceptor';
 import { ServicesApiServices } from './services-api.service';
 import { defaultEnv } from './state.service';
@@ -19,6 +20,7 @@ describe('opting out of the interceptor retry', () => {
   let ctl: HttpTestingController;
   let api: ApiService;
   let services: ServicesApiServices;
+  let electrs: ElectrsApiService;
 
   beforeEach(() => {
     jest.useFakeTimers();
@@ -33,6 +35,7 @@ describe('opting out of the interceptor retry', () => {
     const http = TestBed.inject(HttpClient);
     const state = { env: { ...defaultEnv, SERVICES_API: '/services' }, isBrowser: true, networkChanged$: new Subject<string>(), servicesBackendInfo$: new Subject() };
     api = new ApiService(http, state as any, {} as any, {} as any);
+    electrs = new ElectrsApiService(http, state as any);
     services = new ServicesApiServices(http, state as any, { getAuth: () => null } as any, { events: NEVER } as any);
   });
   afterEach(() => { jest.useRealTimers(); ctl.verify(); });
@@ -58,6 +61,7 @@ describe('opting out of the interceptor retry', () => {
     ['getBlockTxAudit$', (c) => api.getBlockTxAudit$('h', 't', c)],
     ['getHistoricalPoolsHashrate$', (c) => api.getHistoricalPoolsHashrate$('1y', c)],
     ['getPaymentStatus$', (c) => services.getPaymentStatus$('o', c)],
+    ['getAddress$', (c) => electrs.getAddress$('a', c)],
   ];
 
   it.each(calls)('%s is sent once on 504 with ownRetry(), three times without', (_name, call) => {
@@ -82,6 +86,8 @@ describe('callers with their own retry pass ownRetry()', () => {
     ['components/tracker/tracker.component.ts', /getCpfpinfo\$\(txId, ownRetry\(\)\)/],
     ['components/hashrates-chart-pools/hashrate-chart-pools.component.ts', /getHistoricalPoolsHashrate\$\(timespan, ownRetry\(\)\)/],
     ['components/bitcoin-invoice/bitcoin-invoice.component.ts', /getPaymentStatus\$\(this\.invoice\.btcpayInvoiceId, ownRetry\(\)\)/],
+    ['components/address/address.component.ts', /getAddress\$\(this\.addressString, ownRetry\(\)\)/],
+    ['components/address/address.component.ts', /getPubKeyAddress\$\(this\.addressString, ownRetry\(\)\)/],
   ];
 
   it.each(sites)('%s: %s', (file, call) => {

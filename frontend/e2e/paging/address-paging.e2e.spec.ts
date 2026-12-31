@@ -141,6 +141,33 @@ for (const { name, viewport } of VIEWPORTS) {
       expect(h.unanswered).toEqual([]);
     });
 
+    test('blocks named again: totals, balance and order stay as the server has them', async ({ page }) => {
+      const h = await setUpPaging(page);
+      await page.goto(`/address/${ADDRESS}`);
+      await expectRows(page, FIRST);
+      const total = page.getByTestId('address-tx-total');
+      await expect(total).toHaveText(`${CONFIRMED + UNCONFIRMED} transactions`);
+      const figures = () => page.locator('table', { hasText: 'Confirmed balance' }).innerText();
+      const before = await figures();
+
+      for (const [order, rows] of [['desc', FIRST], ['asc', ASC.slice(0, PAGE_SIZE)]] as const) {
+        if (order === 'asc') {
+          await page.getByTestId('pager-order-asc').click();
+          await expectRows(page, [...rows]);
+        }
+        h.addressRequests.length = 0;
+        // The whole confirmed history, block by block, as a restarted backend names its latest blocks.
+        for (let i = CONFIRMED - 2; i >= 0; i -= 2) { h.send({ 'block-transactions': HISTORY.slice(i, i + 2) }); }
+        // The page has taken them all once it asks for the totals; one question for all.
+        await expect.poll(() => h.addressRequests).toEqual([`/api/address/${ADDRESS}`]);
+        await expect(total).toHaveText(`${CONFIRMED + UNCONFIRMED} transactions`);
+        expect(await figures()).toBe(before);
+        await expectRows(page, [...rows]);
+        await expect(page.getByTestId('pager-new-transactions')).toHaveCount(0);
+      }
+      expect(h.unanswered).toEqual([]);
+    });
+
     test('the numbers below the list move the view as well', async ({ page }) => {
       await setUpPaging(page);
       await page.goto(`/address/${ADDRESS}`);

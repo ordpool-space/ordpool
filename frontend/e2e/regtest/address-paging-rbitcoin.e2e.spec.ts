@@ -262,6 +262,8 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 900 
       await link('Last').click();
       await expect.poll(query).toBe('?order=asc&page=3');
       await rows(page).toEqual(oldestFirst.slice(2 * PAGE_SIZE));
+      // The backend has just started and names its latest blocks to the open page; none of them counts twice.
+      await expect(page.getByTestId('address-tx-total')).toHaveText(`${CONFIRMED + unconfirmed.length} transactions`);
 
       await expect(page.getByTestId('pager-error')).toHaveCount(0);
       expect(failed).toEqual([]);

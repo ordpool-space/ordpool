@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import { HttpClient, HttpParams, HttpResponse } from '@angular/common/http';
+import { HttpClient, HttpContext, HttpParams, HttpResponse } from '@angular/common/http';
 import { BehaviorSubject, Observable, catchError, filter, from, of, shareReplay, switchMap, take, tap } from 'rxjs';
 import { Transaction, Address, Outspend, Recent, Asset, ScriptHash, AddressTxSummary, Utxo, AssetRegistryItem } from '@interfaces/electrs.interface';
 import { StateService } from '@app/services/state.service';
@@ -149,13 +149,15 @@ export class ElectrsApiService {
     return this.httpClient.get(this.apiBaseUrl + this.apiBasePath + '/api/block/' + hash + '/txid/' + index, { responseType: 'text' });
   }
 
-  getAddress$(address: string): Observable<Address> {
-    return this.httpClient.get<Address>(this.apiBaseUrl + this.apiBasePath + '/api/address/' + address);
+  // HACK -- Ordpool: context = ownRetry() for a caller that retries itself (http-retry.interceptor.ts)
+  getAddress$(address: string, context?: HttpContext): Observable<Address> {
+    return this.httpClient.get<Address>(this.apiBaseUrl + this.apiBasePath + '/api/address/' + address, { context });
   }
 
-  getPubKeyAddress$(pubkey: string): Observable<Address> {
+  // HACK -- Ordpool: context = ownRetry() for a caller that retries itself (http-retry.interceptor.ts)
+  getPubKeyAddress$(pubkey: string, context?: HttpContext): Observable<Address> {
     const scriptpubkey = (pubkey.length === 130 ? '41' : '21') + pubkey + 'ac';
-    return this.getScriptHash$(scriptpubkey).pipe(
+    return this.getScriptHash$(scriptpubkey, context).pipe(
       switchMap((scripthash: ScriptHash) => {
         return of({
           ...scripthash,
@@ -166,9 +168,10 @@ export class ElectrsApiService {
     );
   }
 
-  getScriptHash$(script: string): Observable<ScriptHash> {
+  // HACK -- Ordpool: context = ownRetry() for a caller that retries itself (http-retry.interceptor.ts)
+  getScriptHash$(script: string, context?: HttpContext): Observable<ScriptHash> {
     return from(calcScriptHash$(script)).pipe(
-      switchMap(scriptHash => this.httpClient.get<ScriptHash>(this.apiBaseUrl + this.apiBasePath + '/api/scripthash/' + scriptHash))
+      switchMap(scriptHash => this.httpClient.get<ScriptHash>(this.apiBaseUrl + this.apiBasePath + '/api/scripthash/' + scriptHash, { context }))
     );
   }
 
