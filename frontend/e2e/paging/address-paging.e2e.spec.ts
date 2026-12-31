@@ -71,6 +71,76 @@ for (const { name, viewport } of VIEWPORTS) {
       expect(h.unanswered).toEqual([]);
     });
 
+    test('the balance chart stays while the pages change: its history is asked once per address', async ({ page }) => {
+      const h = await setUpPaging(page);
+      const summary = (address: string) => `/api/address/${address}/txs/summary?limit=5000`;
+      const summaries = () => h.addressRequests.filter((r) => r.includes('/txs/summary'));
+      const chart = page.locator('app-address-graph');
+      // Drawn: the chart has its lines and no spinner lies over it.
+      const drawn = async () => {
+        await expect.poll(() => chart.locator('svg path').count()).toBeGreaterThan(0);
+        await expect(chart.locator('.spinner-border')).toHaveCount(0);
+      };
+      // The chosen period is the one that cannot be clicked: class "inactive".
+      const chosenPeriod = page.locator('.widget-toggler a.inactive');
+      await page.goto(`/address/${ADDRESS}`);
+      await expectRows(page, FIRST);
+      // The chart waits for the exchange rate, which comes over the websocket.
+      h.send({ conversions: { time: HISTORY[0].status.block_time, USD: 50_000 } });
+      await drawn();
+      expect(summaries()).toEqual([summary(ADDRESS)]);
+      // A mark on the element: a chart built anew would not carry it.
+      await chart.evaluate((el) => el.setAttribute('data-kept', 'yes'));
+      const kept = async () => {
+        await expect(page.locator('app-address-graph[data-kept="yes"]')).toHaveCount(1);
+        await drawn();
+      };
+
+      // The first page begins with an unconfirmed transaction, so the chart opens on "recent"; the reader's choice holds.
+      await expect(chosenPeriod).toHaveText('recent');
+      await page.locator('.widget-toggler').getByRole('link', { name: 'all' }).click();
+      await expect(chosenPeriod).toHaveText('all');
+
+      // Next asks for one page, nothing else about the address.
+      h.addressRequests.length = 0;
+      await pages(page).getByRole('link', { name: 'Next' }).click();
+      await expectRows(page, DESC.slice(25, 50));
+      await drawn();
+      expect(h.addressRequests).toEqual([`/api/address/${ADDRESS}/txs/chain?order=desc&limit=${PAGE_SIZE}&offset=25`]);
+      await kept();
+      await expect(chosenPeriod).toHaveText('all');
+      await pages(page).getByRole('link', { name: 'Last' }).click();
+      await expectRows(page, DESC.slice(50));
+      await page.getByTestId('pager-order-asc').click();
+      await expectRows(page, ASC.slice(0, PAGE_SIZE));
+      await kept();
+      await expect(chosenPeriod).toHaveText('all');
+      expect(h.addressRequests).toEqual([
+        `/api/address/${ADDRESS}/txs/chain?order=desc&limit=${PAGE_SIZE}&offset=25`,
+        `/api/address/${ADDRESS}/txs/chain?order=desc&limit=${PAGE_SIZE}&offset=50`,
+        `/api/address/${ADDRESS}/txs/chain?order=asc&limit=${PAGE_SIZE}`,
+      ]);
+
+      // A live transaction and its block move the totals; the chart shows what it loaded with.
+      h.addressRequests.length = 0;
+      const live = { ...MEMPOOL[0], txid: 'feed'.padEnd(64, '0') };
+      h.send({ 'address-transactions': [live] });
+      await expect(page.getByTestId('address-tx-total')).toHaveText(`${CONFIRMED + UNCONFIRMED + 1} transactions`);
+      h.send({ 'block-transactions': [{ ...live, status: HISTORY[0].status }] });
+      await expect(page.getByTestId('pager-unconfirmed-line')).toContainText(`${UNCONFIRMED} unconfirmed`);
+      await kept();
+      expect(h.addressRequests).toEqual([]);
+
+      // Another address has another history.
+      const other = HISTORY[0].vin[0].prevout.scriptpubkey_address;
+      await page.locator(`app-transactions-list a[href="/address/${other}"]`).first().click();
+      await expect.poll(() => new URL(page.url()).pathname).toBe(`/address/${other}`);
+      await drawn();
+      await expect(page.locator('app-address-graph[data-kept]')).toHaveCount(0);
+      expect(summaries()).toEqual([summary(other)]);
+      expect(h.unanswered).toEqual([]);
+    });
+
     test('the numbers below the list move the view as well', async ({ page }) => {
       await setUpPaging(page);
       await page.goto(`/address/${ADDRESS}`);

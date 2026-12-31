@@ -76,7 +76,7 @@ function setup({ paging, query = {}, chain = () => of(descPage(1, 25)), mempool 
     api as any, seo as any, new UntypedFormBuilder(),
     { nativeElement: document.createElement('div') } as any, { runOutsideAngular: (fn: () => unknown) => fn(), run: (fn: () => unknown) => fn() } as any,
   );
-  return { component, electrs, queryParamMap, mempoolTransactions$, mempoolRemovedTransactions$, blockTransactions$, api };
+  return { component, electrs, paramMap: route.paramMap, queryParamMap, mempoolTransactions$, mempoolRemovedTransactions$, blockTransactions$, api };
 }
 
 const txids = (c: AddressComponent) => c.transactions?.map((t) => t.txid);
@@ -134,6 +134,79 @@ describe('AddressComponent history paging', () => {
       expect(electrs.getAddressMempoolTransactions$).toHaveBeenCalledTimes(1);
       expect(component.pagingState).toEqual({ order: 'desc', page: 3 });
       component.ngOnDestroy();
+    });
+
+    describe('balance chart', () => {
+      const answer = (tx_count: number) => ({ ...ADDRESS_ANSWER, chain_stats: { ...STATS, tx_count } });
+
+      it('appears with the first page and stays while another loads, fails or holds a single row', () => {
+        let pageAnswer: any = new Subject();
+        const { component, queryParamMap } = setup({ paging: true, address: answer(26), chain: () => pageAnswer });
+        component.ngOnInit();
+        expect(component.showBalanceHistory).toBe(false);
+        pageAnswer.next(descPage(1, 25));
+        pageAnswer.complete();
+        expect(component.showBalanceHistory).toBe(true);
+
+        pageAnswer = new Subject();
+        queryParamMap.next(convertToParamMap({ page: '2' }));
+        expect(component.transactions).toBeNull();
+        expect(component.showBalanceHistory).toBe(true);
+        pageAnswer.next([confirmed(26, 975)]);
+        pageAnswer.complete();
+        expect(txids(component)).toEqual([id(26)]);
+        expect(component.showBalanceHistory).toBe(true);
+
+        pageAnswer = throwError(() => new HttpErrorResponse({ status: 503 }));
+        queryParamMap.next(convertToParamMap({}));
+        expect(component.pagingProblem).not.toBeNull();
+        expect(component.showBalanceHistory).toBe(true);
+        component.ngOnDestroy();
+      });
+
+      it('takes more than two transactions, confirmed and unconfirmed together', () => {
+        const two = setup({ paging: true, address: answer(2), chain: () => of(descPage(1, 2)) }).component;
+        two.ngOnInit();
+        expect(two.showBalanceHistory).toBe(false);
+        two.ngOnDestroy();
+        const address = { ...answer(2), mempool_stats: { ...EMPTY_STATS, tx_count: 1 } };
+        const three = setup({ paging: true, address, chain: () => of(descPage(1, 2)), mempool: () => of([unconfirmed(500)]) }).component;
+        three.ngOnInit();
+        expect(three.showBalanceHistory).toBe(true);
+        three.ngOnDestroy();
+      });
+
+      it('another address starts without a chart and picks its own period', () => {
+        let pageAnswer: any = of(descPage(1, 25));
+        const { component, paramMap } = setup({ paging: true, address: answer(60), chain: () => pageAnswer, mempool: () => of([unconfirmed(500)]) });
+        component.ngOnInit();
+        expect([component.showBalanceHistory, component.showBalancePeriod(), component.balancePeriod]).toEqual([true, true, '1m']);
+        pageAnswer = new Subject();
+        paramMap.next(convertToParamMap({ id: 'another' }));
+        expect([component.showBalanceHistory, !!component.showBalancePeriod()]).toEqual([false, false]);
+        component.ngOnDestroy();
+      });
+
+      it('the first page picks the period, a later page keeps the choice and the toggle', () => {
+        const { component, queryParamMap } = setup({ paging: true, address: answer(60), mempool: () => of([unconfirmed(500)]) });
+        component.ngOnInit();
+        expect(component.balancePeriod).toBe('1m');
+        component.setBalancePeriod('all');
+        queryParamMap.next(convertToParamMap({ page: '2' }));
+        expect([component.showBalancePeriod(), component.balancePeriod]).toEqual([true, 'all']);
+        queryParamMap.next(convertToParamMap({}));
+        expect([component.showBalancePeriod(), component.balancePeriod]).toEqual([true, 'all']);
+        component.ngOnDestroy();
+      });
+
+      it('without paging it follows the loaded rows, as upstream', () => {
+        for (const [rows, shown] of [[2, false], [3, true]] as const) {
+          const { component } = setup({ paging: false, history: () => of(descPage(1, rows)) });
+          component.ngOnInit();
+          expect(component.showBalanceHistory).toBe(shown);
+          component.ngOnDestroy();
+        }
+      });
     });
 
     it('oldest first: the asked order at the offset, no unconfirmed part', () => {

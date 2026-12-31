@@ -63,6 +63,10 @@ export interface PagingVisit {
 export interface Harness {
   /** Every `/txs/chain` request, as path and query. */
   chainRequests: string[];
+  /** Every request below `/api/address/`, as path and query. */
+  addressRequests: string[];
+  /** Sends the page a websocket message, as the backend does for a live transaction or a new block. */
+  send: (message: unknown) => void;
   /** Every request to `/api` this harness has no answer for. */
   unanswered: string[];
   release: () => void;
@@ -81,7 +85,11 @@ function offsetPage(history: Tx[], order: string, limit: number, offset: number)
 }
 
 export async function setUpPaging(page: Page, { paging = true, chain = 'ok', once = false, hold = false }: PagingVisit = {}): Promise<Harness> {
-  const harness: Harness = { chainRequests: [], unanswered: [], release: () => undefined };
+  const harness: Harness = { chainRequests: [], addressRequests: [], unanswered: [], send: () => { throw new Error('the page has no websocket yet'); }, release: () => undefined };
+  page.on('request', (r) => {
+    const url = new URL(r.url());
+    if (url.pathname.startsWith('/api/address/')) { harness.addressRequests.push(url.pathname + url.search); }
+  });
   let gate = Promise.resolve();
   if (hold) {
     gate = new Promise<void>((resolve) => { harness.release = resolve; });
@@ -98,6 +106,7 @@ export async function setUpPaging(page: Page, { paging = true, chain = 'ok', onc
     ws.onMessage(() => undefined);
     // `loadingIndicators: {}` is the backend's idle state.
     ws.send(JSON.stringify({ loadingIndicators: {} }));
+    harness.send = (message) => ws.send(JSON.stringify(message));
   });
 
   const json = (route: Route, body: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });

@@ -241,6 +241,10 @@ export class AddressComponent implements OnInit, OnDestroy {
   readonly pageSize = this.stateService.env.ITEMS_PER_PAGE;
   /** The page's rows arrived; false while it loads or after it failed. */
   pageLoaded = false;
+  /** With paging: a page of this address arrived; stays true while other pages load. */
+  private historyShown = false;
+  /** With paging: a page of this address began with a transaction of the last 30 days. */
+  private recentActivity = false;
   pagingProblem: PagingProblem | null = null;
   newTransactionsAvailable = false;
   /** The loaded address; null while another address loads. */
@@ -325,6 +329,8 @@ export class AddressComponent implements OnInit, OnDestroy {
           if (this.pagingEnabled) {
             this.pagedAddress$.next(null);
           }
+          this.historyShown = false; // HACK -- Ordpool
+          this.recentActivity = false; // HACK -- Ordpool
           this.error = undefined;
           this.isLoadingAddress = true;
           this.fullyLoaded = false;
@@ -1023,7 +1029,25 @@ export class AddressComponent implements OnInit, OnDestroy {
       this.setTapTreeIncomplete(true);
     }
     this.addressTypeInfo = this.addressTypeInfo.clone();
-    this.setBalancePeriod(this.showBalancePeriod() ? '1m' : 'all');
+    // The balance chart stays while the pages change, so only the first page of
+    // an address picks its period; after that the reader's choice holds.
+    this.recentActivity = !!this.showBalancePeriod();
+    if (!this.historyShown) {
+      this.historyShown = true;
+      this.setBalancePeriod(this.recentActivity ? '1m' : 'all');
+    }
+  }
+
+  /**
+   * The balance chart belongs to the address, not to the page shown: with
+   * paging `transactions` is null while a page loads and can hold a single row
+   * on the last one, and a chart bound to it would load the whole balance
+   * history again with every page.
+   */
+  get showBalanceHistory(): boolean {
+    return this.pagingActive
+      ? this.historyShown && this.chainStats.tx_count + this.mempoolStats.tx_count > 2
+      : this.transactions?.length > 2;
   }
 
   updateChainStats(): void {
@@ -1148,6 +1172,10 @@ export class AddressComponent implements OnInit, OnDestroy {
   }
 
   showBalancePeriod(): boolean {
+    // HACK -- Ordpool: with paging the toggle stays with the chart, whatever page is shown
+    if (this.pagingActive && this.recentActivity) {
+      return true;
+    }
     return this.transactions?.length && (
       !this.transactions[0].status?.confirmed
       || this.transactions[0].status.block_time > (this.now - (60 * 60 * 24 * 30))

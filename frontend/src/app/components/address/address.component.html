@@ -111,7 +111,8 @@
       </div>
     </ng-container>
 
-    <ng-container *ngIf="(stateService.backend$ | async) === 'esplora' && address && transactions && transactions.length > 2">
+    <!-- HACK -- Ordpool: showBalanceHistory keeps the chart while pages change; upstream: transactions && transactions.length > 2 -->
+    <ng-container *ngIf="(stateService.backend$ | async) === 'esplora' && address && showBalanceHistory">
       <br>
       <div class="title-tx">
         <h2 class="text-start" i18n="address.balance-history">Balance History</h2>
